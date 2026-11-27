@@ -473,6 +473,14 @@ func publicToolError(err error, tool string) ToolError {
 		return ToolError{Class: "cancellation", Code: "await_cancelled", Stage: "query", Message: "The invocation wait ended without cancelling the review.", Retryable: true}
 	}
 	if class, available := reducedToolFailureClass(err); available {
+		if class == domain.FailureAuthentication && stage == "execution" {
+			if providers, login := reviewrun.ProviderLoginRequiredProvidersFromError(err); login {
+				return finalizePublicToolError(err, tool, ToolError{
+					Class: "readiness", Code: "provider_login_required", Stage: stage,
+					Message: "Authenticate outside Mulgae, then rerun: " + strings.Join(providers, ", "),
+				})
+			}
+		}
 		switch class {
 		case domain.FailureSecurityPolicy:
 			return finalizePublicToolError(err, tool, ToolError{Class: "security", Code: "security_rejected", Stage: "admission", Message: "Mulgae rejected the request at a security boundary.", Retryable: false})

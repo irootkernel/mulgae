@@ -23,6 +23,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/app/recovery"
+	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
@@ -310,8 +311,24 @@ func TestMCPBackendRunReviewPreservesCommittedProviderReasons(t *testing.T) {
 			t.Fatalf("MCP review reason %d = %#v", index, projected[index])
 		}
 	}
-	if result.Data["terminal_exit_code"] != int(domain.ExitIncompleteCoverage) || reviewRuns.calls != 1 {
+	if result.Data["terminal_exit_code"] != int(domain.ExitIncompleteCoverage) || result.Data["coverage_status"] != "incomplete" || reviewRuns.calls != 1 {
 		t.Fatalf("MCP review result = %#v, calls = %d", result, reviewRuns.calls)
+	}
+	logic, err := reviewrun.NewProviderExecutionFailure("grok-logic", domain.RoleLogic, "provider_protocol_event_decode_failed", domain.FailureInvalidOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	security, err := reviewrun.NewProviderExecutionFailure("zcode-security", domain.RoleSecurity, "login_required", domain.FailureAuthentication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectMCPIncompleteReview(result.Data, domain.CoverageIncomplete, []reviewrun.ProviderExecutionFailure{logic, security})
+	wantRows := []any{
+		map[string]any{"role": "logic", "provider_instance": "grok-logic", "reason_code": "provider_protocol_event_decode_failed"},
+		map[string]any{"role": "security", "provider_instance": "zcode-security", "reason_code": "login_required", "login_guidance": "Authenticate outside Mulgae, then rerun."},
+	}
+	if !reflect.DeepEqual(result.Data["role_failures"], wantRows) || !reflect.DeepEqual(result.Data["reasons"], projected) {
+		t.Fatalf("MCP attributed role failures = %#v", result.Data)
 	}
 }
 

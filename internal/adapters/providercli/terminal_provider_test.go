@@ -933,6 +933,13 @@ func TestTerminalProviderClassifiesCoreStatesAndLaunchFailures(t *testing.T) {
 			}
 		})
 	}
+	t.Run("ZCode generic error cannot report login from screen text", func(t *testing.T) {
+		for _, screen := range []string{"auth.login_required", "zcode login required", "zcode.login_required"} {
+			if _, _, _, ok := nativeProviderOutcome(FamilyZcode, nil, []byte(screen)); ok {
+				t.Fatalf("ZCode generic error classified %q as login", screen)
+			}
+		}
+	})
 }
 
 func TestCarveTerminalStartupTimeout(t *testing.T) {

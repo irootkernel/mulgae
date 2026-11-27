@@ -2731,6 +2731,117 @@ func TestApplicationReviewFailurePreservesAllocatedRunIdentity(t *testing.T) {
 	}
 }
 
+func TestApplicationReviewExecutionLoginProjection(t *testing.T) {
+	login, err := reviewrun.NewProviderExecutionFailure("zcode-security", domain.RoleSecurity, "login_required", domain.FailureAuthentication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quota, err := reviewrun.NewProviderExecutionFailure("grok-logic", domain.RoleLogic, "quota", domain.FailureQuota)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _ := domain.ParseSessionID(g006SessionID)
+	run, _ := domain.ParseRunID(testRunID)
+	diagnostic, _ := ports.NewSafeRelativePath(".mulgae/diagnostics/" + g006SessionID + "/" + testRunID)
+	assertFailure := func(t *testing.T, cause error, exit app.ExitCode, code string) {
+		t.Helper()
+		fixture := newFoundationFixture(t)
+		fixture.application.reviewRuns = &reviewRunFake{err: reviewrun.NewRuntimeDiagnosticReferenceErrorWithIdentity(diagnostic, session, run, cause)}
+		result := fixture.application.Run(t.Context(), []string{"review", "--workspace", "--output", "json"}, testAnchoredRoot(t))
+		assertFoundationEnvelope(t, fixture, result, exit)
+		var wire struct {
+			Reasons []struct {
+				Code        string `json:"code"`
+				Message     string `json:"message"`
+				ArtifactURI string `json:"artifact_uri"`
+				Retryable   bool   `json:"retryable"`
+			} `json:"reasons"`
+			Result struct {
+				SessionID         string  `json:"session_id"`
+				RunID             string  `json:"run_id"`
+				RunManifestURI    *string `json:"run_manifest_uri"`
+				ReviewArtifactURI *string `json:"review_artifact_uri"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(result.Stdout(), &wire); err != nil {
+			t.Fatal(err)
+		}
+		if len(wire.Reasons) != 1 || wire.Reasons[0].Code != code || wire.Reasons[0].Retryable || wire.Reasons[0].ArtifactURI != diagnostic.String() ||
+			wire.Result.SessionID != g006SessionID || wire.Result.RunID != testRunID || wire.Result.RunManifestURI != nil || wire.Result.ReviewArtifactURI != nil {
+			t.Fatalf("diagnostic review envelope = %s", result.Stdout())
+		}
+		loginMessage := strings.Contains(wire.Reasons[0].Message, "Authenticate outside Mulgae") && strings.Contains(wire.Reasons[0].Message, "zcode-security")
+		if loginMessage != (code == "provider_login_required") || strings.Contains(wire.Reasons[0].Message, "mulgae doctor") {
+			t.Fatalf("wrong remediation for %s: %q", code, wire.Reasons[0].Message)
+		}
+	}
+	for _, order := range [][]reviewrun.ProviderExecutionFailure{{login, quota}, {quota, login}} {
+		facts := reviewrun.NewProviderExecutionFailuresError(order)
+		auth, err := domain.NewFailure("reviewrun.execute", domain.FailureAuthentication, "provider login required", facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertFailure(t, auth, app.ExitCodeReadiness, "provider_login_required")
+		cancelled, err := domain.NewFailure("reviewrun.execute", domain.FailureCancelled, "review cancelled", facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertFailure(t, cancelled, app.ExitCodeCancellation, "request_cancelled")
+	}
+	peerCancelled, err := reviewrun.NewProviderExecutionFailure("grok-logic", domain.RoleLogic, string(review.AttemptConditionCancelled), domain.FailureCancelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := domain.NewFailure("reviewrun.execute", domain.FailureCancelled, "review cancelled",
+		reviewrun.NewProviderExecutionFailuresError([]reviewrun.ProviderExecutionFailure{login, peerCancelled}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFailure(t, cancelled, app.ExitCodeCancellation, "request_cancelled")
+	qualification, err := domain.NewFailure("capability", domain.FailureAuthentication, "provider login required", ports.ErrProviderLoginRequired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFailure(t, reviewrun.NewProviderLoginRequiredError([]string{"zcode-security"}, qualification), app.ExitCodeReadiness, "provider_login_required")
+
+	fixture := newFoundationFixture(t)
+	prefix := ".mulgae/" + g006SessionID + "/" + testRunID + "/"
+	finalURI := prefix + "review_test.json"
+	partialResult := newReviewRunResultWithFailures(
+		g006SessionID, testRunID, prefix+"manifest.json", finalURI,
+		g008CommittedTerminalExit(t, domain.ExitIncompleteCoverage), []reviewrun.ProviderExecutionFailure{login},
+		[]RoleReportURI{{Role: "logic", URI: prefix + "role-reports/logic.md"}},
+	)
+	partialResult.sourceIdentity = testCurrentTargetSHA256
+	partialResult.projectBinding = testCurrentTargetSHA256
+	fixture.application.reviewRuns = &reviewRunFake{result: partialResult}
+	const guidance = "Role security on provider zcode-security requires login. Authenticate outside Mulgae, then rerun."
+	machine := fixture.application.Run(t.Context(), []string{"review", "--workspace", "--output", "json"}, testAnchoredRoot(t))
+	assertFoundationEnvelope(t, fixture, machine, app.ExitCodeReadiness)
+	var partial struct {
+		Reasons []struct {
+			Code        string  `json:"code"`
+			Category    string  `json:"category"`
+			Message     string  `json:"message"`
+			Retryable   bool    `json:"retryable"`
+			ArtifactURI *string `json:"artifact_uri"`
+		} `json:"reasons"`
+	}
+	if err := json.Unmarshal(machine.Stdout(), &partial); err != nil {
+		t.Fatal(err)
+	}
+	if len(partial.Reasons) != 2 || partial.Reasons[0].Code != "required_role_incomplete" ||
+		partial.Reasons[1].Code != "login_required" || partial.Reasons[1].Category != "readiness" ||
+		partial.Reasons[1].Message != guidance || partial.Reasons[1].Retryable || partial.Reasons[1].ArtifactURI != nil {
+		t.Fatalf("partial JSON = %s", machine.Stdout())
+	}
+	human := fixture.application.Run(t.Context(), []string{"review", "--workspace"}, testAnchoredRoot(t))
+	if human.ExitCode() != app.ExitCodeReadiness || !strings.Contains(string(human.Stdout()), "incomplete") ||
+		!strings.Contains(string(human.Stdout()), finalURI) || !strings.Contains(string(human.Stdout()), guidance) {
+		t.Fatalf("partial human response = %q / %q", human.Stdout(), human.Stderr())
+	}
+}
+
 func TestApplicationReviewReportsRateLimitedQualificationFailure(t *testing.T) {
 	rateLimited, err := domain.NewFailure("capability", domain.FailureRateLimit, "provider rate limited", nil)
 	if err != nil {

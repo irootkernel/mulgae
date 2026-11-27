@@ -26,6 +26,9 @@ func (failure ProviderExecutionFailure) ReasonCode() string       { return failu
 func (failure ProviderExecutionFailure) FailureClass() domain.FailureClass {
 	return failure.class
 }
+func (failure ProviderExecutionFailure) LoginRequired() bool {
+	return failure.class == domain.FailureAuthentication && failure.reasonCode == string(review.AttemptConditionLoginRequired)
+}
 func (failure ProviderExecutionFailure) ProviderTimeoutFacts() (review.ProviderTimeoutFacts, bool) {
 	return failure.timeoutFacts, failure.hasTimeoutFacts
 }

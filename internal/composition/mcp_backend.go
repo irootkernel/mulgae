@@ -132,13 +132,33 @@ func (backend *mcpBackend) RunReview(
 	if err != nil {
 		return mcpentry.BackendResult{}, fmt.Errorf("MCP review report URI is invalid")
 	}
-	return mcpentry.BackendResult{Outcome: outcome, Data: map[string]any{
+	data := map[string]any{
 		"session_id": result.SessionID(), "run_id": result.RunID(),
 		"run_manifest_uri": result.RunManifestURI(), "review_artifact_uri": result.ReviewArtifactURI(),
 		"role_report_uris": reports, "report_resource_uri": reportURI,
 		"terminal_exit_code": int(decision.Code()), "reasons": reasons,
 		"guarded": result.Guarded(), "project_binding": result.ProjectBinding(), "source_identity_sha256": result.SourceIdentitySHA256(),
-	}}, nil
+	}
+	projectMCPIncompleteReview(data, result.CoverageStatus(), result.TerminalProviderFailures())
+	return mcpentry.BackendResult{Outcome: outcome, Data: data}, nil
+}
+
+func projectMCPIncompleteReview(data map[string]any, coverage domain.CoverageStatus, failures []reviewrun.ProviderExecutionFailure) {
+	if coverage != domain.CoverageIncomplete {
+		return
+	}
+	data["coverage_status"] = string(coverage)
+	roleFailures := make([]any, 0, len(failures))
+	for _, failure := range failures {
+		row := map[string]any{
+			"role": string(failure.Role()), "provider_instance": failure.ProviderInstance(), "reason_code": failure.ReasonCode(),
+		}
+		if failure.LoginRequired() {
+			row["login_guidance"] = "Authenticate outside Mulgae, then rerun."
+		}
+		roleFailures = append(roleFailures, row)
+	}
+	data["role_failures"] = roleFailures
 }
 
 func (backend *mcpBackend) ListRuns(ctx context.Context, input mcpentry.ListRunsInput) (map[string]any, error) {

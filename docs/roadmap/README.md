@@ -1437,7 +1437,7 @@ copied checkouts; no Mulgae-specific prompt/staging/output logic inside
 
 ## EPIC-020: Review failure isolation, selective recovery, and maintenance
 
-Status: Planned
+Status: In Progress
 
 Detailed SOT: [Review failure isolation, selective recovery, and maintenance](../todo/EPIC-020-review-failure-isolation-and-selective-recovery.md)
 
@@ -1454,7 +1454,7 @@ object IDs. Provider execution continues to use original sources.
 
 | Task | Status | Outcome | Verification |
 |---|---|---|---|
-| TASK-099 | Planned | Classify trusted provider-local login failures and preserve verified peer results. With zero accepted roles, return the typed diagnostic-only outcome when login takes precedence. | Native-shaped ZCode authentication, partial publication, diagnostic-only login error and exit 4, CLI/MCP parity, and protected failure precedence. |
+| TASK-099 | Completed | Classified trusted provider-local login failures (`blocked(auth)`, `desktop_account_unavailable`, `desktop_keychain_unavailable`) with text-derived ZCode login suppression, preserved verified peer results under P2 incomplete publication, enforced diagnostic-only `provider_login_required` (exit 4) when zero roles are accepted, and preserved B-1 survivor, staging integrity/cleanup, and cancellation precedence across CLI and MCP. | Focused 9-package `-race`, full `make test-int` (`test/e2e` including 7-scenario CLI/MCP/heartbeat login suites), `make fmt-check`, `go vet`, `golangci-lint` (0 issues), and independent Squad review (`TE`, `RO-TO1`, `RO-TO2`, `EE`). |
 | TASK-100 | Planned | Move shared review, preflight, and result dependencies to application ownership. Remove MCP backend imports from the CLI package. | Typed CLI/MCP parity, project binding, error precedence, provider-free preflight, and dependency guard. |
 | TASK-101 | Planned | Give query its four read-side store methods and remove unused constructor and assembly inputs. | Verified query, report, export, and historical reads. |
 | TASK-102 | Planned | Execute admitted routes when other selected routes have provider-local qualification failures. Record blocked roles without attempts. | Native-shaped qualification, login precedence across qualification and execution when zero roles are accepted, verified drain, protected failure precedence, and full roster in partial results. |

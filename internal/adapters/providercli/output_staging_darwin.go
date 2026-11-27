@@ -306,6 +306,43 @@ func (lease *stagedOutputLease) verifyStagedEntries() error {
 	return nil
 }
 
+// verifyOptionalStagedFile checks staging integrity after a blocked invocation.
+// A blocked invocation may leave the staging directory empty.
+func (lease *stagedOutputLease) verifyOptionalStagedFile() error {
+	directoryFD := int(lease.directory.Fd())
+	if err := lease.verifyDirectoryIdentity(directoryFD); err != nil {
+		return err
+	}
+	if err := lease.verifyStagedEntries(); err != nil {
+		if stagedOutputCause(err) == domain.DiagnosticCauseProviderOutputFileMissing {
+			return nil
+		}
+		return err
+	}
+	var staged unix.Stat_t
+	if err := unix.Fstatat(directoryFD, lease.filename, &staged, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return stagedOutputViolation("inspect staged file: %w", err)
+	}
+	return lease.verifyStagedFileIdentity(&staged)
+}
+
+func (lease *stagedOutputLease) verifyStagedFileIdentity(staged *unix.Stat_t) error {
+	switch {
+	case staged.Mode&unix.S_IFMT != unix.S_IFREG:
+		return stagedOutputViolation("staged file is not a regular file")
+	case staged.Nlink != 1:
+		// A second link leaves the inode mutable from a name Mulgae never authorized.
+		return stagedOutputViolation("staged file has %d links", staged.Nlink)
+	case staged.Dev != lease.identity.device:
+		return stagedOutputViolation("staged file is on another device")
+	case staged.Uid != lease.ownerUID:
+		return stagedOutputViolation("staged file is owned by another user")
+	case staged.Mode&0022 != 0:
+		return stagedOutputViolation("staged file permits non-owner writes")
+	}
+	return nil
+}
+
 // readStagedFile validates the opened descriptor and reads exactly the bytes it
 // reported. Every rule is descriptor-bound: the staged path is never consulted
 // again once the file is open.
@@ -318,35 +355,15 @@ func (lease *stagedOutputLease) readStagedFileWithOptions(fileFD int, opts stage
 	if err := unix.Fstat(fileFD, &staged); err != nil {
 		return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("inspect staged file: %w", err)
 	}
-	switch {
-	case staged.Mode&unix.S_IFMT != unix.S_IFREG:
-		return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("staged file is not a regular file")
-	case staged.Nlink != 1:
-		// A second link means the accepted inode is also reachable, and
-		// mutable, from a name Mulgae never authorized.
-		return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("staged file has %d links", staged.Nlink)
-	case staged.Dev != lease.identity.device:
-		return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("staged file is on another device")
-	case staged.Uid != lease.ownerUID:
-		return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("staged file is owned by another user")
-	case staged.Mode&0022 != 0:
-		return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("staged file permits non-owner writes")
-	case staged.Size == 0:
+	if err := lease.verifyStagedFileIdentity(&staged); err != nil {
+		return nil, ports.StagedOutputReceipt{}, err
+	}
+	if staged.Size == 0 {
 		return nil, ports.StagedOutputReceipt{}, stagedOutputFileInvalid(ports.StagedOutputEmpty, "staged file is empty")
 	}
 
-	survivorCheck := opts.survivorCheck
 	if opts.requireStabilityCheck {
-		if opts.profileSentinel == "" {
-			return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("B-1 stability check requires a profile sentinel")
-		}
-		if survivorCheck == nil {
-			stagingPath := lease.path
-			survivorCheck = func(sentinel string) error {
-				return checkSameUIDProfileSentinelSurvivors(sentinel, stagingPath)
-			}
-		}
-		if err := survivorCheck(opts.profileSentinel); err != nil {
+		if err := lease.checkProfileSurvivors(opts.profileSentinel, opts.survivorCheck); err != nil {
 			return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("B-1 survivor check failed: %w", err)
 		}
 		window := opts.stabilityWindow
@@ -385,7 +402,7 @@ func (lease *stagedOutputLease) readStagedFileWithOptions(fileFD int, opts stage
 		if err := lease.verifyStagedEntries(); err != nil {
 			return nil, ports.StagedOutputReceipt{}, err
 		}
-		if err := survivorCheck(opts.profileSentinel); err != nil {
+		if err := lease.checkProfileSurvivors(opts.profileSentinel, opts.survivorCheck); err != nil {
 			return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("B-1 post-read survivor check failed: %w", err)
 		}
 	}
@@ -398,6 +415,16 @@ func (lease *stagedOutputLease) readStagedFileWithOptions(fileFD int, opts stage
 		return nil, ports.StagedOutputReceipt{}, stagedOutputFileInvalid(ports.StagedOutputInvalidReceipt, "staged output receipt: %w", err)
 	}
 	return content, receipt, nil
+}
+
+func (lease *stagedOutputLease) checkProfileSurvivors(sentinel string, check func(string) error) error {
+	if sentinel == "" {
+		return fmt.Errorf("missing B-1 profile sentinel")
+	}
+	if check != nil {
+		return check(sentinel)
+	}
+	return checkSameUIDProfileSentinelSurvivors(sentinel, lease.path)
 }
 
 // checkSameUIDProfileSentinelSurvivors scans same-UID Darwin processes via

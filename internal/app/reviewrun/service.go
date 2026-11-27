@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"sync"
 	"time"
 
@@ -60,40 +59,62 @@ func classifyCoordinatorExecutionFailure(
 	return errors.Join(classified, executionErr)
 }
 
-// CoordinatorExecutionFailure applies the shared pre-publication terminal
-// policy to root and child coordinator results. Operational provider failures
-// remain publishable as incomplete coverage; authentication and closed fatal
-// classes retain their typed execution authority instead of being flattened by
-// a later publication validation error.
+// CoordinatorExecutionFailure decides whether a terminal coordinator result
+// may enter publication.
 func CoordinatorExecutionFailure(result review.CoordinatorResult) error {
-	if providers := coordinatorLoginRequiredProviders(result); len(providers) != 0 {
-		failure, err := domain.NewFailure(
-			"reviewrun.execute",
-			domain.FailureAuthentication,
-			"provider login required",
-			ports.ErrProviderLoginRequired,
-		)
+	summaries := result.RoleSummaries()
+	classes := make([]domain.FailureClass, 0, len(summaries)+1)
+	if result.RunState() == domain.RunCancelled {
+		classes = append(classes, domain.FailureCancelled)
+	}
+	accepted := 0
+	for _, summary := range summaries {
+		classes = append(classes, summary.FailureClass())
+		if summary.Valid() {
+			accepted++
+		}
+	}
+	protected := reduceNonPublishableCoordinatorFailures(classes...)
+	if protected == "" && accepted != 0 {
+		return nil
+	}
+	facts, err := coordinatorTerminalProviderFailures(summaries)
+	if err != nil {
+		return err
+	}
+	return terminalExecutionFailure(protected, accepted, facts)
+}
+
+// terminalExecutionFailure takes typed terminal facts so qualification can
+// contribute blocked roles without creating attempts.
+func terminalExecutionFailure(protected domain.FailureClass, accepted int, facts []ProviderExecutionFailure) error {
+	if protected == "" {
+		providers := terminalLoginProviders(facts)
+		if accepted != 0 || len(providers) == 0 {
+			return nil
+		}
+		failure, err := domain.NewFailure("reviewrun.execute", domain.FailureAuthentication, "provider login required",
+			errors.Join(ports.ErrProviderLoginRequired, newProviderExecutionFailuresError(facts)))
 		if err != nil {
 			return err
 		}
 		return newProviderLoginRequiredError(providers, failure)
 	}
-	return coordinatorNonPublishableFailure(result)
+	var cause error
+	if len(facts) != 0 {
+		cause = newProviderExecutionFailuresError(facts)
+	}
+	failure, err := domain.NewFailure("reviewrun.execute", protected, "coordinator terminated with a non-publishable outcome", cause)
+	if err != nil {
+		return err
+	}
+	return failure
 }
 
-func coordinatorNonPublishableFailure(result review.CoordinatorResult) error {
-	summaries := result.RoleSummaries()
-	classes := make([]domain.FailureClass, 0, len(summaries))
-	for _, summary := range summaries {
-		classes = append(classes, summary.FailureClass())
-	}
-	selected := reduceNonPublishableCoordinatorFailures(classes...)
-	if selected == "" {
-		return nil
-	}
+func coordinatorTerminalProviderFailures(summaries []review.CoordinatorRoleSummary) ([]ProviderExecutionFailure, error) {
 	providerFailures := make([]ProviderExecutionFailure, 0, len(summaries))
 	for _, summary := range summaries {
-		if !summary.FailureClass().Valid() {
+		if summary.Valid() || !summary.FailureClass().Valid() {
 			continue
 		}
 		attempts := summary.Attempts()
@@ -103,21 +124,11 @@ func coordinatorNonPublishableFailure(result review.CoordinatorResult) error {
 		terminalAttempt := attempts[len(attempts)-1]
 		providerFailure, err := providerExecutionFailureFromSummary(terminalAttempt, summary)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		providerFailures = append(providerFailures, providerFailure)
 	}
-	cause := newProviderExecutionFailuresError(providerFailures)
-	failure, err := domain.NewFailure(
-		"reviewrun.execute",
-		selected,
-		"coordinator terminated with a non-publishable provider outcome",
-		cause,
-	)
-	if err != nil {
-		return fmt.Errorf("review run: invalid non-publishable coordinator failure")
-	}
-	return failure
+	return providerFailures, nil
 }
 
 func providerExecutionFailureFromSummary(attempt review.CoordinatorAttemptSummary, summary review.CoordinatorRoleSummary) (ProviderExecutionFailure, error) {
@@ -157,41 +168,6 @@ func nonPublishableCoordinatorFailure(class domain.FailureClass) bool {
 	default:
 		return false
 	}
-}
-
-func coordinatorLoginRequiredProviders(result review.CoordinatorResult) []string {
-	roles := result.RoleSummaries()
-	for _, role := range roles {
-		switch role.FailureClass() {
-		case domain.FailureInternal,
-			domain.FailureSecurityPolicy,
-			domain.FailureArtifact,
-			domain.FailureCancelled,
-			domain.FailureConfiguration:
-			return nil
-		}
-	}
-	providers := make([]string, 0, len(roles))
-	for _, role := range roles {
-		if role.ReasonCode() != string(review.AttemptConditionLoginRequired) {
-			continue
-		}
-		attempts := role.Attempts()
-		if len(attempts) == 0 {
-			continue
-		}
-		providers = append(providers, attempts[len(attempts)-1].Route().ProviderInstance())
-	}
-	sort.Strings(providers)
-	write := 0
-	for _, provider := range providers {
-		if provider == "" || (write > 0 && providers[write-1] == provider) {
-			continue
-		}
-		providers[write] = provider
-		write++
-	}
-	return providers[:write]
 }
 
 type terminalDrainCleanupError struct {

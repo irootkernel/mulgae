@@ -266,6 +266,12 @@ Use `get_run` or CLI `status` when recovery needs its attempt inventory, or when
 inspection is unavailable; those separate reads do not establish a page receipt.
 If no run ID was returned, report the terminal outcome without inventing one.
 
+For `provider_login_required`, use the exact returned run ID to inspect the
+diagnostic status. For a committed incomplete result with a `login_required`
+role reason, inspect the returned publication and preserve its verified peer
+results. Report the affected provider instances and direct the operator to
+authenticate outside Mulgae. Any new review requires user authority.
+
 When `run_review` or terminal `await_review` returns the error code
 `provider_rate_limited`, every qualification failure recorded for the selected
 roles was a provider rate limit, and no higher failure class took precedence.
@@ -278,11 +284,13 @@ user authority. The error's `retryable: false` protects the non-idempotent
 review mutation from blind repetition; it does not mean the provider failure is
 permanent.
 
-A rate limit observed during provider execution rather than qualification
-completes `run_review` or terminal `await_review` with `outcome: success`,
-`terminal_exit_code: 4`, and a `rate_limit` reason. This is a committed
-incomplete review, not a successful review verdict. Inspect the exact run once,
-then report incomplete coverage and require authority for any new review.
+If a role is rate-limited during execution and at least one peer result is
+accepted, a committed incomplete review returns `outcome: success`,
+`terminal_exit_code: 4`, and a `rate_limit` reason from `run_review` or terminal
+`await_review`. Inspect the exact run and report its coverage and verdict.
+With zero accepted roles, trusted login takes precedence over a peer rate
+limit and returns the diagnostic-only `provider_login_required` error.
+Any new review requires user authority.
 
 Read findings only under committed publication authority. Use the returned
 `publication_receipt` for pages, details, reports and every supported evidence

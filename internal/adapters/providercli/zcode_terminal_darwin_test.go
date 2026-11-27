@@ -241,8 +241,8 @@ func TestZCodeTerminalArgvKeepsIndependentOmissions(t *testing.T) {
 func TestZCodeTerminalPreparationFailureClassification(t *testing.T) {
 	for _, reason := range []string{"desktop_account_unavailable", "desktop_keychain_unavailable"} {
 		err := zcodePreparationFailure(reason)
-		var failure *domain.Failure
-		if !errors.As(err, &failure) || failure.Stage() != "zcode_account_configuration" || failure.Class() != domain.FailureConfiguration {
+		var failure *ports.ProviderRuntimeError
+		if !errors.As(err, &failure) || failure.Cause() != domain.DiagnosticCauseLoginRequired || !errors.Is(err, ports.ErrProviderLoginRequired) {
 			t.Fatalf("incorrect classification for %s: %v", reason, err)
 		}
 	}
@@ -279,7 +279,7 @@ func TestZCodeTerminalModelFailureClassification(t *testing.T) {
 		"Selected reasoning level was not applied",
 	} {
 		var failure *domain.Failure
-		err := zcodeTerminalConfigurationFailure(ports.TerminalProgramStatusError, "", []byte(screen))
+		err := zcodeTerminalConfigurationFailure([]byte(screen))
 		if !errors.As(err, &failure) || failure.Stage() != "zcode_model_selection" || failure.Class() != domain.FailureConfiguration {
 			t.Fatalf("incorrect model configuration classification: %v", err)
 		}
@@ -439,6 +439,7 @@ func TestZCodeTerminalDriverOffline(t *testing.T) {
 		stderr                     string
 		screen                     string
 		turns                      int
+		failSurvivorCheck          bool
 	}{
 		{name: "workspace", wantTools: "Read,Grep,Glob,Write", purpose: terminalPurposeReview, scope: domain.LiveSourceWorkspace, absent: true, reported: true, status: ports.TerminalProgramStatusDone, termination: ports.ProcessTerminationExited},
 		{name: "git", wantTools: "Read,Bash,Write", purpose: terminalPurposeReview, scope: domain.LiveSourceStage, absent: true, reported: true, status: ports.TerminalProgramStatusDone, termination: ports.ProcessTerminationExited},
@@ -448,7 +449,12 @@ func TestZCodeTerminalDriverOffline(t *testing.T) {
 		{name: "catalog text after a turn", wantTools: "Read,Write", wantStage: "provider_execution_failed", wantStatus: ports.ProviderExecutionStatusUnavailable, wantClass: domain.FailureProviderUnavailable, purpose: terminalPurposeQualification, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, screen: rejectedCatalog, turns: 1},
 		{name: "catalog refusal with invalid revision", wantTools: "Read,Write", wantStage: "provider_execution_failed", wantStatus: ports.ProviderExecutionStatusUnavailable, wantClass: domain.FailureProviderUnavailable, purpose: terminalPurposeQualification, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, screen: strings.Replace(rejectedCatalog, "48", "0", 1)},
 		{name: "unrelated cleared startup status", wantTools: "Read,Write", wantStage: "provider_execution_failed", wantStatus: ports.ProviderExecutionStatusUnavailable, wantClass: domain.FailureProviderUnavailable, purpose: terminalPurposeQualification, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, screen: "Selected model unavailable"},
-		{name: "blocked auth", wantTools: "Read,Write", wantStage: "zcode_account_configuration", wantStatus: ports.ProviderExecutionStatusConfigurationViolation, wantClass: domain.FailureConfiguration, purpose: terminalPurposeQualification, absent: true, reported: true, status: ports.TerminalProgramStatusBlocked, blocked: ports.TerminalBlockedKindAuth, termination: ports.ProcessTerminationExited, exit: 1},
+		{name: "generic error with login text", wantTools: "Read,Write", purpose: terminalPurposeQualification, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, status: ports.TerminalProgramStatusError, screen: `{"code":"auth.login_required"} zcode login required zcode.login_required`, wantStage: "provider_execution_failed", wantStatus: ports.ProviderExecutionStatusUnavailable, wantClass: domain.FailureProviderUnavailable},
+		{name: "blocked auth with conflicting quota text", wantTools: "Read,Write", purpose: terminalPurposeQualification, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, status: ports.TerminalProgramStatusBlocked, blocked: ports.TerminalBlockedKindAuth, screen: "usage balance exhausted", wantStage: "login_required", wantStatus: ports.ProviderExecutionStatusAuthentication, wantClass: domain.FailureAuthentication},
+		{name: "blocked auth with model refusal text", wantTools: "Read,Write", purpose: terminalPurposeQualification, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, status: ports.TerminalProgramStatusBlocked, blocked: ports.TerminalBlockedKindAuth, screen: rejectedCatalog, wantStage: "login_required", wantStatus: ports.ProviderExecutionStatusAuthentication, wantClass: domain.FailureAuthentication},
+		{name: "B-1 blocked auth without output", wantTools: "Read,Bash,Write", purpose: terminalPurposeReview, scope: domain.LiveSourceStage, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, status: ports.TerminalProgramStatusBlocked, blocked: ports.TerminalBlockedKindAuth, wantStage: "login_required", wantStatus: ports.ProviderExecutionStatusAuthentication, wantClass: domain.FailureAuthentication},
+		{name: "B-1 blocked auth with failed survivor check", wantTools: "Read,Bash,Write", purpose: terminalPurposeReview, scope: domain.LiveSourceStage, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, status: ports.TerminalProgramStatusBlocked, blocked: ports.TerminalBlockedKindAuth, failSurvivorCheck: true, wantStage: "process_security", wantStatus: ports.ProviderExecutionStatusSecurityViolation, wantClass: domain.FailureSecurityPolicy},
+		{name: "model refusal without auth block", wantTools: "Read,Write", purpose: terminalPurposeQualification, absent: true, reported: true, termination: ports.ProcessTerminationExited, exit: 1, status: ports.TerminalProgramStatusError, screen: rejectedCatalog, wantStage: "zcode_model_selection", wantStatus: ports.ProviderExecutionStatusConfigurationViolation, wantClass: domain.FailureConfiguration},
 		{name: "blocked quota", wantTools: "Read,Write", wantStage: "provider_quota", wantStatus: ports.ProviderExecutionStatusQuota, wantClass: domain.FailureQuota, purpose: terminalPurposeQualification, absent: true, reported: true, status: ports.TerminalProgramStatusBlocked, blocked: ports.TerminalBlockedKindQuota, termination: ports.ProcessTerminationExited, exit: 1},
 		{name: "unsolicited signal", wantTools: "Read,Write", wantStage: "process_internal", wantStatus: ports.ProviderExecutionStatusInternalFailure, wantClass: domain.FailureInternal, purpose: terminalPurposeQualification, absent: true, reported: true, status: ports.TerminalProgramStatusError, termination: ports.ProcessTerminationSignaled, stderr: "Selected model unavailable"},
 		{name: "residual group", wantTools: "Read,Write", wantStage: "process_security", wantStatus: ports.ProviderExecutionStatusSecurityViolation, wantClass: domain.FailureSecurityPolicy, purpose: terminalPurposeQualification, reported: true, status: ports.TerminalProgramStatusError, termination: ports.ProcessTerminationExited, exit: 1, stderr: "Selected model unavailable"},
@@ -485,6 +491,20 @@ func TestZCodeTerminalDriverOffline(t *testing.T) {
 			runner := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t)}
 			var launched bool
 			var credential *os.File
+			var paneSentinel string
+			survivorChecks := 0
+			if tc.scope == domain.LiveSourceStage && tc.blocked == ports.TerminalBlockedKindAuth {
+				req.SurvivorCheck = func(sentinel string) error {
+					survivorChecks++
+					if sentinel == "" || sentinel != paneSentinel {
+						t.Fatalf("survivor check used %q, want pane sentinel %q", sentinel, paneSentinel)
+					}
+					if tc.failSurvivorCheck {
+						return errors.New("fixture could not verify survivor absence")
+					}
+					return nil
+				}
+			}
 			runner.runFunc = func(_ context.Context, terminal ports.TerminalExecutionRequest) (ports.TerminalExecutionObservation, error) {
 				launched = true
 				proc := terminal.Process()
@@ -498,6 +518,7 @@ func TestZCodeTerminalDriverOffline(t *testing.T) {
 					t.Fatal("wrong executable, tool policy, or runtime arguments")
 				}
 				env := namespaceEnvironmentMap(t, proc.Environment())
+				paneSentinel = env[terminalProfileSentinelEnvName]
 				for key, want := range map[string]string{"PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "TMPDIR": zcodeRuntimeTempPath(lease.generation), "TMP": zcodeRuntimeTempPath(lease.generation), "TEMP": zcodeRuntimeTempPath(lease.generation)} {
 					if env[key] != want {
 						t.Fatalf("wrong pane environment for %s", key)
@@ -570,6 +591,9 @@ func TestZCodeTerminalDriverOffline(t *testing.T) {
 			if !launched {
 				t.Fatalf("prepare-isolated and verified request did not reach fake runner: %v", err)
 			}
+			if req.SurvivorCheck != nil && survivorChecks != 1 {
+				t.Fatalf("blocked pane ran %d survivor checks, want 1", survivorChecks)
+			}
 			if tc.wantStage == "" {
 				if err != nil || strings.TrimSpace(string(result.OutputBytes)) != "fixture-result" {
 					t.Fatalf("staged output was not admitted: %v", err)
@@ -580,7 +604,9 @@ func TestZCodeTerminalDriverOffline(t *testing.T) {
 					t.Fatalf("wanted terminal failure %s: %v", tc.wantStage, err)
 				}
 				var classified *domain.Failure
-				if !errors.As(classifyProbeFailure(ctx, FamilyZcode, err, nil), &classified) || classified.Class() != tc.wantClass {
+				probeErr := classifyProbeFailure(ctx, FamilyZcode, err, nil)
+				if !errors.As(probeErr, &classified) || classified.Class() != tc.wantClass ||
+					errors.Is(probeErr, ports.ErrProviderLoginRequired) != (tc.wantStage == "login_required") {
 					t.Fatalf("wanted qualifier class %s: %v", tc.wantClass, classified)
 				}
 			}
@@ -605,29 +631,23 @@ func fixtureFlagValue(args []string, flag string) string {
 
 func TestZCodeTerminalHostFailureProjection(t *testing.T) {
 	for _, tc := range []struct {
-		name, script, stage string
-		cause               domain.RuntimeDiagnosticCause
+		name, script string
+		cause        domain.RuntimeDiagnosticCause
 	}{
-		{"account", `printf '%s\n' '{"reason":"desktop_account_unavailable","message":"fixture"}'; exit 1`, "zcode_account_configuration", ""},
-		{"secret failure payload", `printf '%s\n' '{"reason":"desktop_account_unavailable","message":"fixture","apiKey":"sensitive-fixture"}'; exit 1`, "", domain.DiagnosticCauseProviderOwnershipViolation},
-		{"malformed failure", `printf '%s\n' '{"reason":'; exit 1`, "", domain.DiagnosticCauseProviderOwnershipViolation},
-		{"empty message", `printf '%s\n' '{"reason":"desktop_account_unavailable","message":""}'; exit 1`, "", domain.DiagnosticCauseProviderOwnershipViolation},
-		{"different exit", `printf '%s\n' '{"reason":"desktop_account_unavailable","message":"fixture"}'; exit 2`, "", domain.DiagnosticCauseProviderSpawnFailed},
-		{"oversize", `head -c 16385 /dev/zero; exit 1`, "", domain.DiagnosticCauseProviderOwnershipViolation},
-		{"unverified teardown", `kill -KILL "$$"`, "", domain.DiagnosticCauseProcessGroupCleanupFailed},
+		{"account", `printf '%s\n' '{"reason":"desktop_account_unavailable","message":"fixture"}'; exit 1`, domain.DiagnosticCauseLoginRequired},
+		{"keychain", `printf '%s\n' '{"reason":"desktop_keychain_unavailable","message":"fixture"}'; exit 1`, domain.DiagnosticCauseLoginRequired},
+		{"secret failure payload", `printf '%s\n' '{"reason":"desktop_account_unavailable","message":"fixture","apiKey":"sensitive-fixture"}'; exit 1`, domain.DiagnosticCauseProviderOwnershipViolation},
+		{"malformed failure", `printf '%s\n' '{"reason":'; exit 1`, domain.DiagnosticCauseProviderOwnershipViolation},
+		{"empty message", `printf '%s\n' '{"reason":"desktop_account_unavailable","message":""}'; exit 1`, domain.DiagnosticCauseProviderOwnershipViolation},
+		{"different exit", `printf '%s\n' '{"reason":"desktop_account_unavailable","message":"fixture"}'; exit 2`, domain.DiagnosticCauseProviderSpawnFailed},
+		{"oversize", `head -c 16385 /dev/zero; exit 1`, domain.DiagnosticCauseProviderOwnershipViolation},
+		{"unverified teardown", `kill -KILL "$$"`, domain.DiagnosticCauseProcessGroupCleanupFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := zcodeTerminalProfile{pkg: fixtureZCodePackage(t, "#!/bin/sh\n"+tc.script+"\n")}
 			_, err := profile.runPreparation(context.Background(), "/private/var/empty", t.TempDir())
 			if err == nil || strings.Contains(err.Error(), "sensitive-fixture") {
 				t.Fatalf("failure was lost or leaked: %v", err)
-			}
-			if tc.stage != "" {
-				var failure *domain.Failure
-				if !errors.As(err, &failure) || failure.Stage() != tc.stage {
-					t.Fatalf("wrong prepare-isolated account stage: %v", err)
-				}
-				return
 			}
 			cancelled, cancel := context.WithCancel(context.Background())
 			cancel()
@@ -636,6 +656,16 @@ func TestZCodeTerminalHostFailureProjection(t *testing.T) {
 			var failure *domain.Failure
 			if cause != tc.cause {
 				t.Fatalf("wrong prepare-isolated cause: %v", err)
+			}
+			if tc.cause == domain.DiagnosticCauseLoginRequired {
+				classified := classifyProbeFailure(t.Context(), FamilyZcode, qualificationProcessFailure(FamilyZcode, ports.ProcessObservation{}, err), nil)
+				if !errors.Is(classified, ports.ErrProviderLoginRequired) || !errors.As(classified, &failure) || failure.Class() != domain.FailureAuthentication {
+					t.Fatalf("qualification did not retain host login: %v", classified)
+				}
+				return
+			}
+			if errors.Is(err, ports.ErrProviderLoginRequired) {
+				t.Fatalf("untrusted host refusal became login: %v", err)
 			}
 			if tc.cause == domain.DiagnosticCauseProviderSpawnFailed {
 				return

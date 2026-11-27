@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -105,6 +106,163 @@ func TestProviderLoginRequiredProvidersIncludeTerminalExecutionFacts(t *testing.
 	if !ok || len(providers) != 1 || providers[0] != "zcode-default" {
 		t.Fatalf("execution login providers = %v, present=%t", providers, ok)
 	}
+}
+
+func TestCoordinatorExecutionFailureWithLogin(t *testing.T) {
+	fact := func(provider string, role domain.Role, reason review.AttemptCondition, class domain.FailureClass) ProviderExecutionFailure {
+		t.Helper()
+		failure, err := NewProviderExecutionFailure(provider, role, string(reason), class)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return failure
+	}
+	login := fact("zcode-security", domain.RoleSecurity, review.AttemptConditionLoginRequired, domain.FailureAuthentication)
+	secondLogin := fact("grok-logic", domain.RoleLogic, review.AttemptConditionLoginRequired, domain.FailureAuthentication)
+	duplicateLogin := fact("zcode-security", domain.RoleTesting, review.AttemptConditionLoginRequired, domain.FailureAuthentication)
+	err := terminalExecutionFailure("", 0, []ProviderExecutionFailure{login, duplicateLogin, secondLogin})
+	providers, ok := ProviderLoginRequiredProvidersFromError(err)
+	if !ok || !slices.Equal(providers, []string{"grok-logic", "zcode-security"}) {
+		t.Fatalf("multi-provider login = %v / %v", providers, err)
+	}
+	for _, local := range []struct {
+		reason review.AttemptCondition
+		class  domain.FailureClass
+	}{
+		{review.AttemptConditionQuota, domain.FailureQuota},
+		{review.AttemptConditionRateLimit, domain.FailureRateLimit},
+		{review.AttemptConditionProviderUnavailable, domain.FailureProviderUnavailable},
+		{review.AttemptConditionProviderTimeout, domain.FailureTimeout},
+	} {
+		other := fact("grok-logic", domain.RoleLogic, local.reason, local.class)
+		for _, order := range [][]ProviderExecutionFailure{{login, other}, {other, login}} {
+			err := terminalExecutionFailure("", 0, order)
+			facts, _ := ProviderExecutionFailuresFromError(err)
+			providers, ok := ProviderLoginRequiredProvidersFromError(err)
+			if !ok || !errors.Is(err, ports.ErrProviderLoginRequired) || !slices.Equal(providers, []string{"zcode-security"}) ||
+				!slices.Equal(facts, []ProviderExecutionFailure{other, login}) || runtimeDiagnosticFailureClass(err) != domain.FailureAuthentication {
+				t.Fatalf("mixed %s outcome = %v / %v / %v", local.class, err, providers, facts)
+			}
+		}
+	}
+	if err := terminalExecutionFailure("", 1, []ProviderExecutionFailure{login}); err != nil {
+		t.Fatalf("accepted peer blocked: %v", err)
+	}
+	mismatched := fact("grok-logic", domain.RoleLogic, review.AttemptConditionLoginRequired, domain.FailureProviderUnavailable)
+	if err := terminalExecutionFailure("", 0, []ProviderExecutionFailure{mismatched}); err != nil {
+		t.Fatalf("untrusted login fact was accepted: %v", err)
+	}
+	for _, protected := range []domain.FailureClass{domain.FailureInternal, domain.FailureSecurityPolicy, domain.FailureArtifact, domain.FailureCancelled, domain.FailureConfiguration} {
+		for _, accepted := range []int{0, 1} {
+			err := terminalExecutionFailure(reduceNonPublishableCoordinatorFailures(login.FailureClass(), protected), accepted, []ProviderExecutionFailure{login})
+			if runtimeDiagnosticFailureClass(err) != protected || errors.Is(err, ports.ErrProviderLoginRequired) {
+				t.Fatalf("protected class %s was hidden: %v", protected, err)
+			}
+		}
+	}
+}
+
+func TestCoordinatorExecutionFailureRetainsRunCancellationWithTerminalLogin(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accepted=%t", accepted), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			roles := []domain.Role{domain.RoleLogic, domain.RoleSecurity}
+			selection, err := NewRunSelection(roles, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := reviewRunPlan(t, roles)
+			plan.Ceilings = review.DefaultHarnessCeilings()
+			receipt, err := validatePlan(plan, roles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clock, ids := serviceClock{}, &sharedZCodeTestIDs{}
+			identity, err := issueRootRunIdentity(clock, ids, selection)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := domain.NewTargetIdentity(domain.TargetIdentityInput{Kind: domain.TargetStdin, SHA256: strings.Repeat("a", 64)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := newRootReviewRun(identity, target, plan.Assignments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := ports.NewAnchoredRoot("/project")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls []string
+			remaining := len(roles)
+			factory := &serviceDiagnosticFactory{calls: &calls, emitCheck: func(_ context.Context, event domain.RuntimeDiagnosticEventCode) {
+				if event == domain.DiagnosticRolePathCompleted {
+					remaining--
+					if remaining == 0 {
+						cancel()
+					}
+				}
+			}}
+			diagnostics, err := openRuntimeDiagnosticLifecycle(ctx, factory, root, identity, roles, clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime := serviceCoordinatorInvocation(func(job review.InvocationJob) review.AttemptOutcome {
+				condition := review.AttemptConditionLoginRequired
+				if job.Role() == domain.RoleLogic {
+					if accepted {
+						output, err := review.NewValidatedRoleOutput(job.Role(), job.Route().ProviderInstance(), job.Target(), nil, "complete", nil)
+						if err != nil {
+							t.Fatal(err)
+						}
+						outcome, err := review.NewAttemptOutcome(job, &output, nil)
+						if err != nil {
+							t.Fatal(err)
+						}
+						return outcome
+					}
+					condition = review.AttemptConditionQuota
+				}
+				outcome, err := review.NewAttemptOutcome(job, nil, &condition)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return outcome
+			})
+			coordinator, err := review.NewCoordinatorWithRuntimeDiagnostics(clock, ids, runtime, plan.MaxWorkers, receipt, diagnostics.Sink())
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := coordinator.ExecuteRun(ctx, &run, plan.Assignments, plan.Threshold, plan.Policy)
+			if err != nil || result.RunState() != domain.RunCancelled {
+				t.Fatalf("coordinator did not produce a cancelled snapshot: %s / %v", result.RunState(), err)
+			}
+			summaries := result.RoleSummaries()
+			if len(summaries) != 2 || summaries[0].Valid() != accepted ||
+				summaries[0].FailureClass() == domain.FailureCancelled || summaries[1].ReasonCode() != "login_required" {
+				t.Fatalf("fixture did not settle the expected roles before cancellation: %+v", summaries)
+			}
+
+			err = CoordinatorExecutionFailure(result)
+			facts, _ := ProviderExecutionFailuresFromError(err)
+			providers, login := ProviderLoginRequiredProvidersFromError(err)
+			if runtimeDiagnosticFailureClass(err) != domain.FailureCancelled || errors.Is(err, ports.ErrProviderLoginRequired) ||
+				!login || !slices.Equal(providers, []string{"provider.security"}) ||
+				!slices.ContainsFunc(facts, func(fact ProviderExecutionFailure) bool {
+					return fact.Role() == domain.RoleSecurity && fact.LoginRequired()
+				}) {
+				t.Fatalf("reducer lost cancellation precedence or login facts: %v / %+v", err, facts)
+			}
+		})
+	}
+}
+
+type serviceCoordinatorInvocation func(review.InvocationJob) review.AttemptOutcome
+
+func (invoke serviceCoordinatorInvocation) Invoke(_ context.Context, job review.InvocationJob) review.AttemptOutcome {
+	return invoke(job)
 }
 
 func TestDefaultTemplateSetContainsProductionReviewRoles(t *testing.T) {

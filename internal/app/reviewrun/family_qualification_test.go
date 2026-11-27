@@ -712,7 +712,7 @@ func (sharedZCodeCleanDetector) DetectReviewInput(context.Context, ports.ReviewI
 }
 
 func TestDerivedZCodeSiblingExecutionConfigurationFailureBlocksPublication(t *testing.T) {
-	for _, diagnosticCode := range []string{"zcode_account_configuration", "zcode_model_selection"} {
+	for _, diagnosticCode := range []string{"login_required", "zcode_model_selection"} {
 		t.Run(diagnosticCode, func(t *testing.T) {
 			now := time.Unix(1_700_000_000, 0).UTC()
 			logic := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
@@ -759,10 +759,10 @@ func TestDerivedZCodeSiblingExecutionConfigurationFailureBlocksPublication(t *te
 					qualifierRegistry: guardRegistry(t, "zcode-security", security.Definition.RuntimeSafetyPolicyIdentity()),
 					observe: func(_ context.Context, invocation ports.ProviderInvocation) (ports.ProviderExecutionObservation, error) {
 						observedSecurity.Add(1)
-						if diagnosticCode == "zcode_account_configuration" {
+						if diagnosticCode == "login_required" {
 							return ports.NewPartialFailedProviderExecutionObservation(
-								ports.ProviderExecutionStatusConfigurationViolation, invocation, nil, nil,
-								diagnosticCode, domain.DiagnosticCauseObservationInvalid, "",
+								ports.ProviderExecutionStatusAuthentication, invocation, nil, nil,
+								diagnosticCode, domain.DiagnosticCauseLoginRequired, "",
 							)
 						}
 						receipt, err := ports.NewStdinWriteReceipt(int64(invocation.InputIdentity().ByteLength()), int64(invocation.InputIdentity().ByteLength()), invocation.CompleteStdinSHA256(), true)
@@ -896,6 +896,12 @@ func TestDerivedZCodeSiblingExecutionConfigurationFailureBlocksPublication(t *te
 			}
 			if observedLogic.Load() != 1 || observedSecurity.Load() != 1 {
 				t.Fatalf("execution observations logic=%d security=%d, want 1/1", observedLogic.Load(), observedSecurity.Load())
+			}
+			if diagnosticCode == "login_required" {
+				if publisher.calls != 1 || !errors.Is(err, publisher.stop) {
+					t.Fatalf("derived sibling login prevented a valid peer from reaching publication: %v", err)
+				}
+				return
 			}
 			var failure *domain.Failure
 			if !errors.As(err, &failure) || failure.Class() != domain.FailureConfiguration {

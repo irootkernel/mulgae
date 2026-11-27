@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +42,7 @@ type request struct {
 	Params json.RawMessage `json:"params"`
 }
 
-var observerSocket string
+var observerSocket, observePaneLifecycle string
 
 func main() {
 	if len(os.Args) != 2 || os.Args[1] != "serve" {
@@ -179,6 +180,7 @@ func (d *daemon) call(req request) (any, error) {
 		d.mu.Lock()
 		delete(d.panes, terminal.Address)
 		d.mu.Unlock()
+		recordPaneLifecycle("removed", terminal.Argv)
 		return herdr.RemoveResult{Removed: terminal.Address}, nil
 	case "terminal.read":
 		return herdr.ReadResult{Text: terminal.Screen, Complete: true, How: "terminal"}, nil
@@ -217,6 +219,7 @@ func (d *daemon) run(params herdr.RunParams) (herdr.Terminal, error) {
 	p := &pane{terminal: terminal, stdin: master, done: make(chan struct{})}
 	d.panes[id] = p
 	d.mu.Unlock()
+	recordPaneLifecycle("started", terminal.Argv)
 
 	outputDone := make(chan struct{})
 	go func() {
@@ -296,12 +299,32 @@ func (d *daemon) ingest(p *pane, line string) {
 	case "MULGAE_FIXTURE_DONE":
 		status.State = "done"
 		p.terminal.Turn++
+	case "MULGAE_FIXTURE_BLOCKED_AUTH":
+		status.State, status.Kind = "blocked", "auth"
+	case "MULGAE_FIXTURE_BLOCKED_QUOTA":
+		status.State, status.Kind = "blocked", "quota"
 	default:
 		p.terminal.Screen += line + "\n"
 		return
 	}
 	now := uint64(time.Now().UnixMilli())
 	p.terminal.Reported, p.terminal.Status, p.terminal.StatusMS = true, &status, &now
+}
+
+func recordPaneLifecycle(event string, argv []string) {
+	if observePaneLifecycle != "1" {
+		return
+	}
+	for index, arg := range argv[:len(argv)-1] {
+		if arg == "--auth-file" {
+			namespace := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(argv[index+1]))))
+			payload, err := json.Marshal(map[string]string{"pane_event": event, "namespace": namespace})
+			if err == nil {
+				_ = relayObservation(payload) // The test checks the resulting pane journal.
+			}
+			return
+		}
+	}
 }
 
 // relayObservation connects two test-owned processes outside the pane guard.

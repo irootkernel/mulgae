@@ -4,6 +4,26 @@ This file records concise shipped outcomes and the planned next stable release.
 
 ## v0.1.29 - Unreleased
 
+### Changed
+
+- Classify ZCode `blocked(auth)`, `desktop_account_unavailable`, and
+  `desktop_keychain_unavailable` as shared login failures in review and
+  qualification. When login controls the result, the CLI now returns
+  `provider_login_required` at exit 4. These signals previously caused a
+  configuration failure at exit 2.
+- Return `provider_login_required` with `retryable: false` for diagnostic-only
+  MCP login failures in place of `review_unavailable`. ZCode heartbeat reports
+  `authentication_failure` with `authentication_required` for these signals.
+- Require trusted ZCode login signals. Generic screen and output text cannot
+  establish a login failure.
+- Block publication when caller cancellation is detected during settlement
+  after role execution.
+
+### Fixed
+
+- Preserve verified peer results after provider login failures and report the
+  affected providers with sign-in guidance in CLI and MCP.
+
 ## v0.1.28 - 2026-11-27
 
 ### Changed

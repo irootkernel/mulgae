@@ -206,6 +206,7 @@ type ReviewRunResult struct {
 	reviewArtifactURI string
 	roleReportURIs    []RoleReportURI
 	terminalExit      domain.OperationalExitDecision
+	coverage          domain.CoverageStatus
 	terminalFailures  []reviewrun.ProviderExecutionFailure
 }
 
@@ -217,12 +218,17 @@ func NewReviewRunResult(
 	reviewArtifactURI string,
 	terminalExit domain.OperationalExitDecision,
 ) ReviewRunResult {
+	var coverage domain.CoverageStatus
+	if terminalExit.Code() == domain.ExitIncompleteCoverage {
+		coverage = domain.CoverageIncomplete
+	}
 	return ReviewRunResult{
 		sessionID:         sessionID,
 		runID:             runID,
 		runManifestURI:    runManifestURI,
 		reviewArtifactURI: reviewArtifactURI,
 		terminalExit:      terminalExit,
+		coverage:          coverage,
 	}
 }
 
@@ -263,6 +269,9 @@ func (result ReviewRunResult) RoleReportURIs() []RoleReportURI {
 func (result ReviewRunResult) TerminalExit() domain.OperationalExitDecision {
 	return result.terminalExit
 }
+
+// CoverageStatus returns the typed coverage carried by the review result.
+func (result ReviewRunResult) CoverageStatus() domain.CoverageStatus { return result.coverage }
 
 func (result ReviewRunResult) TerminalProviderFailures() []reviewrun.ProviderExecutionFailure {
 	return append([]reviewrun.ProviderExecutionFailure(nil), result.terminalFailures...)
@@ -457,7 +466,10 @@ func projectReviewRunResult(result reviewrun.Result) (ReviewRunResult, error) {
 	if _, _, err := committedTerminalOutcome(terminalExit); err != nil {
 		return ReviewRunResult{}, fmt.Errorf("review run: terminal exit: %w", err)
 	}
-	failures := make([]reviewrun.ProviderExecutionFailure, 0)
+	failures, err := result.TerminalProviderFailures()
+	if err != nil {
+		return ReviewRunResult{}, err
+	}
 	successful := make(map[string]review.CoordinatorRoleSummary)
 	for _, summary := range result.Coordinator().RoleSummaries() {
 		if summary.Valid() {
@@ -467,26 +479,9 @@ func projectReviewRunResult(result reviewrun.Result) (ReviewRunResult, error) {
 			successful[string(summary.Role())] = summary
 			continue
 		}
-		attempts := summary.Attempts()
-		if len(attempts) == 0 {
-			return ReviewRunResult{}, errors.New("review run: terminal role has no attempts")
-		}
-		terminalAttempt := attempts[len(attempts)-1]
-		var failure reviewrun.ProviderExecutionFailure
-		var err error
-		if facts, ok := terminalAttempt.ProviderTimeoutFacts(); ok {
-			failure, err = reviewrun.NewProviderExecutionFailureWithTimeoutFacts(
-				terminalAttempt.Route().ProviderInstance(), summary.Role(), summary.ReasonCode(), summary.FailureClass(), facts,
-			)
-		} else {
-			failure, err = reviewrun.NewProviderExecutionFailure(
-				terminalAttempt.Route().ProviderInstance(), summary.Role(), summary.ReasonCode(), summary.FailureClass(),
-			)
-		}
-		if err != nil {
-			return ReviewRunResult{}, err
-		}
-		failures = append(failures, failure)
+	}
+	if len(successful)+len(failures) != len(result.Coordinator().RoleSummaries()) {
+		return ReviewRunResult{}, errors.New("review run: incomplete terminal role attribution")
 	}
 	roleReportURIs, err := projectRoleReportURIsFromReviewRun(result, successful)
 	if err != nil {
@@ -504,6 +499,7 @@ func projectReviewRunResult(result reviewrun.Result) (ReviewRunResult, error) {
 	projected.projectBinding = result.LiveProjectBinding().String()
 	projected.sourceIdentity = result.SourceIdentitySHA256()
 	projected.guarded = result.Guarded()
+	projected.coverage = result.CoverageStatus()
 
 	return projected, nil
 }
@@ -1480,34 +1476,31 @@ func executionFailureFor(command app.CommandName, err error, fallback domain.Fai
 			exit:         requestedExit(class),
 		}
 	}
-	if failures, executionFailed := reviewrun.ProviderExecutionFailuresFromError(err); executionFailed {
-		facts := make([]string, 0, len(failures))
-		for _, failure := range failures {
-			facts = append(facts, fmt.Sprintf("role=%s provider=%s reason=%s", failure.Role(), failure.ProviderInstance(), failure.ReasonCode()))
-		}
-		failureList := strings.Join(facts, ", ")
-		class := reducedFailureClass(err, fallback)
-		first := failures[0]
-		for _, candidate := range failures {
-			if candidate.FailureClass() == class {
-				first = candidate
-				break
+	class := reducedFailureClass(err, fallback)
+	if failures, executionFailed := reviewrun.ProviderExecutionFailuresFromError(err); executionFailed && class != domain.FailureCancelled {
+		for _, winner := range failures {
+			if winner.FailureClass() != class {
+				continue
 			}
-		}
-		code := providerExecutionFailureCode(first)
-		hint := providerFailureHint(review.AttemptCondition(first.ReasonCode()))
-		return &executionFailure{
-			class:                  class,
-			code:                   code,
-			message:                "Provider execution failed at stage provider.execute: " + failureList + "; hint: run " + hint + ".",
-			humanMessage:           "mulgae: provider execution failed: " + failureList,
-			retryable:              false,
-			hasRetryable:           true,
-			stage:                  "provider.execute",
-			exit:                   requestedExit(class),
-			role:                   string(first.Role()),
-			provider:               first.ProviderInstance(),
-			recommendedNextCommand: hint,
+			facts := make([]string, 0, len(failures))
+			for _, failure := range failures {
+				facts = append(facts, fmt.Sprintf("role=%s provider=%s reason=%s", failure.Role(), failure.ProviderInstance(), failure.ReasonCode()))
+			}
+			failureList := strings.Join(facts, ", ")
+			hint := providerFailureHint(review.AttemptCondition(winner.ReasonCode()))
+			return &executionFailure{
+				class:                  class,
+				code:                   providerExecutionFailureCode(winner),
+				message:                "Provider execution failed at stage provider.execute: " + failureList + "; hint: run " + hint + ".",
+				humanMessage:           "mulgae: provider execution failed: " + failureList,
+				retryable:              false,
+				hasRetryable:           true,
+				stage:                  "provider.execute",
+				exit:                   requestedExit(class),
+				role:                   string(winner.Role()),
+				provider:               winner.ProviderInstance(),
+				recommendedNextCommand: hint,
+			}
 		}
 	}
 	if stage, cause, preparationFailed := reviewrun.ReviewPreparationFailureFromError(err); preparationFailed {
@@ -1523,7 +1516,6 @@ func executionFailureFor(command app.CommandName, err error, fallback domain.Fai
 			}
 		}
 	}
-	class := reducedFailureClass(err, fallback)
 	if diagnostic, ok := apppublication.FailureDiagnosticFromError(err); ok {
 		hint := "rerun the review"
 		if _, runID, hasIdentity := reviewrun.RuntimeDiagnosticIdentityFromError(err); hasIdentity {
@@ -1618,6 +1610,9 @@ func qualificationPermissionDeniedFailures(failures []reviewrun.ProviderQualific
 }
 
 func providerExecutionFailureCode(failure reviewrun.ProviderExecutionFailure) string {
+	if failure.LoginRequired() {
+		return "login_required"
+	}
 	switch failure.ReasonCode() {
 	case string(review.AttemptConditionProviderPermissionDenied):
 		return "provider_permission_denied"

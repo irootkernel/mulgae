@@ -64,6 +64,332 @@ func currentCommandResultContractURI(t *testing.T) string {
 	return contractURI
 }
 
+func TestIntegrationReviewExecutionLoginCLIAndMCP(t *testing.T) {
+	source := repositoryRoot(t)
+	binary := buildMulgaeBinary(t, source)
+	const findingTitle = "Next decrements its input"
+	const quote = "// Next returns the following integer.\nfunc Next(value int) int { return value - 1 }\n"
+	evidence := map[string]any{"current": map[string]any{"path": "review.go", "line_start": 5, "line_end": 6, "side": "worktree", "quote": quote}}
+	wire, err := json.Marshal(map[string]any{
+		"schema_version": "mulgae-provider-review-output.v3", "summary": "One verified finding and one assessment.",
+		"completeness": "complete", "limitations": []any{},
+		"findings": []any{map[string]any{
+			"severity": "low", "title": findingTitle, "description": "Next returns the preceding integer.",
+			"evidence": []any{evidence}, "recommendation": "Add one to the input.", "confidence": "high",
+		}},
+		"requirements": map[string]any{"schema_version": "mulgae-provider-requirements.v1", "assessments": []any{map[string]any{
+			"requirement_id": "A", "verdict": "unmet", "rationale": "The implementation returns the preceding integer.",
+			"evidence": []any{evidence}, "examined_scope": "Selected review.go.", "limitations": []any{}, "reason": "",
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := "# Accepted peer report\n\n" + "```json\n" + string(wire) + "\n```\n"
+	for _, mode := range []string{"blocked", "account", "keychain", "mixed"} {
+		t.Run(mode, func(t *testing.T) {
+			project, environment, log := newZCodeLoginFixture(t, source, binary, "exec-login-"+mode, "logic,security", report)
+			mixed := mode == "mixed"
+			mustWriteTestFile(t, filepath.Join(project, "review.go"), []byte("package review\n\nconst state = \"after\"\n\n"+quote))
+			mustWriteTestFile(t, filepath.Join(project, "requirements.json"), []byte(`{"schema_version":"mulgae-requirements-input.v1","requirements":[{"id":"A","text":"Return the following integer.","acceptance_criteria":["Increment the input."],"owner_role":"logic"},{"id":"B","text":"Preserve safe inputs.","acceptance_criteria":["Assess input safety."],"owner_role":"security"}]}`))
+			cli := func(exit int, args ...string) map[string]any {
+				t.Helper()
+				return loginFixtureCLI(t, binary, project, environment, exit, args...)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			t.Cleanup(cancel)
+			client := startCoordinationMCP(t, ctx, binary, project, environment)
+			tool := func(name string, args map[string]any) map[string]any {
+				t.Helper()
+				result, err := client.tool(name, args)
+				if err != nil {
+					t.Fatalf("MCP %s: %v", name, err)
+				}
+				return result
+			}
+			success := func(name string, args map[string]any) map[string]any {
+				t.Helper()
+				result := tool(name, args)
+				if result["outcome"] != "success" || result["error"] != nil {
+					t.Fatalf("MCP %s: %#v", name, result)
+				}
+				return result["data"].(map[string]any)
+			}
+			binding := cli(0, "context")["result"].(map[string]any)["project_binding"].(string)
+			args := map[string]any{"target": map[string]any{"kind": "workspace"}, "roles": []string{"logic", "security"}, "requirements_path": "requirements.json", "expected_project_binding": binding}
+			cliResult := cli(4, "review", "--workspace", "--roles", "logic,security", "--requirements", "requirements.json", "--expected-project-binding", binding)
+			foreground := tool("run_review", args)
+			invocation := success("start_review", args)["invocation_id"]
+			awaited := tool("await_review", map[string]any{"invocation_id": invocation})
+			seen := make(map[string]bool)
+			for _, response := range []struct {
+				name, field string
+				wire        map[string]any
+			}{{"cli", "result", cliResult}, {"foreground", "data", foreground}, {"await", "data", awaited}} {
+				field := response.field
+				if mixed && response.name != "cli" {
+					field = "error"
+				}
+				result, ok := response.wire[field].(map[string]any)
+				if !ok {
+					t.Fatalf("%s review result = %#v", response.name, response.wire)
+				}
+				session, _ := result["session_id"].(string)
+				run, _ := result["run_id"].(string)
+				if _, err := domain.ParseSessionID(session); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := domain.ParseRunID(run); err != nil || seen[run] {
+					t.Fatalf("%s run identity = %q / %v", response.name, run, err)
+				}
+				seen[run] = true
+				if response.name == "await" && result["invocation_id"] != invocation {
+					t.Fatalf("await lost invocation identity: %#v", result)
+				}
+				if mixed {
+					assertMixedLoginFixture(t, project, session, run, response.name, response.wire, result)
+					cliStatus := cli(0, "status", "--run", run)["result"].(map[string]any)
+					mcpStatus := success("get_run", map[string]any{"run_id": run})
+					for _, status := range []map[string]any{cliStatus, mcpStatus} {
+						if status["kind"] != "diagnostic_status_read" || status["terminal_cause"] != string(domain.DiagnosticCauseLoginRequired) ||
+							status["publication_authority"] != false || status["session_id"] != session || status["run_id"] != run {
+							t.Fatalf("diagnostic read = %#v", status)
+						}
+					}
+					continue
+				}
+				if manifest, _ := result["run_manifest_uri"].(string); manifest == "" {
+					t.Fatalf("partial result lost manifest URI: %#v", result)
+				}
+				if final, _ := result["review_artifact_uri"].(string); final == "" {
+					t.Fatalf("partial result lost review URI: %#v", result)
+				}
+				if response.name == "cli" {
+					requireLoginFixtureCLIReasons(t, response.wire, false)
+				} else {
+					want := []any{map[string]any{"role": "security", "provider_instance": "zcode-security",
+						"reason_code": "login_required", "login_guidance": "Authenticate outside Mulgae, then rerun."}}
+					if response.wire["outcome"] != "success" || response.wire["error"] != nil ||
+						result["coverage_status"] != "incomplete" || result["terminal_exit_code"] != float64(4) ||
+						!reflect.DeepEqual(result["role_failures"], want) {
+						t.Fatalf("MCP partial result = %#v", response.wire)
+					}
+				}
+				page := cli(0, "inspect", "--run", run, "--expected-project-binding", binding)["result"].(map[string]any)
+				receipt, _ := page["publication_receipt"].(string)
+				peerPage := success("inspect_review", map[string]any{"run_id": run, "expected_project_binding": binding, "expected_publication_receipt": receipt})
+				requirements := page["requirements"].(map[string]any)
+				items := requirements["items"].([]any)
+				if receipt == "" || page["coverage_status"] != "incomplete" || page["publication_authority"] != "P2" ||
+					peerPage["publication_receipt"] != receipt || peerPage["publication_authority"] != "P2" ||
+					requirements["selected_count"] != float64(2) || requirements["evaluated_count"] != float64(1) ||
+					len(items) != 2 || !reflect.DeepEqual(peerPage["requirements"], requirements) {
+					t.Fatalf("inconsistent partial publication = %#v / %#v", page, peerPage)
+				}
+				answer, missing := items[0].(map[string]any), items[1].(map[string]any)
+				if answer["requirement_id"] != "A" || answer["verdict"] != "unmet" || answer["origin"] != "provider" ||
+					missing["requirement_id"] != "B" || missing["verdict"] != "unverified" || missing["reason"] != "answer_omitted" ||
+					missing["origin"] != "mulgae_derived" {
+					t.Fatalf("partial requirements answers = %#v", items)
+				}
+				findings := page["findings"].([]any)
+				if len(findings) != 1 {
+					t.Fatalf("verified peer finding count = %d", len(findings))
+				}
+				finding := findings[0].(map[string]any)
+				findingID := finding["id"].(string)
+				bound := func(command string, selectors ...string) map[string]any {
+					t.Helper()
+					args := append([]string{command, "--run", run, "--expected-project-binding", binding, "--expected-publication-receipt", receipt}, selectors...)
+					return cli(0, args...)["result"].(map[string]any)
+				}
+				detail := bound("read-finding", "--finding", findingID)
+				excerpt := bound("excerpt", "--finding", findingID, "--source-identity-sha256", page["source_identity_sha256"].(string), "--evidence-index", "0")
+				peerReport := bound("read-report", "--role", "logic")
+				if finding["role"] != "logic" || finding["title"] != findingTitle || detail["publication_receipt"] != receipt ||
+					!strings.Contains(detail["content"].(string), findingTitle) || excerpt["publication_receipt"] != receipt ||
+					excerpt["content"] != quote || peerReport["publication_receipt"] != receipt || peerReport["content"] != report {
+					t.Fatalf("retained peer report/finding/evidence lost its content or receipt: %v / %v / %v", peerReport, detail, excerpt)
+				}
+			}
+			requireFixtureLoginPanes(t, log, mode == "blocked" || mixed)
+		})
+	}
+}
+
+func TestIntegrationZCodeQualificationAndHeartbeatLoginProjection(t *testing.T) {
+	source := repositoryRoot(t)
+	binary := buildMulgaeBinary(t, source)
+	for _, mode := range []string{"blocked", "account", "keychain"} {
+		t.Run(mode, func(t *testing.T) {
+			project, environment, log := newZCodeLoginFixture(t, source, binary, "probe-login-"+mode, "logic", fakeZCodeReportTemplate)
+			cli := func(args ...string) map[string]any {
+				t.Helper()
+				return loginFixtureCLI(t, binary, project, environment, 4, args...)
+			}
+			review := cli("review", "--workspace", "--roles", "logic")
+			requireLoginFixtureCLIReasons(t, review, true)
+			result := review["result"].(map[string]any)
+			session, run := result["session_id"].(string), result["run_id"].(string)
+			assertRuntimeDiagnosticStatus(t, project, session, run, domain.RunFailed, "")
+			diagnostics := readRuntimeDiagnosticLog(t, project, session, run)
+			if result["review_artifact_uri"] != nil || !bytes.Contains(diagnostics, []byte(`"event":"qualification_rejected"`)) ||
+				!bytes.Contains(diagnostics, []byte(`"cause":"`+string(domain.DiagnosticCauseLoginRequired)+`"`)) ||
+				bytes.Contains(diagnostics, []byte(`"event":"attempt_created"`)) {
+				t.Fatalf("qualification login reached review dispatch: %s", diagnostics)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			t.Cleanup(cancel)
+			client := startCoordinationMCP(t, ctx, binary, project, environment)
+			mcp, err := client.tool("run_review", map[string]any{"target": map[string]any{"kind": "workspace"}, "roles": []string{"logic"}})
+			if err != nil || mcp["outcome"] != "error" || mcp["data"] != nil {
+				t.Fatalf("MCP qualification result = %#v / %v", mcp, err)
+			}
+			failure := mcp["error"].(map[string]any)
+			if failure["code"] != "provider_login_required" || failure["class"] != "readiness" || failure["stage"] != "execution" ||
+				failure["message"] != "Authenticate outside Mulgae, then rerun: zcode-logic" || failure["retryable"] != false {
+				t.Fatalf("MCP qualification login = %#v", failure)
+			}
+			assertRuntimeDiagnosticStatus(t, project, failure["session_id"].(string), failure["run_id"].(string), domain.RunFailed, "")
+			hb := cli("heartbeat", "--provider", "zcode", "--authorize-live-request")["result"].(map[string]any)["heartbeat"].(map[string]any)
+			if hb["schema_version"] != "mulgae-provider-heartbeat-result.v6" || hb["status"] != "authentication_failure" ||
+				hb["reason_code"] != "authentication_required" || hb["attempted"] != true {
+				t.Fatalf("heartbeat login = %#v", hb)
+			}
+			if mode == "blocked" {
+				observations := readFakeZCodeObservations(t, log)
+				if len(observations) != 3 || len(fakeZCodeReviewObservations(t, log)) != 0 {
+					t.Fatalf("expected one failed probe per request, got %d observations", len(observations))
+				}
+			} else if _, err := os.Stat(log + ".panes"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("failed host probes started a pane: %v", err)
+			}
+		})
+	}
+}
+
+func newZCodeLoginFixture(t *testing.T, source, binary, mode, roles, report string) (string, []string, string) {
+	t.Helper()
+	project, providers := canonicalTestTempDir(t), canonicalTestTempDir(t)
+	initializeReviewGitRepository(t, project)
+	log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
+	bundle, node, launcher := fakeZCodeAppPaths(providers)
+	buildFakeZCodeWithReport(t, source, node, launcher, log, mode, "", report)
+	environment := isolatedMulgaeEnvWith(t, integrationNativeHome(t, binary), providers)
+	environment = withHaepariHome(environment, haeparifixture.New(t).Home)
+	initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", roles, bundle)
+	return project, environment, log
+}
+
+func loginFixtureCLI(t *testing.T, binary, project string, environment []string, exit int, args ...string) map[string]any {
+	t.Helper()
+	result := runMulgaeBinaryWithEnv(t, binary, project, environment, append(args, "--output", "json")...)
+	var envelope map[string]any
+	if result.exitCode != exit || json.Unmarshal(result.stdout, &envelope) != nil ||
+		envelope["schema_version"] != "mulgae-command-result.v26" {
+		logFakeProviderPanic(t, project)
+		t.Fatalf("CLI %v: exit=%d want=%d stdout=%s stderr=%s", args, result.exitCode, exit, result.stdout, result.stderr)
+	}
+	return envelope
+}
+
+func requireLoginFixtureCLIReasons(t *testing.T, envelope map[string]any, diagnostic bool) {
+	t.Helper()
+	provider := "zcode-security"
+	if envelope["result"].(map[string]any)["kind"] != "review_started" {
+		t.Fatalf("review result kind = %#v", envelope)
+	}
+	code := "login_required"
+	if diagnostic {
+		code = "provider_login_required"
+	}
+	login, incomplete := false, false
+	for _, raw := range envelope["reasons"].([]any) {
+		reason := raw.(map[string]any)
+		if reason["code"] == "required_role_incomplete" {
+			incomplete = true
+		}
+		if reason["code"] != code {
+			continue
+		}
+		message := reason["message"].(string)
+		login = (strings.Contains(message, provider) || diagnostic && strings.Contains(message, "zcode-logic")) &&
+			strings.Contains(message, "Authenticate outside Mulgae") && reason["category"] == "readiness" && reason["retryable"] == false
+		if diagnostic && reason["artifact_uri"] == nil || !diagnostic && reason["artifact_uri"] != nil {
+			t.Fatalf("wrong login reason URI: %#v", reason)
+		}
+	}
+	if !login || incomplete == diagnostic {
+		t.Fatalf("CLI login reasons = %#v", envelope["reasons"])
+	}
+}
+
+func assertMixedLoginFixture(t *testing.T, project, session, run, transport string, wire, result map[string]any) {
+	t.Helper()
+	if transport == "cli" {
+		requireLoginFixtureCLIReasons(t, wire, true)
+		if result["run_manifest_uri"] != nil || result["review_artifact_uri"] != nil {
+			t.Fatalf("diagnostic run claims publication: %#v", result)
+		}
+	} else if wire["outcome"] != "error" || wire["data"] != nil || result["class"] != "readiness" ||
+		result["code"] != "provider_login_required" || result["stage"] != "execution" || result["retryable"] != false ||
+		result["message"] != "Authenticate outside Mulgae, then rerun: zcode-security" {
+		t.Fatalf("mixed MCP login = %#v", wire)
+	}
+	assertRuntimeDiagnosticStatus(t, project, session, run, domain.RunFailed, "")
+	if _, err := os.Stat(filepath.Join(project, ".mulgae", session, run)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("mixed login installed a publication directory: %v", err)
+	}
+	log := readRuntimeDiagnosticLog(t, project, session, run)
+	got := make(map[string]string)
+	for line := range bytes.Lines(log) {
+		var event struct {
+			Event, Role, Provider, Failure string
+			SessionID                      string `json:"session_id"`
+			RunID                          string `json:"run_id"`
+		}
+		if err := json.Unmarshal(line, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Event == "role_exhausted" && event.RunID == run && event.SessionID == session {
+			got[event.Role+"/"+event.Provider] = event.Failure
+		}
+	}
+	if !reflect.DeepEqual(got, map[string]string{"logic/zcode-logic": "quota", "security/zcode-security": "login_required"}) {
+		t.Fatalf("mixed diagnostic role facts = %#v", got)
+	}
+}
+
+type fixturePaneEvent struct {
+	Event, Namespace string
+}
+
+func requireFixtureLoginPanes(t *testing.T, log string, wantSecurityPane bool) {
+	t.Helper()
+	data, err := os.ReadFile(log + ".panes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, removed := make(map[string]int), make(map[string]int)
+	for line := range bytes.Lines(data) {
+		var row fixturePaneEvent
+		if err := json.Unmarshal(line, &row); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(row.Namespace, "provider-zcode-security-") {
+			switch row.Event {
+			case "started":
+				started[row.Namespace]++
+			case "removed":
+				removed[row.Namespace]++
+			}
+		}
+	}
+	if wantSecurityPane && len(started) != 3 || !wantSecurityPane && len(started) != 0 || !reflect.DeepEqual(started, removed) {
+		t.Fatalf("security pane start/drain mismatch: %v / %v", started, removed)
+	}
+}
+
 func TestIntegrationPriorStateCLIAndMCP(t *testing.T) {
 	root := repositoryRoot(t)
 	binary := buildMulgaeBinary(t, root)
@@ -815,7 +1141,7 @@ func buildFakeZCodeWithReport(t *testing.T, root, binary, launcher, logPath, mod
 	if err != nil || expected != binary {
 		t.Fatalf("create companion fixture: %v", err)
 	}
-	buildFakeHerdrCore(t, root, launcher, fakeZCodeObserverSocket(logPath))
+	buildFakeHerdrCore(t, root, launcher, fakeZCodeObserverSocket(logPath), strings.HasPrefix(mode, "exec-login-") || strings.HasPrefix(mode, "probe-login-"))
 	source := filepath.Join(t.TempDir(), "main.go")
 	program := `package main
 
@@ -841,6 +1167,7 @@ type observation struct {
 
 const barrierDirectory = __FAKE_ZCODE_BARRIER__
 const appBundle = __FAKE_ZCODE_BUNDLE__
+const mode = "__FAKE_ZCODE_MODE__"
 
 var roleGuide = regexp.MustCompile("Mulgae ROOT REVIEW ROLE GUIDE/[0-9]+: ([A-Z]+)")
 
@@ -857,6 +1184,15 @@ func main() {
 	case "prepare-isolated":
 		if value(argv, "--app-bundle") != appBundle { panic("wrong preparation app bundle") }
 		dir := value(argv, "--out-dir")
+		namespace := filepath.Base(filepath.Dir(filepath.Dir(dir)))
+		if mode == "probe-login-account" || mode == "exec-login-account" && strings.HasPrefix(namespace, "provider-zcode-security-") {
+			fmt.Println("{\"reason\":\"desktop_account_unavailable\",\"message\":\"fixture\"}")
+			os.Exit(1)
+		}
+		if mode == "probe-login-keychain" || mode == "exec-login-keychain" && strings.HasPrefix(namespace, "provider-zcode-security-") {
+			fmt.Println("{\"reason\":\"desktop_keychain_unavailable\",\"message\":\"fixture\"}")
+			os.Exit(1)
+		}
 		auth, catalog := filepath.Join(dir, "auth.json"), filepath.Join(dir, "catalog.json")
 		account := "fixture-account"
 		contents := []byte("{\"revision\":30}")
@@ -896,10 +1232,25 @@ func main() {
 	var output string
 	switch {
 	case strings.Contains(prompt, "Prove readiness by returning exactly one JSON object and nothing else."):
+		if mode == "probe-login-blocked" {
+			block("AUTH")
+			return
+		}
 		output = capabilityProof(prompt)
 	case strings.Contains(prompt, "Mulgae admitted extraction target metadata"):
 		output = extraction(prompt)
 	default:
+		role := roleGuide.FindStringSubmatch(prompt)
+		if len(role) == 2 {
+			switch {
+			case role[1] == "SECURITY" && (mode == "exec-login-blocked" || mode == "exec-login-mixed"):
+				block("AUTH")
+				return
+			case role[1] == "LOGIC" && mode == "exec-login-mixed":
+				block("QUOTA")
+				return
+			}
+		}
 		if !reviewFailureVariant() {
 			waitForPeer()
 			output = report(prompt)
@@ -907,6 +1258,11 @@ func main() {
 	}
 	must(os.WriteFile(destination[1], []byte(strings.TrimSpace(output)+"\n"+nonce+"\n"), 0600))
 	fmt.Println("MULGAE_FIXTURE_DONE")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+}
+
+func block(kind string) {
+	fmt.Println("MULGAE_FIXTURE_BLOCKED_" + kind)
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
@@ -1017,9 +1373,13 @@ func report(prompt string) string {
 
 }
 
-func buildFakeHerdrCore(t *testing.T, root, path, socket string) {
+func buildFakeHerdrCore(t *testing.T, root, path, socket string, recordPanes bool) {
 	t.Helper()
-	build := exec.Command("go", "build", "-ldflags", "-X main.observerSocket="+socket, "-o", path, "./test/e2e/testdata/herdr")
+	linkerFlags := "-X main.observerSocket=" + socket
+	if recordPanes {
+		linkerFlags += " -X main.observePaneLifecycle=1"
+	}
+	build := exec.Command("go", "build", "-ldflags", linkerFlags, "-o", path, "./test/e2e/testdata/herdr")
 	build.Dir, build.Env = root, goBuildEnv(os.Environ())
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build fake herdr-core: %v\n%s", err, output)
@@ -1641,12 +2001,20 @@ func startFakeZCodeObserver(t *testing.T, logPath, barrierPath string) {
 					Observation fakeZCodeObservation
 					Barrier     bool
 					PID         int
+					PaneEvent   string `json:"pane_event"`
+					Namespace   string `json:"namespace"`
 				}
 				if json.NewDecoder(connection).Decode(&request) != nil {
 					return
 				}
 				mu.Lock()
-				if request.Barrier {
+				if request.PaneEvent != "" {
+					var file *os.File
+					file, err = os.OpenFile(logPath+".panes", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+					if err == nil {
+						err = errors.Join(json.NewEncoder(file).Encode(fixturePaneEvent{Event: request.PaneEvent, Namespace: request.Namespace}), file.Close())
+					}
+				} else if request.Barrier {
 					err = os.WriteFile(filepath.Join(barrierPath, strconv.Itoa(request.PID)+".ready"), []byte("ready"), 0600)
 				} else {
 					var file *os.File

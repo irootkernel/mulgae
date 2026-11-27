@@ -747,14 +747,22 @@ func TestQualificationProcessFailurePreservesZCodeTerminalCause(t *testing.T) {
 	}{
 		{domain.DiagnosticCauseOutputDecodeFailed, domain.FailureInvalidOutput},
 		{domain.DiagnosticCauseProviderTurnFailed, domain.FailureProviderUnavailable},
+		{domain.DiagnosticCauseLoginRequired, domain.FailureAuthentication},
 	} {
 		err := qualificationProcessFailure(FamilyZcode, observation, providerRuntimeFailure(test.cause, errors.New("zcode turn failed")))
 		requireProviderDiagnosticCause(t, err, test.cause)
 		classified := classifyProbeFailure(context.Background(), FamilyZcode, err, nil)
 		var failure *domain.Failure
-		if !errors.As(classified, &failure) || failure.Class() != test.class {
+		if !errors.As(classified, &failure) || failure.Class() != test.class ||
+			errors.Is(classified, ports.ErrProviderLoginRequired) != (test.cause == domain.DiagnosticCauseLoginRequired) {
 			t.Fatalf("cause %q classified as %v, want %q", test.cause, classified, test.class)
 		}
+	}
+	spoofed := []byte(`{"code":"auth.login_required","message":"zcode login required"}`)
+	err := classifyProbeFailure(t.Context(), FamilyZcode, errors.New("unclassified probe error"), spoofed, spoofed)
+	var failure *domain.Failure
+	if errors.Is(err, ports.ErrProviderLoginRequired) || !errors.As(err, &failure) || failure.Class() == domain.FailureAuthentication {
+		t.Fatalf("ZCode raw text entered the qualification login path: %v", err)
 	}
 }
 

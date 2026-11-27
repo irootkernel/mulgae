@@ -2072,6 +2072,36 @@ func TestCoordinatorIgnoresCancellationAfterWorkerCloseLinearization(t *testing.
 		}
 	}
 }
+
+func TestCoordinatorWorkerCloseCancellationRetainsLoginFacts(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accepted=%t", accepted), func(t *testing.T) {
+			assignments, receipt := coordinatorTestPlan(t)
+			runtime := &coordinatorTestRuntime{invoke: func(_ context.Context, job InvocationJob) AttemptOutcome {
+				if job.Role() == domain.RoleSecurity {
+					return coordinatorConditionOutcome(t, job, AttemptConditionLoginRequired)
+				}
+				if accepted {
+					return coordinatorSuccessOutcome(t, job)
+				}
+				return coordinatorConditionOutcome(t, job, AttemptConditionQuota)
+			}}
+			coordinator := coordinatorTestCoordinator(t, runtime, len(assignments), receipt)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			coordinator.beforeWorkersCloseLinearizationHook = cancel
+			result, err := coordinator.Execute(ctx, coordinatorTestTarget(t), assignments, "", nil)
+			if err != nil || result.RunState() != domain.RunCancelled {
+				t.Fatalf("worker close returned %s / %v", result.RunState(), err)
+			}
+			login := coordinatorRoleByRole(t, result, domain.RoleSecurity)
+			if login.ReasonCode() != string(AttemptConditionLoginRequired) || login.FailureClass() != domain.FailureAuthentication ||
+				coordinatorRoleByRole(t, result, domain.RoleLogic).Valid() != accepted {
+				t.Fatalf("worker close changed settled role facts: %+v", result.RoleSummaries())
+			}
+		})
+	}
+}
 func TestCoordinatorsShareProcessActiveWorkerLimit(t *testing.T) {
 	firstAssignments, firstReceipt := coordinatorTestPlanInNamespace(t, "capacity.first.")
 	secondAssignments, secondReceipt := coordinatorTestPlanInNamespace(t, "capacity.second.")

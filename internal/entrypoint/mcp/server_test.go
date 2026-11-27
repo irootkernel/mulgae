@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
+	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 func TestServeAdvertisesExplicitClientProtocolRange(t *testing.T) {
@@ -554,6 +556,89 @@ func TestServeRunReviewFailurePreservesAllocatedIdentityWithoutRetry(t *testing.
 	if strings.Contains(string(response["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)), "private") {
 		t.Fatalf("run_review failure leaked private details: %#v", structured)
 	}
+}
+
+func TestServeReviewExecutionLoginProjection(t *testing.T) {
+	const invocationID = "i_019f596a-cf80-7c67-b265-f37053d51ccf"
+	session, _ := domain.ParseSessionID("s_019f596a-cf80-7c67-b265-f37053d51ccf")
+	run, _ := domain.ParseRunID("r_019f596a-cfe4-7c9c-b82e-7149158243ba")
+	assertWire := func(t *testing.T, err error, async bool, wantMessage string) {
+		t.Helper()
+		backend := &toolBackendFake{runReviewErr: reviewrun.NewAllocatedRunIdentityError(session, run, err)}
+		discover := latestRequest(1, "server/discover", `{}`)
+		requests := []string{discover, latestRequest(2, "tools/call", `{"name":"run_review","arguments":{"target":{"kind":"workspace"}}}`)}
+		if async {
+			requests[1] = latestRequest(2, "tools/call", `{"name":"start_review","arguments":{"target":{"kind":"workspace"}}}`)
+			requests = append(requests, latestRequest(3, "tools/call", `{"name":"await_review","arguments":{"invocation_id":"`+invocationID+`"}}`))
+		}
+		config := toolTestConfigWithIDs(t, backend, invocationID, "i_019f596a-cf81-7c67-b265-f37053d51ccf")
+		responses := serveRequestsWithConfig(t, config, requests...)
+		response := decodeResponse(t, responses[len(responses)-1])
+		result := response["result"].(map[string]any)
+		structured := result["structuredContent"].(map[string]any)
+		failure := structured["error"].(map[string]any)
+		if result["isError"] != true || structured["outcome"] != "error" || structured["data"] != nil ||
+			failure["code"] != "provider_login_required" || failure["class"] != "readiness" || failure["stage"] != "execution" ||
+			failure["retryable"] != false || failure["session_id"] != session.String() || failure["run_id"] != run.String() ||
+			failure["message"] != wantMessage || backend.runReviewCalls != 1 {
+			t.Fatalf("login response = %v", result)
+		}
+		if async && failure["invocation_id"] != invocationID || !async && failure["invocation_id"] != nil {
+			t.Fatalf("login invocation identity = %v", failure)
+		}
+	}
+	login, err := reviewrun.NewProviderExecutionFailure("zcode-security", domain.RoleSecurity, "login_required", domain.FailureAuthentication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quota, err := reviewrun.NewProviderExecutionFailure("grok-logic", domain.RoleLogic, "quota", domain.FailureQuota)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, facts := range [][]reviewrun.ProviderExecutionFailure{{login, quota}, {quota, login}} {
+		auth, err := domain.NewFailure("reviewrun.execute", domain.FailureAuthentication, "provider login required", reviewrun.NewProviderExecutionFailuresError(facts))
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertWire(t, auth, index == 1, "Authenticate outside Mulgae, then rerun: zcode-security")
+		allocated := reviewrun.NewAllocatedRunIdentityError(session, run, auth)
+		for _, protected := range []struct {
+			class domain.FailureClass
+			code  string
+		}{
+			{domain.FailureCancelled, "request_cancelled"},
+			{domain.FailureConfiguration, "configuration_rejected"},
+			{domain.FailureArtifact, "artifact_unavailable"},
+			{domain.FailureSecurityPolicy, "security_rejected"},
+			{domain.FailureInternal, "internal_failure"},
+		} {
+			stronger, err := domain.NewFailure("reviewrun.settle", protected.class, "protected fixture outcome", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := publicToolError(errors.Join(allocated, stronger), toolRunReview)
+			if got.Code != protected.code || got.RunID == nil || *got.RunID != run.String() {
+				t.Fatalf("protected %s outcome = %+v", protected.class, got)
+			}
+		}
+	}
+	probe, err := domain.NewFailure("capability", domain.FailureAuthentication, "provider login required", ports.ErrProviderLoginRequired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qualified := reviewrun.NewProviderLoginRequiredError([]string{"zcode-logic"}, probe)
+	assertWire(t, qualified, false, "Authenticate outside Mulgae, then rerun: zcode-logic")
+	var providers []string
+	for initial := 'a'; initial <= 'g'; initial++ {
+		providers = append(providers, string(initial)+strings.Repeat("z", 63))
+	}
+	want := "Authenticate outside Mulgae, then rerun: " + strings.Join(providers, ", ")
+	if len(want) != 501 {
+		t.Fatalf("maximum guidance bytes = %d", len(want))
+	}
+	slices.Reverse(providers)
+	providers = append(providers, providers[0])
+	assertWire(t, reviewrun.NewProviderLoginRequiredError(providers, probe), true, want)
 }
 
 func TestPublicToolErrorProjectsReviewPreparationFailure(t *testing.T) {

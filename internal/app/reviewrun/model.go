@@ -179,6 +179,23 @@ func (result Result) Coordinator() review.CoordinatorResult        { return resu
 func (result Result) Final() ports.FinalReviewIdentity             { return result.final }
 func (result Result) Snapshot() ports.CommittedPublicationSnapshot { return result.snapshot }
 func (result Result) TerminalExit() domain.OperationalExitDecision { return result.exit }
+
+// CoverageStatus reports the typed coverage of the verified live result.
+func (result Result) CoverageStatus() domain.CoverageStatus {
+	if coverage := result.coordinator.Outcomes().CoverageStatus(); coverage.Valid() {
+		return coverage
+	}
+	if result.snapshot.Valid() {
+		return domain.CoverageComplete // The provider-free no-change path has no coordinator.
+	}
+	return ""
+}
+
+// TerminalProviderFailures reports the role-level facts used by transport projections.
+func (result Result) TerminalProviderFailures() ([]ProviderExecutionFailure, error) {
+	return coordinatorTerminalProviderFailures(result.coordinator.RoleSummaries())
+}
+
 func (result Result) RoleReportURIs() []RoleReportURI {
 	return append([]RoleReportURI(nil), result.roleReportURIs...)
 }

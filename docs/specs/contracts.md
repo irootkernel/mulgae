@@ -158,12 +158,17 @@ bundle path.
 Z.AI Individual Coding Plan. Mulgae admits that projection against the
 qualified app release, account identity, and catalog revision and digest.
 Mulgae passes explicit model and effort unchanged, with no fallback model or
-provider. A model or effort selection refusal carries the diagnostic
-`zcode_model_selection`. An unavailable Desktop account or Keychain during
-preparation, or an authentication block reported by the pane, carries
-`zcode_account_configuration`. Both are typed configuration failures and
-yield exit 2 when they control the result. Security and cleanup failures
-retain their precedence.
+provider. A model or effort selection refusal remains a configuration failure
+with diagnostic `zcode_model_selection` and exit 2 when it controls the result.
+After identity and teardown checks, a structured ZCode `blocked(auth)` state
+is a provider-local login failure. The same classification applies to the
+validated exit-1 companion reasons `desktop_account_unavailable` and
+`desktop_keychain_unavailable`. ZCode screen text cannot establish login from
+an error state. A verified auth block takes precedence over conflicting text
+on its pane, including model-refusal text. Independent model selection
+failures and account identity, catalog integrity, and cleanup failures retain
+their protected classifications. A login failure that controls the review
+returns `provider_login_required` with CLI exit 4.
 
 `mulgae init` creates both files in a new project. When a clone already has the
 shared file, init creates only the missing local file and rejects project-policy
@@ -238,23 +243,33 @@ provider execution, Mulgae requires enough remaining enclosing budget to grant
 the complete provider timeout window. If that window cannot be guaranteed, the
 provider is not started and the enclosing execution timeout is reported. A
 provider process that starts and reaches its own timeout remains a distinct
-provider-observed timeout. When a run suffers a partial timeout, Mulgae retains
-all completed peer role reports and requirements (projecting `unverified` /
-`answer_omitted` placeholders for timed-out role requirements), reporting
-`incomplete` coverage when a required role timed out and `degraded` coverage
-when only optional roles timed out; an enclosing deadline that fires during an
-optional extraction trailer preserves the already-accepted report as
-`AttemptSucceeded` and projects `RunCompleted` when every selected role
-succeeded.
+provider-observed timeout. A timeout that leaves any selected role without an
+accepted result yields `incomplete` coverage, including for an optional role.
+Mulgae retains completed peer reports, verified findings, and requirements.
+Unanswered items use the derived `unverified` / `answer_omitted` placeholder.
+An enclosing deadline during optional extraction preserves an already accepted
+report as `AttemptSucceeded` and projects `RunCompleted` when every selected
+role succeeded. A valid role with degraded output can yield `degraded`
+coverage.
 
 Independent failures are reduced through one operational precedence before
 runtime status or CLI exit projection: internal, security, artifact,
 cancellation, configuration, the equal-ranked provider-unavailable, timeout,
 authentication, quota and rate-limit classes, then invalid provider output.
-Equal-ranked observations retain the first visited class. Consequently, a cancellation or deadline observed
-while a typed publication, security, or internal failure is being returned does
-not hide the higher-precedence failure. Pure cancellation and deadline outcomes
-continue to use exit 9.
+Equal-ranked observations retain the first visited class during ordinary error
+reduction. The review terminal decision applies protected precedence first.
+A trusted execution-time login failure leaves accepted peer results eligible
+for the same partial publication path. With zero accepted roles, trusted login
+determines the diagnostic-only outcome even when other provider-local
+execution failures occurred. Runtime diagnostics retain each affected role's
+reason.
+
+Caller cancellation at coordinator worker close or during pre-publication
+settlement blocks publication and takes precedence over login. Mandatory drain
+still completes or retains its cleanup authority. Internal, security, and
+artifact failures retain precedence over cancellation. Pure caller cancellation
+and caller deadline outcomes use exit 9. A durable P2 publication retains its
+verified identity when cancellation follows the commit boundary.
 
 Recovery retention refusal does not replace the original execution failure or
 its exit. An independently failing mandatory provider drain, abort, or workspace
@@ -326,26 +341,41 @@ non-retryable `invocation_registry_closed` rather than observer-only
 `await_cancelled`. Empty stdin EOF ends the transport itself, so pending calls
 may receive no response even though shutdown still cancels and drains their
 server-owned reviews. Invocation state is never recovered after server exit.
-When provider qualification prevents `run_review` from producing a review
-result, the planner preserves every qualification failure recorded for the
-selected roles. If every such failure has reason `rate_limit` and operational
-precedence does not select a higher failure class, the tool returns the
-readiness error code `provider_rate_limited` at stage `execution`; terminal
-`await_review` preserves the same error. A mixture with another provider-class
-qualification failure remains `review_unavailable`, so the narrower code does
-not hide another prerequisite. A higher-precedence failure retains its normal
-projection. On these mutating tools the rate-limit error is non-retryable:
-another `run_review` would create a distinct run, while terminal await already
-describes the completed invocation. This flag does not claim that the provider
-condition is permanent. An allocated failure retains its exact session and run
-identities, and terminal await also retains its invocation identity.
+When a selected qualification outcome requires login, Mulgae drains the
+started qualification authority and stops before review role dispatch. A
+qualification login or an execution login that controls a zero-accepted-role
+result returns `provider_login_required`. The CLI uses exit 4, includes the
+allocated session and run IDs and the installed diagnostic URI, and returns
+null publication URIs. MCP `run_review` and terminal `await_review` return
+`outcome: error`, `data: null`, `class: readiness`, and `stage: execution`.
+Login guidance names the sorted, unique provider instances and directs the
+operator to authenticate outside Mulgae. The error carries the allocated
+session and run IDs. Terminal await also carries the invocation ID. A protected
+failure retains its own projection.
 
-A rate limit observed during provider execution rather than qualification
-completes the tool invocation with `outcome: success`, `terminal_exit_code: 4`,
-and a `rate_limit` reason. Its run may commit with incomplete coverage and must
-be inspected using its exact returned identity. Current execution has no role
-rerun or composition recovery. Tool success describes transport and run
-completion, not a successful review verdict.
+If every selected qualification failure has reason `rate_limit` and that
+outcome controls the result, MCP returns `provider_rate_limited` at
+`stage: execution`. Mixed provider-local qualification outcomes use
+`review_unavailable` when the existing qualification selection yields general
+readiness. These terminal errors use `retryable: false` because a new
+`run_review` would create a distinct run.
+
+When a provider-local execution failure leaves an accepted peer, an
+incomplete publication returns CLI exit 4 and keeps the v26 `review_started`
+result with its verified artifact and role-report URIs. Its
+`required_role_incomplete` reason identifies coverage. Each login failure
+contributes a `login_required` readiness reason with the role, provider
+instance, and login guidance in its message. Human output also reports
+incomplete coverage and the result URI.
+
+MCP `run_review` and terminal `await_review` return that publication with
+`outcome: success`, `data.terminal_exit_code: 4`, and
+`data.coverage_status: incomplete`. Existing `data.reasons[]` entries keep
+their `{code, exit_code}` shape and order, including execution `rate_limit`
+reasons. `data.role_failures[]` lists `role`, `provider_instance`, and
+`reason_code` in fixed role order. A `login_required` row also includes
+`login_guidance: "Authenticate outside Mulgae, then rerun."` Use the returned
+run ID to inspect coverage, content verdict, and CI independently.
 
 The ten tools are `preflight_review`, `run_review`, `start_review`,
 `await_review`, `cancel_review`, `list_runs`, `get_context`, `get_run`,
@@ -966,8 +996,12 @@ when no configured role assigns logic to ZCode. It runs the same terminal
 qualification path in its own namespace without changing project configuration
 or borrowing review authority. Status is one of `succeeded`, `provider_failure`,
 `timeout`, `authentication_failure`, `malformed_response`, or
-`execution_failure`; `attempted` states whether the live request launch was
-reached. Stable heartbeat reasons are `live_authorization_required`,
+`execution_failure`. The `attempted` field reports whether the live probe was
+reached. For the trusted ZCode login signals, the heartbeat
+returns `authentication_failure` with `authentication_required` and CLI exit
+4. Its `attempted: true` records the probe attempt, including a companion
+refusal before any pane starts. Cleanup failure retains its own outcome.
+Stable heartbeat reasons are `live_authorization_required`,
 `heartbeat_succeeded`, `provider_failure`, `provider_timeout`,
 `authentication_required`, `heartbeat_response_malformed`,
 `provider_execution_failed`, and `heartbeat_cleanup_failed`.

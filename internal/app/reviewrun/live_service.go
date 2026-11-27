@@ -167,6 +167,9 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		}
 		uri, uriErr := runtimeDiagnosticP2URI(result, err)
 		err = errors.Join(err, uriErr)
+		if !uri.Valid() {
+			err = errors.Join(err, callerCtx.Err())
+		}
 		if diagnostics == nil {
 			return
 		}
@@ -444,7 +447,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 			return Result{}, err
 		}
 	}
-	if err := finishCleanup(); err != nil {
+	if err := errors.Join(finishCleanup(), callerCtx.Err()); err != nil {
 		return Result{}, err
 	}
 	provenance := liveProductionProvenance(service.dependencies.Build, request, sourceIdentity, binding, identity, terminal)
@@ -464,6 +467,9 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		if err != nil {
 			return Result{}, publicationCandidateFailure(err)
 		}
+	}
+	if err := callerCtx.Err(); err != nil {
+		return Result{}, err
 	}
 	published, err := service.dependencies.Publication.PublishLiveNextObserved(callerCtx, request.ArtifactRoot, candidate, diagnostics)
 	if err != nil {

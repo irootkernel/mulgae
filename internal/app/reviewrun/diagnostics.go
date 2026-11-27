@@ -276,23 +276,24 @@ func runtimeDiagnosticTerminalDecision(parent context.Context, result Result, er
 		}
 		return domain.RunCompleted, "", ""
 	}
+	class := runtimeDiagnosticFailureClass(err)
 	if cause, ok := CoordinationFailureReason(err); ok {
 		state := domain.RunFailed
-		if runtimeDiagnosticFailureClass(err) == domain.FailureCancelled {
+		if class == domain.FailureCancelled {
 			state = domain.RunCancelled
 		}
 		return state, cause, ""
 	}
-	if _, ok := ProviderLoginRequiredProvidersFromError(err); ok {
+	if _, ok := ProviderLoginRequiredProvidersFromError(err); ok && class == domain.FailureAuthentication {
 		return domain.RunFailed, domain.DiagnosticCauseLoginRequired, ""
 	}
 	if _, cause, ok := ReviewPreparationFailureFromError(err); ok {
 		return domain.RunFailed, cause, ""
 	}
-	if cause := qualificationTerminalCause(err); cause.Valid() {
+	if cause := qualificationTerminalCause(err); cause.Valid() && class != domain.FailureCancelled &&
+		(cause != domain.DiagnosticCauseLoginRequired || class == domain.FailureAuthentication) {
 		return domain.RunFailed, cause, ""
 	}
-	class := runtimeDiagnosticFailureClass(err)
 	if class.Valid() {
 		switch class {
 		case domain.FailureArtifact:

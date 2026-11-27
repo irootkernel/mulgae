@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	filesystemadapter "github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	gittargetadapter "github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	workspaceadapter "github.com/irootkernel/mulgae/internal/adapters/workspace"
@@ -23,7 +25,12 @@ func TestZCodeRegistryRetainsTerminalFailures(t *testing.T) {
 		"missing output": ports.StagedOutputMissing, "empty output": ports.StagedOutputEmpty,
 		"missing marker": ports.StagedOutputCompletionMarkerMissing, "wrong marker": ports.StagedOutputCompletionMarkerMismatch,
 	}
-	for _, scenario := range []string{"account", "model", "residual", "runtime drift", "binding drift", "qualification package drift", "missing output", "empty output", "missing marker", "wrong marker"} {
+	for _, scenario := range []string{
+		"account", "keychain", "blocked auth", "blocked auth empty report",
+		"blocked auth unexpected entry", "blocked auth symlink", "blocked auth hardlink",
+		"account cleanup", "keychain cleanup", "blocked auth cleanup", "model", "residual",
+		"runtime drift", "binding drift", "qualification package drift", "missing output", "empty output", "missing marker", "wrong marker",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			f := newTerminalTestFixture(t)
@@ -41,8 +48,19 @@ func TestZCodeRegistryRetainsTerminalFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 			script := strings.ReplaceAll(fixtureZCodePreparationScript(), "/Applications/Fixture ZCode.app", app)
-			if scenario == "account" {
-				script = "#!/bin/sh\nprintf '%s\\n' '{\"reason\":\"desktop_account_unavailable\",\"message\":\"fixture\"}'\nexit 1\n"
+			authCase := strings.TrimSuffix(scenario, " cleanup")
+			failCleanup := authCase != scenario
+			paneAuth := strings.HasPrefix(authCase, "blocked auth")
+			if authCase == "account" || authCase == "keychain" {
+				script = "#!/bin/sh\n"
+				if failCleanup {
+					// A directory in this test's staging lease makes its file-only cleanup refuse.
+					script += `for staging in "${3%/auth/*}"/scratch/output/term-*; do
+  test -d "$staging" && /bin/mkdir "$staging/fixture-directory" || exit 2
+done
+`
+				}
+				script += "printf '%s\\n' '{\"reason\":\"desktop_" + authCase + "_unavailable\",\"message\":\"fixture\"}'\nexit 1\n"
 			}
 			pkg := fixtureZCodePackage(t, script)
 			companion := ports.ZCodeCompanionObservation{
@@ -100,6 +118,42 @@ func TestZCodeRegistryRetainsTerminalFailures(t *testing.T) {
 					return makeTerminalSessionObservation(t, terminal, req, ports.TerminalExecutionObservationInput{
 						ProgramStatus: ports.TerminalProgramStatusDone, TurnCount: 1,
 					}, ports.ProcessTerminationExited, 0, true, nil, nil), nil
+				}
+				if paneAuth {
+					boundary, _ := req.Process().LiveReadOnlyBoundary()
+					path := findStagedOutputPath(t, boundary.WritableRoot().String(), stagedOutputFilename)
+					directory := filepath.Dir(path)
+					var err error
+					switch scenario {
+					case "blocked auth cleanup":
+						// Keep the layout valid while making directory removal fail.
+						err = unix.Chflags(directory, unix.UF_IMMUTABLE)
+						if err == nil {
+							t.Cleanup(func() {
+								if err := unix.Chflags(directory, 0); err != nil {
+									t.Errorf("reset staging fixture flags: %v", err)
+								}
+							})
+						}
+					case "blocked auth unexpected entry":
+						err = os.WriteFile(filepath.Join(directory, "extra.md"), []byte("fixture"), 0o600)
+					case "blocked auth symlink":
+						err = os.Symlink("missing-fixture-target", path)
+					case "blocked auth hardlink":
+						target := filepath.Join(f.root, "link-source.md")
+						if err := os.WriteFile(target, []byte("fixture"), 0o600); err != nil {
+							t.Fatal(err)
+						}
+						err = os.Link(target, path)
+					case "blocked auth empty report":
+						err = os.WriteFile(path, nil, 0o600)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					return makeTerminalSessionObservation(t, terminal, req, ports.TerminalExecutionObservationInput{
+						ProgramStatus: ports.TerminalProgramStatusBlocked, BlockedKind: ports.TerminalBlockedKindAuth,
+					}, ports.ProcessTerminationExited, 1, true, nil, nil), nil
 				}
 				if scenario != "model" && scenario != "residual" {
 					t.Fatal("terminal pane started despite preflight refusal")
@@ -230,6 +284,15 @@ func TestZCodeRegistryRetainsTerminalFailures(t *testing.T) {
 				t.Fatalf("invalid failure observation: %v / %v", err, observation.Validate())
 			}
 			_, hasProcess := observation.AvailableProcessObservation()
+			if failCleanup {
+				if observation.Status() != ports.ProviderExecutionStatusArtifactFailure ||
+					observation.PrimaryCause() != domain.DiagnosticCauseProviderOutputStagingCleanupFailed ||
+					observation.DiagnosticCode() != "provider_output_staging_cleanup_failed" ||
+					hasProcess != paneAuth || (len(terminal.requests) == 1) != paneAuth {
+					t.Fatalf("cleanup refusal lost protection or process evidence: %s/%s/%s", observation.Status(), observation.PrimaryCause(), observation.DiagnosticCode())
+				}
+				return
+			}
 			if got, want := observation.StagedOutputRejection(), stagedRejections[scenario]; got != want {
 				t.Fatalf("staged output rejection = %q, want %q", got, want)
 			}
@@ -244,10 +307,19 @@ func TestZCodeRegistryRetainsTerminalFailures(t *testing.T) {
 				}
 			}
 			switch scenario {
-			case "account":
-				if observation.Status() != ports.ProviderExecutionStatusConfigurationViolation ||
-					observation.DiagnosticCode() != "zcode_account_configuration" || hasProcess || len(terminal.requests) != 0 {
-					t.Fatalf("host refusal lost configuration identity or fabricated process: %s/%s", observation.Status(), observation.DiagnosticCode())
+			case "account", "keychain", "blocked auth", "blocked auth empty report":
+				process, _ := observation.AvailableProcessObservation()
+				if observation.Status() != ports.ProviderExecutionStatusAuthentication || observation.PrimaryCause() != domain.DiagnosticCauseLoginRequired ||
+					observation.DiagnosticCode() != "login_required" || hasProcess != paneAuth ||
+					(len(terminal.requests) == 1) != paneAuth || paneAuth && !process.ProcessGroupAbsent() {
+					t.Fatalf("login refusal lost classification or process evidence: %s/%s", observation.Status(), observation.DiagnosticCode())
+				}
+			case "blocked auth unexpected entry", "blocked auth symlink", "blocked auth hardlink":
+				process, _ := observation.AvailableProcessObservation()
+				if observation.Status() != ports.ProviderExecutionStatusSecurityViolation ||
+					observation.PrimaryCause() != domain.DiagnosticCauseProviderOutputStagingViolation ||
+					observation.DiagnosticCode() != "process_security" || !hasProcess || !process.ProcessGroupAbsent() {
+					t.Fatalf("staging violation lost protection or teardown evidence: %s/%s/%s", observation.Status(), observation.PrimaryCause(), observation.DiagnosticCode())
 				}
 			case "model":
 				if observation.Status() != ports.ProviderExecutionStatusConfigurationViolation ||

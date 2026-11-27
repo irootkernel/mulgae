@@ -1459,8 +1459,8 @@ func controlledProbeJSON(output []byte) ([]byte, error) {
 }
 
 func classifyProbeFailure(ctx context.Context, family string, err error, stderr []byte, additionalDiagnostics ...[]byte) error {
-	// Security and process-group cleanup breaches always outrank concurrent
-	// cancellation or context deadline exhaustion.
+	// Security and unverified cleanup outrank concurrent cancellation or
+	// context deadline exhaustion.
 	var failure *domain.Failure
 	if errors.As(err, &failure) && failure.Class() == domain.FailureSecurityPolicy {
 		return failure
@@ -1482,6 +1482,9 @@ func classifyProbeFailure(ctx context.Context, family string, err error, stderr 
 	}
 	cause, hasCause := providerDiagnosticCause(err)
 	if hasCause {
+		if cause == domain.DiagnosticCauseProviderOutputStagingCleanupFailed {
+			return probeFailure("capability", domain.FailureArtifact, "provider staged output cleanup failed", err)
+		}
 		if status, _ := providerFailureProjection(cause); status == ports.ProviderExecutionStatusSecurityViolation {
 			return securityProbeFailure("capability", "provider execution boundary violated", err)
 		}
@@ -1523,8 +1526,6 @@ func classifyProbeFailure(ctx context.Context, family string, err error, stderr 
 		case domain.DiagnosticCauseProviderOutputFileMissing,
 			domain.DiagnosticCauseProviderOutputFileInvalid:
 			return probeFailure("capability", domain.FailureInvalidOutput, "provider staged output missing or invalid", err)
-		case domain.DiagnosticCauseProviderOutputStagingCleanupFailed:
-			return probeFailure("capability", domain.FailureArtifact, "provider staged output cleanup failed", err)
 		case domain.DiagnosticCauseTimedOut:
 			return probeFailure("capability", domain.FailureTimeout, "provider timed out", err)
 		case domain.DiagnosticCauseRateLimited:
@@ -1543,7 +1544,7 @@ func classifyProbeFailure(ctx context.Context, family string, err error, stderr 
 	if status, _, _, ok := nativeProviderOutcome(family, stdout, stderr); ok {
 		switch status {
 		case ports.ProviderExecutionStatusAuthentication:
-			if errors.Is(err, ports.ErrProviderLoginRequired) || providerLoginRequired(bytes.Join([][]byte{stdout, stderr}, []byte{'\n'})) {
+			if errors.Is(err, ports.ErrProviderLoginRequired) || family != FamilyZcode && providerLoginRequired(bytes.Join([][]byte{stdout, stderr}, []byte{'\n'})) {
 				return probeFailure("capability", domain.FailureAuthentication, "provider login required", errors.Join(ports.ErrProviderLoginRequired, err))
 			}
 			return probeFailure("capability", domain.FailureAuthentication, "provider authentication unavailable", err)
@@ -1563,9 +1564,9 @@ func classifyProbeFailure(ctx context.Context, family string, err error, stderr 
 		loginRequired = loginRequired || providerLoginRequired(diagnostic)
 	}
 	switch {
-	case loginRequired:
+	case errors.Is(err, ports.ErrProviderLoginRequired) || family != FamilyZcode && loginRequired:
 		return probeFailure("capability", domain.FailureAuthentication, "provider login required", errors.Join(ports.ErrProviderLoginRequired, err))
-	case strings.Contains(message, "auth"), strings.Contains(message, "login"), strings.Contains(message, "sign in"):
+	case family != FamilyZcode && (strings.Contains(message, "auth") || strings.Contains(message, "login") || strings.Contains(message, "sign in")):
 		return probeFailure("capability", domain.FailureAuthentication, "provider authentication unavailable", err)
 	case strings.Contains(message, "not found"), strings.Contains(message, "unavailable"):
 		return probeFailure("capability", domain.FailureProviderUnavailable, "provider unavailable", err)

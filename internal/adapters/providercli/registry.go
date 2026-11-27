@@ -1105,8 +1105,13 @@ func (r *Registry) Observe(ctx context.Context, invocation ports.ProviderInvocat
 		// that never lets post-kill screen text override security, launch, or
 		// staging failures.
 		var termFailure *terminalDriverFailure
-		if errors.As(runErr, &termFailure) && processObservation.Valid() {
+		if errors.As(runErr, &termFailure) && (processObservation.Valid() ||
+			termFailure.Cause() == domain.DiagnosticCauseProviderOutputStagingCleanupFailed) {
 			status, diagnostic := termFailure.Status(), termFailure.Diagnostic()
+			if !processObservation.Valid() {
+				return ports.NewPartialFailedProviderExecutionObservation(status, invocation, nil, nil,
+					diagnostic, termFailure.Cause(), termFailure.CleanupCause())
+			}
 			if termFailure.CleanupCause() == domain.DiagnosticCauseProcessGroupCleanupFailed {
 				status, diagnostic = ports.ProviderExecutionStatusSecurityViolation, "process_security"
 			}
@@ -1140,9 +1145,15 @@ func (r *Registry) Observe(ctx context.Context, invocation ports.ProviderInvocat
 				)
 			}
 		}
+		if definition.family == FamilyZcode && !protectedFailure && !processObservation.Valid() && cause == domain.DiagnosticCauseLoginRequired {
+			return ports.NewPartialFailedProviderExecutionObservation(
+				ports.ProviderExecutionStatusAuthentication, invocation, nil, nil,
+				"login_required", domain.DiagnosticCauseLoginRequired, "",
+			)
+		}
 		var configurationFailure *domain.Failure
 		if !protectedFailure && errors.As(runErr, &configurationFailure) && configurationFailure.Class() == domain.FailureConfiguration &&
-			(configurationFailure.Stage() == "zcode_model_selection" || configurationFailure.Stage() == "zcode_account_configuration") {
+			configurationFailure.Stage() == "zcode_model_selection" {
 			if !processObservation.Valid() {
 				return ports.NewPartialFailedProviderExecutionObservation(
 					ports.ProviderExecutionStatusConfigurationViolation, invocation, nil, nil,
@@ -1842,10 +1853,11 @@ func nativeProviderOutcome(
 	errorContainsIdentifier := func(value string) bool {
 		return containsStandaloneASCIIIdentifier(errorOutput, value)
 	}
-	loginRequired := providerLoginRequired(output)
+	var loginRequired bool
 	switch family {
-	case FamilyZcode, FamilyGrok:
-		loginRequired = loginRequired || containsAny("zcode.login_required", "zcode login required")
+	case FamilyZcode:
+	case FamilyGrok:
+		loginRequired = providerLoginRequired(output) || containsAny("zcode.login_required", "zcode login required")
 	default:
 		return "", "", "", false
 	}

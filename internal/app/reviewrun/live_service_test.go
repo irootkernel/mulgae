@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/irootkernel/mulgae/internal/app/publication"
 	"github.com/irootkernel/mulgae/internal/app/review"
@@ -440,16 +441,20 @@ func TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity(t *testing.T) {
 		name                        string
 		open, emit, finalize, login bool
 		qualificationRefusal        domain.RuntimeDiagnosticEventCode
+		cancelDuringDrain           bool
 	}{
 		{name: "diagnostic open", open: true},
 		{name: "diagnostic admission event", emit: true},
 		{name: "diagnostic finalization", finalize: true},
 		{name: "provider login", login: true},
+		{name: "qualification login with caller cancellation during successful drain", login: true, cancelDuringDrain: true},
 		{name: "qualification admission persistence", login: true, qualificationRefusal: domain.DiagnosticQualificationStarted},
 		{name: "qualification candidate persistence", login: true, qualificationRefusal: domain.DiagnosticQualificationCandidateChecked},
 		{name: "qualification rejection persistence", login: true, qualificationRefusal: domain.DiagnosticQualificationRejected},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			selector, _ := ports.NewLiveSourceSelector(domain.LiveSourceStage, "")
 			base, _ := ports.ParseGitObjectID(strings.Repeat("a", 40))
 			changes := []ports.LiveSourceChange(nil)
@@ -480,12 +485,19 @@ func TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity(t *testing.T) {
 			}
 			factory := &serviceLiveAuthority{}
 			if test.login {
-				loginErr := NewProviderLoginRequiredError([]string{"provider.logic"}, ports.ErrProviderLoginRequired)
+				typed, err := domain.NewFailure("capability", domain.FailureAuthentication, "provider login required", ports.ErrProviderLoginRequired)
+				if err != nil {
+					t.Fatal(err)
+				}
+				loginErr := NewProviderLoginRequiredError([]string{"provider.logic"}, typed)
 				observation, err := newQualificationObservation("provider.logic", qualificationOutcomeRejected, string(domain.FailureAuthentication), qualificationMitigationLogin, domain.DiagnosticCauseLoginRequired)
 				if err != nil {
 					t.Fatal(err)
 				}
 				factory.err = withQualificationObservations(loginErr, []ProviderQualificationObservation{observation})
+			}
+			if test.cancelDuringDrain {
+				factory.authority = &serviceAuthority{calls: &calls, terminal: serviceQualifiedTerminal(t), drainCheck: func(context.Context) { cancel() }}
 			}
 			publisher := &serviceLivePublisher{t: t, source: source, stop: errors.New("publication stopped")}
 			plan := reviewRunPlan(t, []domain.Role{domain.RoleLogic})
@@ -499,7 +511,7 @@ func TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			selection, _ := NewRunSelection([]domain.Role{domain.RoleLogic}, nil)
-			result, err := service.Execute(context.Background(), LiveRequest{ProjectRoot: root, ArtifactRoot: root, Target: selector, Selection: selection})
+			result, err := service.Execute(ctx, LiveRequest{ProjectRoot: root, ArtifactRoot: root, Target: selector, Selection: selection})
 			if err == nil || !source.closed || source.reads != 0 || result.RunID().String() != "" || strings.Contains(err.Error(), cause.Error()) {
 				t.Fatalf("failed review lost source closure, returned a result or leaked private diagnostics: %v", err)
 			}
@@ -523,7 +535,13 @@ func TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity(t *testing.T) {
 				}
 			} else if test.login {
 				providers, login := ProviderLoginRequiredProvidersFromError(err)
-				if !login || len(providers) != 1 || providers[0] != "provider.logic" || publisher.calls != 0 || factory.calls != 1 || diagnostics.finalizeRequests[0].Cause() != domain.DiagnosticCauseLoginRequired {
+				wantClass, wantState, wantCause := domain.FailureAuthentication, domain.RunFailed, domain.DiagnosticCauseLoginRequired
+				if test.cancelDuringDrain {
+					wantClass, wantState, wantCause = domain.FailureCancelled, domain.RunCancelled, ""
+				}
+				final := diagnostics.finalizeRequests[0]
+				if !login || len(providers) != 1 || providers[0] != "provider.logic" || publisher.calls != 0 || factory.calls != 1 ||
+					runtimeDiagnosticFailureClass(err) != wantClass || final.Status().State() != wantState || final.Cause() != wantCause {
 					t.Fatalf("login failure lost typed attribution: %v", err)
 				}
 				if _, installed := RuntimeDiagnosticURIFromError(err); !installed {
@@ -541,6 +559,192 @@ func TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity(t *testing.T) {
 				if len(qualificationEvents) != 3 || qualificationEvents[0] != domain.DiagnosticQualificationStarted || qualificationEvents[1] != domain.DiagnosticQualificationCandidateChecked || qualificationEvents[2] != domain.DiagnosticQualificationRejected {
 					t.Fatalf("qualification rejection lifecycle = %v", qualificationEvents)
 				}
+			}
+		})
+	}
+}
+
+func TestLiveServiceLoginPublicationBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		accepted          bool
+		cancelAtClose     bool
+		cancelDuringDrain bool
+		drainFailure      bool
+		protectedRole     bool
+		wantClass         domain.FailureClass
+		loginProtection   domain.RuntimeDiagnosticCause
+		paneStarted       bool
+	}{
+		{name: "worker close with zero accepted", cancelAtClose: true, wantClass: domain.FailureCancelled},
+		{name: "worker close with accepted peer", accepted: true, cancelAtClose: true, wantClass: domain.FailureCancelled},
+		{name: "drain with zero accepted", cancelDuringDrain: true, wantClass: domain.FailureCancelled},
+		{name: "drain with accepted peer", accepted: true, cancelDuringDrain: true, wantClass: domain.FailureCancelled},
+		{name: "accepted peer and protected model refusal", accepted: true, protectedRole: true, wantClass: domain.FailureConfiguration},
+		{name: "accepted peer and blocked auth with staging integrity violation", accepted: true, loginProtection: domain.DiagnosticCauseProviderOutputStagingViolation, paneStarted: true, wantClass: domain.FailureSecurityPolicy},
+		{name: "accepted peer and blocked auth with failed staging cleanup", accepted: true, loginProtection: domain.DiagnosticCauseProviderOutputStagingCleanupFailed, paneStarted: true, wantClass: domain.FailureArtifact},
+		{name: "accepted peer and pre-pane auth with failed staging cleanup", accepted: true, loginProtection: domain.DiagnosticCauseProviderOutputStagingCleanupFailed, wantClass: domain.FailureArtifact},
+		{name: "accepted peer and unverified drain", accepted: true, drainFailure: true, wantClass: domain.FailureArtifact},
+		{name: "accepted peer and unverified drain with caller cancellation", accepted: true, drainFailure: true, cancelDuringDrain: true, wantClass: domain.FailureArtifact},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			selector, _ := ports.NewLiveSourceSelector(domain.LiveSourceWorkspace, "")
+			path, _ := ports.NewSafeRelativePath("source.go")
+			target, _ := ports.NewLiveSourceTarget(selector, ports.GitObjectID{}, ports.GitObjectID{}, false, []ports.LiveSourceChange{{Kind: "included", After: path}})
+			root, _ := ports.NewAnchoredRoot("/project")
+			git, _ := ports.NewAnchoredRoot("/project/.git")
+			neutral, _ := ports.NewAnchoredRoot("/neutral")
+			credential, _ := ports.NewAnchoredRoot("/credentials")
+			binding := ports.ProjectBindingObservation{
+				Root: root, GitDirectory: git, CommonDirectory: git,
+				RootIdentity:   ports.ProjectDirectoryIdentity{Device: 1, Inode: 2},
+				GitIdentity:    ports.ProjectDirectoryIdentity{Device: 1, Inode: 3},
+				CommonIdentity: ports.ProjectDirectoryIdentity{Device: 1, Inode: 3},
+			}
+			source := &serviceLiveSource{promptLiveReader: promptLiveReader{target: target, binding: binding}}
+			roles := []domain.Role{domain.RoleLogic, domain.RoleSecurity}
+			if tc.protectedRole {
+				roles = append(roles, domain.RoleTesting)
+			}
+			plan := reviewRunPlan(t, roles)
+			plan.Ceilings = review.DefaultHarnessCeilings()
+			calls := []string{}
+			authority := &serviceAuthority{calls: &calls, terminal: serviceQualifiedTerminal(t), plan: &plan}
+			if tc.cancelDuringDrain {
+				authority.drainCheck = func(drain context.Context) {
+					cancel()
+					if drain.Err() != nil {
+						t.Fatal("caller cancellation reached mandatory drain")
+					}
+				}
+			}
+			if tc.drainFailure {
+				drainErr := errors.New("could not verify terminal teardown")
+				authority.drainErrors = []error{drainErr, drainErr}
+			}
+			provider := &sharedZCodeExecutionRegistry{observe: func(_ context.Context, invocation ports.ProviderInvocation) (ports.ProviderExecutionObservation, error) {
+				switch invocation.Role() {
+				case domain.RoleSecurity:
+					if tc.loginProtection.Valid() {
+						status, code := ports.ProviderExecutionStatusArtifactFailure, "provider_output_staging_cleanup_failed"
+						if tc.loginProtection == domain.DiagnosticCauseProviderOutputStagingViolation {
+							status, code = ports.ProviderExecutionStatusSecurityViolation, "process_security"
+						}
+						if !tc.paneStarted {
+							return ports.NewPartialFailedProviderExecutionObservation(status, invocation, nil, nil, code, tc.loginProtection, "")
+						}
+						receipt, err := ports.NewStdinWriteReceipt(int64(invocation.InputIdentity().ByteLength()), int64(invocation.InputIdentity().ByteLength()), invocation.CompleteStdinSHA256(), true)
+						if err != nil {
+							return ports.ProviderExecutionObservation{}, err
+						}
+						exit, now := 1, time.Now().UTC()
+						process, err := ports.NewProcessObservation(nil, nil, &exit, ports.ProcessTerminationExited, receipt, now, now.Add(time.Millisecond))
+						if err != nil {
+							return ports.ProviderExecutionObservation{}, err
+						}
+						return ports.NewFailedProviderExecutionObservationWithCause(status, invocation, process, code, tc.loginProtection, "")
+					}
+					return ports.NewPartialFailedProviderExecutionObservation(ports.ProviderExecutionStatusAuthentication, invocation, nil, nil, "login_required", domain.DiagnosticCauseLoginRequired, "")
+				case domain.RoleTesting:
+					return ports.NewPartialFailedProviderExecutionObservation(ports.ProviderExecutionStatusConfigurationViolation, invocation, nil, nil, "zcode_model_selection", domain.DiagnosticCauseObservationInvalid, "")
+				case domain.RoleLogic:
+					if !tc.accepted {
+						return ports.NewPartialFailedProviderExecutionObservation(ports.ProviderExecutionStatusQuota, invocation, nil, nil, "provider_quota", domain.DiagnosticCauseQuotaExceeded, "")
+					}
+				default:
+					t.Fatalf("unexpected role %s", invocation.Role())
+				}
+				raw := []byte("# Accepted peer report\n\nThe logic review completed.\n")
+				receipt, err := ports.NewStdinWriteReceipt(int64(invocation.InputIdentity().ByteLength()), int64(invocation.InputIdentity().ByteLength()), invocation.CompleteStdinSHA256(), true)
+				if err != nil {
+					return ports.ProviderExecutionObservation{}, err
+				}
+				code, now := 0, time.Now().UTC()
+				process, err := ports.NewProcessObservation(raw, nil, &code, ports.ProcessTerminationExited, receipt, now, now.Add(time.Millisecond))
+				if err != nil {
+					return ports.ProviderExecutionObservation{}, err
+				}
+				result, err := ports.NewProviderResultForInput(raw, invocation.InputIdentity())
+				if err != nil {
+					return ports.ProviderExecutionObservation{}, err
+				}
+				return ports.NewSuccessfulProviderExecutionObservation(invocation, result, process)
+			}}
+			factory := &serviceLiveAuthority{authority: &serviceLiveGuardAuthority{serviceAuthority: authority, provider: provider, planner: authority.Planner()}}
+			diagnostics := &serviceDiagnosticFactory{calls: &calls}
+			if tc.cancelAtClose {
+				remaining := len(roles)
+				diagnostics.emitCheck = func(_ context.Context, event domain.RuntimeDiagnosticEventCode) {
+					if event == domain.DiagnosticRolePathCompleted {
+						remaining--
+						if remaining == 0 {
+							cancel()
+						}
+					}
+				}
+			}
+			publisher := &serviceLivePublisher{t: t, source: source, stop: errors.New("unexpected publication")}
+			common, err := LoadLiveReviewCommon(ctx, builtin.NewCatalog())
+			if err != nil {
+				t.Fatal(err)
+			}
+			service, err := NewLiveService(LiveDependencies{
+				Coordination: testLiveCoordination(t), Sources: serviceLiveOpener{source}, ReviewerHome: promptLiveHome{root: neutral},
+				CredentialRoots: []ports.AnchoredRoot{credential}, Admission: serviceLiveAdmission{plan}, Clock: serviceClock{},
+				IDs: &sharedZCodeTestIDs{}, Build: authority.BuildIdentity(), Authority: factory, Validator: &validation.ReviewValidator{},
+				Publication: publisher, Templates: mustServiceTemplates(t), Common: common, Diagnostics: diagnostics, Detector: sharedZCodeCleanDetector{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			selection, err := NewRunSelection(roles, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := service.Execute(ctx, LiveRequest{ProjectRoot: root, ArtifactRoot: root, Target: selector, Selection: selection})
+			if publisher.calls != 0 || result.Final().Valid() || runtimeDiagnosticFailureClass(err) != tc.wantClass ||
+				len(diagnostics.finalizeRequests) != 1 {
+				t.Fatalf("protected outcome reached publication or lost terminal class %s: %v", tc.wantClass, err)
+			}
+			final := diagnostics.finalizeRequests[0]
+			session, run, allocated := RuntimeDiagnosticIdentityFromError(err)
+			wantState, wantCompleted := domain.RunFailed, 0
+			if tc.wantClass == domain.FailureCancelled {
+				wantState = domain.RunCancelled
+			}
+			if tc.accepted {
+				wantCompleted = 1
+			}
+			_, completed, _ := final.Status().RolePathCounts()
+			if !allocated || final.Status().SessionID() != session || final.Status().RunID() != run ||
+				final.Status().State() != wantState || final.Cause() == domain.DiagnosticCauseLoginRequired || completed != wantCompleted {
+				t.Fatalf("inconsistent diagnostic status: %+v", final.Status())
+			}
+			hasTerminalRoleFact := false
+			wantReason := "login_required"
+			wantCause := domain.DiagnosticCauseLoginRequired
+			if tc.loginProtection.Valid() {
+				wantCause = ""
+				wantReason = string(review.AttemptConditionArtifactFailure)
+				if tc.wantClass == domain.FailureSecurityPolicy {
+					wantReason = string(review.AttemptConditionSecurityViolation)
+					wantCause = tc.loginProtection
+				}
+			}
+			for _, input := range diagnostics.inputs {
+				if input.Event == domain.DiagnosticRoleExhausted && input.Role == domain.RoleSecurity &&
+					input.Provider == "provider.security" && input.Failure == wantReason && (!wantCause.Valid() || input.Cause == wantCause) {
+					hasTerminalRoleFact = true
+				}
+			}
+			if !hasTerminalRoleFact {
+				t.Fatalf("protected outcome lost role diagnostic %q with cause %q", wantReason, wantCause)
+			}
+			_, retained := LiveCleanupFromError(err)
+			if retained != tc.drainFailure || source.closed == tc.drainFailure {
+				t.Fatalf("unexpected cleanup ownership: retained=%t sourceClosed=%t", retained, source.closed)
 			}
 		})
 	}

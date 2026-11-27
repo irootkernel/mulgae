@@ -3,10 +3,8 @@ package reviewrun
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
-
-	"github.com/irootkernel/mulgae/internal/app/review"
 )
 
 // ProviderLoginRequiredError is the safe provider-attributed application
@@ -24,7 +22,7 @@ func newProviderLoginRequiredError(providers []string, cause error) error {
 // supplied configured provider instances.
 func NewProviderLoginRequiredError(providers []string, cause error) error {
 	canonical := append([]string(nil), providers...)
-	sort.Strings(canonical)
+	slices.Sort(canonical)
 	write := 0
 	for _, provider := range canonical {
 		if provider == "" || strings.TrimSpace(provider) != provider {
@@ -68,21 +66,17 @@ func ProviderLoginRequiredProvidersFromError(err error) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	providers := make([]string, 0, len(executionFailures))
-	for _, executionFailure := range executionFailures {
-		if executionFailure.ReasonCode() == string(review.AttemptConditionLoginRequired) {
-			providers = append(providers, executionFailure.ProviderInstance())
+	providers := terminalLoginProviders(executionFailures)
+	return providers, len(providers) != 0
+}
+
+func terminalLoginProviders(failures []ProviderExecutionFailure) []string {
+	providers := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		if failure.LoginRequired() {
+			providers = append(providers, failure.ProviderInstance())
 		}
 	}
-	if len(providers) == 0 {
-		return nil, false
-	}
-	sort.Strings(providers)
-	unique := providers[:0]
-	for _, provider := range providers {
-		if len(unique) == 0 || unique[len(unique)-1] != provider {
-			unique = append(unique, provider)
-		}
-	}
-	return unique, true
+	slices.Sort(providers)
+	return slices.Compact(providers)
 }

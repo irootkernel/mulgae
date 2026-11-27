@@ -418,7 +418,8 @@ func zcodePreparationSecurityError(message string) error {
 func zcodePreparationFailure(reason string) error {
 	switch reason {
 	case "desktop_account_unavailable", "desktop_keychain_unavailable":
-		return fmt.Errorf("zcode terminal preparation: %s: %w", reason, zcodeAccountConfigurationFailure())
+		return providerRuntimeFailure(domain.DiagnosticCauseLoginRequired,
+			fmt.Errorf("zcode terminal preparation: %s: %w", reason, ports.ErrProviderLoginRequired))
 	case "preparation_timeout":
 		return providerRuntimeFailure(domain.DiagnosticCauseTimedOut, herdr.ErrZCodeCompanionTimeout)
 	case "preparation_interrupted":
@@ -536,7 +537,6 @@ func (zcodeTerminalProfile) ClassifyFailure(term ports.TerminalExecutionObservat
 		return nil
 	}
 	status, _ := term.ProgramStatus()
-	blocked, _ := term.BlockedKind()
 	exit, exited := proc.ExitCode()
 	nonzeroExit := proc.Termination() == ports.ProcessTerminationExited && exited && exit != 0
 	preReportFailure := !term.Reported() && nonzeroExit
@@ -545,8 +545,7 @@ func (zcodeTerminalProfile) ClassifyFailure(term ports.TerminalExecutionObservat
 	// the startup status. Admit only the closed catalog refusal before any turn.
 	clearedStartupStatus := term.Reported() && status == "" && term.TurnCount() == 0 &&
 		nonzeroExit && hasLifecycle && len(lifecycle.SignalRequests()) == 0
-	if !preReportFailure && !clearedStartupStatus && status != ports.TerminalProgramStatusError &&
-		!(status == ports.TerminalProgramStatusBlocked && blocked == ports.TerminalBlockedKindAuth) {
+	if !preReportFailure && !clearedStartupStatus && status != ports.TerminalProgramStatusError {
 		return nil
 	}
 	diagnostic := term.ScreenCapture()
@@ -564,7 +563,7 @@ func (zcodeTerminalProfile) ClassifyFailure(term ports.TerminalExecutionObservat
 			failure = zcodeModelSelectionFailure()
 		}
 	} else {
-		failure = zcodeTerminalConfigurationFailure(status, blocked, diagnostic)
+		failure = zcodeTerminalConfigurationFailure(diagnostic)
 	}
 	if failure != nil {
 		var typed *domain.Failure
@@ -590,7 +589,7 @@ func projectedZCodeCatalogRefusal(screen []byte) bool {
 	return complete && err == nil && value > 0
 }
 
-func zcodeTerminalConfigurationFailure(status ports.TerminalProgramStatus, blocked ports.TerminalBlockedKind, screen []byte) error {
+func zcodeTerminalConfigurationFailure(screen []byte) error {
 	for _, line := range strings.Split(string(screen), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
@@ -602,9 +601,6 @@ func zcodeTerminalConfigurationFailure(status ports.TerminalProgramStatus, block
 			line == "Selected reasoning level was not applied":
 			return zcodeModelSelectionFailure()
 		}
-	}
-	if status == ports.TerminalProgramStatusBlocked && blocked == ports.TerminalBlockedKindAuth {
-		return zcodeAccountConfigurationFailure()
 	}
 	return nil
 }

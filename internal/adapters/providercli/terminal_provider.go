@@ -552,7 +552,9 @@ func executeTerminalInvocation(
 	}
 	defer func() {
 		cleanupErr := outputLease.Cleanup()
-		if cleanupErr != nil && retErr == nil {
+		// Login can leave peers publishable, so staging cleanup must be verified
+		// even when authentication already stopped this invocation.
+		if cleanupErr != nil && (retErr == nil || errors.Is(retErr, ports.ErrProviderLoginRequired)) {
 			cause := stagedOutputCause(cleanupErr)
 			status, diagnostic := providerFailureProjection(cause)
 			res.OutputBytes = nil
@@ -882,6 +884,32 @@ func executeTerminalInvocation(
 	}
 
 	if profile.RequireOSCReporting() {
+		status, _ := termObs.ProgramStatus()
+		blockedKind, _ := termObs.BlockedKind()
+		if profile.Family() == FamilyZcode && termObs.Reported() && !termObs.ExitedBeforeReport() &&
+			status == ports.TerminalProgramStatusBlocked && blockedKind == ports.TerminalBlockedKindAuth {
+			failure := classifyOSCTerminalOutcome(profile.Family(), termObs, procObs)
+			if failure.Cause() != domain.DiagnosticCauseLoginRequired {
+				return baseResult, failure
+			}
+			var stageErr error
+			if boundary.BashGate() {
+				// A blocked pane may have produced no staged report. The B-1
+				// survivor check is still required before its peers can publish.
+				if err := outputLease.checkProfileSurvivors(profileSentinel, req.SurvivorCheck); err != nil {
+					stageErr = stagedOutputViolation("B-1 survivor check failed: %w", err)
+				}
+			}
+			if stageErr == nil {
+				stageErr = outputLease.verifyOptionalStagedFile()
+			}
+			if stageErr != nil {
+				cause := domain.DiagnosticCauseProviderOutputStagingViolation
+				status, diagnostic := providerFailureProjection(cause)
+				return baseResult, newTerminalDriverFailure(status, diagnostic, cause, "", stageErr)
+			}
+			return baseResult, failure
+		}
 		if classifier, ok := profile.(terminalFailureClassifier); ok {
 			if failure := classifier.ClassifyFailure(termObs, procObs); failure != nil {
 				return baseResult, failure
@@ -1031,8 +1059,8 @@ func classifyOSCTerminalOutcome(
 			)
 		}
 	case ports.TerminalProgramStatusError:
-		// Only on structured core status == error may bounded post-kill screen
-		// capture refine into a native auth/quota/rate-limit/timeout taxonomy.
+		// A structured error may refine through the native diagnostic table.
+		// ZCode login requires a structured auth block or a trusted host refusal.
 		screen := termObs.ScreenCapture()
 		if len(screen) == 0 {
 			screen = procObs.Stdout()

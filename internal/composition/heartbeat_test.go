@@ -124,6 +124,21 @@ func TestHeartbeatFailureClassification(t *testing.T) {
 			t.Errorf("class %q = %q/%q, want %q/%q", test.class, status, reason, test.wantStatus, test.wantReason)
 		}
 	}
+	auth, err := domain.NewFailure("capability", domain.FailureAuthentication, "provider login required", ports.ErrProviderLoginRequired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := reviewrun.NewProviderLoginRequiredError([]string{"zcode-logic"}, auth)
+	if status, reason := heartbeatFailure(login); status != "authentication_failure" || reason != "authentication_required" || !heartbeatLiveAttempted(login) {
+		t.Fatalf("typed heartbeat login = %s / %s", status, reason)
+	}
+	cleanup, err := domain.NewFailure("capability.teardown", domain.FailureArtifact, "unverified teardown", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, reason := heartbeatFailure(errors.Join(cleanup, login)); status != "execution_failure" || reason != "provider_execution_failed" {
+		t.Fatalf("heartbeat cleanup precedence = %s / %s", status, reason)
+	}
 }
 
 func TestHeartbeatAttemptedRemainsFalseForPreRequestVersionRejection(t *testing.T) {

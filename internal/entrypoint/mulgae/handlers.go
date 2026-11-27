@@ -223,8 +223,17 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
 	}
+	human := "review started: " + runID
+	if result.CoverageStatus() == domain.CoverageIncomplete {
+		human = "Review " + runID + " published with incomplete coverage.\n" + reviewArtifactURI
+		for _, reason := range reasonDetails {
+			if reason.Code() == "login_required" {
+				human += "\n" + reason.Message()
+			}
+		}
+	}
 	return execution{
-		human:                  []byte("review started: " + runID),
+		human:                  []byte(human),
 		data:                   data,
 		exit:                   exit,
 		committedReasons:       reasons,
@@ -315,7 +324,9 @@ func committedProviderFailureReasons(failures []reviewrun.ProviderExecutionFailu
 	for index, failure := range failures {
 		code := providerExecutionFailureCode(failure)
 		message := fmt.Sprintf("Stage provider.execute; role %s; provider %s; reason %s", failure.Role(), failure.ProviderInstance(), code)
-		if facts, ok := failure.ProviderTimeoutFacts(); ok && code == "provider_timeout" {
+		if failure.LoginRequired() {
+			message = fmt.Sprintf("Role %s on provider %s requires login. Authenticate outside Mulgae, then rerun.", failure.Role(), failure.ProviderInstance())
+		} else if facts, ok := failure.ProviderTimeoutFacts(); ok && code == "provider_timeout" {
 			message += fmt.Sprintf(
 				"; configured timeout %s; elapsed %s; summary provider exceeded its configured timeout; hint increase this provider timeout or reduce review scope.",
 				appconfig.ProviderTimeoutText(facts.ConfiguredTimeout()), facts.Elapsed(),
