@@ -39,6 +39,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-017](#epic-017-herdr-core-terminal-runtime-and-grok-migration) | Completed | Build a reusable isolated `herdr-core` terminal runtime with shared outer macOS Seatbelt and scratch-file delivery, and migrate Grok CLI (`FamilyGrok`) onto it first. |
 | [EPIC-018](#epic-018-live-review-reliability-extraction-fidelity-and-zcode-efficiency) | Completed | Eliminate live-review timeout/requirements run-loss crashes, align extraction prompts and lossless read-plan compaction, enable same-profile ZCode qualification sharing and Git-scope tool hygiene, harden readiness probe wording, and remove the coordinator wave barrier. |
 | [EPIC-019](#epic-019-zcode-herdr-core-terminal-runtime-migration-via-herdr-zcode) | Completed | Migrate ZCode (`FamilyZcode`) onto Mulgae's shared isolated `herdr-core` terminal runtime via `herdr-zcode`'s `core` runtime, retiring Go-side ZCode Desktop coupling while defaulting new projects to `GLM-5.4` / `max` and preserving ZCode's current model when omitted. |
+| [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | Planned | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
 
 ## Adopted execution order
 
@@ -133,6 +134,11 @@ Its five Tasks (`TASK-094` through `TASK-098`) migrated ZCode to the shared
 isolated terminal runtime and certified the integrated candidate on native
 Apple Silicon macOS. The [accepted transport ADR](../architecture-decision-records/zcode-herdr-core-transport.md)
 records the companion prerequisite and native checks.
+
+EPIC-020 follows the completed live-source and active-provider work. Its Tasks
+run in order from TASK-099 through TASK-109, starting with peer-result
+publication and proceeding through selective recovery, maintenance, and
+integrated verification.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -1428,3 +1434,38 @@ copied checkouts; no Mulgae-specific prompt/staging/output logic inside
       replaced with `Canonical Outcomes` and the temporary dossier and its
       `docs/todo/README.md` entry are retired in the approved closeout diff;
       and Master explicitly accepted `EPIC-019`.
+
+## EPIC-020: Review failure isolation, selective recovery, and maintenance
+
+Status: Planned
+
+Detailed SOT: [Review failure isolation, selective recovery, and maintenance](../todo/EPIC-020-review-failure-isolation-and-selective-recovery.md)
+
+Depends on the live-source, contract ownership, native coordination, and
+active-provider baselines delivered by EPIC-009, EPIC-014, EPIC-016, and
+EPIC-019.
+
+Goal: keep verified results from successful roles when peers fail, then allow
+an explicit resume to run only the missing roles and publish a new composite.
+Support Git workspace, stage, and resolved Git targets. Workspace compares
+unstaged file counts under caller-maintained source consistency. Stage compares
+HEAD and the canonical index inventory. Resolved Git targets reuse the original
+object IDs. Provider execution continues to use original sources.
+
+| Task | Status | Outcome | Verification |
+|---|---|---|---|
+| TASK-099 | Planned | Classify trusted provider-local login failures and preserve verified peer results. With zero accepted roles, return the typed diagnostic-only outcome when login takes precedence. | Native-shaped ZCode authentication, partial publication, diagnostic-only login error and exit 4, CLI/MCP parity, and protected failure precedence. |
+| TASK-100 | Planned | Move shared review, preflight, and result dependencies to application ownership. Remove MCP backend imports from the CLI package. | Typed CLI/MCP parity, project binding, error precedence, provider-free preflight, and dependency guard. |
+| TASK-101 | Planned | Give query its four read-side store methods and remove unused constructor and assembly inputs. | Verified query, report, export, and historical reads. |
+| TASK-102 | Planned | Execute admitted routes when other selected routes have provider-local qualification failures. Record blocked roles without attempts. | Native-shaped qualification, login precedence across qualification and execution when zero roles are accepted, verified drain, protected failure precedence, and full roster in partial results. |
+| TASK-103 | Planned | Bind resume policy and inputs to the parent, add per-target source comparison, and prepare provider-free eligibility. Activate execution in TASK-104. | Workspace count with admission exclusions and changed artist bytes at equal count, stage comparison including unborn HEAD, fixed objects, and input parity. |
+| TASK-104 | Planned | Activate selective resume with protected parent admission, self-contained verified support, and atomic publication under a new ID. | Four accepted roles plus two initial calls, zero-success diagnostics, sibling resumes, concurrent cleanup, restart, tamper rejection, and verified CLI/MCP reads. |
+| TASK-105 | Planned | Tolerate stale and duplicate startup PATH entries while preserving admission and executable identity checks. | Unnormalized PATH, physical order, aliases, project-root rejection, and executable replacement. |
+| TASK-106 | Planned | Unify MCP review input validation, consume role arrays directly, and document the UTF-8 byte limit for objectives. | CLI/MCP compatibility for ordinary and resume requests, leading `--` in objectives, and ASCII/Hangul limit coverage. |
+| TASK-107 | Planned | Move launch-profile details to provider adapters and remove redundant internal profile validation. | Active-provider parity for routing, timeouts, qualification, external revalidation, and teardown. |
+| TASK-108 | Planned | Reduce redundant Make assertions and duplicate historical documentation within the existing trust and compatibility boundaries. | Real gate behavior, sealed installed-input and release-version checks, and fixed historical corpus. |
+| TASK-109 | Planned | Verify the integrated candidate and record canonical outcomes for Epic acceptance. | Exact-binary scripted CLI/MCP recovery with requirements, `make test`, `make test-grok`, `make test-mcp-clients`, and applicable paired-skill, asset, and document checks. |
+
+The Epic is ready for explicit acceptance after the integrated candidate and
+its documented guarantees are verified. Closeout promotes durable outcomes
+to their canonical owners and retires the temporary dossier.
