@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,9 +117,9 @@ func TestRetiredProviderArtifactCLIReadsAndExportsFailClosedWithCodeAndCleanSucc
 		TrustedProjectReader: reader,
 		EnvironmentInspector: environment.NewInspector(),
 		RequestResolver:      resolver,
-		PublicationQueries:   NewPublicationQueryService(queries),
+		PublicationQueries:   runstatus.NewPublicationQueryService(queries),
 		ProjectContexts:      mustVerifiedReadContexts(t),
-		PublicationReports:   NewPublicationReportService(reports),
+		PublicationReports:   appreport.NewPublicationReportService(reports),
 		Retention:            NewRetentionService(cleanService),
 		Exports:              exports,
 	})

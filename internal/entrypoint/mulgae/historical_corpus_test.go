@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,7 +24,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/clean"
 	"github.com/irootkernel/mulgae/internal/app/publication"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/report"
+	appreport "github.com/irootkernel/mulgae/internal/app/report"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/testsupport/historical"
@@ -88,7 +89,7 @@ type historicalConsumer struct {
 	project, root ports.AnchoredRoot
 	run           ports.PublicationRun
 	queries       *query.Service
-	reports       *report.Service
+	reports       *appreport.Service
 	exports       RedactedExportService
 	publisher     *publication.Service
 	cleanup       *filesystem.CleanupStore
@@ -135,7 +136,7 @@ func newHistoricalConsumer(t *testing.T, c historical.Case, validator *jsonschem
 	if err != nil {
 		t.Fatal(err)
 	}
-	reports, err := report.NewService(queries)
+	reports, err := appreport.NewService(queries)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +293,7 @@ func TestIntegrationPreExistingProjectMigrationAndHistoryCoexistence(t *testing.
 			}
 			// The frozen corpus has independent producer provenance. In particular,
 			// failed recovery is retained evidence, never executable retry authority.
-			beforeView, err := NewPublicationQueryService(f.queries).ReadRunStatus(ctx, f.run)
+			beforeView, err := runstatus.NewPublicationQueryService(f.queries).ReadRunStatus(ctx, f.run)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -461,7 +462,7 @@ func TestIntegrationPreExistingProjectMigrationAndHistoryCoexistence(t *testing.
 					t.Fatalf("cleanup changed retained input %s: %v / %v", path, err, statErr)
 				}
 			}
-			afterView, err := NewPublicationQueryService(f.queries).ReadRunStatus(ctx, f.run)
+			afterView, err := runstatus.NewPublicationQueryService(f.queries).ReadRunStatus(ctx, f.run)
 			if err != nil || !reflect.DeepEqual(beforeView, afterView) {
 				t.Fatalf("historical results/recovery changed: %+v / %v", afterView, err)
 			}
@@ -512,7 +513,7 @@ func TestIntegrationHistoricalCorpusConsumers(t *testing.T) {
 			}
 			if reason != "" {
 				if c.Family == "failed-recovery" && c.Expected.RecoveryReason == "" {
-					view, err := NewPublicationQueryService(f.queries).ReadRunStatus(ctx, f.run)
+					view, err := runstatus.NewPublicationQueryService(f.queries).ReadRunStatus(ctx, f.run)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -535,14 +536,14 @@ func TestIntegrationHistoricalCorpusConsumers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			view, err := NewPublicationQueryService(f.queries).ReadRunStatus(ctx, f.run)
+			view, err := runstatus.NewPublicationQueryService(f.queries).ReadRunStatus(ctx, f.run)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !view.HasAxes || !view.HasFinalArtifact || view.RunID != c.RunID || view.SessionID != c.SessionID || string(view.PublicationState) != c.Expected.Publication || string(view.ContentVerdict) != c.Expected.Content || string(view.CoverageStatus) != c.Expected.Coverage || string(view.CIDecision) != c.Expected.CI || view.FinalArtifactURI != ".mulgae/"+c.SessionID+"/"+c.RunID+"/review_"+c.ReviewID+".json" {
 				t.Fatal("CLI status projection changed")
 			}
-			rendered, err := NewPublicationReportService(f.reports).Render(ctx, f.run)
+			rendered, err := appreport.NewPublicationReportService(f.reports).Render(ctx, f.run)
 			if err != nil {
 				t.Fatal(err)
 			}

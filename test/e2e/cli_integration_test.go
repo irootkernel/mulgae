@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -25,6 +26,7 @@ import (
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
 	"github.com/irootkernel/mulgae/internal/adapters/herdr"
 	"github.com/irootkernel/mulgae/internal/app"
+	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/testsupport/haeparifixture"
@@ -398,8 +400,11 @@ func TestIntegrationPriorStateCLIAndMCP(t *testing.T) {
 	providers := canonicalTestTempDir(t)
 	bundle, node, launcher := fakeZCodeAppPaths(providers)
 	providerLog := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-	wire := `{"schema_version":"mulgae-provider-review-output.v3","summary":"Retain independent requirements results.","completeness":"complete","limitations":[],"findings":[],"requirements":{"schema_version":"mulgae-provider-requirements.v1","assessments":[{"requirement_id":"KEEP-1","verdict":"unverified","rationale":"The retained criterion needs independent runtime evidence.","evidence":[],"examined_scope":"Selected review.go.","limitations":["No runtime execution."],"reason":"insufficient_evidence"}]}}`
-	buildFakeZCodeWithReport(t, root, node, launcher, providerLog, "success", "", "# logic role report\n\n```json\n"+wire+"\n```\n")
+	const sentence = "The retained criterion needs independent runtime evidence. "
+	rationale := strings.TrimSpace(strings.Repeat(sentence, 360))
+	wire := `{"schema_version":"mulgae-provider-review-output.v3","summary":"Retain independent requirements results.","completeness":"complete","limitations":[],"findings":[],"requirements":{"schema_version":"mulgae-provider-requirements.v1","assessments":[{"requirement_id":"KEEP-1","verdict":"unverified","rationale":"` + rationale + `","evidence":[],"examined_scope":"Selected review.go.","limitations":["No runtime execution."],"reason":"insufficient_evidence"}]}}`
+	roleMarkdown := "# logic role report\n\n```json\n" + wire + "\n```\n"
+	buildFakeZCodeWithReport(t, root, node, launcher, providerLog, "success", "", roleMarkdown)
 	native := integrationNativeHome(t, binary)
 	shared, err := os.ReadFile(filepath.Join(root, "internal/entrypoint/mulgae/testdata/coordination-upgrade/project-config.yaml"))
 	if err != nil {
@@ -540,6 +545,9 @@ func TestIntegrationPriorStateCLIAndMCP(t *testing.T) {
 		if err := json.Unmarshal(raw, &resource); err != nil || len(resource.Contents) != 1 || resource.Contents[0].Text != report["content"] || resource.Contents[0].Meta["publication_receipt"] != receipt {
 			t.Fatalf("%s receipt-bound resource: %s / %v", route, raw, err)
 		}
+		if route == "cli" {
+			assertReceiptBoundReports(t, binary, project, environment, client, id, binding, receipt, roleMarkdown, rationale)
+		}
 		// get_run has only a run selector; this server was independently bound above.
 		call("get_run", map[string]any{"run_id": id})
 		if got := snapshotTestTreeMaterial(t, priorRoot); !reflect.DeepEqual(got, before) {
@@ -575,6 +583,105 @@ func TestIntegrationPriorStateCLIAndMCP(t *testing.T) {
 	}
 	if grants != 3 || releases != 3 {
 		t.Fatalf("current reviews did not settle their own grants: %v", controller.Events())
+	}
+}
+
+func assertReceiptBoundReports(t *testing.T, binary, project string, environment []string, client *coordinationMCP, runID, binding, receipt, roleMarkdown, rationale string) {
+	t.Helper()
+	for _, role := range []string{"", "logic"} {
+		base := []string{"read-report", "--run", runID, "--expected-project-binding", binding, "--expected-publication-receipt", receipt}
+		if role != "" {
+			base = append(base, "--role", role)
+		}
+		uri := query.ReportContentURI(runID, role, binding, receipt, "", 0)
+		var cliBytes, mcpBytes strings.Builder
+		var offset int64
+		var digest string
+		chunks := 0
+		for {
+			args := append([]string(nil), base...)
+			if offset != 0 {
+				args = append(args, "--offset", strconv.FormatInt(offset, 10), "--expected-content-sha256", digest)
+			}
+			cli := loginFixtureCLI(t, binary, project, environment, 0, args...)["result"].(map[string]any)
+			raw, err := client.rpc("resources/read", map[string]any{"uri": uri})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var mcp struct {
+				Contents []struct {
+					Text string         `json:"text"`
+					Meta map[string]any `json:"_meta"`
+				} `json:"contents"`
+			}
+			if err := json.Unmarshal(raw, &mcp); err != nil || len(mcp.Contents) != 1 {
+				t.Fatalf("MCP report content: %s / %v", raw, err)
+			}
+			resource := mcp.Contents[0]
+			if cli["publication_receipt"] != receipt || resource.Meta["publication_receipt"] != receipt || resource.Meta["project_binding"] != binding ||
+				cli["content"] != resource.Text || cli["offset"] != float64(offset) || resource.Meta["offset"] != float64(offset) ||
+				cli["total_bytes"] != resource.Meta["total_bytes"] || cli["returned_bytes"] != resource.Meta["returned_bytes"] {
+				t.Fatalf("report chunk mismatch for role %q at %d", role, offset)
+			}
+			cliRole, cliHasRole := cli["role"]
+			mcpRole, mcpHasRole := resource.Meta["role"]
+			if cliHasRole != (role != "") || mcpHasRole != cliHasRole || mcpRole != cliRole || (cliHasRole && cliRole != role) {
+				t.Fatalf("wrong role field for %q: CLI %v (%t), MCP %v (%t)", role, cliRole, cliHasRole, mcpRole, mcpHasRole)
+			}
+			if digest == "" {
+				digest, _ = cli["content_sha256"].(string)
+			}
+			cliNext, cliHasNext := cli["next_offset"]
+			mcpNext, mcpHasNext := resource.Meta["next_offset"]
+			if digest == "" || cli["content_sha256"] != digest || resource.Meta["content_sha256"] != digest ||
+				!cliHasNext || !mcpHasNext || cliNext != mcpNext {
+				t.Fatalf("report continuation identity drifted for %q at %d", role, offset)
+			}
+			cliBytes.WriteString(cli["content"].(string))
+			mcpBytes.WriteString(resource.Text)
+			chunks++
+			if cliNext == nil {
+				if next, present := resource.Meta["io.mulgae/nextURI"]; !present || next != nil {
+					t.Fatal("terminal MCP report must include a null continuation URI")
+				}
+				break
+			}
+			offset = int64(cliNext.(float64))
+			uri, _ = resource.Meta["io.mulgae/nextURI"].(string)
+			if uri != query.ReportContentURI(runID, role, binding, receipt, digest, offset) {
+				t.Fatalf("wrong MCP report continuation: %s", uri)
+			}
+		}
+		body := cliBytes.String()
+		if chunks < 2 || body != mcpBytes.String() || digest != fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body))) {
+			t.Fatalf("report did not reassemble for %q", role)
+		}
+		if role == "" {
+			if !strings.Contains(body, "Requirements assessment") || !strings.Contains(body, rationale) {
+				t.Fatal("whole report lost verified requirement content")
+			}
+		} else if body != roleMarkdown {
+			t.Fatal("role report did not return retained bytes")
+		}
+		bad := "sha256:" + strings.Repeat("a", 64)
+		for _, mismatch := range []struct{ receipt, digest, reason string }{
+			{bad, digest, "publication_receipt_mismatch"},
+			{receipt, bad, "content_digest_mismatch"},
+		} {
+			args := []string{"read-report", "--run", runID, "--expected-project-binding", binding, "--expected-publication-receipt", mismatch.receipt, "--expected-content-sha256", mismatch.digest, "--offset", strconv.FormatInt(offset, 10)}
+			if role != "" {
+				args = append(args, "--role", role)
+			}
+			cli := loginFixtureCLI(t, binary, project, environment, 2, args...)
+			if !reflect.DeepEqual(cli["result"], map[string]any{"kind": "verified_read_failed"}) ||
+				cli["reasons"].([]any)[0].(map[string]any)["code"] != mismatch.reason {
+				t.Fatalf("CLI accepted altered continuation for %q: %+v", role, cli)
+			}
+			uri := query.ReportContentURI(runID, role, binding, mismatch.receipt, mismatch.digest, offset)
+			if raw, err := client.rpc("resources/read", map[string]any{"uri": uri}); err == nil || len(raw) != 0 {
+				t.Fatalf("MCP accepted altered continuation for %q: %s %v", role, raw, err)
+			}
+		}
 	}
 }
 

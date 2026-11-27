@@ -15,7 +15,9 @@ main
 
 internal/entrypoint/mulgae -> internal/app/* -> internal/domain
                                              -> internal/ports
-internal/entrypoint/mcp ----------------------> external MCP SDK
+internal/entrypoint/mcp -> internal/app/*
+                        -> external MCP SDK
+internal/app/runstatus -> internal/app/report -> internal/app/query
 internal/adapters/* --------------------------> internal/ports
 internal/app/*, internal/ports, internal/adapters/* -> internal/artifactwire
 internal/app/{query,report}, internal/adapters/* -> internal/strictjson
@@ -80,21 +82,11 @@ namespaces and their descendants:
 - Production files cannot import `internal/testsupport` or
   `internal/adapters/fakeprovider`.
 
-The CLI package must declare exactly one `ReviewRequest`, as a direct alias
-of `internal/app/reviewrun.Request`. MCP entrypoint packages cannot import the
-CLI namespace. In `internal/composition/mcp_backend.go`, the route guard rejects
-CLI `Parse` and `ParseResolved` references, `Application.Run` method expressions,
-and direct `Run` calls or method values through identified backend Application
-fields. Protected CLI dot imports are rejected.
-
-Backend and field value matching follows parentheses, dereference and
-address-of wrappers (`ParenExpr`, `StarExpr` and `UnaryExpr` with `token.AND`),
-including mixed nesting, while retaining lexical declaration identity.
-Import-qualifier and type matching remain separate. Unrelated local and
-parameter objects retain separate identity.
-Calls, indexing, type assertions, receives and other operators stop the value
-walk. Assignment aliases, interface flow and call graphs remain outside this
-syntax check and require typed-pipeline tests and review.
+The CLI package declares exactly one `ReviewRequest`, a direct alias of
+`internal/app/reviewrun.Request`. The import guard rejects the CLI namespace
+and its descendants in `internal/composition/mcp_backend.go` and in MCP
+entrypoint packages, regardless of import alias. Pipeline tests cover typed
+dispatch, admission order, and each transport's projections.
 
 The general dependency check retains its existing build-ignore policy.
 Test-only fake-provider consumers and legitimate CLI dispatch elsewhere in
@@ -176,12 +168,14 @@ the caller selected roles explicitly, including automatic artist intent after
 repeated resolution. This selection grants no source or execution authority.
 
 CLI parsing retains its flag grammar, validation order, 12000-byte objective
-bound and request JSON projection. Its `ReviewRequest` is an alias of the
-application value; the temporary syntax draft exists only while parsing flags.
+bound and request JSON projection. Its `ReviewRequest` aliases the application
+value. The temporary syntax draft exists only while parsing flags.
 MCP validates its public JSON grammar and 4096-byte objective bound, then maps
-fields directly through `mcpentry.NewReviewRequest`. Composition passes that
-request to the existing execution or preflight bridge without constructing argv
-or parsing a CLI invocation.
+fields directly through `mcpentry.NewReviewRequest`. Both transports invoke
+`reviewrun.PreflightReview` or `reviewrun.StartReviewRun` with the typed
+request and the anchored root. The application prepares the per-request
+service and validates its typed result. Each transport projects its own
+response.
 
 MCP preserves empty objective and empty role-list normalization, canonical role
 ordering, and rejection of control characters and objectives beginning with
@@ -189,9 +183,11 @@ ordering, and rejection of control characters and objectives beginning with
 identity, objective syntax, roles and binding in their existing order. Direct
 backend callers retain the former mapping's 12000-byte objective guard and CSV
 role normalization; the public tool handler remains bounded at 4096 bytes.
-Transport envelopes, startup-lease revalidation and deferred preparation stay
-with their existing owners. Source admission, provider construction and
-publication still require the later live execution checks.
+MCP revalidates its startup lease before dispatch. Composition injects
+separate preflight and execution factories into the application. The
+preflight factory supplies sources and configured policy. Execution constructs
+its live authority when requested, then admits the original source before
+provider qualification and publication.
 
 ## Configuration admission ownership
 
@@ -238,11 +234,17 @@ The source and native-home confirmation positions are unchanged.
 publication query and the bounded diagnostic query port. It checks the resolved
 artifact root and run identity, falls back only for a complete missing-only
 cause tree, and merges diagnostic summaries through the resolved session/run
-lookup for noncommitted publication status. Committed status never consults
-diagnostics. Its result distinguishes publication, diagnostic-only and
-unavailable status, retaining the original error and acquisition phase for the
-transport's existing failure projection. `RunStatusView` at the CLI boundary is
+lookup for noncommitted publication status. Committed status may include a
+best-effort coordination summary from the same run. The service distinguishes
+publication, diagnostic-only and unavailable status. It retains the original
+error and acquisition phase for the transport's failure projection. `RunStatusView` at the CLI boundary is
 an alias of the application-owned safe publication view.
+
+The shared publication query adapter forwards verified reads to `query` and
+maps verified publication status for both transports. Its report-content
+method calls `report.ReadContent`. Whole-report rendering borrows the query's
+already verified snapshot, and role reports use the same snapshot's support
+index. Query rechecks publication identity before returning either chunk.
 
 A missing-only tree may contain ordinary or typed single-error wrappers,
 single-child joins and joins made entirely of missing causes. An independent
@@ -460,10 +462,11 @@ to the process-scoped `Serve` context. SIGINT, SIGTERM, or transport shutdown
 therefore cancels and drains provider and publication work instead of leaving a
 late child execution.
 
-Preflight v9 returns source selection identity, candidate counts, transmission
-routes, warnings and execution budget. MCP omits the native read plan. Preflight
-does not reserve state or supply a content fingerprint; execution separately
-compares the independently observed project binding before qualification. Committed report and evidence bytes
+Preflight v13 returns source selection identity, candidate counts, transmission
+routes, warnings and execution budget. MCP returns a read count in place of the
+native read plan. Preflight is provider-free and reports selection metadata.
+Execution separately compares the observed project binding before
+qualification. Committed report and evidence bytes
 are re-verified for every resource read and divided into canonical byte-offset
 chunks no larger than 16 KiB. UTF-8 report chunks never split a code point;
 text evidence uses UTF-8 and binary content uses the MCP blob form. Full-content digest,

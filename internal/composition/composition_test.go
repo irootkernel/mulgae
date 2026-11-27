@@ -24,7 +24,6 @@ import (
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
-	mulgaeentry "github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -565,8 +564,8 @@ func TestReviewCompositionCleanupPreservesUndrainedNamespace(t *testing.T) {
 
 type failingReviewRunService struct{ err error }
 
-func (service failingReviewRunService) StartReviewRun(context.Context, mulgaeentry.ReviewRequest, ports.AnchoredRoot) (mulgaeentry.ReviewRunResult, error) {
-	return mulgaeentry.ReviewRunResult{}, service.err
+func (service failingReviewRunService) StartReviewRun(context.Context, reviewrun.Request, ports.AnchoredRoot) (reviewrun.RunResult, error) {
+	return reviewrun.RunResult{}, service.err
 }
 
 type retainedLiveCleanupFailure struct {
@@ -587,7 +586,7 @@ func TestReviewCompositionRetainsTemporaryRootsUntilLiveCleanupCompletes(t *test
 	cause := errors.New("provider drain remains unproven")
 	retained := &reviewrun.LiveRunCleanup{}
 	service := &rootCleaningReviewRunService{inner: failingReviewRunService{err: retainedLiveCleanupFailure{cause: cause, cleanup: retained}}, graph: &productionRuntimeGraph{namespaceRoot: namespace, workspaceRoot: workspace}}
-	_, err := service.StartReviewRun(context.Background(), mulgaeentry.ReviewRequest{}, ports.AnchoredRoot{})
+	_, err := service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
 	if owner, ok := reviewrun.LiveCleanupFromError(err); !ok || owner != retained || !errors.Is(err, cause) {
 		t.Fatalf("composition lost live cleanup ownership: %v", err)
 	}
@@ -597,7 +596,7 @@ func TestReviewCompositionRetainsTemporaryRootsUntilLiveCleanupCompletes(t *test
 		}
 	}
 	service.inner = failingReviewRunService{err: cause}
-	_, err = service.StartReviewRun(context.Background(), mulgaeentry.ReviewRequest{}, ports.AnchoredRoot{})
+	_, err = service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
 	if !errors.Is(err, cause) {
 		t.Fatal("terminal cleanup lost the original failure")
 	}
@@ -610,8 +609,8 @@ func TestReviewCompositionRetainsTemporaryRootsUntilLiveCleanupCompletes(t *test
 
 type failingReviewPreflightService struct{ err error }
 
-func (service failingReviewPreflightService) PreflightReview(context.Context, mulgaeentry.ReviewRequest, ports.AnchoredRoot) (mulgaeentry.ReviewPreflightResult, error) {
-	return mulgaeentry.ReviewPreflightResult{}, service.err
+func (service failingReviewPreflightService) PreflightReview(context.Context, reviewrun.Request, ports.AnchoredRoot) (reviewrun.PreflightResult, error) {
+	return reviewrun.PreflightResult{}, service.err
 }
 
 func TestReviewPreflightCompositionCleansTemporaryRootAfterMaterializationFailure(t *testing.T) {
@@ -625,7 +624,7 @@ func TestReviewPreflightCompositionCleansTemporaryRootAfterMaterializationFailur
 		inner:         failingReviewPreflightService{err: materializationErr},
 		workspaceRoot: workspaceRoot,
 	}
-	_, err = service.PreflightReview(context.Background(), mulgaeentry.ReviewRequest{}, ports.AnchoredRoot{})
+	_, err = service.PreflightReview(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
 	if !errors.Is(err, materializationErr) {
 		t.Fatalf("preflight error = %v, want materialization failure", err)
 	}
@@ -659,7 +658,7 @@ func TestReviewCompositionCleanupFailureIsArtifactFailureAndPreservesPrimaryErro
 		inner: failingReviewRunService{err: primary},
 		graph: &productionRuntimeGraph{namespaceRoot: lockedRoot, workspaceRoot: removableRoot},
 	}
-	_, err = service.StartReviewRun(context.Background(), mulgaeentry.ReviewRequest{}, ports.AnchoredRoot{})
+	_, err = service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
 	if !errors.Is(err, primary) {
 		t.Fatalf("cleanup error lost primary failure: %v", err)
 	}
@@ -690,17 +689,17 @@ func TestUnavailableBuildMetadataIsArtifactFailure(t *testing.T) {
 func TestDeferredReviewRunServiceDoesNotComposeAtConstruction(t *testing.T) {
 	sentinel := errors.New("composed on demand")
 	compositions := 0
-	service := newDeferredReviewRunService(func(context.Context, ports.AnchoredRoot) (mulgaeentry.ReviewRunService, error) {
+	service := reviewrun.NewDeferredRunService(func(context.Context, ports.AnchoredRoot) (reviewrun.RunService, error) {
 		compositions++
 		return nil, sentinel
 	})
-	if _, ok := service.(mulgaeentry.ReviewRunServicePreparer); !ok {
+	if _, ok := service.(reviewrun.RunServicePreparer); !ok {
 		t.Fatal("deferred review service does not expose preparation boundary")
 	}
 	if compositions != 0 {
 		t.Fatalf("review compositions at construction = %d, want 0", compositions)
 	}
-	_, err := service.StartReviewRun(context.Background(), mulgaeentry.ReviewRequest{}, ports.AnchoredRoot{})
+	_, err := service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
 	if !errors.Is(err, sentinel) || compositions != 1 {
 		t.Fatalf("deferred review = error %v compositions %d, want sentinel/1", err, compositions)
 	}

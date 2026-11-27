@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,7 +14,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/domain"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
-	mulgaeentry "github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -29,7 +29,7 @@ func TestMCPStatusAcquisitionCharacterization(t *testing.T) {
 	}
 	queries := &mcpQueryFake{resolveErr: ports.ErrPublicationRunNotFound}
 	diagnostics := &mcpDiagnosticQueryFake{status: status}
-	backend, err := newMCPBoundTestBackend(root, artifact, &mulgaeentry.Application{}, queries, diagnostics, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(root, artifact, reviewrun.NewUnavailableRunService(nil), queries, diagnostics, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}

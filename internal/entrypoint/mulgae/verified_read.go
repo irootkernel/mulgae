@@ -10,7 +10,6 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/report"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -198,32 +197,6 @@ func queryFindingID(value string) bool {
 		}
 	}
 	return true
-}
-
-func (adapter publicationQueryAdapter) Inspect(ctx context.Context, run ports.PublicationRun, binding domain.ProjectBinding, request query.InspectionRequest) (query.Inspection, error) {
-	return adapter.service.Inspect(ctx, run, binding, request)
-}
-func (adapter publicationQueryAdapter) ReadRequirement(ctx context.Context, run ports.PublicationRun, binding domain.ProjectBinding, id string, continuation query.ContentContinuation) (query.ContentChunk, error) {
-	return adapter.service.ReadRequirement(ctx, run, binding, id, continuation)
-}
-
-func (adapter publicationQueryAdapter) ReadFinding(ctx context.Context, run ports.PublicationRun, binding domain.ProjectBinding, id string, continuation query.ContentContinuation) (query.ContentChunk, error) {
-	return adapter.service.ReadFinding(ctx, run, binding, id, continuation)
-}
-
-func (adapter publicationQueryAdapter) ReadReport(ctx context.Context, run ports.PublicationRun, binding domain.ProjectBinding, role string, continuation query.ContentContinuation) (query.ContentChunk, error) {
-	return report.ReadContent(ctx, adapter.service, run, binding, role, continuation)
-}
-func (adapter publicationQueryAdapter) ReadEvidence(ctx context.Context, run ports.PublicationRun, binding domain.ProjectBinding, finding, target string, index int, continuation query.ContentContinuation) (query.ContentChunk, error) {
-	return adapter.service.ReadEvidence(ctx, run, binding, finding, target, index, continuation)
-}
-
-func (adapter publicationQueryAdapter) ReadSourceEvidence(ctx context.Context, run ports.PublicationRun, binding domain.ProjectBinding, finding, source string, index int, continuation query.ContentContinuation) (query.ContentChunk, error) {
-	return adapter.service.ReadSourceEvidence(ctx, run, binding, finding, source, index, continuation)
-}
-
-func (adapter publicationQueryAdapter) ReadSourceImage(ctx context.Context, run ports.PublicationRun, binding domain.ProjectBinding, source, side, path string, continuation query.ContentContinuation) (query.ContentChunk, error) {
-	return adapter.service.ReadSourceImage(ctx, run, binding, source, side, path, continuation)
 }
 
 func (application *Application) handleVerifiedRead(ctx context.Context, invocation Invocation, root string) (result execution) {

@@ -453,8 +453,9 @@ corpus unchanged.
 ## Ownership guard and relocation checks
 
 Run the ownership roots to check dependency direction, the canonical request
-alias and the MCP route. The controls cover allowed and rejected syntax,
-lexical shadowing, expression boundaries and inspection failures.
+alias and the MCP import boundary. The controls cover import aliases, namespace
+matching, inactive files and inspection failures. Typed workflow tests cover
+request dispatch and admission order.
 
 Use bounded relocation comparisons for the three
 [internal file boundaries](../architecture/README.md#internal-file-responsibilities). Inventory every Go file in the affected
@@ -475,7 +476,15 @@ complement each other; these focused checks supplement the standard local gates.
 Ownership guards and their controls:
 
 ```sh
-./dev go test -p 1 -race -count=1 ./internal/architecture -run '^(TestEstablishedOwnershipDependencyDirection|TestTypedReviewRequestOwnership|TestMCPParserRouteOwnership|TestEstablishedOwnershipDependencyControls|TestTypedReviewRequestOwnershipControls|TestMCPParserRouteControls|TestOwnershipInspectionFailures|TestTestSupportDependencyControls|TestTestSupportDependencyDirection)$'
+./dev go test -p 1 -race -count=1 ./internal/architecture -run '^(TestEstablishedOwnershipDependencyDirection|TestTypedReviewRequestOwnership|TestMCPCLIImportOwnership|TestEstablishedOwnershipDependencyControls|TestTypedReviewRequestOwnershipControls|TestMCPCLIImportControls|TestProductionDependencyDirection|TestOwnershipInspectionFailures|TestTestSupportDependencyControls|TestTestSupportDependencyDirection)$'
+```
+
+#### Shared review workflow and CLI grammar
+
+```sh
+./dev go test -p 1 -race -count=1 ./internal/app/reviewrun -run '^(TestSharedReviewEntrypointAvailabilityGuards|TestSharedReviewWorkflowPreservesPreparationAndValidationFailures|TestResolvedReviewRunRequestValidation|TestPolicyReviewRunServiceUsesProjectDefaultOrExactExplicitSubset|TestPolicyReviewRunServiceResolvesArtistOverridesAgainstConfigV1Defaults)$'
+./dev go test -p 1 -race -count=1 ./internal/composition -run '^TestTypedReviewWorkflowCLIAndMCP$'
+./dev go test -p 1 -race -count=1 ./internal/entrypoint/mulgae -run '^TestParseLiveReviewSelectorsAndIndependentBinding$'
 ```
 
 After the query excerpt move:

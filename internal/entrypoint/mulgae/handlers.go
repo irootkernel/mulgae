@@ -149,32 +149,42 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 		if err != nil {
 			return execution{failureData: reviewPreflightFailureJSON(), failure: executionFailureFor(invocation.Command(), err, domain.FailureConfiguration)}
 		}
-		result, err := application.PreflightReview(ctx, request, projectRoot)
+		result, err := reviewrun.PreflightReview(ctx, application.reviewRuns, request, projectRoot)
 		if err != nil {
-			var validation *reviewPreflightValidationFailure
-			if errors.As(err, &validation) {
-				message := "Review preflight validation failed at stage review.preflight.validate: invariant=" + validation.invariant
+			if errors.Is(err, reviewrun.ErrPreflightResultInvariant) {
+				const code = "preflight_result_validation_failed"
+				message := "Review preflight validation failed at stage review.preflight.validate: invariant=result_projection"
 				message += "; hint: run mulgae doctor."
 				return execution{failureData: reviewPreflightFailureJSON(), failure: &executionFailure{
-					class: domain.FailureInternal, code: validation.code, message: message,
-					humanMessage: "mulgae: " + validation.code + " at review.preflight.validate; hint: run mulgae doctor",
+					class: domain.FailureInternal, code: code, message: message,
+					humanMessage: "mulgae: " + code + " at review.preflight.validate; hint: run mulgae doctor",
 					retryable:    false, hasRetryable: true, stage: "review.preflight.validate", exit: app.ExitCodeInternal,
 					recommendedNextCommand: "mulgae doctor",
 				}}
 			}
 			return execution{failureData: reviewPreflightFailureJSON(), failure: executionFailureFor(invocation.Command(), classifyHandlerFailure("cli.review.preflight", domain.FailureConfiguration, "review preflight failed", err), domain.FailureConfiguration)}
 		}
-		data, err := reviewPreflightSuccessJSON(result)
+		wire := projectReviewPreflight(result)
+		if wire.SchemaVersion != reviewPreflightSchemaVersion || len(wire.Target) == 0 || wire.Warnings == nil ||
+			wire.Transmissions == nil || wire.Budget.RolePaths == nil || wire.ReadPlan == nil || len(wire.ReadPlan) != result.ReadCount() {
+			return execution{failureData: reviewPreflightFailureJSON(), failure: executionFailureFor(invocation.Command(), reviewrun.ErrPreflightResultInvariant, domain.FailureInternal)}
+		}
+		data, err := reviewPreflightSuccessJSON(wire)
 		if err != nil {
 			return execution{failureData: reviewPreflightFailureJSON(), failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
 		}
-		return execution{human: renderReviewPreflightHuman(result), data: data, exit: app.ExitCodeSuccess}
+		return execution{human: renderReviewPreflightHuman(wire), data: data, exit: app.ExitCodeSuccess}
 	}
 	projectRoot, _, err := publicationRoots(canonicalProjectRoot)
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureConfiguration)}
 	}
-	result, err := application.StartReviewRun(ctx, request, projectRoot)
+	var result reviewrun.RunResult
+	if nilApplicationDependency(application.writer) {
+		err = typedHandlerFailure("review.start", domain.FailureInternal, "review application is unavailable", nil)
+	} else {
+		result, err = reviewrun.StartReviewRun(ctx, application.reviewRuns, request, projectRoot)
+	}
 	if err != nil {
 		failureData, dataErr := reviewFailureResultJSON(err)
 		if dataErr != nil {
@@ -182,7 +192,7 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 		}
 		return execution{failureData: failureData, failure: executionFailureFor(invocation.Command(), classifyHandlerFailure("cli.review", domain.FailureProviderUnavailable, "review service failed", err), domain.FailureProviderUnavailable)}
 	}
-	sessionID, runID := result.SessionID(), result.RunID()
+	sessionID, runID := result.SessionID().String(), result.RunID().String()
 	runManifestURI, reviewArtifactURI := result.RunManifestURI(), result.ReviewArtifactURI()
 	roleReportURIs := make([]struct {
 		Role string `json:"role"`
@@ -194,10 +204,7 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 			URI  string `json:"uri"`
 		}{Role: report.Role, URI: report.URI})
 	}
-	exit, reasons, err := committedTerminalOutcome(result.TerminalExit())
-	if err != nil {
-		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
-	}
+	exit, reasons := committedTerminalOutcome(result.TerminalExit())
 	reasonDetails, err := committedProviderFailureReasons(result.TerminalProviderFailures())
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
@@ -219,7 +226,7 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 		Guarded              bool   `json:"guarded"`
 		ProjectBinding       string `json:"project_binding"`
 		SourceIdentitySHA256 string `json:"source_identity_sha256"`
-	}{"review_started", sessionID, runID, runManifestURI, reviewArtifactURI, roleReportURIs, result.Guarded(), result.ProjectBinding(), result.SourceIdentitySHA256()})
+	}{"review_started", sessionID, runID, runManifestURI, reviewArtifactURI, roleReportURIs, result.Guarded(), result.ProjectBinding().String(), result.SourceIdentitySHA256()})
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
 	}
@@ -239,59 +246,6 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 		committedReasons:       reasons,
 		committedReasonDetails: reasonDetails,
 	}
-}
-
-// PreflightReview admits and validates the execution-free review projection
-// through the same configured authority used by the CLI.
-func (application *Application) PreflightReview(
-	ctx context.Context,
-	request ReviewRequest,
-	projectRoot ports.AnchoredRoot,
-) (ReviewPreflightResult, error) {
-	if application == nil || !projectRoot.Valid() || !request.Preflight() || nilApplicationDependency(application.reviewRuns) {
-		return ReviewPreflightResult{}, typedHandlerFailure("review.preflight", domain.FailureInternal, "review preflight application is unavailable", nil)
-	}
-	preflight, ok := application.reviewRuns.(ReviewPreflightService)
-	if !ok || nilApplicationDependency(preflight) {
-		return ReviewPreflightResult{}, typedHandlerFailure("review.preflight", domain.FailureProviderUnavailable, "review preflight authority is unavailable", nil)
-	}
-	result, err := preflight.PreflightReview(ctx, request, projectRoot)
-	if err != nil {
-		return ReviewPreflightResult{}, classifyHandlerFailure("review.preflight", domain.FailureConfiguration, "review preflight failed", err)
-	}
-	if err := result.Validate(); err != nil {
-		return ReviewPreflightResult{}, typedHandlerFailure("review.preflight.validate", domain.FailureInternal, "review preflight projection is invalid", err)
-	}
-	return result, nil
-}
-
-// StartReviewRun preserves the CLI review preparation, private publication
-// root, execution, and terminal validation sequence for other local entrypoints.
-func (application *Application) StartReviewRun(
-	ctx context.Context,
-	request ReviewRequest,
-	projectRoot ports.AnchoredRoot,
-) (ReviewRunResult, error) {
-	if application == nil || nilApplicationDependency(application.reviewRuns) ||
-		nilApplicationDependency(application.writer) || !projectRoot.Valid() {
-		return ReviewRunResult{}, typedHandlerFailure("review.start", domain.FailureInternal, "review application is unavailable", nil)
-	}
-	reviewRuns := application.reviewRuns
-	var err error
-	if preparer, ok := reviewRuns.(ReviewRunServicePreparer); ok {
-		reviewRuns, err = preparer.PrepareReviewRun(ctx, projectRoot)
-		if err != nil {
-			return ReviewRunResult{}, classifyHandlerFailure("review.start", domain.FailureProviderUnavailable, "review service preparation failed", err)
-		}
-	}
-	result, err := reviewRuns.StartReviewRun(ctx, request, projectRoot)
-	if err != nil {
-		return ReviewRunResult{}, classifyHandlerFailure("review.start", domain.FailureProviderUnavailable, "review service failed", err)
-	}
-	if err := result.Validate(); err != nil {
-		return ReviewRunResult{}, typedHandlerFailure("review.start", domain.FailureInternal, "review result is invalid", err)
-	}
-	return result, nil
 }
 
 func reviewFailureResultJSON(err error) ([]byte, error) {
@@ -482,33 +436,13 @@ func validCommandRunID(value string) bool {
 	_, err := domain.ParseRunID(value)
 	return err == nil
 }
-func committedTerminalOutcome(terminalExit domain.OperationalExitDecision) (app.ExitCode, []string, error) {
+func committedTerminalOutcome(terminalExit domain.OperationalExitDecision) (app.ExitCode, []string) {
 	reasons := terminalExit.Reasons()
-	if len(reasons) == 0 {
-		return app.ExitCodeInternal, nil, errors.New("committed terminal exit authority is missing")
+	reasonCodes := make([]string, 0, len(reasons))
+	for _, reason := range reasons {
+		reasonCodes = append(reasonCodes, reason.ReasonCode())
 	}
-	input, err := domain.NewOperationalExitInput(reasons)
-	if err != nil {
-		return app.ExitCodeInternal, nil, fmt.Errorf("committed terminal exit authority is invalid: %w", err)
-	}
-	reduced, err := domain.ReduceOperationalExit(input)
-	if err != nil || reduced.Code() != terminalExit.Code() {
-		return app.ExitCodeInternal, nil, errors.New("committed terminal exit authority is not reduced")
-	}
-	reasonCodes := make([]string, len(reasons))
-	for index, reason := range reasons {
-		reasonCodes[index] = reason.ReasonCode()
-	}
-	switch terminalExit.Code() {
-	case domain.ExitCommittedPass:
-		return app.ExitCodeSuccess, reasonCodes, nil
-	case domain.ExitCommittedCIRejected:
-		return app.ExitCodePolicy, reasonCodes, nil
-	case domain.ExitIncompleteCoverage:
-		return app.ExitCodeReadiness, reasonCodes, nil
-	default:
-		return app.ExitCodeInternal, nil, fmt.Errorf("terminal exit %d is not a committed P2 outcome", terminalExit.Code())
-	}
+	return app.ExitCode(terminalExit.Code()), reasonCodes
 }
 
 func (application *Application) handleHelp(ctx context.Context, invocation Invocation) execution {
@@ -1162,10 +1096,10 @@ func (application *Application) handleStatus(ctx context.Context, invocation Inv
 
 // CLI failure wrapping stays at the transport boundary; acquisition receives the
 // same original classified error tree that status used before extraction.
-type cliStatusPublicationQuery struct{ PublicationQueryService }
+type cliStatusPublicationQuery struct{ runstatus.PublicationQueries }
 
 func (query cliStatusPublicationQuery) ResolveRun(ctx context.Context, root ports.AnchoredRoot, runID domain.RunID) (ports.PublicationRun, error) {
-	run, err := query.PublicationQueryService.ResolveRun(ctx, root, runID)
+	run, err := query.PublicationQueries.ResolveRun(ctx, root, runID)
 	if err != nil {
 		return ports.PublicationRun{}, classifyHandlerFailure("cli.query", domain.FailureArtifact, "publication run resolution failed", err)
 	}

@@ -19,7 +19,6 @@ import (
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
-	mulgaeentry "github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -506,7 +505,7 @@ func TestRootCleaningReviewRunServiceRetainedErrorClosesTerminalSessionWhileKeep
 			terminalSession: stub,
 		},
 	}
-	_, err := service.StartReviewRun(context.Background(), mulgaeentry.ReviewRequest{}, ports.AnchoredRoot{})
+	_, err := service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
 	if owner, ok := reviewrun.LiveCleanupFromError(err); !ok || owner != retained || !errors.Is(err, cause) {
 		t.Fatalf("retained error lost live cleanup ownership: %v", err)
 	}

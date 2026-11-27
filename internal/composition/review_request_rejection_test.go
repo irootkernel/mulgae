@@ -19,7 +19,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
-	mulgaeentry "github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -69,11 +68,11 @@ func (capture *rejectionCapture) failure() error {
 	failure, _ := domain.NewFailure("test.capture", domain.FailureArtifact, "captured review request", nil)
 	return failure
 }
-func (capture *rejectionCapture) StartReviewRun(context.Context, mulgaeentry.ReviewRequest, ports.AnchoredRoot) (mulgaeentry.ReviewRunResult, error) {
-	return mulgaeentry.ReviewRunResult{}, capture.failure()
+func (capture *rejectionCapture) StartReviewRun(context.Context, reviewrun.Request, ports.AnchoredRoot) (reviewrun.RunResult, error) {
+	return reviewrun.RunResult{}, capture.failure()
 }
-func (capture *rejectionCapture) PreflightReview(context.Context, mulgaeentry.ReviewRequest, ports.AnchoredRoot) (mulgaeentry.ReviewPreflightResult, error) {
-	return mulgaeentry.ReviewPreflightResult{}, capture.failure()
+func (capture *rejectionCapture) PreflightReview(context.Context, reviewrun.Request, ports.AnchoredRoot) (reviewrun.PreflightResult, error) {
+	return reviewrun.PreflightResult{}, capture.failure()
 }
 
 type rejectionObservation struct {
@@ -92,12 +91,12 @@ func observeReviewRejection(t *testing.T, test reviewRejectionCase, preflight bo
 	root := mustMCPRoot(t, canonicalTestTempDir(t))
 	artifact := mustMCPRoot(t, filepath.Join(root.String(), ".mulgae"))
 	capture := &rejectionCapture{}
-	backend, err := newMCPBoundTestBackend(root, artifact, newMCPTestApplicationWithReviewRuns(t, &mcpQueryFake{}, capture), &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(root, artifact, capture, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if test.unavailable {
-		backend.application = nil
+		backend.reviewRuns = nil
 	}
 	input := mcpentry.RunReviewInput{Target: test.target, Objective: test.objective, ExpectedProjectBinding: test.binding, Roles: test.roles}
 	if test.bound {
@@ -148,15 +147,35 @@ func projectReviewRejection(t *testing.T, failure error, preflight bool) mcpentr
 
 func callReviewRejectionTool(t *testing.T, backend mcpentry.Backend, preflight bool, inputFields mcpentry.RunReviewInput) mcpentry.ToolResult {
 	t.Helper()
+	tool := "run_review"
+	if preflight {
+		tool = "preflight_review"
+	}
+	var result mcpentry.ToolResult
+	withReviewToolClient(t, backend, func(call reviewToolCall) {
+		raw := call(tool, inputFields)
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if result.Outcome != "error" || result.Data != nil || result.Error == nil {
+		t.Fatalf("SDK error envelope: %+v", result)
+	}
+	return result
+}
+
+type reviewToolCall func(string, any) json.RawMessage
+
+func withReviewToolClient(t *testing.T, backend mcpentry.Backend, use func(reviewToolCall)) {
+	t.Helper()
 	schema, err := os.ReadFile(filepath.Join("..", "builtin", "assets", "schemas", "mulgae-mcp-tool-result.v1.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	serverInput, input := io.Pipe()
 	output, serverOutput := io.Pipe()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	defer input.Close()
 	defer output.Close()
 	done := make(chan error, 1)
 	go func() {
@@ -164,37 +183,43 @@ func callReviewRejectionTool(t *testing.T, backend mcpentry.Backend, preflight b
 		defer serverInput.Close()
 		done <- mcpentry.Serve(ctx, serverInput, serverOutput, mcpentry.Config{Name: "mulgae", Version: "test", ProjectRoot: "/fixture", Backend: backend, NewRequestID: func() (string, error) { return rejectionRequestID, nil }, ToolResultSchema: schema})
 	}()
-	tool := "run_review"
-	if preflight {
-		tool = "preflight_review"
-	}
-	fields, err := json.Marshal(inputFields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + string(fields) + `,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}` + "\n"
-	if _, err := io.WriteString(input, request); err != nil {
-		t.Fatal(err)
-	}
-	var response struct {
-		Error  json.RawMessage
-		Result struct {
-			StructuredContent mcpentry.ToolResult
-			IsError           bool
+	defer func() {
+		_ = input.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
 		}
-	}
-	if err := json.NewDecoder(output).Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	_ = input.Close()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	result := response.Result.StructuredContent
-	if len(response.Error) != 0 || response.Result.IsError != (result.Outcome == "error") || result.SchemaVersion != "mulgae-mcp-tool-result.v1" || result.Tool != tool || result.RequestID != rejectionRequestID || result.Data != nil || result.Error == nil {
-		t.Fatalf("SDK error envelope: %+v", response)
-	}
-	return result
+	}()
+	decoder := json.NewDecoder(output)
+	id := 0
+	use(func(tool string, inputFields any) json.RawMessage {
+		t.Helper()
+		id++
+		fields, err := json.Marshal(inputFields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"%s","arguments":%s,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}`+"\n", id, tool, fields)
+		if _, err := io.WriteString(input, request); err != nil {
+			t.Fatal(err)
+		}
+		var response struct {
+			Error  json.RawMessage
+			Result struct {
+				StructuredContent json.RawMessage
+				IsError           bool
+			}
+		}
+		if err := decoder.Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		var projected mcpentry.ToolResult
+		if len(response.Error) != 0 || json.Unmarshal(response.Result.StructuredContent, &projected) != nil ||
+			response.Result.IsError != (projected.Outcome == "error") || projected.SchemaVersion != "mulgae-mcp-tool-result.v1" ||
+			projected.Tool != tool || projected.RequestID != rejectionRequestID {
+			t.Fatalf("SDK envelope: error=%s content=%s", response.Error, response.Result.StructuredContent)
+		}
+		return response.Result.StructuredContent
+	})
 }
 
 type rejectionProjectionBackend struct {
@@ -264,7 +289,7 @@ func TestMCPPublicReviewPreservesFlaglikeSelectorRejection(t *testing.T) {
 			root := mustMCPRoot(t, canonicalTestTempDir(t))
 			artifact := mustMCPRoot(t, filepath.Join(root.String(), ".mulgae"))
 			capture := &rejectionCapture{}
-			backend, err := newMCPBoundTestBackend(root, artifact, newMCPTestApplicationWithReviewRuns(t, &mcpQueryFake{}, capture), &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+			backend, err := newMCPBoundTestBackend(root, artifact, capture, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
 			if err != nil {
 				t.Fatal(err)
 			}

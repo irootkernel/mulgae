@@ -27,6 +27,7 @@ import (
 	appquery "github.com/irootkernel/mulgae/internal/app/query"
 	appreport "github.com/irootkernel/mulgae/internal/app/report"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
+	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
@@ -167,12 +168,12 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 	}
 	build, buildErr := buildIdentityFrom(info, overrides.Version, overrides.Revision)
 	startupInspector := environment.NewStartupDiscoveryInspector(os.Getenv("PATH"), root)
-	reviewRuns := newDeferredReviewRunServiceWithPreflight(func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (mulgae.ReviewRunService, error) {
+	reviewRuns := reviewrun.NewDeferredRunServiceWithPreflight(func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.RunService, error) {
 		if buildErr != nil {
 			return nil, unavailableBuildMetadata(buildErr)
 		}
 		return composeReviewRuns(reviewContext, build, reviewRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore)
-	}, func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (mulgae.ReviewPreflightService, error) {
+	}, func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.PreflightService, error) {
 		return composeReviewPreflight(reviewContext, catalog, reviewRoot, gitAdapter)
 	})
 	heartbeats := deferredHeartbeatService{clock: clock, compose: func(heartbeatContext context.Context, heartbeatRoot ports.AnchoredRoot) (*productionRuntimeGraph, error) {
@@ -181,8 +182,8 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		}
 		return composeProductionRuntimeGraph(heartbeatContext, build, heartbeatRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore, environment.AccountObserver{})
 	}}
-	publicationQueries := mulgae.NewPublicationQueryService(queryService)
-	publicationReports := mulgae.NewPublicationReportService(reportService)
+	publicationQueries := runstatus.NewPublicationQueryService(queryService)
+	publicationReports := appreport.NewPublicationReportService(reportService)
 	diagnosticQueries := filesystem.NewDiagnosticStatusReader()
 	projectContexts, err := appquery.NewProjectContextService(gittarget.ProjectBindingObserver{})
 	if err != nil {
@@ -225,7 +226,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		return 10
 	}
 	if mcpMode {
-		backend, err := newMCPBackend(root, artifactRoot, application, publicationQueries, diagnosticQueries, publicationReports, runSelector)
+		backend, err := newMCPBackend(root, artifactRoot, reviewRuns, publicationQueries, diagnosticQueries, publicationReports, runSelector)
 		if err != nil {
 			writeDiagnostic(stderr, "mulgae: MCP application services are unavailable\n")
 			return 10

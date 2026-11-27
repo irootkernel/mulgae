@@ -5,6 +5,9 @@ package composition
 import (
 	"context"
 	"errors"
+	"github.com/irootkernel/mulgae/internal/app/report"
+	"github.com/irootkernel/mulgae/internal/app/reviewrun"
+	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +19,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/domain"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
-	mulgaeentry "github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -92,8 +94,8 @@ func inspectionContexts() *query.ProjectContextService {
 	service, _ := query.NewProjectContextService(inspectionContextObserver{})
 	return service
 }
-func newMCPBoundTestBackend(projectRoot, artifactRoot ports.AnchoredRoot, application *mulgaeentry.Application, queries mulgaeentry.PublicationQueryService, diagnostics ports.RuntimeDiagnosticQuery, reports mulgaeentry.PublicationReportService, enumerator *filesystem.RunSelector) (*mcpBackend, error) {
-	backend, err := newMCPBackend(projectRoot, artifactRoot, application, queries, diagnostics, reports, enumerator)
+func newMCPBoundTestBackend(projectRoot, artifactRoot ports.AnchoredRoot, reviewRuns reviewrun.RunService, queries runstatus.PublicationQueries, diagnostics ports.RuntimeDiagnosticQuery, reports report.PublicationReportService, enumerator *filesystem.RunSelector) (*mcpBackend, error) {
+	backend, err := newMCPBackend(projectRoot, artifactRoot, reviewRuns, queries, diagnostics, reports, enumerator)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +173,7 @@ func TestMCPInspectFallbackSuppressesPagedRequests(t *testing.T) {
 	}
 	queries := &mcpQueryFake{resolveErr: ports.ErrPublicationRunNotFound}
 	diagnostics := &mcpDiagnosticQueryFake{status: status}
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, &mulgaeentry.Application{}, queries, diagnostics, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil), queries, diagnostics, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,23 +3,28 @@
 package composition
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/irootkernel/mulgae/internal/adapters/environment"
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
+	appconfig "github.com/irootkernel/mulgae/internal/app/config"
+	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
 	mulgaeentry "github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"github.com/irootkernel/mulgae/internal/testsupport/haeparifixture"
+	"github.com/irootkernel/mulgae/internal/testsupport/preflightfixture"
 )
 
 const requirementsFixture = `{"schema_version":"mulgae-requirements-input.v1","requirements":[{"id":"R","text":"Private requirement phrase.","acceptance_criteria":["Private criterion phrase."],"owner_role":"logic"}]}`
@@ -54,18 +59,18 @@ func requirementsProject(t *testing.T, emptyCommit bool) (ports.AnchoredRoot, *g
 	return root, reader
 }
 
-func requirementsPreflight(t *testing.T, root ports.AnchoredRoot, reader ports.TrustedProjectReader, selector []string, extra ...string) (mulgaeentry.ReviewPreflightResult, error) {
+func requirementsPreflight(t *testing.T, root ports.AnchoredRoot, reader ports.TrustedProjectReader, selector []string, extra ...string) (reviewrun.PreflightResult, error) {
 	t.Helper()
 	argv := append([]string{"review"}, selector...)
 	argv = append(argv, "--roles", "logic", "--preflight", "--requirements", "requirements.json")
 	invocation, err := mulgaeentry.Parse(append(argv, extra...), root.String(), rejectionRequestID)
 	if err != nil {
-		return mulgaeentry.ReviewPreflightResult{}, err
+		return reviewrun.PreflightResult{}, err
 	}
 	catalog, _ := mustSharedCompositionTestAssets(t)
 	service, err := composeReviewPreflight(context.Background(), catalog, root, reader)
 	if err != nil {
-		return mulgaeentry.ReviewPreflightResult{}, err
+		return reviewrun.PreflightResult{}, err
 	}
 	request, _ := invocation.Review()
 	return service.PreflightReview(context.Background(), request, root)
@@ -93,11 +98,12 @@ func TestRequirementsPreflightAdmitsInputBeforeEveryNoChangeBranch(t *testing.T)
 			if err != nil {
 				t.Fatalf("valid local input %v: %v", selector, err)
 			}
-			if result.Requirements == nil || result.Requirements.SelectedCount != 1 || result.Requirements.EvaluationStatus != "not_run" || !result.Requirements.ExecutionAvailable || result.Requirements.ExtractionPolicy != "disabled" {
-				t.Fatalf("invalid admission summary: %+v", result.Requirements)
+			summary, present := result.Requirements()
+			if !present || len(summary.Items()) != 1 || !summary.ExecutionAvailable() || summary.ExtractionEnabled() {
+				t.Fatalf("invalid admission summary: %+v", summary)
 			}
-			if selector[0] != "--workspace" && result.Status != "no_change" {
-				t.Fatalf("selected empty tree changed: %v %s", selector, result.Status)
+			if selector[0] != "--workspace" && !result.NoChange() {
+				t.Fatalf("selected empty tree changed: %v %+v", selector, result)
 			}
 		}
 		entries, err := os.ReadDir(filepath.Join(root.String(), ".mulgae"))
@@ -130,8 +136,9 @@ func TestRequirementsPreflightRejectsStrictInputAndBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := requirementsPreflight(t, root, reader, []string{"--stage"})
-	if err != nil || result.Requirements.ExtractionPolicy != "enabled" {
-		t.Fatalf("configured extraction projection: %+v %v", result.Requirements, err)
+	summary, present := result.Requirements()
+	if err != nil || !present || !summary.ExtractionEnabled() {
+		t.Fatalf("configured extraction projection: %+v %v", summary, err)
 	}
 }
 
@@ -165,11 +172,12 @@ func TestRequirementsPreflightKeepsUntrackedInputOutsideSelectedGitEvidence(t *t
 		if err != nil {
 			t.Fatalf("local requirements with %v: %v", selector, err)
 		}
-		if result.Requirements == nil || result.Requirements.Items[0].RequirementID != "R" {
+		summary, present := result.Requirements()
+		if !present || len(summary.Items()) != 1 || summary.Items()[0].ID != "R" {
 			t.Fatal("untracked local input was lost")
 		}
-		for _, read := range result.ReadPlan {
-			if read.Path == "requirements.json" || read.Side == "worktree" {
+		for _, read := range result.ReadPlan() {
+			if read.Path.String() == "requirements.json" || read.Side == "worktree" {
 				t.Fatal("local input widened selected Git evidence")
 			}
 		}
@@ -195,77 +203,163 @@ func (writer *requirementsWriter) Write(ctx context.Context, request ports.Secur
 
 func TestIntegrationRequirementsPreflightCLIAndMCPRemainProviderFree(t *testing.T) {
 	root, reader := requirementsProject(t, true)
-	if err := os.WriteFile(filepath.Join(root.String(), "requirements.json"), []byte(requirementsFixture), 0644); err != nil {
+	const path = "requirements.json"
+	const objective = "Preserve behavior."
+	requirementsPath := filepath.Join(root.String(), path)
+	if err := os.WriteFile(requirementsPath, []byte(requirementsFixture), 0644); err != nil {
 		t.Fatal(err)
 	}
-	prepared := 0
+	provider := filepath.Join(canonicalTestTempDir(t), "grok")
+	providerMarker := provider + ".called"
+	if err := os.WriteFile(provider, []byte("#!/bin/sh\n: > \"$0.called\"\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	artifact := mustMCPRoot(t, filepath.Join(root.String(), ".mulgae"))
+	localConfig := strings.Replace(compositionLocalConfig, "/bin/grok", provider, 1)
+	if err := os.WriteFile(filepath.Join(artifact.String(), "local.yaml"), []byte(localConfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+	controller := haeparifixture.New(t)
+	t.Setenv("HAEPARI_HOME", controller.Home)
+	t.Setenv("HAEPARI_PARENT_CONTEXT", "")
+
+	prepared, preflightCalls := 0, 0
 	catalog, validator := mustSharedCompositionTestAssets(t)
-	runs := newDeferredReviewRunServiceWithPreflight(func(context.Context, ports.AnchoredRoot) (mulgaeentry.ReviewRunService, error) {
+	runs := reviewrun.NewDeferredRunServiceWithPreflight(func(context.Context, ports.AnchoredRoot) (reviewrun.RunService, error) {
 		prepared++
 		return nil, errors.New("provider preparation must not run")
-	}, func(ctx context.Context, root ports.AnchoredRoot) (mulgaeentry.ReviewPreflightService, error) {
+	}, func(ctx context.Context, root ports.AnchoredRoot) (reviewrun.PreflightService, error) {
+		preflightCalls++
 		return composeReviewPreflight(ctx, catalog, root, reader)
 	})
 	writer := &requirementsWriter{SecureFileWriter: filesystem.NewSecureWriter()}
-	application, err := mulgaeentry.NewApplication(mulgaeentry.Dependencies{Clock: mcpTestClock{}, RequestIDGenerator: mcpTestRequestIDs{}, Catalog: catalog, JSONSchemaValidator: validator, SecureWriter: writer, TrustedProjectReader: reader, EnvironmentInspector: environment.NewInspector(), ReviewRuns: runs, ProjectContexts: inspectionContexts(), PublicationQueries: &mcpQueryFake{}, PublicationReports: &mcpReportFake{}})
+	contexts, err := query.NewProjectContextService(gittarget.ProjectBindingObserver{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"review", "--stage", "--roles", "logic", "--requirements", "requirements.json", "--objective", "Preserve behavior.", "--output", "json"}
-	cli := application.Run(context.Background(), append(append([]string(nil), args...), "--preflight"), root.String())
-	if cli.ExitCode() != 0 {
-		t.Fatalf("CLI preflight: %s %s", cli.Stdout(), cli.Stderr())
-	}
-	var envelope struct {
-		SchemaVersion string `json:"schema_version"`
-		Result        struct {
-			Preflight mulgaeentry.ReviewPreflightResult `json:"preflight"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(cli.Stdout(), &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if envelope.SchemaVersion != "mulgae-command-result.v26" || bytes.Contains(cli.Stdout(), []byte("Private requirement")) || bytes.Contains(cli.Stdout(), []byte("Private criterion")) {
-		t.Fatal("preflight leaked prose or used obsolete envelope")
-	}
-	artifact, _ := ports.NewAnchoredRoot(filepath.Join(root.String(), ".mulgae"))
-	backend, err := newMCPBoundTestBackend(root, artifact, application, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	lease, err := contexts.Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := "requirements.json"
-	input := mcpentry.RunReviewInput{Target: mcpentry.ReviewTarget{Kind: "stage"}, Roles: []string{"logic"}, Objective: "Preserve behavior.", RequirementsPath: &path}
-	mcp, err := backend.PreflightReview(context.Background(), rejectionRequestID, input)
+	t.Cleanup(func() {
+		if err := lease.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	project, err := contexts.ReadLease(t.Context(), lease)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := json.Marshal(envelope.Result.Preflight.Requirements)
-	got, _ := json.Marshal(mcp.Data["requirements"])
-	if !bytes.Equal(got, want) {
-		t.Fatalf("CLI/MCP admission metadata differs: %s / %s", got, want)
-	}
-	if err := os.Remove(filepath.Join(root.String(), path)); err != nil {
+	application, err := mulgaeentry.NewApplication(mulgaeentry.Dependencies{Clock: mcpTestClock{}, RequestIDGenerator: mcpTestRequestIDs{}, Catalog: catalog, JSONSchemaValidator: validator, SecureWriter: writer, TrustedProjectReader: reader, EnvironmentInspector: environment.NewInspector(), ReviewRuns: runs, ProjectContexts: contexts, PublicationQueries: &mcpQueryFake{}, PublicationReports: &mcpReportFake{}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	failed := application.Run(context.Background(), append(append([]string(nil), args...), "--preflight"), root.String())
-	var failureEnvelope struct {
-		SchemaVersion string `json:"schema_version"`
-		Result        struct {
-			Kind          string `json:"kind"`
-			SchemaVersion string `json:"schema_version"`
-			Eligible      bool   `json:"eligible"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(failed.Stdout(), &failureEnvelope); err != nil {
+	backend, err := newMCPBackend(root, artifact, runs, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if failed.ExitCode() == 0 || failureEnvelope.SchemaVersion != "mulgae-command-result.v26" || failureEnvelope.Result.Kind != "review_preflight_failed" || failureEnvelope.Result.SchemaVersion != "mulgae-review-preflight.v13" || failureEnvelope.Result.Eligible {
-		t.Fatalf("preflight failure version projection: %s", failed.Stdout())
+	backend.projectContexts, backend.contextLease = contexts, lease
+
+	head, err := exec.CommandContext(t.Context(), "/usr/bin/git", "-C", root.String(), "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := backend.PreflightReview(context.Background(), rejectionRequestID, input); err == nil {
-		t.Fatal("MCP preflight admitted missing input")
+	// Pin the v13 projection and substitute identities derived from the fixture
+	// inputs. Each transport has its own expected read inventory shape.
+	source := fmt.Sprintf(`{"schema_version":"mulgae-live-source.v1","scope":"stage","operand":"","base_oid":%q,"head_oid":"","empty_base":false}`, strings.TrimSpace(string(head)))
+	wantPreflight := func(mcp bool) map[string]any {
+		want := (preflightfixture.Case{NoChange: true, Requirements: true}).Expected(t, mcp)
+		want["target"] = reviewWireObject(t, []byte(source))
+		want["source_identity_sha256"] = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(source)))
+		want["project_binding"] = project.ProjectBinding
+		want["configuration_sha256"] = appconfig.BundleSHA256([]byte(compositionProjectConfig), []byte(localConfig))
+		want["budget"].(map[string]any)["ceilings"].(map[string]any)["max_invocations_per_run"] = float64(2)
+		requirements := want["requirements"].(map[string]any)
+		requirements["input_sha256"] = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(requirementsFixture)))
+		requirements["items"] = []any{map[string]any{"requirement_id": "R", "owner_role": "logic"}}
+		if mcp {
+			want["read_count"] = float64(0)
+		} else {
+			want["read_plan"] = []any{}
+		}
+		return want
 	}
-	if prepared != 0 || writer.ensures != 0 || writer.writes != 0 {
-		t.Fatalf("provider/publication effects: prepare=%d ensure=%d write=%d", prepared, writer.ensures, writer.writes)
+	assertNoEffects := func(wantCalls int) {
+		t.Helper()
+		if preflightCalls != wantCalls || prepared != 0 || writer.ensures != 0 || writer.writes != 0 {
+			t.Fatalf("preflight=%d (want %d), execution prepare=%d, directory creates=%d, file writes=%d",
+				preflightCalls, wantCalls, prepared, writer.ensures, writer.writes)
+		}
+		if _, err := os.Stat(providerMarker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("provider acquired an execution effect: %v", err)
+		}
+		if requests := controller.HTTPRequestCount(); requests != 0 {
+			t.Fatalf("controller received %d HTTP requests after preflight call %d", requests, wantCalls)
+		}
+		if events := controller.Events(); len(events) != 0 {
+			t.Fatalf("preflight affected the coordination controller: %v", events)
+		}
+		entries, err := os.ReadDir(artifact.String())
+		if err != nil || len(entries) != 2 || entries[0].Name() != "config.yaml" || entries[1].Name() != "local.yaml" {
+			t.Fatalf("preflight created run or diagnostic state: %v / %v", entries, err)
+		}
 	}
+	args := []string{"review", "--stage", "--roles", "logic", "--requirements", path, "--objective", objective, "--output", "json", "--preflight"}
+	assertCLI := func(exit int, kind string, reasons []any, result map[string]any) {
+		t.Helper()
+		want := map[string]any{
+			"schema_version": "mulgae-command-result.v26", "command": "review", "completed_at": "2026-09-04T08:00:00.000Z",
+			"request": map[string]any{
+				"request_id": rejectionRequestID, "command": "review", "target": map[string]any{"kind": "stage", "value": ""},
+				"roles": []any{"logic"}, "role_selection": "explicit", "objective": objective, "requirements_path": path,
+				"artist_brief": nil, "artist_design_specs": []any{}, "session_id": nil, "preflight": true, "output_format": "json",
+			},
+			"exit": map[string]any{"code": float64(exit), "kind": kind}, "reasons": reasons, "result": result,
+		}
+		cli := application.Run(t.Context(), args, root.String())
+		if int(cli.ExitCode()) != exit || len(cli.Stderr()) != 0 || !reflect.DeepEqual(reviewWireObject(t, cli.Stdout()), want) {
+			t.Fatalf("CLI preflight exit %d: %s / %s, want %+v", cli.ExitCode(), cli.Stdout(), cli.Stderr(), want)
+		}
+	}
+
+	assertCLI(0, "success", []any{}, map[string]any{"kind": "review_preflight", "preflight": wantPreflight(false)})
+	assertNoEffects(1)
+	input := mcpentry.RunReviewInput{Target: mcpentry.ReviewTarget{Kind: "stage"}, Roles: []string{"logic"}, Objective: objective, RequirementsPath: new(path)}
+	withReviewToolClient(t, backend, func(call reviewToolCall) {
+		assertMCPReviewWire(t, call("preflight_review", input), "preflight_review", "success", wantPreflight(true), nil)
+	})
+	assertNoEffects(2)
+
+	if err := os.Remove(requirementsPath); err != nil {
+		t.Fatal(err)
+	}
+	assertCLI(8, "security", []any{map[string]any{
+		"category": "security", "code": "unsafe_source", "retryable": false, "artifact_uri": nil,
+		"message": "Review source admission failed at stage review.source; hint: run mulgae help workflows.",
+	}}, map[string]any{"kind": "review_preflight_failed", "schema_version": "mulgae-review-preflight.v13", "eligible": false})
+	assertNoEffects(3)
+	withReviewToolClient(t, backend, func(call reviewToolCall) {
+		assertMCPReviewWire(t, call("preflight_review", input), "preflight_review", "error", nil, map[string]any{
+			"class": "security", "code": "unsafe_source", "stage": "admission", "retryable": false, "session_id": nil, "run_id": nil,
+			"message": "Review source admission failed; run mulgae help workflows for source requirements.",
+		})
+	})
+	assertNoEffects(4)
+}
+
+type preflightTestWire struct {
+	ProjectBinding string                         `json:"project_binding"`
+	Capabilities   query.VerifiedReadCapabilities `json:"capabilities"`
+	Requirements   *struct {
+		InputSHA256   string `json:"input_sha256"`
+		SelectedCount int    `json:"selected_count"`
+		Items         []struct {
+			RequirementID string `json:"requirement_id"`
+			OwnerRole     string `json:"owner_role"`
+		} `json:"items"`
+		EvaluationStatus   string `json:"evaluation_status"`
+		ExtractionPolicy   string `json:"extraction_policy"`
+		SourceLimit        string `json:"source_limit"`
+		ExecutionAvailable bool   `json:"execution_available"`
+	} `json:"requirements"`
 }

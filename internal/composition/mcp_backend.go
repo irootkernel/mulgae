@@ -11,11 +11,11 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/app/query"
+	"github.com/irootkernel/mulgae/internal/app/report"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"github.com/irootkernel/mulgae/internal/domain"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
-	mulgaeentry "github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -26,26 +26,26 @@ type mcpBackend struct {
 	contextError    error
 	projectRoot     ports.AnchoredRoot
 	artifactRoot    ports.AnchoredRoot
-	application     *mulgaeentry.Application
-	queries         mulgaeentry.PublicationQueryService
+	reviewRuns      reviewrun.RunService
+	queries         runstatus.PublicationQueries
 	diagnostics     ports.RuntimeDiagnosticQuery
-	reports         mulgaeentry.PublicationReportService
+	reports         report.PublicationReportService
 	enumerator      *filesystem.RunSelector
 }
 
 func newMCPBackend(
 	projectRoot, artifactRoot ports.AnchoredRoot,
-	application *mulgaeentry.Application,
-	queries mulgaeentry.PublicationQueryService,
+	reviewRuns reviewrun.RunService,
+	queries runstatus.PublicationQueries,
 	diagnostics ports.RuntimeDiagnosticQuery,
-	reports mulgaeentry.PublicationReportService,
+	reports report.PublicationReportService,
 	enumerator *filesystem.RunSelector,
 ) (*mcpBackend, error) {
-	if !projectRoot.Valid() || !artifactRoot.Valid() || application == nil || queries == nil || diagnostics == nil || reports == nil || enumerator == nil {
+	if !projectRoot.Valid() || !artifactRoot.Valid() || reviewRuns == nil || queries == nil || diagnostics == nil || reports == nil || enumerator == nil {
 		return nil, fmt.Errorf("MCP backend: incomplete dependencies")
 	}
 	return &mcpBackend{
-		projectRoot: projectRoot, artifactRoot: artifactRoot, application: application,
+		projectRoot: projectRoot, artifactRoot: artifactRoot, reviewRuns: reviewRuns,
 		queries: queries, diagnostics: diagnostics, reports: reports, enumerator: enumerator,
 	}, nil
 }
@@ -69,25 +69,11 @@ func (backend *mcpBackend) PreflightReview(
 	if err := backend.checkReviewProject(ctx, input.ExpectedProjectBinding); err != nil {
 		return mcpentry.BackendResult{}, err
 	}
-	result, err := backend.application.PreflightReview(ctx, request, backend.projectRoot)
+	result, err := reviewrun.PreflightReview(ctx, backend.reviewRuns, request, backend.projectRoot)
 	if err != nil {
 		return mcpentry.BackendResult{}, err
 	}
-	data, err := summarizeMCPPreflight(result)
-	if err != nil {
-		return mcpentry.BackendResult{}, err
-	}
-	return mcpentry.BackendResult{Outcome: "success", Data: data}, nil
-}
-
-func summarizeMCPPreflight(result mulgaeentry.ReviewPreflightResult) (map[string]any, error) {
-	return map[string]any{
-		"schema_version": result.SchemaVersion, "status": result.Status, "qualification": result.Qualification, "requirements": result.Requirements,
-		"target": result.Target, "candidate_count": result.CandidateCount, "read_count": len(result.ReadPlan),
-		"warnings": result.Warnings, "transmissions": result.Transmissions, "budget": result.Budget,
-		"project_binding": result.ProjectBinding, "configuration_sha256": result.ConfigurationSHA256,
-		"source_identity_sha256": result.SourceIdentitySHA256, "capabilities": result.Capabilities,
-	}, nil
+	return mcpentry.ProjectReviewPreflight(result), nil
 }
 
 func (backend *mcpBackend) RunReview(
@@ -109,56 +95,11 @@ func (backend *mcpBackend) RunReview(
 	if err := backend.checkReviewProject(ctx, input.ExpectedProjectBinding); err != nil {
 		return mcpentry.BackendResult{}, err
 	}
-	result, err := backend.application.StartReviewRun(ctx, request, backend.projectRoot)
+	result, err := reviewrun.StartReviewRun(ctx, backend.reviewRuns, request, backend.projectRoot)
 	if err != nil {
 		return mcpentry.BackendResult{}, err
 	}
-	decision := result.TerminalExit()
-	outcome := "success"
-	if decision.Code() == domain.ExitCommittedCIRejected {
-		outcome = "request_changes"
-	}
-	reasons := make([]any, 0, len(decision.Reasons()))
-	for _, reason := range decision.Reasons() {
-		reasons = append(reasons, map[string]any{
-			"code": reason.ReasonCode(), "exit_code": int(reason.Code()),
-		})
-	}
-	reports := make([]any, 0, len(result.RoleReportURIs()))
-	for _, report := range result.RoleReportURIs() {
-		reports = append(reports, map[string]any{"role": report.Role, "uri": report.URI})
-	}
-	reportURI, err := mcpentry.NewReportResourceURI(result.RunID())
-	if err != nil {
-		return mcpentry.BackendResult{}, fmt.Errorf("MCP review report URI is invalid")
-	}
-	data := map[string]any{
-		"session_id": result.SessionID(), "run_id": result.RunID(),
-		"run_manifest_uri": result.RunManifestURI(), "review_artifact_uri": result.ReviewArtifactURI(),
-		"role_report_uris": reports, "report_resource_uri": reportURI,
-		"terminal_exit_code": int(decision.Code()), "reasons": reasons,
-		"guarded": result.Guarded(), "project_binding": result.ProjectBinding(), "source_identity_sha256": result.SourceIdentitySHA256(),
-	}
-	projectMCPIncompleteReview(data, result.CoverageStatus(), result.TerminalProviderFailures())
-	return mcpentry.BackendResult{Outcome: outcome, Data: data}, nil
-}
-
-func projectMCPIncompleteReview(data map[string]any, coverage domain.CoverageStatus, failures []reviewrun.ProviderExecutionFailure) {
-	if coverage != domain.CoverageIncomplete {
-		return
-	}
-	data["coverage_status"] = string(coverage)
-	roleFailures := make([]any, 0, len(failures))
-	for _, failure := range failures {
-		row := map[string]any{
-			"role": string(failure.Role()), "provider_instance": failure.ProviderInstance(), "reason_code": failure.ReasonCode(),
-		}
-		if failure.LoginRequired() {
-			row["login_guidance"] = "Authenticate outside Mulgae, then rerun."
-		}
-		roleFailures = append(roleFailures, row)
-	}
-	data["role_failures"] = roleFailures
+	return mcpentry.ProjectReviewRun(result)
 }
 
 func (backend *mcpBackend) ListRuns(ctx context.Context, input mcpentry.ListRunsInput) (map[string]any, error) {
@@ -418,13 +359,13 @@ func (backend *mcpBackend) resolveRun(ctx context.Context, raw string) (ports.Pu
 
 func (backend *mcpBackend) preflight(ctx context.Context) error {
 	if backend == nil || ctx == nil || !backend.projectRoot.Valid() || !backend.artifactRoot.Valid() ||
-		backend.application == nil || backend.queries == nil || backend.diagnostics == nil || backend.reports == nil || backend.enumerator == nil {
+		backend.reviewRuns == nil || backend.queries == nil || backend.diagnostics == nil || backend.reports == nil || backend.enumerator == nil {
 		return fmt.Errorf("MCP backend is unavailable")
 	}
 	return ctx.Err()
 }
 
-func projectMCPRunStatus(status mulgaeentry.RunStatusView, expectedSessionID domain.SessionID, expectedRunID domain.RunID) (map[string]any, error) {
+func projectMCPRunStatus(status runstatus.PublicationStatus, expectedSessionID domain.SessionID, expectedRunID domain.RunID) (map[string]any, error) {
 	projection := mcpentry.RunStatusProjection{
 		FailedRunRecovery: status.FailedRunRecovery,
 		SessionID:         status.SessionID, RunID: status.RunID,

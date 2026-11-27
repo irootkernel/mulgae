@@ -15,12 +15,25 @@ func TestParseLiveReviewSelectorsAndIndependentBinding(t *testing.T) {
 			t.Fatalf("%v: %v", selector, err)
 		}
 		request, _ := invocation.Review()
-		if !validReviewRunRequest(request) || request.ExpectedProjectBinding() == "" {
+		wantKind, wantOperand := strings.TrimPrefix(selector[0], "--"), ""
+		if len(selector) == 2 {
+			wantOperand = selector[1]
+		}
+		wantBinding := "sha256:" + strings.Repeat("a", 64)
+		if request.Target().Kind() != wantKind || request.Target().Value() != wantOperand || request.ExpectedProjectBinding() != wantBinding {
 			t.Fatalf("live request not admitted: %+v", request)
 		}
 		var wire map[string]any
 		if err := json.Unmarshal(invocation.requestJSON, &wire); err != nil {
 			t.Fatal(err)
+		}
+		target := wire["target"].(map[string]any)
+		if wire["expected_project_binding"] != wantBinding || target["kind"] != wantKind {
+			t.Fatalf("selector or binding changed on the wire: %s", invocation.requestJSON)
+		}
+		operand, ok := target["value"].(string)
+		if !ok || operand != wantOperand {
+			t.Fatalf("literal operand changed on the wire: %s", invocation.requestJSON)
 		}
 		if _, present := wire["expected_request_digest"]; present {
 			t.Fatal("retired capture guard was emitted")

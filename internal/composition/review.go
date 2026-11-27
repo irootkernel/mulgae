@@ -17,13 +17,11 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/haepari"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
-	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/app/validation"
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
-	"github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -31,71 +29,6 @@ const (
 	reviewWorkspacePrefix = "mulgae-review-workspaces-"
 	reviewNamespacePrefix = "mulgae-review-namespaces-"
 )
-
-type reviewRunComposer func(context.Context, ports.AnchoredRoot) (mulgae.ReviewRunService, error)
-type reviewPreflightComposer func(context.Context, ports.AnchoredRoot) (mulgae.ReviewPreflightService, error)
-
-// deferredReviewRunService keeps repository configuration outside startup and
-// offline commands. The review graph is composed only after a review request
-// has reached the independent review boundary.
-type deferredReviewRunService struct {
-	compose          reviewRunComposer
-	composePreflight reviewPreflightComposer
-}
-
-func newDeferredReviewRunService(compose reviewRunComposer) mulgae.ReviewRunService {
-	if compose == nil {
-		return mulgae.NewUnavailableReviewRunService(errors.New("review composition is unavailable"))
-	}
-	return &deferredReviewRunService{compose: compose}
-}
-
-func newDeferredReviewRunServiceWithPreflight(compose reviewRunComposer, preflight reviewPreflightComposer) mulgae.ReviewRunService {
-	if compose == nil || preflight == nil {
-		return mulgae.NewUnavailableReviewRunService(errors.New("review composition is unavailable"))
-	}
-	return &deferredReviewRunService{compose: compose, composePreflight: preflight}
-}
-
-func (service *deferredReviewRunService) StartReviewRun(ctx context.Context, request mulgae.ReviewRequest, root ports.AnchoredRoot) (mulgae.ReviewRunResult, error) {
-	composed, err := service.PrepareReviewRun(ctx, root)
-	if err != nil {
-		return mulgae.ReviewRunResult{}, err
-	}
-	return composed.StartReviewRun(ctx, request, root)
-}
-
-func (service *deferredReviewRunService) PreflightReview(ctx context.Context, request mulgae.ReviewRequest, root ports.AnchoredRoot) (mulgae.ReviewPreflightResult, error) {
-	if service == nil || service.composePreflight == nil {
-		return mulgae.ReviewPreflightResult{}, errors.New("review preflight composition is unavailable")
-	}
-	composed, err := service.composePreflight(ctx, root)
-	if err != nil {
-		return mulgae.ReviewPreflightResult{}, err
-	}
-	if composed == nil {
-		return mulgae.ReviewPreflightResult{}, errors.New("review preflight composition returned no service")
-	}
-	return composed.PreflightReview(ctx, request, root)
-}
-
-func (service *deferredReviewRunService) PrepareReviewRun(ctx context.Context, root ports.AnchoredRoot) (mulgae.ReviewRunService, error) {
-	if service == nil || service.compose == nil {
-		return nil, errors.New("review composition is unavailable")
-	}
-	composed, err := service.compose(ctx, root)
-	if err != nil {
-		unavailable := mulgae.NewUnavailableReviewRunService(err)
-		if unavailable == nil {
-			return nil, err
-		}
-		return unavailable, nil
-	}
-	if composed == nil {
-		return nil, errors.New("review composition returned no service")
-	}
-	return composed, nil
-}
 
 // composeReviewRuns constructs the independent review authority. Its failure is
 // deliberately local to review readiness: callers can still expose offline
@@ -111,7 +44,7 @@ func composeReviewRuns(
 	ids review.IdentityGenerator,
 	writer ports.SecureFileWriter,
 	publicationStore ports.PublicationStore,
-) (mulgae.ReviewRunService, error) {
+) (reviewrun.RunService, error) {
 	if !build.Valid() {
 		return nil, unavailableBuildMetadata(nil)
 	}
@@ -148,32 +81,30 @@ func composeReviewRuns(
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("review composition: service: %w", err), graph.cleanupRoots())
 	}
-	var reviewService mulgae.ReviewRunService
-	if inputs := graph.policy.config.Roles.Artist.Inputs; graph.policy.config.Project.Kind == appconfig.ProjectKindUI && inputs != nil {
-		artistInputs, inputErr := ports.NewArtistReviewInputs(inputs.TaskPath, inputs.DesignSpecGlobs)
-		if inputErr != nil {
-			return nil, errors.Join(fmt.Errorf("review composition: artist inputs: %w", inputErr), graph.cleanupRoots())
-		}
-		reviewService = mulgae.NewPolicyReviewRunServiceWithArtistInputs(mulgae.NewLiveReviewRunService(service), graph.policy.requiredRoles, graph.policy.enabledRoles, artistInputs)
-	} else {
-		reviewService = mulgae.NewPolicyReviewRunService(mulgae.NewLiveReviewRunService(service), graph.policy.requiredRoles, graph.policy.enabledRoles)
+	artistInputs := graph.policy.config.Roles.Artist.Inputs
+	if graph.policy.config.Project.Kind != appconfig.ProjectKindUI {
+		artistInputs = nil
+	}
+	reviewService, err := reviewrun.NewLiveReviewRunService(service, reviewrun.NewRolePolicy(graph.policy.enabledRoles, artistInputs))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("review composition: artist inputs: %w", err), graph.cleanupRoots())
 	}
 	return &rootCleaningReviewRunService{inner: reviewService, graph: graph}, nil
 }
 
 type rootCleaningReviewRunService struct {
-	inner mulgae.ReviewRunService
+	inner reviewrun.RunService
 	graph *productionRuntimeGraph
 }
 
 type rootCleaningReviewPreflightService struct {
-	inner         mulgae.ReviewPreflightService
+	inner         reviewrun.PreflightService
 	workspaceRoot ports.AnchoredRoot
 }
 
-func (service *rootCleaningReviewPreflightService) PreflightReview(ctx context.Context, request mulgae.ReviewRequest, root ports.AnchoredRoot) (result mulgae.ReviewPreflightResult, err error) {
+func (service *rootCleaningReviewPreflightService) PreflightReview(ctx context.Context, request reviewrun.Request, root ports.AnchoredRoot) (result reviewrun.PreflightResult, err error) {
 	if service == nil || service.inner == nil || !service.workspaceRoot.Valid() {
-		return mulgae.ReviewPreflightResult{}, fmt.Errorf("review preflight composition: unavailable service")
+		return reviewrun.PreflightResult{}, fmt.Errorf("review preflight composition: unavailable service")
 	}
 	defer func() {
 		if cleanupErr := os.RemoveAll(service.workspaceRoot.String()); cleanupErr != nil {
@@ -183,12 +114,7 @@ func (service *rootCleaningReviewPreflightService) PreflightReview(ctx context.C
 	return service.inner.PreflightReview(ctx, request, root)
 }
 
-type productionReviewPreflightService struct {
-	sources ports.LiveSourceOpener
-	policy  productionRunPolicy
-}
-
-func composeReviewPreflight(ctx context.Context, catalog ports.ContractCatalog, root ports.AnchoredRoot, projectReader ports.TrustedProjectReader) (mulgae.ReviewPreflightService, error) {
+func composeReviewPreflight(ctx context.Context, catalog ports.ContractCatalog, root ports.AnchoredRoot, projectReader ports.TrustedProjectReader) (reviewrun.PreflightService, error) {
 	if ctx == nil || !root.Valid() || projectReader == nil || catalog == nil {
 		return nil, fmt.Errorf("review preflight composition: invalid dependencies")
 	}
@@ -200,138 +126,16 @@ func composeReviewPreflight(ctx context.Context, catalog ports.ContractCatalog, 
 	if err != nil {
 		return nil, err
 	}
-	return &productionReviewPreflightService{sources: sources, policy: policy}, nil
+	return reviewrun.NewConfiguredPreflightService(
+		sources, productionLiveRequestAdmission{policy: policy},
+		reviewrun.NewRolePolicy(policy.enabledRoles, policy.config.Roles.Artist.Inputs),
+		policy.planner, policy.providerTimeouts, policy.configurationSHA256,
+	), nil
 }
 
-func (service *productionReviewPreflightService) PreflightReview(ctx context.Context, request mulgae.ReviewRequest, root ports.AnchoredRoot) (result mulgae.ReviewPreflightResult, err error) {
-	if service == nil || ctx == nil || !root.Valid() || service.sources == nil {
-		return result, fmt.Errorf("review preflight: invalid service")
-	}
-	if err := ctx.Err(); err != nil {
-		return result, err
-	}
-	roles, artistInputs, hasArtistInputs, err := resolvePreflightSelection(request, service.policy)
-	if err != nil {
-		return result, err
-	}
-	selection, err := reviewrun.NewRunSelection(roles, nil)
-	if err != nil {
-		return result, err
-	}
-	selector, err := ports.NewLiveSourceSelector(domain.LiveSourceScope(request.Target().Kind()), request.Target().Value())
-	if err != nil {
-		return result, err
-	}
-	if objective, present := request.Objective(); present {
-		if err := prompt.NewObjective([]byte(objective)).Lint().Err(); err != nil {
-			return result, err
-		}
-	}
-	source, err := service.sources.OpenLiveSource(ctx, root, selector)
-	if err != nil {
-		return result, err
-	}
-	if source == nil {
-		return result, fmt.Errorf("review preflight: missing original source")
-	}
-	defer func() {
-		_, terminalErr := source.RevalidateExecution(context.WithoutCancel(ctx))
-		err = errors.Join(err, terminalErr, source.Close())
-		if err != nil {
-			result = mulgae.ReviewPreflightResult{}
-		}
-	}()
-	observed, err := source.RevalidateExecution(ctx)
-	if err != nil {
-		return result, err
-	}
-	var expected domain.ProjectBinding
-	if value := request.ExpectedProjectBinding(); value != "" {
-		expected, err = domain.ParseProjectBinding(value)
-		if err != nil {
-			return result, err
-		}
-	}
-	binding, err := reviewrun.AdmitLiveProjectBinding(observed, selector, expected)
-	if err != nil {
-		return result, err
-	}
-	admission := productionLiveRequestAdmission{policy: service.policy}
-	_, err = admission.AdmitLive(ctx, reviewrun.LiveRequest{ProjectRoot: root, Target: selector, Selection: selection}, source, binding)
-	if err != nil {
-		return result, err
-	}
-	var requirements *mulgae.RequirementsPreflightSummary
-	if path, present := request.RequirementsPath(); present {
-		input, inputErr := reviewrun.AdmitRequirementsInput(ctx, source, path, roles)
-		if inputErr != nil {
-			return result, inputErr
-		}
-		requirements, err = mulgae.NewRequirementsPreflightSummary(input.SHA256(), input.Requirements(), service.policy.planner.Extraction, binding.Valid())
-		if err != nil {
-			return result, err
-		}
-	}
-	if hasArtistInputs && !source.Target().NoChange() {
-		if err := reviewrun.ValidateLiveArtistInputs(ctx, source, artistInputs); err != nil {
-			return result, reviewCompositionFailure(domain.FailureConfiguration, "artist inputs are unavailable", err)
-		}
-	}
-	reads, err := ports.LiveSourceReadPlan(ctx, source)
-	if err != nil {
-		return result, err
-	}
-	plan, budget, err := reviewrun.PreflightConfiguredPlan(service.policy.planner, service.policy.providerTimeouts, roles)
-	if err != nil {
-		return result, err
-	}
-	result, err = mulgae.NewLiveReviewPreflightResult(source.Target(), binding, service.policy.configurationSHA256, reads, plan, budget)
-	if err != nil {
-		return result, err
-	}
-	result.Requirements = requirements
-	return result, result.Validate()
-}
-
-func resolvePreflightSelection(request mulgae.ReviewRequest, policy productionRunPolicy) ([]domain.Role, ports.ArtistReviewInputs, bool, error) {
-	var defaults ports.ArtistReviewInputs
-	hasDefaults := false
-	if inputs := policy.config.Roles.Artist.Inputs; inputs != nil {
-		var err error
-		defaults, err = ports.NewArtistReviewInputs(inputs.TaskPath, inputs.DesignSpecGlobs)
-		if err != nil {
-			return nil, ports.ArtistReviewInputs{}, false, err
-		}
-		hasDefaults = true
-	}
-	admitted, err := reviewrun.ResolveRequest(request, policy.enabledRoles, defaults, hasDefaults)
-	if err != nil {
-		return nil, ports.ArtistReviewInputs{}, false, err
-	}
-	resolved := admitted.Request()
-	rawRoles := resolved.Roles()
-	roles := make([]domain.Role, len(rawRoles))
-	artist := false
-	for index, raw := range rawRoles {
-		roles[index] = domain.Role(raw)
-		artist = artist || roles[index] == domain.RoleArtist
-	}
-	if !artist {
-		return roles, ports.ArtistReviewInputs{}, false, nil
-	}
-	brief, _ := resolved.ArtistBrief()
-	var inputs ports.ArtistReviewInputs
-	if resolved.ArtistAutomatic() {
-		inputs, err = ports.NewAutomaticArtistReviewInputs(brief, resolved.ArtistDesignSpecs())
-	} else {
-		inputs, err = ports.NewArtistReviewInputs(brief, resolved.ArtistDesignSpecs())
-	}
-	return roles, inputs, err == nil, err
-}
-
-func (service *rootCleaningReviewRunService) StartReviewRun(ctx context.Context, request mulgae.ReviewRequest, root ports.AnchoredRoot) (result mulgae.ReviewRunResult, err error) {
+func (service *rootCleaningReviewRunService) StartReviewRun(ctx context.Context, request reviewrun.Request, root ports.AnchoredRoot) (result reviewrun.RunResult, err error) {
 	if service == nil || service.inner == nil || service.graph == nil {
-		return mulgae.ReviewRunResult{}, fmt.Errorf("review composition: unavailable composed service")
+		return reviewrun.RunResult{}, fmt.Errorf("review composition: unavailable composed service")
 	}
 	defer func() {
 		if _, retained := reviewrun.LiveCleanupFromError(err); retained {
@@ -386,7 +190,6 @@ type productionRunPolicy struct {
 	configurationSHA256 string
 	bindingUnsupported  bool
 	planner             reviewrun.PlannerPolicy
-	requiredRoles       []domain.Role
 	enabledRoles        map[domain.Role]bool
 	providerTimeouts    map[reviewrun.Family]time.Duration
 	config              adapterconfig.Config
@@ -814,7 +617,6 @@ func deriveProductionRunPolicy(resolved appconfig.ResolvedConfig) (productionRun
 			Ceilings: ceilings, Threshold: requestChanges[0], Policy: &ci, MaxWorkers: resolved.Runtime().MaxActiveLanes, Assignments: assignments, RequiredRoles: resolved.RequiredRoles(),
 			Extraction: resolved.ExtractionEnabled(),
 		},
-		requiredRoles:    resolved.RequiredRoles(),
 		enabledRoles:     enabled,
 		providerTimeouts: providerTimeouts,
 		config:           resolved.Raw(),

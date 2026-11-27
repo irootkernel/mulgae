@@ -44,6 +44,7 @@ type Controller struct {
 	Home            string
 	mu              sync.Mutex
 	requests        []*request
+	httpRequests    int
 	active          *request
 	changed         chan struct{}
 	events          []string
@@ -159,6 +160,13 @@ func (controller *Controller) Events() []string {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
 	return append([]string(nil), controller.events...)
+}
+
+// HTTPRequestCount returns the total number of requests received by the handler.
+func (controller *Controller) HTTPRequestCount() int {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	return controller.httpRequests
 }
 
 // PauseNextRelease retains the first grant until the test admits disposition.
@@ -325,6 +333,7 @@ func (controller *Controller) checkBorrowedHeader(writer http.ResponseWriter, in
 func (controller *Controller) ServeHTTP(writer http.ResponseWriter, incoming *http.Request) {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
+	controller.httpRequests++
 	if incoming.URL.Path == "/v1/hello" {
 		envelope(writer, "hello", map[string]any{"protocol": "managed-execution/v1", "protocol_version": 1, "installation_id": "fixture-installation", "capabilities": []string{"managed-execution/v1", "advisory-lock/v1"}})
 		return

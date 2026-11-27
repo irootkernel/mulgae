@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	appreport "github.com/irootkernel/mulgae/internal/app/report"
+	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"os"
 	"os/exec"
 	"os/user"
@@ -41,6 +43,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/testsupport/historical"
+	"github.com/irootkernel/mulgae/internal/testsupport/preflightfixture"
 	"github.com/irootkernel/mulgae/internal/testsupport/zcodefixture"
 )
 
@@ -2315,10 +2318,10 @@ func TestApplicationReviewFailsClosedAndPromptIsNotACommand(t *testing.T) {
 }
 
 type reviewRunFake struct {
-	result          ReviewRunResult
+	result          reviewrun.RunResult
 	err             error
 	calls           int
-	preflightResult ReviewPreflightResult
+	preflightResult reviewrun.PreflightResult
 	preflightErr    error
 	preflightCalls  int
 	ctx             context.Context
@@ -2326,18 +2329,18 @@ type reviewRunFake struct {
 	root            ports.AnchoredRoot
 }
 
-func (fake *reviewRunFake) StartReviewRun(ctx context.Context, request ReviewRequest, root ports.AnchoredRoot) (ReviewRunResult, error) {
+func (fake *reviewRunFake) StartReviewRun(ctx context.Context, request ReviewRequest, root ports.AnchoredRoot) (reviewrun.RunResult, error) {
 	fake.calls++
 	fake.ctx = ctx
 	fake.request = request
 	fake.root = root
 	if fake.err != nil {
-		return ReviewRunResult{}, fake.err
+		return reviewrun.RunResult{}, fake.err
 	}
 	return fake.result, nil
 }
 
-func (fake *reviewRunFake) PreflightReview(ctx context.Context, request ReviewRequest, root ports.AnchoredRoot) (ReviewPreflightResult, error) {
+func (fake *reviewRunFake) PreflightReview(ctx context.Context, request ReviewRequest, root ports.AnchoredRoot) (reviewrun.PreflightResult, error) {
 	fake.preflightCalls++
 	fake.ctx = ctx
 	fake.request = request
@@ -2345,95 +2348,10 @@ func (fake *reviewRunFake) PreflightReview(ctx context.Context, request ReviewRe
 	return fake.preflightResult, fake.preflightErr
 }
 
-func testReviewRunAnchoredRoot(t *testing.T) ports.AnchoredRoot {
-	t.Helper()
-	root, err := ports.NewAnchoredRoot(testAnchoredRoot(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
-
-func TestPolicyReviewRunServiceUsesProjectDefaultOrExactExplicitSubset(t *testing.T) {
-	t.Parallel()
-	enabled := map[domain.Role]bool{
-		domain.RoleLogic: true, domain.RoleSecurity: true, domain.RoleDocumentation: true,
-	}
-	root := testReviewRunAnchoredRoot(t)
-	for _, test := range []struct {
-		name     string
-		request  ReviewRequest
-		want     []string
-		wantCall bool
-	}{
-		{name: "project default", request: reviewRequestSyntax{roles: []string{"logic", "security", "maintainability", "product", "documentation", "testing"}}.freeze(), want: []string{"logic", "security", "documentation"}, wantCall: true},
-		{name: "explicit optional only", request: reviewRequestSyntax{roles: []string{"documentation"}, rolesExplicit: true}.freeze(), want: []string{"documentation"}, wantCall: true},
-		{name: "disabled explicit role", request: reviewRequestSyntax{roles: []string{"testing"}, rolesExplicit: true}.freeze()},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			fake := &reviewRunFake{}
-			service := NewPolicyReviewRunService(fake, []domain.Role{domain.RoleLogic, domain.RoleSecurity}, enabled)
-			_, err := service.StartReviewRun(context.Background(), test.request, root)
-			if test.wantCall {
-				if err != nil || fake.calls != 1 || !reflect.DeepEqual(fake.request.Roles(), test.want) || !fake.request.RolesExplicit() {
-					t.Fatalf("result err=%v calls=%d roles=%v explicit=%t", err, fake.calls, fake.request.Roles(), fake.request.RolesExplicit())
-				}
-			} else if err == nil || fake.calls != 0 {
-				t.Fatalf("disabled role err=%v calls=%d", err, fake.calls)
-			}
-		})
-	}
-}
-
-func TestPolicyReviewRunServiceResolvesArtistOverridesAgainstConfigV1Defaults(t *testing.T) {
-	defaults, err := ports.NewArtistReviewInputs("ux-ui-info.md", []string{"design-specs/**/*.png"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	enabled := map[domain.Role]bool{domain.RoleLogic: true, domain.RoleArtist: true}
-	fake := &reviewRunFake{}
-	service := NewPolicyReviewRunServiceWithArtistInputs(fake, nil, enabled, defaults)
-	request := reviewRequestSyntax{
-		roles: []string{"artist"}, rolesExplicit: true,
-		artistBriefPath: "docs/roadmap.md", hasArtistBrief: true,
-	}.freeze()
-	if _, err := service.StartReviewRun(context.Background(), request, testReviewRunAnchoredRoot(t)); err != nil {
-		t.Fatal(err)
-	}
-	brief, present := fake.request.ArtistBrief()
-	if fake.calls != 1 || !present || brief != "docs/roadmap.md" || !reflect.DeepEqual(fake.request.ArtistDesignSpecs(), []string{"design-specs/**/*.png"}) {
-		t.Fatalf("resolved artist request = %#v", fake.request)
-	}
-	if fake.request.ArtistAutomatic() {
-		t.Fatal("explicit artist selection was marked automatic")
-	}
-
-	automaticFake := &reviewRunFake{}
-	automaticService := NewPolicyReviewRunServiceWithArtistInputs(automaticFake, nil, enabled, defaults)
-	if _, err := automaticService.StartReviewRun(context.Background(), reviewRequestSyntax{roles: coreRoleNames()}.freeze(), testReviewRunAnchoredRoot(t)); err != nil {
-		t.Fatal(err)
-	}
-	if !automaticFake.request.ArtistAutomatic() || !containsString(automaticFake.request.Roles(), "artist") {
-		t.Fatalf("project-default artist selection = %#v", automaticFake.request)
-	}
-
-	missing := NewPolicyReviewRunService(&reviewRunFake{}, nil, enabled)
-	if _, err := missing.StartReviewRun(context.Background(), reviewRequestSyntax{roles: []string{"artist"}, rolesExplicit: true}.freeze(), testReviewRunAnchoredRoot(t)); err == nil {
-		t.Fatal("artist selection without resolved inputs was accepted")
-	}
-}
-
 func TestApplicationReviewRunServiceSeam(t *testing.T) {
 	root := testAnchoredRoot(t)
-	valid := NewReviewRunResult(
-		g006SessionID,
-		"r_019f596a-d050-79e7-b2b7-59822f012273",
-		".mulgae/runs/manifest.json",
-		g006ReviewArtifactURI,
-		g008CommittedTerminalExit(t, domain.ExitCommittedPass),
-	)
-	valid.sourceIdentity = testCurrentTargetSHA256
-	valid.projectBinding = testCurrentTargetSHA256
+	valid := testRunResult(g006SessionID, "r_019f596a-d050-79e7-b2b7-59822f012273", ".mulgae/runs/manifest.json", g006ReviewArtifactURI,
+		g008CommittedTerminalExit(t, domain.ExitCommittedPass), domain.CoverageComplete, nil, nil)
 
 	classified, err := domain.NewFailure("test.review", domain.FailureArtifact, "review artifact unavailable", nil)
 	if err != nil {
@@ -2441,8 +2359,8 @@ func TestApplicationReviewRunServiceSeam(t *testing.T) {
 	}
 	tests := []struct {
 		name      string
-		service   ReviewRunService
-		result    ReviewRunResult
+		service   reviewrun.RunService
+		result    reviewrun.RunResult
 		err       error
 		wantExit  app.ExitCode
 		wantCalls int
@@ -2450,7 +2368,7 @@ func TestApplicationReviewRunServiceSeam(t *testing.T) {
 		{name: "absent", wantExit: app.ExitCodeReadiness},
 		{name: "typed nil", service: (*reviewRunFake)(nil), wantExit: app.ExitCodeReadiness},
 		{name: "success", result: valid, wantExit: app.ExitCodeSuccess, wantCalls: 1},
-		{name: "malformed result", result: ReviewRunResult{}, wantExit: app.ExitCodeInternal, wantCalls: 1},
+		{name: "malformed result", result: reviewrun.RunResult{}, wantExit: app.ExitCodeInternal, wantCalls: 1},
 		{name: "classified failure", err: classified, wantExit: app.ExitCodeArtifact, wantCalls: 1},
 	}
 	for _, test := range tests {
@@ -2542,11 +2460,7 @@ func TestApplicationReviewPreflightUsesOnlyExecutionFreeService(t *testing.T) {
 }
 
 func TestApplicationReviewPreflightAcceptsLargeProjection(t *testing.T) {
-	result := loadReviewPreflightExample(t)
-	result.ReadPlan = make([]ReviewPreflightRead, 10_002)
-	for index := range result.ReadPlan {
-		result.ReadPlan[index] = ReviewPreflightRead{Side: "index", Path: fmt.Sprintf("files/%05d.png", index)}
-	}
+	result := (preflightfixture.Case{Large: true}).Build(t)
 	fixture := newFoundationFixture(t)
 	fixture.application.reviewRuns = &reviewRunFake{preflightResult: result}
 	machine := fixture.application.Run(context.Background(), []string{"review", "--stage", "--preflight", "--output", "json"}, testAnchoredRoot(t))
@@ -2807,13 +2721,12 @@ func TestApplicationReviewExecutionLoginProjection(t *testing.T) {
 	fixture := newFoundationFixture(t)
 	prefix := ".mulgae/" + g006SessionID + "/" + testRunID + "/"
 	finalURI := prefix + "review_test.json"
-	partialResult := newReviewRunResultWithFailures(
-		g006SessionID, testRunID, prefix+"manifest.json", finalURI,
-		g008CommittedTerminalExit(t, domain.ExitIncompleteCoverage), []reviewrun.ProviderExecutionFailure{login},
-		[]RoleReportURI{{Role: "logic", URI: prefix + "role-reports/logic.md"}},
+	partialResult := testRunResult(g006SessionID, testRunID, prefix+"manifest.json", finalURI,
+		g008CommittedTerminalExit(t, domain.ExitIncompleteCoverage), domain.CoverageIncomplete,
+		[]reviewrun.ProviderExecutionFailure{login},
+		[]reviewrun.RoleReportURI{{Role: "logic", URI: prefix + "role-reports/logic.md"}},
 	)
-	partialResult.sourceIdentity = testCurrentTargetSHA256
-	partialResult.projectBinding = testCurrentTargetSHA256
+
 	fixture.application.reviewRuns = &reviewRunFake{result: partialResult}
 	const guidance = "Role security on provider zcode-security requires login. Authenticate outside Mulgae, then rerun."
 	machine := fixture.application.Run(t.Context(), []string{"review", "--workspace", "--output", "json"}, testAnchoredRoot(t))
@@ -3317,14 +3230,14 @@ func (fake *g006QueryFake) RenderExcerpt(_ context.Context, _ ports.PublicationR
 }
 
 type g006ReportFake struct {
-	rendered RenderedReport
+	rendered appreport.RenderedReport
 	err      error
 	calls    int
 }
 
-func (fake *g006ReportFake) Render(_ context.Context, _ ports.PublicationRun) (RenderedReport, error) {
+func (fake *g006ReportFake) Render(_ context.Context, _ ports.PublicationRun) (appreport.RenderedReport, error) {
 	fake.calls++
-	return RenderedReport{
+	return appreport.RenderedReport{
 		Markdown:  cloneApplicationBytes(fake.rendered.Markdown),
 		RunID:     fake.rendered.RunID,
 		SourceIDs: cloneApplicationStrings(fake.rendered.SourceIDs),
@@ -4805,7 +4718,7 @@ func newG006QueryFake() *g006QueryFake {
 
 func newG006ReportFake() *g006ReportFake {
 	return &g006ReportFake{
-		rendered: RenderedReport{
+		rendered: appreport.RenderedReport{
 			Markdown: []byte("# Review report\n"),
 			RunID:    testRunID,
 			SourceIDs: []string{
@@ -4862,15 +4775,15 @@ func mustSharedFoundationAssets(t *testing.T) (*builtin.Catalog, *jsonschema.Val
 	return catalog, validator
 }
 
-func newG006Fixture(t *testing.T, query PublicationQueryService, report PublicationReportService) foundationFixture {
+func newG006Fixture(t *testing.T, query runstatus.PublicationQueries, report appreport.PublicationReportService) foundationFixture {
 	t.Helper()
 	return newG006FixtureWithWriter(t, query, report, filesystem.NewSecureWriter())
 }
 
 func newG006FixtureWithWriter(
 	t *testing.T,
-	query PublicationQueryService,
-	report PublicationReportService,
+	query runstatus.PublicationQueries,
+	report appreport.PublicationReportService,
 	secureWriter ports.SecureFileWriter,
 ) foundationFixture {
 	t.Helper()
@@ -5582,4 +5495,17 @@ func TestSharedFoundationAssetsConcurrentReuseAndIsolation(t *testing.T) {
 	if !reflect.DeepEqual(gotList, wantList) {
 		t.Fatal("concurrent caller mutation altered shared Catalog.List state")
 	}
+}
+
+func testRunResult(session, run, manifest, final string, decision domain.OperationalExitDecision, coverage domain.CoverageStatus, failures []reviewrun.ProviderExecutionFailure, reports []reviewrun.RoleReportURI) reviewrun.RunResult {
+	sessionID, _ := domain.ParseSessionID(session)
+	runID, _ := domain.ParseRunID(run)
+	manifestURI, _ := ports.NewSafeRelativePath(manifest)
+	finalURI, _ := ports.NewSafeRelativePath(final)
+	binding, _ := domain.ParseProjectBinding(testCurrentTargetSHA256)
+	return reviewrun.NewRunResult(reviewrun.RunResultInput{
+		SessionID: sessionID, RunID: runID, RunManifestURI: manifestURI, ReviewArtifactURI: finalURI,
+		TerminalExit: decision, Coverage: coverage, TerminalFailures: failures, RoleReports: reports,
+		Binding: binding, SourceIdentitySHA256: testCurrentTargetSHA256,
+	})
 }

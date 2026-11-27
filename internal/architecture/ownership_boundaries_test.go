@@ -113,26 +113,6 @@ func ownershipUnparen(expression ast.Expr) ast.Expr {
 	}
 }
 
-// ownershipDirectValue follows direct parentheses, dereference and address-of wrappers.
-// Other expressions stop the walk; qualifiers and types use separate matchers.
-func ownershipDirectValue(expression ast.Expr) ast.Expr {
-	for {
-		switch value := expression.(type) {
-		case *ast.ParenExpr:
-			expression = value.X
-		case *ast.StarExpr:
-			expression = value.X
-		case *ast.UnaryExpr:
-			if value.Op != token.AND {
-				return expression
-			}
-			expression = value.X
-		default:
-			return expression
-		}
-	}
-}
-
 func ownershipQualifier(expression ast.Expr, bindings map[string]string) string {
 	identifier, ok := ownershipUnparen(expression).(*ast.Ident)
 	if !ok || identifier.Obj != nil {
@@ -178,145 +158,23 @@ func typedReviewRequestViolations(files fs.FS) ([]string, error) {
 	return violations, err
 }
 
-func cliApplicationType(expression ast.Expr, bindings map[string]string) bool {
-	expression = ownershipUnparen(expression)
-	if pointer, ok := expression.(*ast.StarExpr); ok {
-		expression = ownershipUnparen(pointer.X)
-	}
-	qualified, ok := expression.(*ast.SelectorExpr)
-	return ok && qualified.Sel.Name == "Application" && ownershipQualifier(qualified.X, bindings) == modulePath+"internal/entrypoint/mulgae"
-}
-
-// mcpBackendParserViolations covers direct syntax only. Assignment aliases,
-// interfaces and wrappers require the existing typed-pipeline tests and review.
-func mcpBackendParserViolations(file *ast.File) ([]string, error) {
-	bindings, err := ownershipImportBindings(file)
-	if err != nil {
-		return nil, err
-	}
-	var violations []string
-	for _, spec := range file.Imports {
-		imported, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			return nil, err
-		}
-		if spec.Name != nil && spec.Name.Name == "." && imported == modulePath+"internal/entrypoint/mulgae" {
-			violations = append(violations, mcpBackendSource+": cli-dot-import")
-		}
-	}
-	// A dot import cannot establish the selected qualified field structure.
-	if len(violations) != 0 {
-		return violations, nil
-	}
-	var backend *ast.TypeSpec
-	for _, declaration := range file.Decls {
-		group, ok := declaration.(*ast.GenDecl)
-		if !ok || group.Tok != token.TYPE {
-			continue
-		}
-		for _, spec := range group.Specs {
-			typeSpec := spec.(*ast.TypeSpec)
-			if typeSpec.Name.Name == "mcpBackend" {
-				if backend != nil {
-					return nil, fmt.Errorf("ambiguous mcpBackend declaration")
-				}
-				backend = typeSpec
-			}
-		}
-	}
-	if backend == nil {
-		return nil, fmt.Errorf("missing mcpBackend struct")
-	}
-	structure, ok := backend.Type.(*ast.StructType)
-	if !ok || backend.Assign.IsValid() {
-		return nil, fmt.Errorf("expected mcpBackend struct")
-	}
-	applicationFields := make(map[string]bool)
-	for _, field := range structure.Fields.List {
-		pointer, ok := ownershipUnparen(field.Type).(*ast.StarExpr)
-		if !ok || !cliApplicationType(pointer.X, bindings) {
-			continue
-		}
-		if len(field.Names) == 0 {
-			applicationFields["Application"] = true
-		}
-		for _, name := range field.Names {
-			applicationFields[name.Name] = true
-		}
-	}
-	if len(applicationFields) == 0 {
-		return nil, fmt.Errorf("missing CLI Application field in mcpBackend")
-	}
-	backendObjects := make(map[*ast.Object]bool)
-	ast.Inspect(file, func(node ast.Node) bool {
-		field, ok := node.(*ast.Field)
-		if !ok {
-			return true
-		}
-		expression := ownershipUnparen(field.Type)
-		if pointer, ok := expression.(*ast.StarExpr); ok {
-			expression = ownershipUnparen(pointer.X)
-		}
-		identifier, ok := expression.(*ast.Ident)
-		if ok && identifier.Obj != nil && identifier.Obj == backend.Name.Obj {
-			for _, name := range field.Names {
-				if name.Obj != nil {
-					backendObjects[name.Obj] = true
-				}
-			}
-		}
-		return true
-	})
-	ast.Inspect(file, func(node ast.Node) bool {
-		selector, ok := node.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if (selector.Sel.Name == "Parse" || selector.Sel.Name == "ParseResolved") && ownershipQualifier(selector.X, bindings) == modulePath+"internal/entrypoint/mulgae" {
-			violations = append(violations, mcpBackendSource+": cli-parser: "+selector.Sel.Name)
-		}
-		if selector.Sel.Name != "Run" {
-			return true
-		}
-		if cliApplicationType(selector.X, bindings) {
-			violations = append(violations, mcpBackendSource+": cli-run: Application.Run")
-			return true
-		}
-		field, ok := ownershipDirectValue(selector.X).(*ast.SelectorExpr)
-		if !ok || !applicationFields[field.Sel.Name] {
-			return true
-		}
-		receiver, ok := ownershipDirectValue(field.X).(*ast.Ident)
-		if ok && receiver.Obj != nil && backendObjects[receiver.Obj] {
-			violations = append(violations, mcpBackendSource+": cli-run: Application.Run")
-		}
-		return true
-	})
-	return violations, nil
-}
-
-func mcpParserRouteViolations(files fs.FS) ([]string, error) {
+func mcpCLIImportViolations(files fs.FS) ([]string, error) {
 	var violations []string
 	foundBackend := false
 	err := walkOwnershipSources(files, func(path string, file *ast.File) error {
-		if strings.HasPrefix(path, "internal/entrypoint/mcp/") {
-			for _, spec := range file.Imports {
-				imported, err := strconv.Unquote(spec.Path.Value)
-				if err != nil {
-					return err
-				}
-				if importNamespace(imported, modulePath+"internal/entrypoint/mulgae") {
-					violations = append(violations, path+": mcp-cli-import: "+strconv.Quote(imported))
-				}
-			}
-		}
 		if path == mcpBackendSource {
 			foundBackend = true
-			found, err := mcpBackendParserViolations(file)
+		} else if !strings.HasPrefix(path, "internal/entrypoint/mcp/") {
+			return nil
+		}
+		for _, spec := range file.Imports {
+			imported, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
-				return fmt.Errorf("%s: %w", path, err)
+				return err
 			}
-			violations = append(violations, found...)
+			if importNamespace(imported, modulePath+"internal/entrypoint/mulgae") {
+				violations = append(violations, path+": mcp-cli-import: "+strconv.Quote(imported))
+			}
 		}
 		return nil
 	})
@@ -336,8 +194,8 @@ func TestTypedReviewRequestOwnership(t *testing.T) {
 	requireOwnershipViolations(t, violations, err)
 }
 
-func TestMCPParserRouteOwnership(t *testing.T) {
-	violations, err := mcpParserRouteViolations(os.DirFS(repositoryRoot(t)))
+func TestMCPCLIImportOwnership(t *testing.T) {
+	violations, err := mcpCLIImportViolations(os.DirFS(repositoryRoot(t)))
 	requireOwnershipViolations(t, violations, err)
 }
 
@@ -487,242 +345,54 @@ func TestTypedReviewRequestOwnershipControls(t *testing.T) {
 	}
 }
 
-func mcpParserFixture(qualifier, field, body string) fstest.MapFS {
-	binding := qualifier
-	if binding == "" {
-		binding = "mulgae"
+func TestMCPCLIImportControls(t *testing.T) {
+	const cli = modulePath + "internal/entrypoint/mulgae"
+	const entrypoint = "internal/entrypoint/mcp/review.go"
+	type importControl struct {
+		name, path, header, alias, imported string
+		blocked                             bool
 	}
-	source := fmt.Sprintf(`package composition
-import %s %q
-type mcpBackend struct { %s *%s.Application }
-func (backend *mcpBackend) review() {
-    _ = backend.%s.PreflightReview
-    _ = backend.%s.StartReviewRun
-    %s
-}
-`, qualifier, modulePath+"internal/entrypoint/mulgae", field, binding, field, field, body)
-	return fstest.MapFS{mcpBackendSource: {Data: []byte(source)}}
-}
-
-func TestMCPParserRouteControls(t *testing.T) {
-	for _, qualifier := range []string{"", "renamed"} {
-		binding := qualifier
-		if binding == "" {
-			binding = "mulgae"
-		}
-		for _, field := range []string{"application", "driver"} {
-			for _, test := range []struct {
-				name, body, diagnostic string
-			}{
-				{"parse call", "_, _ = Q.Parse(nil, \"/fixture\", \"id\")", "cli-parser: Parse"},
-				{"parse value", "_ = Q.Parse", "cli-parser: Parse"},
-				{"resolved call", "_, _ = Q.ParseResolved(nil, nil, \"/fixture\", \"id\", nil)", "cli-parser: ParseResolved"},
-				{"resolved value", "_ = Q.ParseResolved", "cli-parser: ParseResolved"},
-				{"run call", "_ = backend.F.Run(nil, nil, \"/fixture\")", "cli-run: Application.Run"},
-				{"run value", "_ = (backend.F).Run", "cli-run: Application.Run"},
-				{"run method expression", "_ = (*Q.Application).Run", "cli-run: Application.Run"},
-			} {
-				t.Run(qualifier+"/"+field+"/"+test.name, func(t *testing.T) {
-					got, err := mcpParserRouteViolations(mcpParserFixture(qualifier, field, ""))
-					requireOwnershipViolations(t, got, err)
-					body := strings.ReplaceAll(strings.ReplaceAll(test.body, "Q.", binding+"."), ".F", "."+field)
-					got, err = mcpParserRouteViolations(mcpParserFixture(qualifier, field, body))
-					requireOwnershipViolations(t, got, err, mcpBackendSource+": "+test.diagnostic)
-				})
-			}
-			for _, receiverMode := range []string{"receiver", "parameter"} {
-				for _, form := range []struct{ name, expression string }{
-					{"backend dereference", "(*%s).%s"},
-					{"field dereference", "(*%s.%s)"},
-					{"combined dereference", "(*(*%s).%s)"},
-					{"backend address dereference", "(&*%s).%s"},
-					{"field address dereference", "(&*%s.%s)"},
-					{"backend dereference address", "(*&%s).%s"},
-					{"field dereference address", "(*&%s.%s)"},
-					{"combined address dereference", "(&*(&*%s).%s)"},
-					{"combined dereference address", "(*&(*&%s).%s)"},
-					{"mixed backend wrappers", "(*(&*%s)).%s"},
-					{"mixed field wrappers", "(*(&*%s.%s))"},
-					{"value backend address", "(&%s).%s"},
-				} {
-					for _, use := range []string{"value", "call"} {
-						t.Run("dereference/"+binding+"/"+field+"/"+receiverMode+"/"+form.name+"/"+use, func(t *testing.T) {
-							receiver := "backend"
-							if receiverMode == "parameter" {
-								receiver = "b"
-							}
-							target := fmt.Sprintf(form.expression, receiver, field)
-							valueBackend := form.name == "value backend address"
-							body := func(method string) string {
-								if use == "value" {
-									return "_ = " + target + "." + method
-								}
-								if method == "Run" {
-									return "_ = " + target + ".Run(nil, nil, \"/fixture\")"
-								}
-								return "_, _ = " + target + "." + method + "(nil, request, root)"
-							}
-							fixture := func(statement string) fstest.MapFS {
-								methodBody := statement
-								if receiverMode == "parameter" {
-									methodBody = ""
-								}
-								files := mcpParserFixture(qualifier, field, methodBody)
-								source := string(files[mcpBackendSource].Data)
-								source = strings.Replace(source, "type mcpBackend", "import ports "+strconv.Quote(modulePath+"internal/ports")+"\ntype mcpBackend", 1)
-								parameters := "request " + binding + ".ReviewRequest, root ports.AnchoredRoot"
-								if receiverMode == "parameter" {
-									backendType := "*mcpBackend"
-									if valueBackend {
-										backendType = "mcpBackend"
-									}
-									source += "func invoke(b " + backendType + ", " + parameters + ") { " + statement + " }\n"
-								} else {
-									source = strings.Replace(source, "review()", "review("+parameters+")", 1)
-									if valueBackend {
-										source = strings.Replace(source, "(backend *mcpBackend)", "(backend mcpBackend)", 1)
-									}
-								}
-								files[mcpBackendSource].Data = []byte(source)
-								return files
-							}
-							for _, method := range []string{"StartReviewRun", "PreflightReview"} {
-								t.Run("typed/"+method, func(t *testing.T) {
-									got, err := mcpParserRouteViolations(fixture(body(method)))
-									requireOwnershipViolations(t, got, err)
-								})
-							}
-							shadowType := "*struct{ " + field + " *struct{ Run func(any, []string, string) " + binding + ".Result } }"
-							for _, shadow := range []string{"local pointer", "parameter pointer"} {
-								t.Run("shadow/"+shadow, func(t *testing.T) {
-									shadowBody := body("Run")
-									if valueBackend {
-										shadowBody = strings.ReplaceAll(shadowBody, "(&"+receiver+").", "(&*"+receiver+").")
-									}
-									statement := "{ " + receiver + " := &" + strings.TrimPrefix(shadowType, "*") + "{}; " + shadowBody + " }"
-									if shadow == "parameter pointer" {
-										statement = "func(" + receiver + " " + shadowType + ") { " + shadowBody + " }(nil)"
-									}
-									got, err := mcpParserRouteViolations(fixture(statement))
-									requireOwnershipViolations(t, got, err)
-								})
-							}
-							t.Run("run", func(t *testing.T) {
-								got, err := mcpParserRouteViolations(fixture(body("Run")))
-								requireOwnershipViolations(t, got, err, mcpBackendSource+": cli-run: Application.Run")
-							})
-						})
-					}
-				}
-			}
-		}
+	controls := []importControl{
+		{name: "app service", path: mcpBackendSource, imported: modulePath + "internal/app/reviewrun"},
+		{name: "plain", path: mcpBackendSource, imported: cli, blocked: true},
+		{name: "alias", path: mcpBackendSource, alias: "renamed", imported: cli, blocked: true},
+		{name: "dot", path: mcpBackendSource, alias: ".", imported: cli, blocked: true},
+		{name: "blank", path: mcpBackendSource, alias: "_", imported: cli, blocked: true},
+		{name: "descendant", path: mcpBackendSource, imported: cli + "/support", blocked: true},
+		{name: "lookalike", path: mcpBackendSource, imported: cli + "tool"},
+		{name: "inactive backend", path: mcpBackendSource, header: "//go:build ignored_platform\n\n", imported: cli, blocked: true},
+		{name: "ignore tagged", path: "internal/entrypoint/mcp/ignore.go", header: "//go:build ignore\n\n", imported: cli, blocked: true},
+		{name: "test-only", path: "internal/entrypoint/mcp/allowed_test.go", imported: cli},
+		{name: "CLI bootstrap", path: "internal/composition/run.go", imported: cli},
 	}
-	for _, test := range []struct{ name, body string }{
-		{"qualifier variable shadow", "renamed := struct{ Parse func() }{}; _ = renamed.Parse"},
-		{"qualifier parameter shadow", "func(renamed struct{ ParseResolved func() }) { _ = renamed.ParseResolved }(struct{ ParseResolved func() }{})"},
-		{"qualifier pointer shadow value", "renamed := &struct{ Parse func(); ParseResolved func() }{}; _ = (*renamed).Parse; _ = (*renamed).ParseResolved"},
-		{"qualifier pointer shadow call", "func(renamed *struct{ Parse func(); ParseResolved func() }) { (*renamed).Parse(); (*renamed).ParseResolved() }(nil)"},
-		{"qualifier address shadow value", "renamed := &struct{ Parse func(); ParseResolved func() }{}; _ = (&*renamed).Parse; _ = (*&renamed).ParseResolved"},
-		{"qualifier address shadow call", "func(renamed *struct{ Parse func(); ParseResolved func() }) { (&*renamed).Parse(); (*&renamed).ParseResolved() }(nil)"},
-		{"receiver shadow", "func(backend struct{ driver struct{ Run func() } }) { _ = backend.driver.Run }(struct{ driver struct{ Run func() } }{})"},
-		{"receiver local shadow", "{ backend := struct{ driver struct{ Run func() } }{}; _ = backend.driver.Run }"},
-		{"unrelated methods", "other := struct{ Parse func(); Run func() }{}; _ = other.Parse; _ = other.Run"},
-		{"nonmatching imported selector", "_ = renamed.NewApplication"},
-		{"comment and string", "// renamed.Parse and backend.driver.Run\n_ = \"renamed.ParseResolved\""},
-		{"call expression boundary", "_ = (func() *mcpBackend { return backend })().driver.Run"},
-		{"index expression boundary", "_ = ([]*mcpBackend{backend})[0].driver.Run"},
-		{"type assertion boundary", "_ = any(backend).(*mcpBackend).driver.Run"},
-		{"receive expression boundary", "_ = (<-make(chan *mcpBackend)).driver.Run"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := mcpParserRouteViolations(mcpParserFixture("renamed", "driver", test.body))
-			requireOwnershipViolations(t, got, err)
-		})
-	}
-	t.Run("explicit backend parameter", func(t *testing.T) {
-		files := mcpParserFixture("cli", "driver", "")
-		positive := append([]byte(nil), files[mcpBackendSource].Data...)
-		files[mcpBackendSource].Data = append(positive, []byte("func invoke(b *mcpBackend) { _ = b.driver.StartReviewRun }\n")...)
-		got, err := mcpParserRouteViolations(files)
-		requireOwnershipViolations(t, got, err)
-		files[mcpBackendSource].Data = append(positive, []byte("func invoke(b *mcpBackend) { _ = b.driver.Run }\n")...)
-		got, err = mcpParserRouteViolations(files)
-		requireOwnershipViolations(t, got, err, mcpBackendSource+": cli-run: Application.Run")
-	})
-	for _, alias := range []string{"", "renamed", "_", "."} {
-		for _, suffix := range []string{"", "/selected"} {
-			t.Run("MCP import/"+alias+suffix, func(t *testing.T) {
-				files := mcpParserFixture("cli", "driver", "")
-				path := "internal/entrypoint/mcp/request.go"
-				files[path] = ownershipImportFixture(path, "", alias, "context")[path]
-				got, err := mcpParserRouteViolations(files)
-				requireOwnershipViolations(t, got, err)
-				imported := modulePath + "internal/entrypoint/mulgae" + suffix
-				files[path] = ownershipImportFixture(path, "", alias, imported)[path]
-				got, err = mcpParserRouteViolations(files)
-				requireOwnershipViolations(t, got, err, path+": mcp-cli-import: "+strconv.Quote(imported))
+	for _, alias := range []struct{ name, prefix string }{{"plain", ""}, {"named", "renamed"}, {"dot", "."}, {"blank", "_"}} {
+		for _, target := range []struct{ name, suffix string }{{"direct", ""}, {"descendant", "/support"}} {
+			controls = append(controls, importControl{
+				name: "MCP entrypoint/" + alias.name + "/" + target.name, path: entrypoint,
+				alias: alias.prefix, imported: cli + target.suffix, blocked: true,
 			})
 		}
 	}
-	t.Run("protected backend dot import", func(t *testing.T) {
-		files := mcpParserFixture("cli", "driver", "")
-		got, err := mcpParserRouteViolations(files)
-		requireOwnershipViolations(t, got, err)
-		files[mcpBackendSource].Data = []byte("package composition\nimport . " + strconv.Quote(modulePath+"internal/entrypoint/mulgae") + "\ntype mcpBackend struct{ driver *Application }\nfunc invoke(b *mcpBackend) { _ = Parse; _ = b.driver.Run }\n")
-		got, err = mcpParserRouteViolations(files)
-		requireOwnershipViolations(t, got, err, mcpBackendSource+": cli-dot-import")
-	})
-	t.Run("legitimate composition dispatch", func(t *testing.T) {
-		files := mcpParserFixture("cli", "driver", "")
-		files["internal/composition/run.go"] = &fstest.MapFile{Data: []byte("package composition\nimport cli " + strconv.Quote(modulePath+"internal/entrypoint/mulgae") + "\nimport mcp " + strconv.Quote(modulePath+"internal/entrypoint/mcp") + "\nfunc dispatch(a *cli.Application) { _ = cli.Parse; _ = a.Run; _ = mcp.Parse }\n")}
-		got, err := mcpParserRouteViolations(files)
-		requireOwnershipViolations(t, got, err)
-	})
-	for _, header := range []string{"//go:build ignore\n\n", "//go:build windows\n\n"} {
-		t.Run("tagged MCP/"+header, func(t *testing.T) {
-			files := mcpParserFixture("cli", "driver", "")
-			path := "internal/entrypoint/mcp/request_windows.go"
-			files[path] = ownershipImportFixture(path, header, "_", "context")[path]
-			got, err := mcpParserRouteViolations(files)
-			requireOwnershipViolations(t, got, err)
-			imported := modulePath + "internal/entrypoint/mulgae"
-			files[path] = ownershipImportFixture(path, header, "_", imported)[path]
-			got, err = mcpParserRouteViolations(files)
-			requireOwnershipViolations(t, got, err, path+": mcp-cli-import: "+strconv.Quote(imported))
+	for _, test := range controls {
+		t.Run(test.name, func(t *testing.T) {
+			files := ownershipImportFixture(test.path, test.header, test.alias, test.imported)
+			if _, ok := files[mcpBackendSource]; !ok {
+				files[mcpBackendSource] = &fstest.MapFile{Data: []byte("package composition\n")}
+			}
+			got, err := mcpCLIImportViolations(files)
+			if test.blocked {
+				requireOwnershipViolations(t, got, err, test.path+": mcp-cli-import: "+strconv.Quote(test.imported))
+			} else {
+				requireOwnershipViolations(t, got, err)
+			}
 		})
 	}
-	t.Run("MCP test import excluded", func(t *testing.T) {
-		files := mcpParserFixture("cli", "driver", "")
-		path := "internal/entrypoint/mcp/request_test.go"
-		files[path] = ownershipImportFixture(path, "", "_", modulePath+"internal/entrypoint/mulgae")[path]
-		got, err := mcpParserRouteViolations(files)
-		requireOwnershipViolations(t, got, err)
-	})
 }
 
 func TestOwnershipInspectionFailures(t *testing.T) {
-	for _, test := range []struct{ name, source, want string }{
-		{"missing source", "", mcpBackendSource + ": missing protected source"},
-		{"missing backend", "package composition\n", mcpBackendSource + ": missing mcpBackend struct"},
-		{"wrong backend", "package composition\ntype mcpBackend int\n", mcpBackendSource + ": expected mcpBackend struct"},
-		{"missing application", "package composition\ntype mcpBackend struct{}\n", mcpBackendSource + ": missing CLI Application field in mcpBackend"},
-		{"ambiguous backend", "package composition\ntype mcpBackend struct{}\ntype mcpBackend struct{}\n", mcpBackendSource + ": ambiguous mcpBackend declaration"},
-		{"ambiguous import", "package composition\nimport same \"context\"\nimport same \"fmt\"\n", mcpBackendSource + ": ambiguous import qualifier \"same\""},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			files := mcpParserFixture("cli", "driver", "")
-			got, err := mcpParserRouteViolations(files)
-			requireOwnershipViolations(t, got, err)
-			if test.source == "" {
-				delete(files, mcpBackendSource)
-			} else {
-				files[mcpBackendSource].Data = []byte(test.source)
-			}
-			got, err = mcpParserRouteViolations(files)
-			if err == nil || err.Error() != test.want || len(got) != 0 {
-				t.Fatalf("inspection = %q, %v; want only %q", got, err, test.want)
-			}
-		})
+	got, err := mcpCLIImportViolations(fstest.MapFS{})
+	if err == nil || err.Error() != mcpBackendSource+": missing protected source" || len(got) != 0 {
+		t.Fatalf("missing backend inspection = %q, %v", got, err)
 	}
 	for _, scan := range []struct {
 		name string
@@ -730,11 +400,13 @@ func TestOwnershipInspectionFailures(t *testing.T) {
 	}{
 		{"dependencies", establishedOwnershipViolations},
 		{"request", typedReviewRequestViolations},
-		{"MCP", mcpParserRouteViolations},
+		{"MCP", mcpCLIImportViolations},
 	} {
 		t.Run("malformed/"+scan.name, func(t *testing.T) {
-			files := mcpParserFixture("cli", "driver", "")
-			files["internal/entrypoint/mulgae/request.go"] = &fstest.MapFile{Data: []byte("package mulgae\nimport r " + strconv.Quote(modulePath+"internal/app/reviewrun") + "\ntype ReviewRequest = r.Request\n")}
+			files := fstest.MapFS{
+				mcpBackendSource:                        &fstest.MapFile{Data: []byte("package composition\n")},
+				"internal/entrypoint/mulgae/request.go": &fstest.MapFile{Data: []byte("package mulgae\nimport r " + strconv.Quote(modulePath+"internal/app/reviewrun") + "\ntype ReviewRequest = r.Request\n")},
+			}
 			got, err := scan.run(files)
 			requireOwnershipViolations(t, got, err)
 			files["bad.go"] = &fstest.MapFile{Data: []byte("package")}

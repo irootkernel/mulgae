@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/irootkernel/mulgae/internal/app/report"
+	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,7 +57,7 @@ func TestMCPCompositeStatusAndFindingsAgreeWithCLI(t *testing.T) {
 	runID := mustMCPRunID(t, "r_019f596a-cf83-7c67-b265-f37053d51ccf")
 	reviewID := "019f596a-d174-7321-b920-c2d312c82cc2"
 	prefix := ".mulgae/" + sessionID.String() + "/" + runID.String() + "/"
-	statusView := mulgaeentry.RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+	statusView := runstatus.PublicationStatus{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
 		SessionID: sessionID.String(), RunID: runID.String(), RunState: domain.RunCompleted, HasRunState: true,
 		PublicationState: domain.PublicationCommitted, RecoveryAction: domain.RecoveryActionReconstructCompletedStatus,
 		FinalArtifactURI: prefix + "review_" + reviewID + ".json", HasFinalArtifact: true,
@@ -68,11 +70,11 @@ func TestMCPCompositeStatusAndFindingsAgreeWithCLI(t *testing.T) {
 	}
 	queries := &mcpMultiQueryFake{
 		root: artifactRoot, sessionID: sessionID,
-		statuses: map[domain.RunID]mulgaeentry.RunStatusView{runID: statusView},
+		statuses: map[domain.RunID]runstatus.PublicationStatus{runID: statusView},
 		findings: map[domain.RunID]mcpFixtureFindings{runID: findingsView},
 	}
 	application := newMCPTestApplication(t, queries)
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, application, queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil), queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +129,11 @@ func (mcpTestRequestIDs) NewRequestID(time.Time) (string, error) {
 }
 
 type mcpReviewRunFake struct {
-	result mulgaeentry.ReviewRunResult
+	result reviewrun.RunResult
 	calls  int
 }
 
-func (fake *mcpReviewRunFake) StartReviewRun(context.Context, mulgaeentry.ReviewRequest, ports.AnchoredRoot) (mulgaeentry.ReviewRunResult, error) {
+func (fake *mcpReviewRunFake) StartReviewRun(context.Context, reviewrun.Request, ports.AnchoredRoot) (reviewrun.RunResult, error) {
 	fake.calls++
 	return fake.result, nil
 }
@@ -160,14 +162,14 @@ func mustSharedCompositionTestAssets(t *testing.T) (*builtin.Catalog, *jsonschem
 	return catalog, validator
 }
 
-func newMCPTestApplication(t *testing.T, queries mulgaeentry.PublicationQueryService) *mulgaeentry.Application {
+func newMCPTestApplication(t *testing.T, queries runstatus.PublicationQueries) *mulgaeentry.Application {
 	return newMCPTestApplicationWithReviewRuns(t, queries, nil)
 }
 
 func newMCPTestApplicationWithReviewRuns(
 	t *testing.T,
-	queries mulgaeentry.PublicationQueryService,
-	reviewRuns mulgaeentry.ReviewRunService,
+	queries runstatus.PublicationQueries,
+	reviewRuns reviewrun.RunService,
 ) *mulgaeentry.Application {
 	t.Helper()
 	catalog, validator := mustSharedCompositionTestAssets(t)
@@ -201,7 +203,7 @@ func TestMCPBackendRejectsReplacedStartupRootBeforeReviewDispatch(t *testing.T) 
 	artifactRoot := mustMCPRoot(t, filepath.Join(projectPath, ".mulgae"))
 	reviewRuns := &mcpReviewRunFake{}
 	queries := &mcpQueryFake{}
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, newMCPTestApplicationWithReviewRuns(t, queries, reviewRuns), queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviewRuns, queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +245,7 @@ func TestMCPBackendClassifiesCanonicalReviewGrammarRejection(t *testing.T) {
 	projectRoot := mustMCPRoot(t, canonicalTestTempDir(t))
 	artifactRoot := mustMCPRoot(t, filepath.Join(projectRoot.String(), ".mulgae"))
 	backend, err := newMCPBoundTestBackend(
-		projectRoot, artifactRoot, &mulgaeentry.Application{}, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector(),
+		projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil), &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector(),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -284,12 +286,22 @@ func TestMCPBackendRunReviewPreservesCommittedProviderReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefix := ".mulgae/" + sessionID + "/" + runID + "/"
-	reviewRuns := &mcpReviewRunFake{result: mulgaeentry.NewReviewRunResult(
-		sessionID, runID, prefix+"manifest.json", prefix+"review_test.json", decision,
-	)}
-	application := newMCPTestApplicationWithReviewRuns(t, &mcpQueryFake{}, reviewRuns)
+	logic, err := reviewrun.NewProviderExecutionFailure("grok-logic", domain.RoleLogic, "provider_protocol_event_decode_failed", domain.FailureInvalidOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	security, err := reviewrun.NewProviderExecutionFailure("zcode-security", domain.RoleSecurity, "login_required", domain.FailureAuthentication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, _ := ports.NewSafeRelativePath(prefix + "manifest.json")
+	final, _ := ports.NewSafeRelativePath(prefix + "review_test.json")
+	reviewRuns := &mcpReviewRunFake{result: reviewrun.NewRunResult(reviewrun.RunResultInput{
+		SessionID: mustMCPSessionID(t, sessionID), RunID: mustMCPRunID(t, runID), RunManifestURI: manifest, ReviewArtifactURI: final,
+		TerminalExit: decision, Coverage: domain.CoverageIncomplete, TerminalFailures: []reviewrun.ProviderExecutionFailure{logic, security},
+	})}
 	backend, err := newMCPBoundTestBackend(
-		projectRoot, artifactRoot, application, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector(),
+		projectRoot, artifactRoot, reviewRuns, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector(),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -314,39 +326,13 @@ func TestMCPBackendRunReviewPreservesCommittedProviderReasons(t *testing.T) {
 	if result.Data["terminal_exit_code"] != int(domain.ExitIncompleteCoverage) || result.Data["coverage_status"] != "incomplete" || reviewRuns.calls != 1 {
 		t.Fatalf("MCP review result = %#v, calls = %d", result, reviewRuns.calls)
 	}
-	logic, err := reviewrun.NewProviderExecutionFailure("grok-logic", domain.RoleLogic, "provider_protocol_event_decode_failed", domain.FailureInvalidOutput)
-	if err != nil {
-		t.Fatal(err)
-	}
-	security, err := reviewrun.NewProviderExecutionFailure("zcode-security", domain.RoleSecurity, "login_required", domain.FailureAuthentication)
-	if err != nil {
-		t.Fatal(err)
-	}
-	projectMCPIncompleteReview(result.Data, domain.CoverageIncomplete, []reviewrun.ProviderExecutionFailure{logic, security})
+
 	wantRows := []any{
 		map[string]any{"role": "logic", "provider_instance": "grok-logic", "reason_code": "provider_protocol_event_decode_failed"},
 		map[string]any{"role": "security", "provider_instance": "zcode-security", "reason_code": "login_required", "login_guidance": "Authenticate outside Mulgae, then rerun."},
 	}
 	if !reflect.DeepEqual(result.Data["role_failures"], wantRows) || !reflect.DeepEqual(result.Data["reasons"], projected) {
 		t.Fatalf("MCP attributed role failures = %#v", result.Data)
-	}
-}
-
-func TestMCPPreflightSummaryOmitsUnboundedFileInventory(t *testing.T) {
-	reads := make([]mulgaeentry.ReviewPreflightRead, 10_000)
-	for index := range reads {
-		reads[index] = mulgaeentry.ReviewPreflightRead{Side: "index", Path: "private/source/path.go"}
-	}
-	data, err := summarizeMCPPreflight(mulgaeentry.ReviewPreflightResult{Status: "eligible", ReadPlan: reads, Target: json.RawMessage(`{}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := json.Marshal(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(encoded) > 4096 || bytes.Contains(encoded, []byte("private/source")) || data["read_count"] != 10_000 {
-		t.Fatalf("preflight summary = %s", encoded)
 	}
 }
 
@@ -365,7 +351,7 @@ func TestMCPBackendListsAndReadsOnlyVerifiedPublicViews(t *testing.T) {
 	}
 	queries := &mcpQueryFake{
 		run: run,
-		status: mulgaeentry.RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+		status: runstatus.PublicationStatus{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
 			SessionID: sessionID.String(), RunID: runID.String(), RunState: domain.RunCompleted, HasRunState: true,
 			PublicationState: domain.PublicationCommitted, RecoveryAction: domain.RecoveryActionReconstructCompletedStatus,
 			FinalArtifactURI: ".mulgae/" + sessionID.String() + "/" + runID.String() + "/review_019f596a-d174-7321-b920-c2d312c82cc2.json", HasFinalArtifact: true,
@@ -377,7 +363,7 @@ func TestMCPBackendListsAndReadsOnlyVerifiedPublicViews(t *testing.T) {
 			Findings:     []mcpFixtureFinding{{ID: "F001", Severity: domain.SeverityHigh, Title: "Boundary regression", HasEvidence: true}},
 		},
 	}
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, &mulgaeentry.Application{}, queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil), queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +411,7 @@ func TestMCPBackendRejectsMalformedPublicProjections(t *testing.T) {
 	}
 	queries := &mcpQueryFake{
 		run: run,
-		status: mulgaeentry.RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+		status: runstatus.PublicationStatus{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
 			SessionID: sessionID.String(), RunID: runID.String(), RunState: domain.RunCompleted, HasRunState: true,
 			PublicationState: domain.PublicationCommitted, RecoveryAction: domain.RecoveryActionNone,
 			FinalArtifactURI: ".mulgae/review.json", HasFinalArtifact: true,
@@ -437,7 +423,7 @@ func TestMCPBackendRejectsMalformedPublicProjections(t *testing.T) {
 			Findings:     []mcpFixtureFinding{{ID: "F001", Severity: domain.SeverityLow, Title: "Below threshold"}},
 		},
 	}
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, &mulgaeentry.Application{}, queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil), queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,8 +455,8 @@ func TestMCPBackendReturnsVerifiedReportAndEvidenceContent(t *testing.T) {
 	reportBytes := []byte(strings.Repeat("a", mcpentry.MaxResourceChunkBytes-1) + "가\nrest")
 	evidenceBytes := bytes.Repeat([]byte{0x00, 0xff, 0x7f}, mcpentry.MaxResourceChunkBytes/3+10)
 	queries := &mcpQueryFake{run: run, excerpt: evidenceBytes}
-	reports := &mcpReportFake{rendered: mulgaeentry.RenderedReport{Markdown: reportBytes, RunID: runID.String()}}
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, &mulgaeentry.Application{}, queries, &mcpDiagnosticQueryFake{}, reports, filesystem.NewRunSelector())
+	reports := &mcpReportFake{rendered: report.RenderedReport{Markdown: reportBytes, RunID: runID.String()}}
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil), queries, &mcpDiagnosticQueryFake{}, reports, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +502,7 @@ func TestMCPBackendGetRunFallsBackOnlyToSafeDiagnosticStatus(t *testing.T) {
 	}
 	queries := &mcpQueryFake{resolveErr: ports.ErrPublicationRunNotFound}
 	diagnostics := &mcpDiagnosticQueryFake{status: status}
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, &mulgaeentry.Application{}, queries, diagnostics, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil), queries, diagnostics, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +544,7 @@ func TestMCPBackendGetRunMergesSessionBoundDiagnosticSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queries := &mcpQueryFake{run: run, status: mulgaeentry.RunStatusView{
+	queries := &mcpQueryFake{run: run, status: runstatus.PublicationStatus{
 		FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"), SessionID: sessionID.String(), RunID: runID.String(),
 		RunState: domain.RunFailed, HasRunState: true, PublicationState: domain.PublicationNotPublished,
 		RecoveryAction: domain.RecoveryActionResumeCollection,
@@ -572,7 +558,7 @@ func TestMCPBackendGetRunMergesSessionBoundDiagnosticSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	diagnostics := &mcpDiagnosticQueryFake{status: diagnosticStatus}
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, &mulgaeentry.Application{}, queries, diagnostics, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil), queries, diagnostics, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +594,7 @@ func TestMCPBackendGetRunReportsUnavailableDiagnosticIdentity(t *testing.T) {
 	sessionID := mustMCPSessionID(t, "s_019f596a-cf80-7c67-b265-f37053d51ccf")
 	runID := mustMCPRunID(t, "r_019f596a-cfe4-7c9c-b82e-7149158243ba")
 	backend, err := newMCPBoundTestBackend(
-		projectRoot, artifactRoot, &mulgaeentry.Application{},
+		projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil),
 		&mcpQueryFake{resolveErr: ports.ErrPublicationRunNotFound},
 		&mcpDiagnosticQueryFake{err: ports.ErrRuntimeDiagnosticRunNotFound},
 		&mcpReportFake{}, filesystem.NewRunSelector(),
@@ -641,7 +627,7 @@ func TestMCPBackendGetRunPreservesSoleDiagnosticCancellation(t *testing.T) {
 	artifactRoot := mustMCPRoot(t, filepath.Join(projectRoot.String(), ".mulgae"))
 	runID := mustMCPRunID(t, "r_019f596a-cfe4-7c9c-b82e-7149158243ba")
 	backend, err := newMCPBoundTestBackend(
-		projectRoot, artifactRoot, &mulgaeentry.Application{},
+		projectRoot, artifactRoot, reviewrun.NewUnavailableRunService(nil),
 		&mcpQueryFake{resolveErr: ports.ErrPublicationRunNotFound},
 		&mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector(),
 	)
@@ -685,7 +671,7 @@ func mustMCPEvidenceResourceURI(t *testing.T, runID, findingID, targetSHA256 str
 type mcpQueryFake struct {
 	run            ports.PublicationRun
 	resolveErr     error
-	status         mulgaeentry.RunStatusView
+	status         runstatus.PublicationStatus
 	findings       mcpFixtureFindings
 	excerpt        []byte
 	excerptErr     error
@@ -696,7 +682,7 @@ type mcpQueryFake struct {
 type mcpMultiQueryFake struct {
 	root      ports.AnchoredRoot
 	sessionID domain.SessionID
-	statuses  map[domain.RunID]mulgaeentry.RunStatusView
+	statuses  map[domain.RunID]runstatus.PublicationStatus
 	findings  map[domain.RunID]mcpFixtureFindings
 }
 
@@ -707,10 +693,10 @@ func (fake *mcpMultiQueryFake) ResolveRun(_ context.Context, root ports.Anchored
 	return ports.NewPublicationRun(root, fake.sessionID, runID)
 }
 
-func (fake *mcpMultiQueryFake) ReadRunStatus(_ context.Context, run ports.PublicationRun) (mulgaeentry.RunStatusView, error) {
+func (fake *mcpMultiQueryFake) ReadRunStatus(_ context.Context, run ports.PublicationRun) (runstatus.PublicationStatus, error) {
 	status, ok := fake.statuses[run.RunID()]
 	if !ok {
-		return mulgaeentry.RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained")}, errors.New("status unavailable")
+		return runstatus.PublicationStatus{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained")}, errors.New("status unavailable")
 	}
 	return status, nil
 }
@@ -748,11 +734,11 @@ func (fake *mcpDiagnosticQueryFake) ReadSessionRunStatus(_ context.Context, _ po
 }
 
 type mcpReportFake struct {
-	rendered mulgaeentry.RenderedReport
+	rendered report.RenderedReport
 	err      error
 }
 
-func (fake *mcpReportFake) Render(context.Context, ports.PublicationRun) (mulgaeentry.RenderedReport, error) {
+func (fake *mcpReportFake) Render(context.Context, ports.PublicationRun) (report.RenderedReport, error) {
 	return fake.rendered, fake.err
 }
 
@@ -760,7 +746,7 @@ func (fake *mcpQueryFake) ResolveRun(context.Context, ports.AnchoredRoot, domain
 	return fake.run, fake.resolveErr
 }
 
-func (fake *mcpQueryFake) ReadRunStatus(context.Context, ports.PublicationRun) (mulgaeentry.RunStatusView, error) {
+func (fake *mcpQueryFake) ReadRunStatus(context.Context, ports.PublicationRun) (runstatus.PublicationStatus, error) {
 	return fake.status, nil
 }
 
@@ -806,7 +792,7 @@ func TestMCPBackendRejectsGitAdoptionAfterFailedStartup(t *testing.T) {
 	artifactRoot := mustMCPRoot(t, filepath.Join(projectPath, ".mulgae"))
 	reviews := &mcpReviewRunFake{}
 	queries := &mcpQueryFake{}
-	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, newMCPTestApplicationWithReviewRuns(t, queries, reviews), queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	backend, err := newMCPBoundTestBackend(projectRoot, artifactRoot, reviews, queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}

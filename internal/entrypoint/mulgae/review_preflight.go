@@ -1,36 +1,20 @@
 package mulgae
 
 import (
-	"bytes"
-	"context"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
-	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
-	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 const reviewPreflightSchemaVersion = "mulgae-review-preflight.v13"
 
-// ReviewPreflightService admits original-source selection without invoking
-// providers or creating execution or publication state. Selected artist and
-// requirements inputs are validated; source evidence is only listed.
-type ReviewPreflightService interface {
-	PreflightReview(context.Context, ReviewRequest, ports.AnchoredRoot) (ReviewPreflightResult, error)
-}
-
-// ReviewPreflightResult describes the current selection and configured routes.
-// Its source identity binds selection metadata, not mutable file contents.
-type ReviewPreflightResult struct {
-	Requirements         *RequirementsPreflightSummary  `json:"requirements"`
+type reviewPreflightWire struct {
+	Requirements         *requirementsPreflightWire     `json:"requirements"`
 	SchemaVersion        string                         `json:"schema_version"`
 	Capabilities         query.VerifiedReadCapabilities `json:"capabilities"`
 	ProjectBinding       string                         `json:"project_binding"`
@@ -41,17 +25,17 @@ type ReviewPreflightResult struct {
 	Status               string                         `json:"status"`
 	Qualification        string                         `json:"qualification"`
 	Warnings             []string                       `json:"warnings"`
-	ReadPlan             []ReviewPreflightRead          `json:"read_plan"`
-	Transmissions        []ReviewPreflightTransmission  `json:"transmissions"`
-	Budget               ReviewPreflightBudget          `json:"budget"`
+	ReadPlan             []reviewPreflightRead          `json:"read_plan"`
+	Transmissions        []reviewPreflightTransmission  `json:"transmissions"`
+	Budget               reviewPreflightBudget          `json:"budget"`
 }
 
-type ReviewPreflightRead struct {
+type reviewPreflightRead struct {
 	Side domain.LiveSourceSide `json:"side"`
 	Path string                `json:"path"`
 }
 
-type ReviewPreflightTransmission struct {
+type reviewPreflightTransmission struct {
 	Role              string `json:"role"`
 	RouteKind         string `json:"route_kind"`
 	ProviderInstance  string `json:"provider_instance"`
@@ -61,18 +45,18 @@ type ReviewPreflightTransmission struct {
 	TargetChannel     string `json:"target_channel"`
 }
 
-type ReviewPreflightBudget struct {
+type reviewPreflightBudget struct {
 	Eligible             bool                      `json:"eligible"`
 	ReasonCode           string                    `json:"reason_code"`
 	MaxActiveLanes       int                       `json:"max_active_lanes"`
 	TotalInvocations     int                       `json:"total_invocations"`
 	CriticalPathDeadline string                    `json:"critical_path_deadline"`
 	RunDeadline          string                    `json:"run_deadline"`
-	Ceilings             ReviewPreflightCeilings   `json:"ceilings"`
-	RolePaths            []ReviewPreflightRolePath `json:"role_paths"`
+	Ceilings             reviewPreflightCeilings   `json:"ceilings"`
+	RolePaths            []reviewPreflightRolePath `json:"role_paths"`
 }
 
-type ReviewPreflightCeilings struct {
+type reviewPreflightCeilings struct {
 	ProviderTimeout       string `json:"provider_timeout"`
 	RolePathDeadline      string `json:"role_path_deadline"`
 	RunDeadline           string `json:"run_deadline"`
@@ -80,7 +64,7 @@ type ReviewPreflightCeilings struct {
 	MaxInvocationsPerRun  int    `json:"max_invocations_per_run"`
 }
 
-type ReviewPreflightRolePath struct {
+type reviewPreflightRolePath struct {
 	Role               string `json:"role"`
 	ProviderInstance   string `json:"provider_instance"`
 	InvocationCount    int    `json:"invocation_count"`
@@ -89,298 +73,61 @@ type ReviewPreflightRolePath struct {
 	Deadline           string `json:"deadline"`
 }
 
-type reviewPreflightValidationFailure struct{ code, invariant string }
-
-func (failure *reviewPreflightValidationFailure) Error() string {
-	return "review preflight projection violated an internal invariant"
-}
-
-func NewLiveReviewPreflightResult(target ports.LiveSourceTarget, binding domain.ProjectBinding, configurationSHA256 string, reads []ports.LiveSourceRead, plan reviewrun.ExecutionPlan, budget review.RunBudgetReceipt) (ReviewPreflightResult, error) {
-	source, err := evidence.NewLiveSourceIdentity(target)
-	if err != nil || binding.String() == "" && target.Selector().Scope() != domain.LiveSourceWorkspace || !budget.Eligible() || len(plan.Assignments) != len(plan.Budgets) {
-		return ReviewPreflightResult{}, fmt.Errorf("live preflight: invalid admitted plan")
+func projectReviewPreflight(result reviewrun.PreflightResult) reviewPreflightWire {
+	binding := result.ProjectBinding().String()
+	source := result.Source()
+	wire := reviewPreflightWire{
+		SchemaVersion: reviewPreflightSchemaVersion,
+		Status:        "eligible", Qualification: "not_run", Warnings: []string{},
+		Requirements:   projectRequirementsPreflight(result),
+		ProjectBinding: binding, ConfigurationSHA256: result.ConfigurationSHA256(),
+		SourceIdentitySHA256: source.SHA256(), Target: source.Bytes(), CandidateCount: result.CandidateCount(),
+		Capabilities:  query.VerifiedReadCapabilities{LiveSource: "v1"},
+		Transmissions: []reviewPreflightTransmission{},
 	}
-	result := ReviewPreflightResult{SchemaVersion: reviewPreflightSchemaVersion,
-		Capabilities:   query.VerifiedReadCapabilities{RequirementsAssessment: "v1", ProjectBinding: "v1", LiveSource: "v1"},
-		ProjectBinding: binding.String(), ConfigurationSHA256: configurationSHA256,
-		SourceIdentitySHA256: source.SHA256(), Target: source.Bytes(), CandidateCount: len(target.Changes()),
-		Status: "eligible", Qualification: "not_run", Warnings: []string{},
-		ReadPlan: make([]ReviewPreflightRead, 0, len(reads)), Transmissions: []ReviewPreflightTransmission{},
+	if binding != "" {
+		wire.Capabilities.ProjectBinding = "v1"
+		wire.Capabilities.RequirementsAssessment = "v1"
 	}
-	if binding.String() == "" {
-		result.Capabilities.ProjectBinding = ""
-		result.Capabilities.RequirementsAssessment = ""
-	}
+	reads := result.ReadPlan()
+	wire.ReadPlan = make([]reviewPreflightRead, 0, len(reads))
 	for _, read := range reads {
-		result.ReadPlan = append(result.ReadPlan, ReviewPreflightRead{Side: read.Side(), Path: read.Path().String()})
+		wire.ReadPlan = append(wire.ReadPlan, reviewPreflightRead{Side: read.Side, Path: read.Path.String()})
 	}
+	budget := result.Budget()
 	ceilings := budget.Ceilings()
-	result.Budget = ReviewPreflightBudget{Eligible: true, ReasonCode: string(budget.ReasonCode()), MaxActiveLanes: budget.MaxActiveLanes(), TotalInvocations: budget.TotalInvocations(), CriticalPathDeadline: budget.CriticalPathDeadline().String(), RunDeadline: budget.RunDeadline().String(),
-		Ceilings: ReviewPreflightCeilings{ProviderTimeout: appconfig.ProviderTimeoutText(ceilings.MaxTimeout()), RolePathDeadline: ceilings.MaxRolePathDeadline().String(), RunDeadline: ceilings.MaxRunDeadline().String(), MaxInvocationsPerRole: ceilings.MaxInvocationsPerRole(), MaxInvocationsPerRun: ceilings.MaxInvocationsPerRun()}, RolePaths: []ReviewPreflightRolePath{},
+	wire.Budget = reviewPreflightBudget{
+		Eligible: true, ReasonCode: string(budget.ReasonCode()), MaxActiveLanes: budget.MaxActiveLanes(),
+		TotalInvocations: budget.TotalInvocations(), CriticalPathDeadline: budget.CriticalPathDeadline().String(), RunDeadline: budget.RunDeadline().String(),
+		Ceilings: reviewPreflightCeilings{
+			ProviderTimeout: appconfig.ProviderTimeoutText(ceilings.MaxTimeout()), RolePathDeadline: ceilings.MaxRolePathDeadline().String(),
+			RunDeadline: ceilings.MaxRunDeadline().String(), MaxInvocationsPerRole: ceilings.MaxInvocationsPerRole(), MaxInvocationsPerRun: ceilings.MaxInvocationsPerRun(),
+		},
+		RolePaths: []reviewPreflightRolePath{},
 	}
-	if target.NoChange() {
-		result.Status = "no_change"
-		result.Budget.ReasonCode, result.Budget.MaxActiveLanes, result.Budget.TotalInvocations = "no_change", 0, 0
-		result.Budget.CriticalPathDeadline, result.Budget.RunDeadline = "0s", "0s"
-	} else {
-		for index, assignment := range plan.Assignments {
-			route := plan.Budgets[index].Primary()
-			instance := route.Route().ProviderInstance()
-			result.Transmissions = append(result.Transmissions, ReviewPreflightTransmission{Role: string(assignment.Role()), RouteKind: "primary", ProviderInstance: instance, ProviderFamily: strings.SplitN(instance, "-", 2)[0], ConfiguredTimeout: appconfig.ProviderTimeoutText(route.Limits().Timeout()), PermissionMode: "read_only", TargetChannel: "native_source"})
-		}
-		for _, path := range budget.RolePathDeadlines() {
-			result.Budget.RolePaths = append(result.Budget.RolePaths, ReviewPreflightRolePath{Role: string(path.Role()), ProviderInstance: path.ProviderInstance(), InvocationCount: path.InvocationCount(), TransitionCount: path.TransitionCount(), InvocationTimeouts: path.InvocationTimeouts().String(), Deadline: path.Deadline().String()})
-		}
+	if result.NoChange() {
+		wire.Status = "no_change"
+		wire.Budget.ReasonCode, wire.Budget.MaxActiveLanes, wire.Budget.TotalInvocations = "no_change", 0, 0
+		wire.Budget.CriticalPathDeadline, wire.Budget.RunDeadline = "0s", "0s"
+		return wire
 	}
-	return result, result.Validate()
+	for _, route := range result.Routes() {
+		wire.Transmissions = append(wire.Transmissions, reviewPreflightTransmission{
+			Role: string(route.Role), RouteKind: "primary", ProviderInstance: route.ProviderInstance, ProviderFamily: string(route.Family),
+			ConfiguredTimeout: appconfig.ProviderTimeoutText(route.Timeout), PermissionMode: "read_only", TargetChannel: "native_source",
+		})
+	}
+	for _, rolePath := range budget.RolePathDeadlines() {
+		wire.Budget.RolePaths = append(wire.Budget.RolePaths, reviewPreflightRolePath{
+			Role: string(rolePath.Role()), ProviderInstance: rolePath.ProviderInstance(),
+			InvocationCount: rolePath.InvocationCount(), TransitionCount: rolePath.TransitionCount(),
+			InvocationTimeouts: rolePath.InvocationTimeouts().String(), Deadline: rolePath.Deadline().String(),
+		})
+	}
+	return wire
 }
 
-// Validate checks selection, native read sides, and the independently rebuilt
-// route budget before exposing a successful projection.
-func (result ReviewPreflightResult) Validate() (err error) {
-	defer func() {
-		if err != nil {
-			err = &reviewPreflightValidationFailure{code: "preflight_result_validation_failed", invariant: "result_projection"}
-		}
-	}()
-	if result.SchemaVersion != reviewPreflightSchemaVersion || result.Qualification != "not_run" || (result.Status != "eligible" && result.Status != "no_change") || result.CandidateCount < 0 || !result.Budget.Eligible || len(result.Warnings) != 0 {
-		return fmt.Errorf("live preflight: invalid result")
-	}
-	if result.Requirements != nil {
-		if err := result.Requirements.Validate(); err != nil {
-			return err
-		}
-	}
-	if err := result.Capabilities.Validate(); err != nil {
-		return err
-	}
-	if result.Capabilities.LiveSource != "v1" || (result.Capabilities.ProjectBinding == "v1") != (result.ProjectBinding != "") || result.Capabilities.ExecutionGuard != "" || result.Capabilities.CaptureIdentity != "" {
-		return fmt.Errorf("live preflight: invalid capabilities")
-	}
-	if (result.Capabilities.RequirementsAssessment == "v1") != (result.ProjectBinding != "") || result.Requirements != nil && result.Requirements.ExecutionAvailable != (result.Capabilities.RequirementsAssessment == "v1") {
-		return fmt.Errorf("live preflight: requirements execution capability mismatch")
-	}
-	if result.ProjectBinding != "" {
-		if _, err := domain.ParseProjectBinding(result.ProjectBinding); err != nil {
-			return err
-		}
-	}
-	if !preflightSHA256(result.ConfigurationSHA256) {
-		return fmt.Errorf("live preflight: invalid configuration identity")
-	}
-	var canonical bytes.Buffer
-	if err := json.Compact(&canonical, result.Target); err != nil {
-		return err
-	}
-	source, err := evidence.DecodeLiveSourceIdentity(canonical.Bytes())
-	if err != nil || source.SHA256() != result.SourceIdentitySHA256 {
-		return fmt.Errorf("live preflight: invalid source identity")
-	}
-	if result.ProjectBinding == "" && source.Target().Selector().Scope() != domain.LiveSourceWorkspace {
-		return fmt.Errorf("live preflight: Git source has no project binding")
-	}
-	previousSide, previousPath := domain.LiveSourceSide(""), ""
-	seenSides := map[domain.LiveSourceSide]bool{}
-	for _, read := range result.ReadPlan {
-		if _, err := ports.NewSafeRelativePath(read.Path); err != nil {
-			return err
-		}
-		validSide := false
-		switch source.Target().Selector().Scope() {
-		case domain.LiveSourceWorkspace:
-			validSide = read.Side == domain.LiveSourceWorktree
-		case domain.LiveSourceStage:
-			validSide = read.Side == domain.LiveSourceIndex || !source.Target().EmptyBase() && read.Side == domain.LiveSourceBefore
-		case domain.LiveSourceHead:
-			validSide = read.Side == domain.LiveSourceAfter
-		default:
-			validSide = read.Side == domain.LiveSourceAfter || !source.Target().EmptyBase() && read.Side == domain.LiveSourceBefore
-		}
-		if !validSide {
-			return fmt.Errorf("live preflight: invalid read side")
-		}
-		if previousSide != read.Side {
-			if seenSides[read.Side] || read.Side == domain.LiveSourceBefore && previousSide != "" {
-				return fmt.Errorf("live preflight: invalid read order")
-			}
-			seenSides[read.Side] = true
-			previousPath = ""
-		}
-		if read.Path <= previousPath {
-			return fmt.Errorf("live preflight: duplicate or unordered source path")
-		}
-		previousSide, previousPath = read.Side, read.Path
-	}
-	if err := validatePreflightBudget(result.Budget, result.Status); err != nil {
-		return err
-	}
-	if result.Status == "no_change" {
-		if result.CandidateCount != 0 || len(result.Transmissions) != 0 || result.Budget.CriticalPathDeadline != "0s" || result.Budget.RunDeadline != "0s" {
-			return fmt.Errorf("live preflight: invalid no-change projection")
-		}
-		return nil
-	}
-	if result.CandidateCount == 0 || len(result.Transmissions) == 0 {
-		return fmt.Errorf("live preflight: missing candidate or route")
-	}
-	lastRole := -1
-	for _, transmission := range result.Transmissions {
-		role, family := domain.Role(transmission.Role), reviewrun.Family(transmission.ProviderFamily)
-		ordinal := preflightRoleOrdinal(role)
-		if ordinal < 0 || ordinal <= lastRole || transmission.RouteKind != "primary" || !reviewrun.RoleProviderInstanceMatches(family, role, transmission.ProviderInstance) || transmission.TargetChannel != "native_source" || transmission.PermissionMode != "read_only" || !activePreflightFamily(family) {
-			return fmt.Errorf("live preflight: invalid native route")
-		}
-		if _, err := appconfig.ParseProviderTimeout(transmission.ConfiguredTimeout); err != nil {
-			return err
-		}
-		lastRole = ordinal
-	}
-	return validatePreflightBudgetProjection(result.Transmissions, result.Budget)
-}
-
-func validatePreflightBudgetProjection(transmissions []ReviewPreflightTransmission, projected ReviewPreflightBudget) error {
-	roleBudgets := make([]review.RoleBudget, 0, len(transmissions))
-	for _, transmission := range transmissions {
-		primary, err := preflightRouteBudget(transmission)
-		if err != nil || transmission.RouteKind != "primary" {
-			return fmt.Errorf("review preflight: invalid primary budget")
-		}
-		roleBudget, err := review.NewRoleBudget(domain.Role(transmission.Role), primary)
-		if err != nil {
-			return fmt.Errorf("review preflight: invalid role budget")
-		}
-		roleBudgets = append(roleBudgets, roleBudget)
-	}
-	providerTimeout, err := appconfig.ParseProviderTimeout(projected.Ceilings.ProviderTimeout)
-	if err != nil {
-		return fmt.Errorf("review preflight: invalid provider ceiling")
-	}
-	rolePathDeadline, err := time.ParseDuration(projected.Ceilings.RolePathDeadline)
-	if err != nil {
-		return fmt.Errorf("review preflight: invalid role path ceiling")
-	}
-	runDeadline, err := time.ParseDuration(projected.Ceilings.RunDeadline)
-	if err != nil {
-		return fmt.Errorf("review preflight: invalid run ceiling")
-	}
-	ceilings, err := review.NewHarnessCeilings(
-		providerTimeout, rolePathDeadline, runDeadline,
-		projected.Ceilings.MaxInvocationsPerRole, projected.Ceilings.MaxInvocationsPerRun,
-	)
-	if err != nil {
-		return fmt.Errorf("review preflight: invalid reconstructed ceilings: %w", err)
-	}
-	receipt, err := review.PreflightRunBudgetWithCapacity(roleBudgets, ceilings, projected.MaxActiveLanes)
-	if err != nil || !receipt.Eligible() {
-		return fmt.Errorf("review preflight: invalid reconstructed budget")
-	}
-	if projected.ReasonCode != string(receipt.ReasonCode()) || projected.TotalInvocations != receipt.TotalInvocations() ||
-		projected.CriticalPathDeadline != receipt.CriticalPathDeadline().String() ||
-		projected.RunDeadline != receipt.RunDeadline().String() {
-		return fmt.Errorf("review preflight: budget projection mismatch")
-	}
-	paths := receipt.RolePathDeadlines()
-	if len(paths) != len(projected.RolePaths) {
-		return fmt.Errorf("review preflight: role path projection mismatch")
-	}
-	for index, path := range paths {
-		row := projected.RolePaths[index]
-		if row.Role != string(path.Role()) || row.ProviderInstance != path.ProviderInstance() || row.InvocationCount != path.InvocationCount() ||
-			row.TransitionCount != path.TransitionCount() || row.InvocationTimeouts != path.InvocationTimeouts().String() || row.Deadline != path.Deadline().String() {
-			return fmt.Errorf("review preflight: role path projection mismatch: got %#v want %s/%s/%d/%d/%s/%s", row, path.Role(), path.ProviderInstance(), path.InvocationCount(), path.TransitionCount(), path.InvocationTimeouts(), path.Deadline())
-		}
-	}
-	return nil
-}
-
-func preflightRouteBudget(transmission ReviewPreflightTransmission) (review.RouteBudget, error) {
-	route, err := ports.NewProviderRoute(transmission.ProviderInstance)
-	if err != nil {
-		return review.RouteBudget{}, err
-	}
-	timeout, err := appconfig.ParseProviderTimeout(transmission.ConfiguredTimeout)
-	if err != nil {
-		return review.RouteBudget{}, err
-	}
-	limits, err := review.NewInvocationLimits(timeout)
-	if err != nil {
-		return review.RouteBudget{}, err
-	}
-	return review.NewRouteBudget(route, limits)
-}
-
-func validatePreflightBudget(budget ReviewPreflightBudget, status string) error {
-	for _, value := range []string{budget.CriticalPathDeadline, budget.RunDeadline, budget.Ceilings.RolePathDeadline, budget.Ceilings.RunDeadline} {
-		if duration, err := time.ParseDuration(value); err != nil || duration < 0 {
-			return fmt.Errorf("review preflight: invalid budget duration")
-		}
-	}
-	if _, err := appconfig.ParseProviderTimeout(budget.Ceilings.ProviderTimeout); err != nil {
-		return fmt.Errorf("review preflight: invalid provider ceiling")
-	}
-	if budget.Ceilings.MaxInvocationsPerRole < 1 || budget.Ceilings.MaxInvocationsPerRun < 1 {
-		return fmt.Errorf("review preflight: invalid ceilings")
-	}
-	if status == "no_change" {
-		if budget.ReasonCode != "no_change" || budget.MaxActiveLanes != 0 || budget.TotalInvocations != 0 || len(budget.RolePaths) != 0 {
-			return fmt.Errorf("review preflight: invalid no-change budget")
-		}
-		return nil
-	}
-	if budget.ReasonCode != string(review.BudgetReasonEligible) || budget.MaxActiveLanes < 1 || budget.TotalInvocations < 1 {
-		return fmt.Errorf("review preflight: invalid eligible budget")
-	}
-	if len(budget.RolePaths) > len(domain.FixedRoleOrder()) {
-		return fmt.Errorf("review preflight: too many role paths")
-	}
-	previousRole := -1
-	seenRoles := make(map[string]struct{}, len(budget.RolePaths))
-	for _, path := range budget.RolePaths {
-		ordinal := preflightRoleOrdinal(domain.Role(path.Role))
-		if ordinal <= previousRole || path.ProviderInstance == "" || path.InvocationCount < 1 || path.InvocationCount > 2 || path.TransitionCount < 0 || path.TransitionCount > 1 {
-			return fmt.Errorf("review preflight: invalid role path")
-		}
-		if _, duplicate := seenRoles[path.Role]; duplicate {
-			return fmt.Errorf("review preflight: duplicate role path")
-		}
-		seenRoles[path.Role] = struct{}{}
-		for _, value := range []string{path.InvocationTimeouts, path.Deadline} {
-			if duration, err := time.ParseDuration(value); err != nil || duration <= 0 {
-				return fmt.Errorf("review preflight: invalid role path duration")
-			}
-		}
-		previousRole = ordinal
-	}
-	return nil
-}
-
-func preflightSHA256(value string) bool {
-	if len(value) != len("sha256:")+64 || !strings.HasPrefix(value, "sha256:") {
-		return false
-	}
-	_, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
-	return err == nil && value == strings.ToLower(value)
-}
-
-func preflightRoleOrdinal(role domain.Role) int {
-	for index, candidate := range domain.FixedRoleOrder() {
-		if role == candidate {
-			return index
-		}
-	}
-	return -1
-}
-
-func activePreflightFamily(family reviewrun.Family) bool {
-	for _, candidate := range reviewrun.Families() {
-		if family == candidate {
-			return true
-		}
-	}
-	return false
-}
-
-func renderReviewPreflightHuman(result ReviewPreflightResult) []byte {
+func renderReviewPreflightHuman(result reviewPreflightWire) []byte {
 	var output strings.Builder
 	binding := result.ProjectBinding
 	if binding == "" {
@@ -421,9 +168,9 @@ func reviewPreflightFailureJSON() []byte {
 	return bytes
 }
 
-func reviewPreflightSuccessJSON(result ReviewPreflightResult) ([]byte, error) {
+func reviewPreflightSuccessJSON(result reviewPreflightWire) ([]byte, error) {
 	return json.Marshal(struct {
-		Kind      string                `json:"kind"`
-		Preflight ReviewPreflightResult `json:"preflight"`
+		Kind      string              `json:"kind"`
+		Preflight reviewPreflightWire `json:"preflight"`
 	}{"review_preflight", result})
 }

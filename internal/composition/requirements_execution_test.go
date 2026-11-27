@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,14 @@ func requirementsExecutionApplication(t *testing.T, root ports.AnchoredRoot, rea
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := preflight.(*productionReviewPreflightService)
+	policy, err := resolveProductionRunPolicy(ctx, root, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, _, err := productionLiveSources(policy.config, root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	writer := &requirementsWriter{SecureFileWriter: filesystem.NewSecureWriter()}
 	ids := adapterruntime.NewUUIDv7Generator()
 	store, err := filesystem.NewPublicationStore(schema, mcpTestClock{}, ids, writer)
@@ -94,8 +102,8 @@ func requirementsExecutionApplication(t *testing.T, root ports.AnchoredRoot, rea
 	}
 	live, err := reviewrun.NewLiveService(reviewrun.LiveDependencies{
 		Coordination: coordination,
-		Sources:      policy.sources, ReviewerHome: requirementsNeutralHome{root: neutral}, CredentialRoots: []ports.AnchoredRoot{credentials},
-		Admission: productionLiveRequestAdmission{policy: policy.policy}, Clock: mcpTestClock{}, IDs: ids,
+		Sources:      sources, ReviewerHome: requirementsNeutralHome{root: neutral}, CredentialRoots: []ports.AnchoredRoot{credentials},
+		Admission: productionLiveRequestAdmission{policy: policy}, Clock: mcpTestClock{}, IDs: ids,
 		Build:     reviewrun.BuildIdentity{Product: "mulgae", Version: "test", Module: "github.com/irootkernel/mulgae", VCSRevision: "fixture"},
 		Authority: factory, Validator: validator, Publication: publisher, PublicationWriter: writer, Templates: templates, Common: common, RequirementsPrompt: requirements,
 		Diagnostics: diagnostics, Detector: filesystem.NewContentDetector(),
@@ -103,9 +111,9 @@ func requirementsExecutionApplication(t *testing.T, root ports.AnchoredRoot, rea
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs := newDeferredReviewRunServiceWithPreflight(func(context.Context, ports.AnchoredRoot) (mulgaeentry.ReviewRunService, error) {
-		return mulgaeentry.NewLiveReviewRunService(live), nil
-	}, func(context.Context, ports.AnchoredRoot) (mulgaeentry.ReviewPreflightService, error) {
+	runs := reviewrun.NewDeferredRunServiceWithPreflight(func(context.Context, ports.AnchoredRoot) (reviewrun.RunService, error) {
+		return reviewrun.NewLiveReviewRunService(live, reviewrun.NewRolePolicy(policy.enabledRoles, nil))
+	}, func(context.Context, ports.AnchoredRoot) (reviewrun.PreflightService, error) {
 		return preflight, nil
 	})
 	queries, err := query.NewService(store, schema, nil, ports.PublicationStructuredMemberMaxBytes)
@@ -116,8 +124,8 @@ func requirementsExecutionApplication(t *testing.T, root ports.AnchoredRoot, rea
 	if err != nil {
 		t.Fatal(err)
 	}
-	queryAdapter := mulgaeentry.NewPublicationQueryService(queries)
-	reportAdapter := mulgaeentry.NewPublicationReportService(reports)
+	queryAdapter := runstatus.NewPublicationQueryService(queries)
+	reportAdapter := report.NewPublicationReportService(reports)
 	contexts, err := query.NewProjectContextService(gittarget.ProjectBindingObserver{})
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +135,7 @@ func requirementsExecutionApplication(t *testing.T, root ports.AnchoredRoot, rea
 		t.Fatal(err)
 	}
 	artifact, _ := ports.NewAnchoredRoot(filepath.Join(root.String(), ".mulgae"))
-	backend, err := newMCPBackend(root, artifact, application, queryAdapter, &mcpDiagnosticQueryFake{}, reportAdapter, filesystem.NewRunSelector())
+	backend, err := newMCPBackend(root, artifact, runs, queryAdapter, &mcpDiagnosticQueryFake{}, reportAdapter, filesystem.NewRunSelector())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +179,7 @@ func TestRequirementsPreflightHumanAvailabilityMatchesMachineResult(t *testing.T
 			}
 			var envelope struct {
 				Result struct {
-					Preflight mulgaeentry.ReviewPreflightResult `json:"preflight"`
+					Preflight preflightTestWire `json:"preflight"`
 				} `json:"result"`
 			}
 			if err := json.Unmarshal(machine.Stdout(), &envelope); err != nil {
@@ -321,7 +329,7 @@ func TestRequirementsNonGitEligibilityPreservesObjectiveOnlyExecution(t *testing
 	}
 	var envelope struct {
 		Result struct {
-			Preflight mulgaeentry.ReviewPreflightResult `json:"preflight"`
+			Preflight preflightTestWire `json:"preflight"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(preflight.Stdout(), &envelope); err != nil {
@@ -334,7 +342,10 @@ func TestRequirementsNonGitEligibilityPreservesObjectiveOnlyExecution(t *testing
 	path := "requirements.json"
 	input := mcpentry.RunReviewInput{Target: mcpentry.ReviewTarget{Kind: "workspace"}, Roles: []string{"logic"}, RequirementsPath: &path}
 	mcp, err := backend.PreflightReview(context.Background(), rejectionRequestID, input)
-	if err != nil || mcp.Data["requirements"].(*mulgaeentry.RequirementsPreflightSummary).ExecutionAvailable {
+	mcpRaw, marshalErr := json.Marshal(mcp.Data)
+	var mcpWire preflightTestWire
+	if err != nil || marshalErr != nil || json.Unmarshal(mcpRaw, &mcpWire) != nil ||
+		mcpWire.Requirements == nil || mcpWire.Requirements.ExecutionAvailable {
 		t.Fatalf("MCP non-Git preflight: %+v %v", mcp, err)
 	}
 	rejected := application.Run(context.Background(), args, root.String())

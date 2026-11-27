@@ -3,7 +3,10 @@ package reviewrun
 
 import (
 	"errors"
+	"maps"
+	"slices"
 
+	"github.com/irootkernel/mulgae/internal/app/config"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -191,4 +194,50 @@ func ResolveRequest(request Request, enabled map[domain.Role]bool, artistInputs 
 	request.rolesDefaulted = automaticRoles
 	request.rolesExplicit = true
 	return AdmittedRequest{request: request}, nil
+}
+
+// RolePolicy owns the enabled roles and deferred configured artist defaults.
+type RolePolicy struct {
+	enabled map[domain.Role]bool
+	artist  *config.ArtistInputsConfig
+}
+
+func NewRolePolicy(enabled map[domain.Role]bool, artist *config.ArtistInputsConfig) RolePolicy {
+	policy := RolePolicy{enabled: maps.Clone(enabled)}
+	if artist != nil {
+		configured := *artist
+		configured.DesignSpecGlobs = slices.Clone(artist.DesignSpecGlobs)
+		policy.artist = &configured
+	}
+	return policy
+}
+
+func (policy RolePolicy) artistDefaults() (ports.ArtistReviewInputs, bool, error) {
+	if policy.artist == nil {
+		return ports.ArtistReviewInputs{}, false, nil
+	}
+	inputs, err := ports.NewArtistReviewInputs(policy.artist.TaskPath, policy.artist.DesignSpecGlobs)
+	return inputs, err == nil, err
+}
+
+func resolvedRoles(request Request) []domain.Role {
+	roles := make([]domain.Role, len(request.roles))
+	for index, role := range request.roles {
+		roles[index] = domain.Role(role)
+	}
+	return roles
+}
+
+func resolvedArtistInputs(request Request, roles []domain.Role) (ports.ArtistReviewInputs, bool, error) {
+	if !slices.Contains(roles, domain.RoleArtist) {
+		return ports.ArtistReviewInputs{}, false, nil
+	}
+	var inputs ports.ArtistReviewInputs
+	var err error
+	if request.artistAutomatic {
+		inputs, err = ports.NewAutomaticArtistReviewInputs(request.artistBriefPath, request.artistDesignGlobs)
+	} else {
+		inputs, err = ports.NewArtistReviewInputs(request.artistBriefPath, request.artistDesignGlobs)
+	}
+	return inputs, err == nil, err
 }

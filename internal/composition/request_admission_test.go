@@ -58,7 +58,7 @@ func TestProductionLivePreflightAllowsVerifiedUnbornWorkspaceAndStage(t *testing
 			if err != nil {
 				t.Fatalf("unborn preflight: %v", err)
 			}
-			if result.Status != "no_change" || result.ProjectBinding == "" || result.CandidateCount != 0 {
+			if !result.NoChange() || result.ProjectBinding().String() == "" || result.CandidateCount() != 0 {
 				t.Fatalf("unborn preflight = %+v", result)
 			}
 		})
@@ -95,16 +95,16 @@ func TestProductionLivePreflightPreservesIndependentBindingAndConfigIdentity(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	preflight := func(extra ...string) (mulgaeentry.ReviewPreflightResult, error) {
+	preflight := func(extra ...string) (reviewrun.PreflightResult, error) {
 		invocation, err := mulgaeentry.Parse(append([]string{"review", "--stage", "--preflight"}, extra...), rootPath, "i_019f596a-e201-7a4b-8d76-1cf503a1849e")
 		if err != nil {
-			return mulgaeentry.ReviewPreflightResult{}, err
+			return reviewrun.PreflightResult{}, err
 		}
 		request, _ := invocation.Review()
 		catalog, _ := mustSharedCompositionTestAssets(t)
 		service, err := composeReviewPreflight(context.Background(), catalog, root, adapter)
 		if err != nil {
-			return mulgaeentry.ReviewPreflightResult{}, err
+			return reviewrun.PreflightResult{}, err
 		}
 		return service.PreflightReview(context.Background(), request, root)
 	}
@@ -115,21 +115,21 @@ func TestProductionLivePreflightPreservesIndependentBindingAndConfigIdentity(t *
 	if err := baseline.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if baseline.Status != "no_change" || baseline.SourceIdentitySHA256 == "" || baseline.ProjectBinding == "" {
+	if !baseline.NoChange() || baseline.Source().SHA256() == "" || baseline.ProjectBinding().String() == "" {
 		t.Fatalf("incomplete preflight: %+v", baseline)
 	}
-	same, err := preflight("--expected-project-binding", baseline.ProjectBinding)
+	same, err := preflight("--expected-project-binding", baseline.ProjectBinding().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if same.SourceIdentitySHA256 != baseline.SourceIdentitySHA256 {
+	if same.Source().SHA256() != baseline.Source().SHA256() {
 		t.Fatal("stable preflight changed identity")
 	}
 	explicit, err := preflight("--roles", "logic")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if explicit.SourceIdentitySHA256 != baseline.SourceIdentitySHA256 || explicit.ProjectBinding != baseline.ProjectBinding {
+	if explicit.Source().SHA256() != baseline.Source().SHA256() || explicit.ProjectBinding().String() != baseline.ProjectBinding().String() {
 		t.Fatal("default/explicit selection not preserved")
 	}
 	if err := os.WriteFile(projectPath, []byte(compositionProjectConfig+"# admitted formatting change\n"), 0600); err != nil {
@@ -139,7 +139,7 @@ func TestProductionLivePreflightPreservesIndependentBindingAndConfigIdentity(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed.ConfigurationSHA256 == baseline.ConfigurationSHA256 || changed.SourceIdentitySHA256 != baseline.SourceIdentitySHA256 {
+	if changed.ConfigurationSHA256() == baseline.ConfigurationSHA256() || changed.Source().SHA256() != baseline.Source().SHA256() {
 		t.Fatal("raw configuration identity lost")
 	}
 	if _, err := preflight("--expected-project-binding", "sha256:"+strings.Repeat("a", 64)); !errors.Is(err, reviewrun.ErrProjectBindingMismatch) {
@@ -209,7 +209,7 @@ func TestProductionLivePreflightScopesIndexConflicts(t *testing.T) {
 				if !errors.As(err, &sourceError) || sourceError.Code() != ports.LiveSourceConflict {
 					t.Fatalf("stage conflict lost typed reason: %v", err)
 				}
-			} else if err != nil || result.CandidateCount != 1 {
+			} else if err != nil || result.CandidateCount() != 1 {
 				t.Fatalf("HEAD preflight with unrelated index conflict: %+v, %v", result, err)
 			}
 		})

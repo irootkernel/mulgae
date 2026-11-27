@@ -458,6 +458,7 @@ func TestIntegrationLiveServicePublishesVerifiedOriginalSourceAndNoChange(t *tes
 			if !source.closed || publisher.calls != 1 || !result.Final().Valid() || result.SourceIdentitySHA256() == "" {
 				t.Fatal("missing terminal P2/source authority")
 			}
+			assertRunResultFromLive(t, result, source.Target().NoChange(), mode == "partial-role-failure")
 			qualificationEvents := []domain.RuntimeDiagnosticEventCode{}
 			for _, input := range diagnostics.inputs {
 				switch input.Event {

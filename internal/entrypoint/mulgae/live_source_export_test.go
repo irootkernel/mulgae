@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"io"
 	"os"
 	"path/filepath"
@@ -119,7 +120,7 @@ func TestIntegrationLiveRasterExportReadsRetainedBytesAfterSourceRemoval(t *test
 		t.Fatal(err)
 	}
 	binding, _ := domain.ParseProjectBinding("sha256:" + strings.Repeat("a", 64))
-	content, err := NewPublicationQueryService(fixture.queries).ReadSourceImage(ctx, run, binding, identity.SHA256(), "worktree", "diagram.png", query.ContentContinuation{})
+	content, err := runstatus.NewPublicationQueryService(fixture.queries).ReadSourceImage(ctx, run, binding, identity.SHA256(), "worktree", "diagram.png", query.ContentContinuation{})
 	if err != nil {
 		t.Fatalf("offline source image transport: %v", err)
 	}
