@@ -53,7 +53,7 @@ func TestCompositeRuntimeTargetPreservesDiffStageAndDirtyMetadata(t *testing.T) 
 				store.snapshotsByRun[c.RunID] = updated
 				store.observationsByRun[c.RunID] = observation
 				store.auxiliaryArtifacts = artifacts
-				got, err := mustQueryService(t, store, validator, nil).ReadRuntimeTarget(context.Background(), run)
+				got, err := mustQueryService(t, store, validator).ReadRuntimeTarget(context.Background(), run)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -81,7 +81,7 @@ func TestCopiedCompositeRetainsProviderRetirementWithoutSourceRuns(t *testing.T)
 		for _, retiredIdentity := range []string{"kimi-retired", "cursor-retired"} {
 			t.Run(retiredIdentity, func(t *testing.T) {
 				store, run := historicalQueryStore(t, c)
-				if _, err := mustQueryService(t, store, validator, nil).ReadCommitted(context.Background(), run); err != nil {
+				if _, err := mustQueryService(t, store, validator).ReadCommitted(context.Background(), run); err != nil {
 					t.Fatalf("valid copied provenance before retirement: %v", err)
 				}
 				snapshot := store.snapshotsByRun[c.RunID]
@@ -114,7 +114,7 @@ func TestCopiedCompositeRetainsProviderRetirementWithoutSourceRuns(t *testing.T)
 				store.snapshotsByRun = map[string]ports.CommittedPublicationSnapshot{c.RunID: updated}
 				store.observationsByRun = map[string]ports.PublicationObservation{c.RunID: store.observationsByRun[c.RunID]}
 				store.resolutionsByRun = map[string]ports.PublicationRun{c.RunID: run}
-				_, err = mustQueryService(t, store, validator, nil).ReadCommitted(context.Background(), run)
+				_, err = mustQueryService(t, store, validator).ReadCommitted(context.Background(), run)
 				historicalReason(t, err, "retired_provider_artifact")
 			})
 		}

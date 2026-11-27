@@ -17,6 +17,11 @@ type SchemaValidator interface {
 	Validate(context.Context, ports.AssetID, []byte) error
 }
 
+// AuxiliaryArtifactReader reads persisted recovery manifests and blobs.
+type AuxiliaryArtifactReader interface {
+	ReadAuxiliaryArtifact(context.Context, ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error)
+}
+
 // RetentionMetadata identifies a manifest and its optional parent for cleanup.
 // It does not verify blob content and cannot authorize replay or publication.
 type RetentionMetadata struct {
@@ -33,7 +38,7 @@ func (metadata RetentionMetadata) Parent() (domain.SourceReference, bool) {
 
 // ReadRetentionMetadata verifies bounded manifest metadata and confirms that it
 // remains unchanged. It never reads the source-sized input or report blobs.
-func ReadRetentionMetadata(ctx context.Context, store ports.RunSupportArtifactStore, validator SchemaValidator, run ports.PublicationRun, maxManifestBytes int64) (RetentionMetadata, error) {
+func ReadRetentionMetadata(ctx context.Context, store AuxiliaryArtifactReader, validator SchemaValidator, run ports.PublicationRun, maxManifestBytes int64) (RetentionMetadata, error) {
 	document, manifest, err := readManifest(ctx, store, validator, run, maxManifestBytes)
 	if err != nil {
 		return RetentionMetadata{}, err
@@ -53,7 +58,7 @@ func ReadRetentionMetadata(ctx context.Context, store ports.RunSupportArtifactSt
 
 // Read verifies the manifest, all original input and report blobs, captured
 // evidence, and an unchanged manifest before returning replay authority.
-func Read(ctx context.Context, store ports.RunSupportArtifactStore, validator SchemaValidator, run ports.PublicationRun, maxManifestBytes int64) (Snapshot, error) {
+func Read(ctx context.Context, store AuxiliaryArtifactReader, validator SchemaValidator, run ports.PublicationRun, maxManifestBytes int64) (Snapshot, error) {
 	document, manifest, err := readManifest(ctx, store, validator, run, maxManifestBytes)
 	if err != nil {
 		return Snapshot{}, err
@@ -84,7 +89,7 @@ func Read(ctx context.Context, store ports.RunSupportArtifactStore, validator Sc
 	return snapshot, nil
 }
 
-func readManifest(ctx context.Context, store ports.RunSupportArtifactStore, validator SchemaValidator, run ports.PublicationRun, maximum int64) (Document, ports.ImmutablePublicationArtifact, error) {
+func readManifest(ctx context.Context, store AuxiliaryArtifactReader, validator SchemaValidator, run ports.PublicationRun, maximum int64) (Document, ports.ImmutablePublicationArtifact, error) {
 	if ctx == nil || store == nil || validator == nil || !run.Valid() || maximum <= 0 {
 		return Document{}, ports.ImmutablePublicationArtifact{}, fmt.Errorf("recovery read: invalid dependencies")
 	}
@@ -119,7 +124,7 @@ func readManifest(ctx context.Context, store ports.RunSupportArtifactStore, vali
 	return document, manifest, nil
 }
 
-func confirmManifest(ctx context.Context, store ports.RunSupportArtifactStore, run ports.PublicationRun, manifest ports.ImmutablePublicationArtifact, maximum int64) error {
+func confirmManifest(ctx context.Context, store AuxiliaryArtifactReader, run ports.PublicationRun, manifest ports.ImmutablePublicationArtifact, maximum int64) error {
 	confirmed, err := readArtifact(ctx, store, run, manifest.Path(), manifest.SHA256(), maximum)
 	if err != nil {
 		return err
@@ -130,7 +135,7 @@ func confirmManifest(ctx context.Context, store ports.RunSupportArtifactStore, r
 	return nil
 }
 
-func readArtifact(ctx context.Context, store ports.RunSupportArtifactStore, run ports.PublicationRun, path ports.SafeRelativePath, hash string, maximum int64) (ports.ImmutablePublicationArtifact, error) {
+func readArtifact(ctx context.Context, store AuxiliaryArtifactReader, run ports.PublicationRun, path ports.SafeRelativePath, hash string, maximum int64) (ports.ImmutablePublicationArtifact, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.ImmutablePublicationArtifact{}, err
 	}

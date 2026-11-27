@@ -53,7 +53,7 @@ func newRuntimeLeg(t *testing.T) *runtimeLeg {
 	run, snapshot, observation, artifacts, paths, attempt := queryRuntimeFixture(t)
 	store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
 	return &runtimeLeg{
-		service:   mustQueryService(t, store, &queryValidator{}, nil),
+		service:   mustQueryService(t, store, &queryValidator{}),
 		store:     store,
 		run:       run,
 		attempt:   attempt,
@@ -104,7 +104,7 @@ func recoveryConsumedCommittedFixture(t *testing.T) (*Service, *recoveryParentSt
 		t.Fatal(err)
 	}
 	store := &recoveryParentStore{queryStore: base, parent: parent.RunID(), p0: p0}
-	service, err := NewService(store, &queryValidator{}, nil, 8<<20)
+	service, err := NewService(store, &queryValidator{}, 8<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -112,7 +112,7 @@ func TestRequirementsReadPagesKeepGlobalCountsOriginsAndFilters(t *testing.T) {
 			request.RequirementsCursor = *requirements.NextCursor
 		}
 		// A new service verifies the same persisted snapshot on continuation.
-		service = mustQueryService(t, store, &queryValidator{}, nil)
+		service = mustQueryService(t, store, &queryValidator{})
 	}
 	request.RequirementsLimit = 2
 	if _, err := service.Inspect(context.Background(), run, binding, request); !errors.Is(err, ErrCursorMismatch) && !errors.Is(err, ErrCursorInvalid) {

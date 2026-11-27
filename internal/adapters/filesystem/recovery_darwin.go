@@ -15,9 +15,6 @@ import (
 // read-only metadata inspection with unchanged-manifest confirmation.
 type lockedRecoveryReader struct{}
 
-func (lockedRecoveryReader) PersistAuxiliaryArtifact(context.Context, ports.PersistAuxiliaryArtifactRequest) (ports.PersistAuxiliaryArtifactResult, error) {
-	return ports.PersistAuxiliaryArtifactResult{}, errors.New("recovery observation is read-only")
-}
 func (lockedRecoveryReader) ReadAuxiliaryArtifact(ctx context.Context, request ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.ImmutablePublicationArtifact{}, err

@@ -116,7 +116,7 @@ func requirementsExecutionApplication(t *testing.T, root ports.AnchoredRoot, rea
 	}, func(context.Context, ports.AnchoredRoot) (reviewrun.PreflightService, error) {
 		return preflight, nil
 	})
-	queries, err := query.NewService(store, schema, nil, ports.PublicationStructuredMemberMaxBytes)
+	queries, err := query.NewService(store, schema, ports.PublicationStructuredMemberMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -73,7 +73,7 @@ func TestIntegrationPublicationFilesystemQueryReportAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	queries, err := appquery.NewService(store, validator, nil, 8<<20)
+	queries, err := appquery.NewService(store, validator, 8<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestIntegrationPublicationFilesystemQueryReportAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restartedQueries, err := appquery.NewService(restartedStore, validator, nil, 8<<20)
+	restartedQueries, err := appquery.NewService(restartedStore, validator, 8<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestIntegrationPublicationAcceptsTenMiBRoleReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queries, err := appquery.NewService(store, validator, nil, 8<<20)
+	queries, err := appquery.NewService(store, validator, 8<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

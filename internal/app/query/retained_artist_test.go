@@ -97,12 +97,12 @@ func TestRuntimeTargetRetainsArtistPresenceAndConfiguredLargeBriefBytes(t *testi
 				faithful := &retainedArtistStore{queryStore: store}
 				// The service port accepts an explicit positive read bound. This
 				// large-content case uses 32 MiB, not the default 8 MiB reader.
-				service, err := NewService(faithful, validator, nil, 32<<20)
+				service, err := NewService(faithful, validator, 32<<20)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if mode == "large brief" {
-					limited, err := NewService(faithful, validator, nil, 8<<20)
+					limited, err := NewService(faithful, validator, 8<<20)
 					if err != nil {
 						t.Fatal(err)
 					}

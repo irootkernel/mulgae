@@ -23,13 +23,6 @@ func TestG008CompositionKeepsOfflineCapabilitiesWithoutOnlineAuthority(t *testin
 		t.Fatal("nil clean policy/store composed retention authority")
 	}
 }
-func TestG008CompositionRejectsMissingPublicationAuthority(t *testing.T) {
-	composition := newG008Composition(t)
-	composition.PublicationAuthority = nil
-	if _, err := NewG008Dependencies(composition); err == nil {
-		t.Fatal("missing publication authority was accepted")
-	}
-}
 
 func TestG008CompositionRejectsResolverForDifferentArtifactRoot(t *testing.T) {
 	composition := newG008Composition(t)
@@ -66,7 +59,7 @@ func newG008Composition(t *testing.T) G008Composition {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queries, err := appquery.NewService(store, validator, nil, 8<<20)
+	queries, err := appquery.NewService(store, validator, 8<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +71,7 @@ func newG008Composition(t *testing.T) G008Composition {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return G008Composition{ArtifactRoot: root, Queries: queries, RequestResolver: resolver, Clock: clock, IDs: ids, ExportInstaller: installer, PublicationAuthority: store}
+	return G008Composition{ArtifactRoot: root, Queries: queries, RequestResolver: resolver, Clock: clock, IDs: ids, ExportInstaller: installer}
 }
 
 var _ ports.Clock = runtimeadapter.SystemClock{}

@@ -31,7 +31,7 @@ func TestCommittedAttemptSelectionReachesRetainedInitialPromptGuard(t *testing.T
 				if err != nil {
 					t.Fatal(err)
 				}
-				service := mustQueryService(t, store, validator, nil)
+				service := mustQueryService(t, store, validator)
 				original, err := service.ReadCommittedAttempt(context.Background(), run, attempt)
 				if err != nil {
 					t.Fatal(err)
@@ -209,7 +209,7 @@ func TestCommittedAttemptRetainsRepairedAndFailedInitialSelections(t *testing.T)
 				retainedQueryRebind(t, entries, prefix)
 				updated, observation, artifacts := retainedQuerySnapshot(t, run, snapshot, store.auxiliaryArtifacts, entries, exit)
 				store.snapshotsByRun[c.RunID], store.observationsByRun[c.RunID], store.auxiliaryArtifacts = updated, observation, artifacts
-				service := mustQueryService(t, store, validator, nil)
+				service := mustQueryService(t, store, validator)
 				if _, err := service.ReadCommitted(context.Background(), run); err != nil {
 					t.Fatalf("valid surrounding committed input: %v", err)
 				}

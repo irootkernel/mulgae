@@ -21,13 +21,12 @@ type G008IdentityGenerator interface {
 // G008Composition is the complete input for the G008 Dependencies projection.
 // Export and selector resolution remain available without online authority.
 type G008Composition struct {
-	ArtifactRoot         ports.AnchoredRoot
-	Queries              *appquery.Service
-	RequestResolver      *G008RequestResolver
-	Clock                ports.Clock
-	IDs                  G008IdentityGenerator
-	ExportInstaller      appexport.ExportInstaller
-	PublicationAuthority ports.PublicationStore
+	ArtifactRoot    ports.AnchoredRoot
+	Queries         *appquery.Service
+	RequestResolver *G008RequestResolver
+	Clock           ports.Clock
+	IDs             G008IdentityGenerator
+	ExportInstaller appexport.ExportInstaller
 
 	CleanStore     appclean.ApplyStore
 	CleanValidator appclean.SchemaValidator
@@ -48,8 +47,8 @@ func NewG008Dependencies(composition G008Composition) (Dependencies, error) {
 	if composition.RequestResolver.artifactRoot != composition.ArtifactRoot || composition.RequestResolver.queries != composition.Queries {
 		return Dependencies{}, fmt.Errorf("G008 composition: request resolver does not match artifact root and query service")
 	}
-	if nilApplicationDependency(composition.Clock) || nilApplicationDependency(composition.IDs) || nilApplicationDependency(composition.PublicationAuthority) {
-		return Dependencies{}, fmt.Errorf("G008 composition: clock, ID generator, and publication authority are required")
+	if nilApplicationDependency(composition.Clock) || nilApplicationDependency(composition.IDs) {
+		return Dependencies{}, fmt.Errorf("G008 composition: clock and ID generator are required")
 	}
 	if nilApplicationDependency(composition.ExportInstaller) {
 		return Dependencies{}, fmt.Errorf("G008 composition: export installer is required")

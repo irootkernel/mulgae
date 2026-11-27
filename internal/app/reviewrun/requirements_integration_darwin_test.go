@@ -375,7 +375,7 @@ func TestIntegrationRequirementsLiveServicePublishesOrdinaryAndEveryNoChange(t *
 			// A fresh query service consumes the actual committed store after
 			// the execution source lease has closed. Requirement inspection
 			// remains available independently of finding extraction outcomes.
-			queries, queryErr := query.NewService(store, schema, nil, ports.PublicationStructuredMemberMaxBytes)
+			queries, queryErr := query.NewService(store, schema, ports.PublicationStructuredMemberMaxBytes)
 			if queryErr != nil {
 				t.Fatal(queryErr)
 			}
@@ -789,7 +789,7 @@ func TestIntegrationLiveServicePostDeadlineAndPartialTimeoutPublication(t *testi
 				t.Fatalf("result state=%q exit=%d, want %q/%d", result.Coordinator().RunState(), result.TerminalExit().Code(), tc.wantRunState, tc.wantExitCode)
 			}
 
-			queries, err := query.NewService(store, schema, nil, ports.PublicationStructuredMemberMaxBytes)
+			queries, err := query.NewService(store, schema, ports.PublicationStructuredMemberMaxBytes)
 			if err != nil {
 				t.Fatal(err)
 			}

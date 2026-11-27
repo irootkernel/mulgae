@@ -60,7 +60,7 @@ func inspectionFixture(t *testing.T, count int) (*Service, *queryStore, ports.Pu
 	}
 	store := &queryStore{snapshot: snapshot, observation: queryP2Observation(t, run, snapshot, domain.JournalCompleted, exitCode, 1), auxiliaryArtifacts: artifacts}
 	binding, _ := domain.ParseProjectBinding("sha256:" + strings.Repeat("1", 64))
-	return mustQueryService(t, store, &queryValidator{}, nil), store, run, binding
+	return mustQueryService(t, store, &queryValidator{}), store, run, binding
 }
 
 func TestInspectionPagesBindOnePublicationAndPreserveTotal(t *testing.T) {

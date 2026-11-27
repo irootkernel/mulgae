@@ -1059,7 +1059,6 @@ func TestPreparedPublicationPortContracts(t *testing.T) {
 }
 func TestPublicationStoreInterfaceIsSegregated(t *testing.T) {
 	var _ PublicationStore = publicationStoreContractFake{}
-	var _ AuxiliaryArtifactStore = publicationStoreContractFake{}
 }
 func TestClassifyRunSupportArtifactPathRequiresCanonicalSupportIndex(t *testing.T) {
 	t.Parallel()

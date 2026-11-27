@@ -425,7 +425,7 @@ func TestIntegrationLiveServicePublishesVerifiedOriginalSourceAndNoChange(t *tes
 					t.Fatalf("operational disposition revoked valid protected completion: %v", err)
 				}
 				run, _ := ports.NewPublicationRun(artifacts, sessionID, runID)
-				queries, _ := query.NewService(store, schema, nil, ports.PublicationStructuredMemberMaxBytes)
+				queries, _ := query.NewService(store, schema, ports.PublicationStructuredMemberMaxBytes)
 				status, queryErr := queries.ReadRunStatus(context.Background(), run)
 				if queryErr != nil || status.PublicationStatus() != domain.PublicationCommitted {
 					t.Fatalf("committed P2 unavailable after disposition failure: %v", queryErr)
@@ -482,7 +482,7 @@ func TestIntegrationLiveServicePublishesVerifiedOriginalSourceAndNoChange(t *tes
 				t.Fatal("non-Git workspace fabricated a Git binding")
 			}
 			run, _ := ports.NewPublicationRun(artifacts, result.SessionID(), result.RunID())
-			queries, _ := query.NewService(store, schema, nil, ports.PublicationStructuredMemberMaxBytes)
+			queries, _ := query.NewService(store, schema, ports.PublicationStructuredMemberMaxBytes)
 			status, err := queries.ReadRunStatus(ctx, run)
 			if err != nil || status.PublicationStatus() != domain.PublicationCommitted {
 				t.Fatalf("verified P2: %v / %v", status, err)

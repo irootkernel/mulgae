@@ -68,7 +68,7 @@ func TestRetiredProviderArtifactCLIReadsAndExportsFailClosedWithCodeAndCleanSucc
 	if err != nil {
 		t.Fatal(err)
 	}
-	queries, err := appquery.NewService(store, validator, nil, 8<<20)
+	queries, err := appquery.NewService(store, validator, 8<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,18 +27,17 @@ func TestNewServiceRequiresStoreValidatorAndPositiveLimit(t *testing.T) {
 	t.Parallel()
 	store := &queryStore{}
 	validator := &queryValidator{}
-	reader := &queryTargetReader{}
 	for name, call := range map[string]func() error{
 		"nil store": func() error {
-			_, err := NewService(nil, validator, reader, 1)
+			_, err := NewService(nil, validator, 1)
 			return err
 		},
 		"nil validator": func() error {
-			_, err := NewService(store, nil, reader, 1)
+			_, err := NewService(store, nil, 1)
 			return err
 		},
 		"zero limit": func() error {
-			_, err := NewService(store, validator, reader, 0)
+			_, err := NewService(store, validator, 0)
 			return err
 		},
 	} {
@@ -51,23 +50,6 @@ func TestNewServiceRequiresStoreValidatorAndPositiveLimit(t *testing.T) {
 	}
 }
 
-func TestNewServiceAllowsAbsentImmutableTargetReader(t *testing.T) {
-	t.Parallel()
-	store := &queryStore{}
-	validator := &queryValidator{}
-	var typedNilReader *queryTargetReader
-	for name, reader := range map[string]evidence.ImmutableTargetReader{
-		"nil":       nil,
-		"typed nil": typedNilReader,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if _, err := NewService(store, validator, reader, 1); err != nil {
-				t.Fatalf("NewService() error = %v", err)
-			}
-		})
-	}
-}
 func TestValidateProductionProvenanceRejectsMutations(t *testing.T) {
 	t.Parallel()
 	valid := queryProductionFinalDTO()
@@ -178,7 +160,7 @@ func TestReadCommittedAllowsValidProductionProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	observation := queryP2Observation(t, run, productionSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-	service := mustQueryService(t, &queryStore{observation: observation, snapshot: productionSnapshot}, &queryValidator{}, nil)
+	service := mustQueryService(t, &queryStore{observation: observation, snapshot: productionSnapshot}, &queryValidator{})
 	if _, err := service.ReadCommitted(context.Background(), run); err != nil {
 		t.Fatalf("valid production review was unreadable: %v", err)
 	}
@@ -251,7 +233,7 @@ func TestResolveRunUsesPublicationStoreBoundary(t *testing.T) {
 	t.Parallel()
 	run, _, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
 	store := &queryStore{resolved: run}
-	service := mustQueryService(t, store, &queryValidator{}, &queryTargetReader{})
+	service := mustQueryService(t, store, &queryValidator{})
 
 	resolved, err := service.ResolveRun(context.Background(), run.Root(), run.RunID())
 	if err != nil {
@@ -272,7 +254,7 @@ func TestReadCommittedListFindingsAndRenderExcerpt(t *testing.T) {
 		auxiliaryArtifact: mustQueryArtifact(t, path, []byte("line one\nline two")),
 	}
 	validator := &queryValidator{}
-	service := mustQueryService(t, store, validator, &queryTargetReader{})
+	service := mustQueryService(t, store, validator)
 
 	review, err := service.ReadCommitted(context.Background(), run)
 	if err != nil {
@@ -320,7 +302,7 @@ func TestReadCommittedListFindingsAndRenderExcerpt(t *testing.T) {
 }
 func TestReadCommittedPreservesFollowupOutcome(t *testing.T) {
 	run, snapshot, observation := queryFollowupCommittedFixture(t, domain.FollowupResolved)
-	service := mustQueryService(t, &queryStore{observation: observation, snapshot: snapshot}, &queryValidator{}, &queryTargetReader{})
+	service := mustQueryService(t, &queryStore{observation: observation, snapshot: snapshot}, &queryValidator{})
 
 	review, err := service.ReadCommitted(context.Background(), run)
 	if err != nil {
@@ -474,7 +456,7 @@ func TestReadCommittedRejectsMalformedOrContradictoryLineageArtifacts(t *testing
 				t.Fatal(err)
 			}
 			observation := queryP2Observation(t, run, mutatedSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-			service := mustQueryService(t, &queryStore{observation: observation, snapshot: mutatedSnapshot}, &queryValidator{}, nil)
+			service := mustQueryService(t, &queryStore{observation: observation, snapshot: mutatedSnapshot}, &queryValidator{})
 			if _, err := service.ReadCommitted(context.Background(), run); err == nil {
 				t.Fatal("malformed or contradictory lineage artifact was accepted")
 			}
@@ -491,7 +473,7 @@ func TestRenderExcerptUsesPersistedArtifactAfterRestart(t *testing.T) {
 		snapshot:          snapshot,
 		auxiliaryArtifact: mustQueryArtifact(t, path, []byte("line one\nline two")),
 	}
-	service := mustQueryService(t, store, &queryValidator{}, nil)
+	service := mustQueryService(t, store, &queryValidator{})
 
 	excerpt, err := service.RenderExcerpt(
 		context.Background(),
@@ -527,12 +509,8 @@ func TestRenderExcerptUsesPersistedArtifactAfterRestart(t *testing.T) {
 func TestRenderExcerptFailsClosedWhenPersistedArtifactIsMissing(t *testing.T) {
 	t.Parallel()
 	run, snapshot, observation := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	reader := &queryTargetReader{
-		availability: evidence.ImmutableTargetAvailable,
-		bytes:        []byte("line one\nline two"),
-	}
 	store := &queryStore{observation: observation, snapshot: snapshot}
-	service := mustQueryService(t, store, &queryValidator{}, reader)
+	service := mustQueryService(t, store, &queryValidator{})
 
 	_, err := service.RenderExcerpt(
 		context.Background(),
@@ -543,8 +521,8 @@ func TestRenderExcerptFailsClosedWhenPersistedArtifactIsMissing(t *testing.T) {
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("failure class = %q, want artifact", failureClass(t, err))
 	}
-	if store.auxiliaryReads != 1 || reader.calls != 0 {
-		t.Fatalf("reads = auxiliary %d, target %d; want one durable read and no fallback", store.auxiliaryReads, reader.calls)
+	if store.auxiliaryReads != 1 {
+		t.Fatalf("auxiliary reads = %d, want 1", store.auxiliaryReads)
 	}
 }
 
@@ -599,7 +577,7 @@ func TestRenderExcerptRejectsPersistedArtifactCorruption(t *testing.T) {
 				)
 				store.auxiliaryArtifact = mustQueryArtifact(t, path, test.bytes)
 			}
-			service := mustQueryService(t, store, &queryValidator{}, nil)
+			service := mustQueryService(t, store, &queryValidator{})
 			_, err := service.RenderExcerpt(
 				context.Background(),
 				run,
@@ -624,7 +602,7 @@ func TestReadRunStatusNeverExposesFinalBeforeP2(t *testing.T) {
 	for name, observation := range map[string]ports.PublicationObservation{"P0": p0, "P1": p1} {
 		t.Run(name, func(t *testing.T) {
 			store := &queryStore{observation: observation, snapshot: snapshot}
-			service := mustQueryService(t, store, &queryValidator{}, &queryTargetReader{})
+			service := mustQueryService(t, store, &queryValidator{})
 			status, err := service.ReadRunStatus(context.Background(), run)
 			if err != nil {
 				t.Fatalf("ReadRunStatus() error = %v", err)
@@ -666,19 +644,17 @@ func TestP0AndP1CommittedQueriesRejectWithoutDisclosureOrFallback(t *testing.T) 
 	for observationName, observation := range map[string]ports.PublicationObservation{"P0": p0, "P1": p1} {
 		for callName, call := range calls {
 			t.Run(observationName+"/"+callName, func(t *testing.T) {
-				reader := &queryTargetReader{}
 				store := &queryStore{observation: observation, snapshot: snapshot}
-				err := call(mustQueryService(t, store, &queryValidator{}, reader))
+				err := call(mustQueryService(t, store, &queryValidator{}))
 				if failureClass(t, err) != domain.FailureArtifact {
 					t.Fatalf("failure class = %q, want artifact", failureClass(t, err))
 				}
-				if store.snapshotReads != 0 || store.auxiliaryReads != 0 || reader.calls != 0 {
+				if store.snapshotReads != 0 || store.auxiliaryReads != 0 {
 					t.Fatalf(
-						"%s disclosed or fell back before P2 (snapshot=%d auxiliary=%d target=%d)",
+						"%s attempted a snapshot or auxiliary read before P2 (snapshot=%d auxiliary=%d)",
 						callName,
 						store.snapshotReads,
 						store.auxiliaryReads,
-						reader.calls,
 					)
 				}
 			})
@@ -814,7 +790,7 @@ func TestReadCommittedRejectsArtifactAndSchemaCorruption(t *testing.T) {
 			store := &queryStore{observation: observation, snapshot: snapshot}
 			validator := &queryValidator{}
 			configure(store, validator)
-			service := mustQueryService(t, store, validator, &queryTargetReader{})
+			service := mustQueryService(t, store, validator)
 			if _, err := service.ReadCommitted(context.Background(), run); failureClass(t, err) != domain.FailureArtifact {
 				t.Fatalf("failure class = %q, want artifact", failureClass(t, err))
 			}
@@ -1682,7 +1658,7 @@ func TestReadCommittedBindsSnapshotToStableP2Epoch(t *testing.T) {
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			store := &queryStore{observations: test.observations, snapshot: snapshot}
-			service := mustQueryService(t, store, &queryValidator{}, nil)
+			service := mustQueryService(t, store, &queryValidator{})
 			_, err := service.ReadCommitted(context.Background(), run)
 			if test.wantArtifactError {
 				if failureClass(t, err) != domain.FailureArtifact {
@@ -1715,7 +1691,7 @@ func TestReadCommittedRejectsConfirmationDecisionExitMismatch(t *testing.T) {
 		snapshot:     snapshot,
 	}
 
-	_, err := mustQueryService(t, store, &queryValidator{}, nil).ReadCommitted(context.Background(), run)
+	_, err := mustQueryService(t, store, &queryValidator{}).ReadCommitted(context.Background(), run)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("failure class = %q, want artifact", failureClass(t, err))
 	}
@@ -1740,7 +1716,7 @@ func TestReadCommittedRejectsRehashedAlternateManifestPath(t *testing.T) {
 	)
 	store := &queryStore{observation: observation, snapshot: alternateSnapshot}
 
-	_, err := mustQueryService(t, store, &queryValidator{}, nil).ReadCommitted(context.Background(), run)
+	_, err := mustQueryService(t, store, &queryValidator{}).ReadCommitted(context.Background(), run)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("failure class = %q, want artifact", failureClass(t, err))
 	}
@@ -1758,7 +1734,7 @@ func TestReadRunStatusFailsClosedWhenP2EpochChangesDuringSnapshotRead(t *testing
 		observations: []ports.PublicationObservation{initial, changed},
 		snapshot:     snapshot,
 	}
-	service := mustQueryService(t, store, &queryValidator{}, nil)
+	service := mustQueryService(t, store, &queryValidator{})
 	status, err := service.ReadRunStatus(context.Background(), run)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("failure class = %q, want artifact", failureClass(t, err))
@@ -1846,7 +1822,7 @@ func TestReadRunStatusAcceptsCanonicalEmptySupportIndexForNoChange(t *testing.T)
 	run, snapshot, observation, artifacts := queryNoChangeCommittedFixture(t, canonicalEmptySupportIndex)
 	status, err := mustQueryService(t, &queryStore{
 		observation: observation, snapshot: snapshot, auxiliaryArtifacts: artifacts,
-	}, &queryValidator{}, nil).ReadRunStatus(context.Background(), run)
+	}, &queryValidator{}).ReadRunStatus(context.Background(), run)
 	if err != nil {
 		t.Fatalf("ReadRunStatus() error = %v", err)
 	}
@@ -1866,7 +1842,7 @@ func TestReadRunStatusRejectsMissingOrCorruptSupportIndexWithZeroRoleReports(t *
 	t.Parallel()
 	run, snapshot, observation := queryZeroRoleReportCommittedFixture(t, false, nil)
 	store := &queryStore{observation: observation, snapshot: snapshot}
-	status, err := mustQueryService(t, store, &queryValidator{}, nil).ReadRunStatus(context.Background(), run)
+	status, err := mustQueryService(t, store, &queryValidator{}).ReadRunStatus(context.Background(), run)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("missing support index failure class = %q, want artifact", failureClass(t, err))
 	}
@@ -1876,7 +1852,7 @@ func TestReadRunStatusRejectsMissingOrCorruptSupportIndexWithZeroRoleReports(t *
 		return append([]byte(nil), support[:len(support)/2]...)
 	})
 	store = &queryStore{observation: observation, snapshot: snapshot, auxiliaryArtifacts: artifacts}
-	status, err = mustQueryService(t, store, &queryValidator{}, nil).ReadRunStatus(context.Background(), run)
+	status, err = mustQueryService(t, store, &queryValidator{}).ReadRunStatus(context.Background(), run)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("corrupt support index failure class = %q, want artifact", failureClass(t, err))
 	}
@@ -1887,7 +1863,7 @@ func TestReadRunStatusExposesVerifiedRoleReportURIsAndRejectsTamper(t *testing.T
 	t.Parallel()
 	run, snapshot, observation, artifacts, wantURIs := queryStatusRoleReportFixture(t)
 	store := &queryStore{observation: observation, snapshot: snapshot, auxiliaryArtifacts: artifacts}
-	status, err := mustQueryService(t, store, &queryValidator{}, nil).ReadRunStatus(context.Background(), run)
+	status, err := mustQueryService(t, store, &queryValidator{}).ReadRunStatus(context.Background(), run)
 	if err != nil {
 		t.Fatalf("ReadRunStatus() error = %v", err)
 	}
@@ -1906,7 +1882,7 @@ func TestReadRunStatusExposesVerifiedRoleReportURIsAndRejectsTamper(t *testing.T
 		t.Fatal(err)
 	}
 	nonP2 := &queryStore{observation: p0, snapshot: snapshot, auxiliaryArtifacts: artifacts}
-	nonP2Status, err := mustQueryService(t, nonP2, &queryValidator{}, nil).ReadRunStatus(context.Background(), run)
+	nonP2Status, err := mustQueryService(t, nonP2, &queryValidator{}).ReadRunStatus(context.Background(), run)
 	if err != nil {
 		t.Fatalf("non-P2 ReadRunStatus() error = %v", err)
 	}
@@ -1918,7 +1894,7 @@ func TestReadRunStatusExposesVerifiedRoleReportURIsAndRejectsTamper(t *testing.T
 	tampered := mustQueryArtifact(t, mustQueryPath(t, logicPath), []byte("# tampered\n"))
 	artifacts[logicPath] = tampered
 	tamperStore := &queryStore{observation: observation, snapshot: snapshot, auxiliaryArtifacts: artifacts}
-	tamperStatus, err := mustQueryService(t, tamperStore, &queryValidator{}, nil).ReadRunStatus(context.Background(), run)
+	tamperStatus, err := mustQueryService(t, tamperStore, &queryValidator{}).ReadRunStatus(context.Background(), run)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("tampered report failure class = %q, want artifact", failureClass(t, err))
 	}
@@ -1958,7 +1934,7 @@ func TestReadRunStatusExposesVerifiedRoleReportURIsAndRejectsTamper(t *testing.T
 	}
 	observation2 = queryP2Observation(t, run2, snapshot2, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
 	unboundStore := &queryStore{observation: observation2, snapshot: snapshot2, auxiliaryArtifacts: artifacts2}
-	unboundStatus, err := mustQueryService(t, unboundStore, &queryValidator{}, nil).ReadRunStatus(context.Background(), run2)
+	unboundStatus, err := mustQueryService(t, unboundStore, &queryValidator{}).ReadRunStatus(context.Background(), run2)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("unbound support role report failure class = %q, want artifact", failureClass(t, err))
 	}
@@ -1978,7 +1954,7 @@ func TestReadRunStatusExposesVerifiedRoleReportURIsAndRejectsTamper(t *testing.T
 		snapshot:           snapshot3,
 		auxiliaryArtifacts: artifacts3,
 	}
-	reobserveStatus, err := mustQueryService(t, reobserveStore, &queryValidator{}, nil).ReadRunStatus(context.Background(), run3)
+	reobserveStatus, err := mustQueryService(t, reobserveStore, &queryValidator{}).ReadRunStatus(context.Background(), run3)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("post-artifact re-observation failure class = %q, want artifact", failureClass(t, err))
 	}
@@ -1991,7 +1967,7 @@ func TestQueryArgumentValidationDefersToDependencyAndCancellationPreflight(t *te
 	t.Parallel()
 	run, _, observation := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
 	store := &queryStore{observation: observation}
-	service := mustQueryService(t, store, &queryValidator{}, nil)
+	service := mustQueryService(t, store, &queryValidator{})
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -2025,7 +2001,7 @@ func TestQueryPreservesDependencyFailureOverConcurrentCancellation(t *testing.T)
 			readErr:       errors.New("snapshot read failed"),
 			afterSnapshot: cancel,
 		}
-		_, err := mustQueryService(t, store, &queryValidator{}, nil).ReadCommitted(ctx, run)
+		_, err := mustQueryService(t, store, &queryValidator{}).ReadCommitted(ctx, run)
 		if failureClass(t, err) != domain.FailureArtifact {
 			t.Fatalf("snapshot failure class = %q, want artifact", failureClass(t, err))
 		}
@@ -2047,7 +2023,7 @@ func TestQueryPreservesDependencyFailureOverConcurrentCancellation(t *testing.T)
 			readErr:       invalidOutput,
 			afterSnapshot: cancel,
 		}
-		_, err = mustQueryService(t, store, &queryValidator{}, nil).ReadCommitted(ctx, run)
+		_, err = mustQueryService(t, store, &queryValidator{}).ReadCommitted(ctx, run)
 		if failureClass(t, err) != domain.FailureCancelled {
 			t.Fatalf("snapshot failure class = %q, want cancelled", failureClass(t, err))
 		}
@@ -2061,7 +2037,7 @@ func TestQueryPreservesDependencyFailureOverConcurrentCancellation(t *testing.T)
 			auxiliaryErr:   errors.New("excerpt read failed"),
 			afterAuxiliary: cancel,
 		}
-		_, err := mustQueryService(t, store, &queryValidator{}, nil).RenderExcerpt(
+		_, err := mustQueryService(t, store, &queryValidator{}).RenderExcerpt(
 			ctx,
 			run,
 			"F001",
@@ -2082,7 +2058,7 @@ func TestQueryDependencyCancellationNeverReturnsNilOrHidesHigherPrecedence(t *te
 		snapshot:    snapshot,
 		readErr:     context.Canceled,
 	}
-	if _, err := mustQueryService(t, store, &queryValidator{}, nil).ReadCommitted(context.Background(), run); err == nil {
+	if _, err := mustQueryService(t, store, &queryValidator{}).ReadCommitted(context.Background(), run); err == nil {
 		t.Fatal("live-context dependency cancellation returned nil")
 	} else if failureClass(t, err) != domain.FailureCancelled {
 		t.Fatalf("live-context dependency cancellation class = %q, want cancelled", failureClass(t, err))
@@ -2193,7 +2169,7 @@ func TestCommittedFindingAndRuntimeSourcesBindEveryAuxiliaryDigest(t *testing.T)
 
 	run, snapshot, observation, artifacts, _, attempt := queryRuntimeFixture(t)
 	store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-	service := mustQueryService(t, store, &queryValidator{}, nil)
+	service := mustQueryService(t, store, &queryValidator{})
 
 	source, err := service.ReadCommittedFindingSource(context.Background(), run, "F001")
 	if err != nil {
@@ -2227,7 +2203,7 @@ func compositionReadyRuntimeFixture(t *testing.T) (ports.PublicationRun, *queryS
 	t.Helper()
 	run, snapshot, observation, artifacts, _, _ := queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{bindAllRoleReports: true})
 	store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-	return run, store, mustQueryService(t, store, &queryValidator{}, nil)
+	return run, store, mustQueryService(t, store, &queryValidator{})
 }
 
 // TestReadCommittedForCompositionSingleVerification is the failing-first
@@ -2336,7 +2312,7 @@ func TestCommittedFindingAndRuntimeSourcesRejectMissingTamperedOrReboundArtifact
 					artifacts[path] = mustQueryArtifact(t, reboundPath, artifacts[path].Bytes())
 				}
 				store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-				if err := read(mustQueryService(t, store, &queryValidator{}, nil), run, attempt); err == nil {
+				if err := read(mustQueryService(t, store, &queryValidator{}), run, attempt); err == nil {
 					t.Fatalf("%s %s artifact was accepted", artifactName, mutation)
 				}
 			})
@@ -2389,7 +2365,7 @@ func TestRuntimeReadsFailClosedOnSupportInventoryTampering(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			run, snapshot, observation, artifacts, paths, attempt := queryRuntimeFixture(t)
 			store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-			service := mustQueryService(t, store, &queryValidator{}, nil)
+			service := mustQueryService(t, store, &queryValidator{})
 			if _, err := service.ReadRuntimeTarget(context.Background(), run); err != nil {
 				t.Fatalf("runtime fixture target read failed: %v", err)
 			}
@@ -2439,7 +2415,7 @@ func TestReadRuntimeTargetRejectsMetadataThatDoesNotMatchFinalIdentity(t *testin
 		observation:        queryP2Observation(t, run, mutatedSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1),
 		auxiliaryArtifacts: artifacts,
 	}
-	if _, err := mustQueryService(t, store, &queryValidator{}, nil).ReadRuntimeTarget(context.Background(), run); err == nil {
+	if _, err := mustQueryService(t, store, &queryValidator{}).ReadRuntimeTarget(context.Background(), run); err == nil {
 		t.Fatal("runtime target with mismatched final identity was accepted")
 	}
 }
@@ -2475,7 +2451,7 @@ func TestReadCommittedAttemptRejectsRepairPromptSelection(t *testing.T) {
 		auxiliaryArtifacts: artifacts,
 	}
 
-	if _, err := mustQueryService(t, store, &queryValidator{}, nil).ReadCommittedAttempt(context.Background(), run, attempt); err == nil {
+	if _, err := mustQueryService(t, store, &queryValidator{}).ReadCommittedAttempt(context.Background(), run, attempt); err == nil {
 		t.Fatal("repair prompt selection was accepted as replay authority")
 	}
 }
@@ -2798,7 +2774,7 @@ func queryAlternateCapturedMaterial(t *testing.T, policy, targetBytes string) po
 func TestReadRuntimeTargetAdmitsRetainedArtistManifestFields(t *testing.T) {
 	t.Parallel()
 	run, snapshot, observation, artifacts, _, _ := queryArtistRuntimeFixture(t, true, true)
-	service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+	service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 	target, err := service.ReadRuntimeTarget(context.Background(), run)
 	if err != nil {
 		t.Fatalf("ReadRuntimeTarget() error = %v, want a retained artist manifest to read", err)
@@ -2818,7 +2794,7 @@ func TestReadRuntimeTargetAdmitsRetainedArtistManifestFields(t *testing.T) {
 	// Strict unknown-field rejection is preserved: an artist_extra identity is
 	// still rejected by strict decoding.
 	run, snapshot, observation, artifacts, _, _ = queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{manifestUnknownArtistField: true})
-	service = mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+	service = mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 	if _, err := service.ReadRuntimeTarget(context.Background(), run); err == nil || !strings.Contains(err.Error(), "runtime target manifest decode failed") {
 		t.Fatalf("unknown artist field = %v, want the strict decode rejection", err)
 	}
@@ -2847,7 +2823,7 @@ func TestReadRuntimeTargetArtistFieldPresenceCombinations(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			run, snapshot, observation, artifacts, _, _ := queryArtistRuntimeFixture(t, test.brief, test.visuals)
-			service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+			service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 			target, err := service.ReadRuntimeTarget(context.Background(), run)
 			if err != nil {
 				t.Fatalf("ReadRuntimeTarget() error = %v", err)
@@ -2875,7 +2851,7 @@ func TestReadRuntimeTargetRejectsMissingTamperedReboundOrCrossRunArtistArtifacts
 		if mutate != nil {
 			mutate(artifacts, paths)
 		}
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 		_, err := service.ReadRuntimeTarget(context.Background(), run)
 		return err
 	}
@@ -2959,7 +2935,7 @@ func TestReadRuntimeTargetLegacyArchiveControls(t *testing.T) {
 	t.Run("exact v1 bytes are preserved", func(t *testing.T) {
 		t.Parallel()
 		run, snapshot, observation, artifacts, paths, _ := queryLegacyArchiveRuntimeFixture(t)
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 		target, err := service.ReadRuntimeTarget(context.Background(), run)
 		if err != nil {
 			t.Fatalf("ReadRuntimeTarget() error = %v", err)
@@ -2976,7 +2952,7 @@ func TestReadRuntimeTargetLegacyArchiveControls(t *testing.T) {
 	t.Run("wrong binding", func(t *testing.T) {
 		t.Parallel()
 		run, snapshot, observation, artifacts, _, _ := queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{legacyArchive: true, legacyArchiveWrongBinding: true})
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 		_, err := service.ReadRuntimeTarget(context.Background(), run)
 		if err == nil || !strings.Contains(err.Error(), "captured archive target binding is invalid") {
 			t.Fatalf("wrong binding = %v, want the captured archive target binding rejection", err)
@@ -2986,7 +2962,7 @@ func TestReadRuntimeTargetLegacyArchiveControls(t *testing.T) {
 	t.Run("missing from index", func(t *testing.T) {
 		t.Parallel()
 		run, snapshot, observation, artifacts, _, _ := queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{legacyArchive: true, omitArchiveFromIndex: true})
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 		_, err := service.ReadRuntimeTarget(context.Background(), run)
 		if err == nil || !strings.Contains(err.Error(), "captured archive is not support-indexed") {
 			t.Fatalf("missing archive index entry = %v, want the support-index rejection", err)
@@ -2997,7 +2973,7 @@ func TestReadRuntimeTargetLegacyArchiveControls(t *testing.T) {
 		t.Parallel()
 		run, snapshot, observation, artifacts, paths, _ := queryLegacyArchiveRuntimeFixture(t)
 		artifacts[paths["captured-archive"]] = mustQueryArtifact(t, mustQueryPath(t, paths["captured-archive"]), []byte("tampered archive bytes"))
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 		_, err := service.ReadRuntimeTarget(context.Background(), run)
 		if err == nil || !strings.Contains(err.Error(), "runtime artifact identity drifted") {
 			t.Fatalf("tampered archive bytes = %v, want the identity drift rejection", err)
@@ -3007,7 +2983,7 @@ func TestReadRuntimeTargetLegacyArchiveControls(t *testing.T) {
 	t.Run("v2 reconstruction control", func(t *testing.T) {
 		t.Parallel()
 		run, snapshot, observation, artifacts, _, _ := queryRuntimeFixture(t)
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 		target, err := service.ReadRuntimeTarget(context.Background(), run)
 		if err != nil {
 			t.Fatalf("ReadRuntimeTarget() error = %v", err)
@@ -3051,9 +3027,6 @@ type queryStore struct {
 	observeOrder                []string
 }
 
-func (store *queryStore) IssueReviewID(context.Context, ports.IssueReviewIDRequest) (ports.IssuedReviewID, error) {
-	return ports.IssuedReviewID{}, errors.New("not implemented")
-}
 func (store *queryStore) ResolveRun(_ context.Context, request ports.ResolvePublicationRunRequest) (ports.PublicationRun, error) {
 	store.resolveCalls++
 	if resolved, ok := store.resolutionsByRun[request.RunID().String()]; ok {
@@ -3077,14 +3050,6 @@ func (store *queryStore) ObserveRun(_ context.Context, request ports.ObserveRunR
 		return store.observations[index], store.observeErr
 	}
 	return store.observation, store.observeErr
-}
-
-func (store *queryStore) PersistValidatedCandidate(context.Context, ports.PersistValidatedCandidateRequest) (ports.PersistValidatedCandidateResult, error) {
-	return ports.PersistValidatedCandidateResult{}, errors.New("not implemented")
-}
-
-func (store *queryStore) PersistAuxiliaryArtifact(context.Context, ports.PersistAuxiliaryArtifactRequest) (ports.PersistAuxiliaryArtifactResult, error) {
-	return ports.PersistAuxiliaryArtifactResult{}, errors.New("not implemented")
 }
 
 func (store *queryStore) ReadAuxiliaryArtifact(_ context.Context, request ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error) {
@@ -3116,30 +3081,6 @@ func (store *queryStore) ReadAuxiliaryArtifact(_ context.Context, request ports.
 	return store.auxiliaryArtifact, nil
 }
 
-func (store *queryStore) PrepareComposite(context.Context, ports.PrepareCompositeRequest) (ports.PreparedComposite, error) {
-	return ports.PreparedComposite{}, errors.New("not implemented")
-}
-
-func (store *queryStore) StageFinal(context.Context, ports.StageFinalRequest) (ports.StageFinalResult, error) {
-	return ports.StageFinalResult{}, errors.New("not implemented")
-}
-
-func (store *queryStore) AdoptStagedFinal(context.Context, ports.AdoptStagedFinalRequest) (ports.StageFinalResult, error) {
-	return ports.StageFinalResult{}, errors.New("not implemented")
-}
-
-func (store *queryStore) InstallFinal(context.Context, ports.InstallFinalRequest) (ports.InstallFinalResult, error) {
-	return ports.InstallFinalResult{}, errors.New("not implemented")
-}
-
-func (store *queryStore) ReplaceMutable(context.Context, ports.MutableReplaceRequest) (ports.MutableReplaceResult, error) {
-	return ports.MutableReplaceResult{}, errors.New("not implemented")
-}
-
-func (store *queryStore) CommitPreparedComposite(context.Context, ports.PreparedComposite) (ports.CompositeCommitResult, error) {
-	return ports.CompositeCommitResult{}, errors.New("not implemented")
-}
-
 func (store *queryStore) ReadCommittedSnapshot(_ context.Context, request ports.ReadCommittedSnapshotRequest) (ports.CommittedPublicationSnapshot, error) {
 	store.snapshotReads++
 	if store.snapshotReadsByRun == nil {
@@ -3156,10 +3097,6 @@ func (store *queryStore) ReadCommittedSnapshot(_ context.Context, request ports.
 	return store.snapshot, store.readErr
 }
 
-func (store *queryStore) WriteCorruptionDiagnostic(context.Context, ports.CorruptionDiagnosticRequest) (ports.CorruptionDiagnosticResult, error) {
-	return ports.CorruptionDiagnosticResult{}, errors.New("not implemented")
-}
-
 type queryValidator struct {
 	err   error
 	calls int
@@ -3170,21 +3107,9 @@ func (validator *queryValidator) Validate(context.Context, ports.AssetID, []byte
 	return validator.err
 }
 
-type queryTargetReader struct {
-	availability evidence.ImmutableTargetAvailability
-	bytes        []byte
-	err          error
-	calls        int
-}
-
-func (reader *queryTargetReader) ReadImmutableTarget(context.Context, string, evidence.Side, ports.SafeRelativePath) (evidence.ImmutableTargetAvailability, []byte, error) {
-	reader.calls++
-	return reader.availability, append([]byte(nil), reader.bytes...), reader.err
-}
-
-func mustQueryService(t *testing.T, store ports.PublicationStore, validator SchemaValidator, reader evidence.ImmutableTargetReader) *Service {
+func mustQueryService(t *testing.T, store PublicationReadStore, validator SchemaValidator) *Service {
 	t.Helper()
-	service, err := NewService(store, validator, reader, 1<<20)
+	service, err := NewService(store, validator, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4013,7 +3938,7 @@ func TestCommittedLineageConfirmsDependenciesInPostorder(t *testing.T) {
 			rootIndex.Path().String(): rootIndex, sourceAIndex.Path().String(): sourceAIndex, sourceBIndex.Path().String(): sourceBIndex, ancestorIndex.Path().String(): ancestorIndex,
 		},
 	}
-	service := mustQueryService(t, store, &queryValidator{}, nil)
+	service := mustQueryService(t, store, &queryValidator{})
 	review, err := service.ReadCommitted(context.Background(), rootPublication)
 	if err != nil {
 		t.Fatalf("lineage committed read: %v (%v)", err, errors.Unwrap(err))
@@ -4096,7 +4021,7 @@ func liveSourceIdentity(t *testing.T, service *Service, run ports.PublicationRun
 func TestReadCommittedStableWithoutSupportIndexKeepsTwoObservations(t *testing.T) {
 	run, snapshot, initial := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
 	store := &queryStore{observations: []ports.PublicationObservation{initial, initial}, snapshot: snapshot}
-	if _, err := mustQueryService(t, store, &queryValidator{}, nil).ReadCommitted(context.Background(), run); err != nil {
+	if _, err := mustQueryService(t, store, &queryValidator{}).ReadCommitted(context.Background(), run); err != nil {
 		t.Fatal(err)
 	}
 	if store.observeCalls != 2 {
@@ -4160,7 +4085,7 @@ func deltaRuntimeCompositionFixture(t *testing.T) (ports.PublicationRun, ports.P
 		auxiliaryArtifacts: artifacts,
 	}
 	store.auxiliaryArtifacts[ancestorIndex.Path().String()] = ancestorIndex
-	return deltaRun, ancestorPublication, store, mustQueryService(t, store, &queryValidator{}, nil)
+	return deltaRun, ancestorPublication, store, mustQueryService(t, store, &queryValidator{})
 }
 
 // TestReadCompositionSupportConsumesEachPublicationOnce guards the delta

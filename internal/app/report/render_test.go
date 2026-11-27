@@ -1234,12 +1234,7 @@ func reportCommittedPartsFixture(
 		t.Fatal(err)
 	}
 	store := &reportQueryStore{observation: observation, snapshot: snapshot}
-	service, err := query.NewService(
-		store,
-		reportValidator{},
-		&reportTargetReader{availability: evidence.ImmutableTargetAvailable, bytes: []byte("line one\nline two")},
-		1<<20,
-	)
+	service, err := query.NewService(store, reportValidator{}, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1263,10 +1258,6 @@ type reportQueryStore struct {
 	afterSnapshot      func()
 }
 
-func (store *reportQueryStore) IssueReviewID(context.Context, ports.IssueReviewIDRequest) (ports.IssuedReviewID, error) {
-	return ports.IssuedReviewID{}, errors.New("not implemented")
-}
-
 func (store *reportQueryStore) ResolveRun(_ context.Context, request ports.ResolvePublicationRunRequest) (ports.PublicationRun, error) {
 	store.resolveCalls++
 	if resolved, ok := store.resolutionsByRun[request.RunID().String()]; ok {
@@ -1287,14 +1278,6 @@ func (store *reportQueryStore) ObserveRun(_ context.Context, request ports.Obser
 	return store.observation, nil
 }
 
-func (store *reportQueryStore) PersistValidatedCandidate(context.Context, ports.PersistValidatedCandidateRequest) (ports.PersistValidatedCandidateResult, error) {
-	return ports.PersistValidatedCandidateResult{}, errors.New("not implemented")
-}
-
-func (store *reportQueryStore) PersistAuxiliaryArtifact(context.Context, ports.PersistAuxiliaryArtifactRequest) (ports.PersistAuxiliaryArtifactResult, error) {
-	return ports.PersistAuxiliaryArtifactResult{}, errors.New("not implemented")
-}
-
 func (store *reportQueryStore) ReadAuxiliaryArtifact(_ context.Context, request ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error) {
 	store.auxiliaryReads++
 	store.auxiliaryRequests = append(store.auxiliaryRequests, request)
@@ -1302,30 +1285,6 @@ func (store *reportQueryStore) ReadAuxiliaryArtifact(_ context.Context, request 
 		return artifact, nil
 	}
 	return ports.ImmutablePublicationArtifact{}, fs.ErrNotExist
-}
-
-func (store *reportQueryStore) PrepareComposite(context.Context, ports.PrepareCompositeRequest) (ports.PreparedComposite, error) {
-	return ports.PreparedComposite{}, errors.New("not implemented")
-}
-
-func (store *reportQueryStore) StageFinal(context.Context, ports.StageFinalRequest) (ports.StageFinalResult, error) {
-	return ports.StageFinalResult{}, errors.New("not implemented")
-}
-
-func (store *reportQueryStore) AdoptStagedFinal(context.Context, ports.AdoptStagedFinalRequest) (ports.StageFinalResult, error) {
-	return ports.StageFinalResult{}, errors.New("not implemented")
-}
-
-func (store *reportQueryStore) InstallFinal(context.Context, ports.InstallFinalRequest) (ports.InstallFinalResult, error) {
-	return ports.InstallFinalResult{}, errors.New("not implemented")
-}
-
-func (store *reportQueryStore) ReplaceMutable(context.Context, ports.MutableReplaceRequest) (ports.MutableReplaceResult, error) {
-	return ports.MutableReplaceResult{}, errors.New("not implemented")
-}
-
-func (store *reportQueryStore) CommitPreparedComposite(context.Context, ports.PreparedComposite) (ports.CompositeCommitResult, error) {
-	return ports.CompositeCommitResult{}, errors.New("not implemented")
 }
 
 func (store *reportQueryStore) ReadCommittedSnapshot(_ context.Context, request ports.ReadCommittedSnapshotRequest) (ports.CommittedPublicationSnapshot, error) {
@@ -1339,22 +1298,9 @@ func (store *reportQueryStore) ReadCommittedSnapshot(_ context.Context, request 
 	return store.snapshot, nil
 }
 
-func (store *reportQueryStore) WriteCorruptionDiagnostic(context.Context, ports.CorruptionDiagnosticRequest) (ports.CorruptionDiagnosticResult, error) {
-	return ports.CorruptionDiagnosticResult{}, errors.New("not implemented")
-}
-
 type reportValidator struct{}
 
 func (reportValidator) Validate(context.Context, ports.AssetID, []byte) error { return nil }
-
-type reportTargetReader struct {
-	availability evidence.ImmutableTargetAvailability
-	bytes        []byte
-}
-
-func (reader *reportTargetReader) ReadImmutableTarget(context.Context, string, evidence.Side, ports.SafeRelativePath) (evidence.ImmutableTargetAvailability, []byte, error) {
-	return reader.availability, append([]byte(nil), reader.bytes...), nil
-}
 
 func reportPath(t *testing.T, value string) ports.SafeRelativePath {
 	t.Helper()

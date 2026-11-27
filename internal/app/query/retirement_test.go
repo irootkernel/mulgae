@@ -156,7 +156,7 @@ func retiredProductionFixture(t *testing.T, family string) (*Service, *queryStor
 	}
 	observation := queryP2Observation(t, run, retiredSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
 	store := &queryStore{resolved: run, observation: observation, snapshot: retiredSnapshot}
-	service := mustQueryService(t, store, &queryValidator{}, nil)
+	service := mustQueryService(t, store, &queryValidator{})
 	return service, store, run
 }
 
@@ -336,7 +336,7 @@ func TestReadRunStatusRejectsTransitiveAndCompositeRetiredLineage(t *testing.T) 
 					t, parentRun, retiredParentSnap, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1,
 				)
 
-				service := mustQueryService(t, store, validator, nil)
+				service := mustQueryService(t, store, validator)
 				// Confirm verifySnapshot alone admits the active-provider child,
 				// so rejection comes from statusWithin's committedRetired walk.
 				rc := service.newReadContext()
@@ -364,7 +364,7 @@ func TestReadRunStatusRejectsTransitiveAndCompositeRetiredLineage(t *testing.T) 
 	t.Run("composite with retired source lineage", func(t *testing.T) {
 		mixedCase := historicalCaseByID(t, "composite-mixed-v1")
 		mixedStore, mixedRun := historicalQueryStore(t, mixedCase)
-		mixedService := mustQueryService(t, mixedStore, validator, nil)
+		mixedService := mustQueryService(t, mixedStore, validator)
 		rc := mixedService.newReadContext()
 		node, err := rc.ensureRun(context.Background(), mixedRun, readStatusStage)
 		if err != nil {
@@ -403,7 +403,7 @@ func TestReadRunStatusRejectsTransitiveAndCompositeRetiredLineage(t *testing.T) 
 		copiedStore.snapshotsByRun[copiedCase.RunID] = updated
 		copiedStore.observationsByRun[copiedCase.RunID] = observation
 		copiedStore.auxiliaryArtifacts = artifacts
-		copiedService := mustQueryService(t, copiedStore, validator, nil)
+		copiedService := mustQueryService(t, copiedStore, validator)
 		rc2 := copiedService.newReadContext()
 		node2, err := rc2.ensureRun(context.Background(), copiedRun, readStatusStage)
 		if err != nil {
@@ -447,7 +447,7 @@ func TestReadRunStatusAllowsActiveRunWithUnavailableFailedRunRecoverySource(t *t
 	}
 	delete(store.auxiliaryArtifacts, recoveryPath.String())
 
-	service := mustQueryService(t, store, mustSharedQueryTestValidator(t), nil)
+	service := mustQueryService(t, store, mustSharedQueryTestValidator(t))
 	status, err := service.ReadRunStatus(context.Background(), childRun)
 	if err != nil {
 		t.Fatalf("ReadRunStatus with unavailable failed_run_recovery source failed: %v", err)

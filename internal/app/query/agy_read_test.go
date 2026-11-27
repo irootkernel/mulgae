@@ -169,7 +169,7 @@ func liveCommittedFixture(t *testing.T, findingCount, evidenceCount int) (*Servi
 	if err != nil {
 		t.Fatal(err)
 	}
-	return mustQueryService(t, store, &queryValidator{}, nil), store, run, binding
+	return mustQueryService(t, store, &queryValidator{}), store, run, binding
 }
 
 func TestLiveCommittedReadInspectionAndReports(t *testing.T) {

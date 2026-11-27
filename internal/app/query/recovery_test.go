@@ -34,7 +34,7 @@ func TestReadRunStatusClassifiesRecoveryReadFailuresWithoutUnverifiedStatus(t *t
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := &queryStore{observation: observation, auxiliaryErr: test.cause}
-			service := mustQueryService(t, store, &queryValidator{}, &queryTargetReader{})
+			service := mustQueryService(t, store, &queryValidator{})
 			status, err := service.ReadRunStatus(context.Background(), run)
 			if failureClass(t, err) != test.class {
 				t.Fatalf("failure = %v, want %s", err, test.class)
@@ -84,7 +84,7 @@ func TestReadRunStatusP2ReadFailuresDoNotProjectUnverifiedStatus(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			store := &queryStore{observation: observation, snapshot: snapshot, auxiliaryArtifacts: artifacts}
 			test.configure(store, snapshot)
-			status, err := mustQueryService(t, store, &queryValidator{}, nil).ReadRunStatus(context.Background(), run)
+			status, err := mustQueryService(t, store, &queryValidator{}).ReadRunStatus(context.Background(), run)
 			if failureClass(t, err) != test.causeClass {
 				t.Fatalf("failure class = %q, want %q", failureClass(t, err), test.causeClass)
 			}
@@ -108,7 +108,7 @@ func TestReadRunStatusObservedCorruptionHasValidUnavailableRecovery(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, err := mustQueryService(t, &queryStore{observation: observation}, &queryValidator{}, nil).ReadRunStatus(context.Background(), run)
+	status, err := mustQueryService(t, &queryStore{observation: observation}, &queryValidator{}).ReadRunStatus(context.Background(), run)
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("failure class = %q, want artifact", failureClass(t, err))
 	}
@@ -199,7 +199,7 @@ func TestReadFailedRunRecoveryBindsExactAncestorInput(t *testing.T) {
 				path, _ := recovery.ManifestPath(parent)
 				delete(store.auxiliaryArtifacts, path.String())
 			}
-			service := mustQueryService(t, store, &queryValidator{}, &queryTargetReader{})
+			service := mustQueryService(t, store, &queryValidator{})
 			snapshot, err := service.ReadFailedRunRecovery(context.Background(), run)
 			if test.name == "valid" {
 				if err != nil || !snapshot.Status().Available {
@@ -235,7 +235,7 @@ func TestReadFailedRunRecoveryBoundsRepeatedExactAncestors(t *testing.T) {
 				sourceAttempt = document.Attempts[0].AttemptID
 				run = installQueryRecovery(t, store, root, document, blobs)
 			}
-			service := mustQueryService(t, store, &queryValidator{}, nil)
+			service := mustQueryService(t, store, &queryValidator{})
 			_, err := service.ReadFailedRunRecovery(context.Background(), run)
 			if links <= 128 && err != nil || links > 128 && err == nil {
 				t.Fatalf("%d-link ancestry: %v", links, err)
@@ -287,7 +287,7 @@ func TestReadFailedRunRecoveryRejectsCommittedExactLineageCycleBeforeDepth(t *te
 	for path, artifact := range bArtifacts {
 		store.auxiliaryArtifacts[path] = artifact
 	}
-	service := mustQueryService(t, store, &queryValidator{}, nil)
+	service := mustQueryService(t, store, &queryValidator{})
 	committedA, err := service.ReadCommittedAttempt(context.Background(), baseRun, attemptID)
 	if err != nil {
 		t.Fatalf("committed A fixture is unreadable: %v", err)
@@ -430,7 +430,7 @@ func TestReadFailedRunRecoveryRejectsForeignSameSessionPrompt(t *testing.T) {
 	document.Attempts = []recovery.Attempt{attempt}
 	document.Roles = []recovery.Role{role}
 	run := installQueryRecovery(t, store, root, document, blobs)
-	service := mustQueryService(t, store, &queryValidator{}, nil)
+	service := mustQueryService(t, store, &queryValidator{})
 	if _, err := service.ReadFailedRunRecovery(context.Background(), run); err == nil {
 		t.Fatal("self-consistent foreign input was admitted as exact replay")
 	}
@@ -443,7 +443,7 @@ func TestReadFailedRunRecoveryVerifiesPublishedOriginal(t *testing.T) {
 			base := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
 			p0, _ := ports.NewPublicationObservation(domain.JournalCollecting, domain.DurableObservationP0None, nil, nil, 1)
 			store := &recoveryParentStore{queryStore: base, parent: parent.RunID(), p0: p0}
-			service, err := NewService(store, &queryValidator{}, nil, 8<<20)
+			service, err := NewService(store, &queryValidator{}, 8<<20)
 			if err != nil {
 				t.Fatal(err)
 			}

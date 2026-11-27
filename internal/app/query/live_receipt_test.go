@@ -154,7 +154,7 @@ func TestHistoricalRuntimeReadRejectsRehashedLiveSupport(t *testing.T) {
 				t.Fatal(err)
 			}
 			observation := queryP2Observation(t, run, boundSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-			service := mustQueryService(t, &queryStore{snapshot: boundSnapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{}, nil)
+			service := mustQueryService(t, &queryStore{snapshot: boundSnapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
 			final, err := decodeFinalDTO(boundSnapshot.Final().Bytes())
 			if err != nil {
 				t.Fatal(err)

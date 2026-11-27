@@ -571,18 +571,6 @@ func validatedCandidatePathForFinal(final FinalReviewIdentity) (SafeRelativePath
 	return NewSafeRelativePath(prefix + "/" + artifactwire.ValidatedCandidatePath)
 }
 
-// RunSupportArtifactStore persists and reads immutable, non-authoritative run
-// support artifacts. It accepts only canonical excerpt and provider-attempt
-// paths for its exact run and never replaces an existing artifact.
-type RunSupportArtifactStore interface {
-	PersistAuxiliaryArtifact(context.Context, PersistAuxiliaryArtifactRequest) (PersistAuxiliaryArtifactResult, error)
-	ReadAuxiliaryArtifact(context.Context, ReadAuxiliaryArtifactRequest) (ImmutablePublicationArtifact, error)
-}
-
-// AuxiliaryArtifactStore is retained for consumers that only render excerpts.
-// New publication code uses RunSupportArtifactStore terminology.
-type AuxiliaryArtifactStore = RunSupportArtifactStore
-
 // RunSupportArtifactKind identifies the closed support-artifact path grammar.
 type RunSupportArtifactKind string
 

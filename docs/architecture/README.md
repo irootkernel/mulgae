@@ -657,6 +657,12 @@ epoch checks. Historical readers and recovery retain their verification and
 encoding responsibilities. Durable persistence, read-back, and sync behavior
 are unchanged.
 
+Query uses `query.PublicationReadStore` to resolve runs, observe publication
+state, and read committed snapshots and auxiliary artifacts. Recovery uses
+`recovery.AuxiliaryArtifactReader` for manifest and blob reads. The filesystem
+publication store satisfies both interfaces directly. Cleanup supplies its
+locked reader when it reads and confirms recovery retention metadata.
+
 Verified reads own a query-local, per-call read context
 (`internal/app/query`). Each public entry point — inspection, status, finding
 detail, report and evidence content, excerpt rendering, and the legacy report

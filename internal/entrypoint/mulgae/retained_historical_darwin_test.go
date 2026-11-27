@@ -180,7 +180,7 @@ func TestIntegrationInterruptedCopiedSupportNeverExposesFinal(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				queries, err := query.NewService(store, validator, nil, 8<<20)
+				queries, err := query.NewService(store, validator, 8<<20)
 				if err != nil {
 					t.Fatal(err)
 				}

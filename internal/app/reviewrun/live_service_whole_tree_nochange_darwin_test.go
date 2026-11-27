@@ -110,7 +110,7 @@ func TestIntegrationLiveServicePublishesWholeTreeNoChange(t *testing.T) {
 		t.Fatal("whole-tree no-change acquired provider/source-content authority")
 	}
 	run, _ := ports.NewPublicationRun(artifacts, result.SessionID(), result.RunID())
-	queries, _ := query.NewService(store, schema, nil, ports.PublicationStructuredMemberMaxBytes)
+	queries, _ := query.NewService(store, schema, ports.PublicationStructuredMemberMaxBytes)
 	status, err := queries.ReadRunStatus(ctx, run)
 	if err != nil || status.PublicationStatus() != domain.PublicationCommitted {
 		t.Fatalf("verified P2: %v / %v", status, err)

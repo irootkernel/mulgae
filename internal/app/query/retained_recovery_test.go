@@ -90,7 +90,7 @@ func TestRecoveryStagedBindingWithoutReplayIssuer(t *testing.T) {
 			}
 			child := installQueryRecovery(t, store, root, document, blobs)
 			validator := mustSharedQueryTestValidator(t)
-			service := mustQueryService(t, store, validator, nil)
+			service := mustQueryService(t, store, validator)
 			_, err = service.ReadFailedRunRecovery(context.Background(), child)
 			if change == "destination only" && err != nil || change != "destination only" && err == nil {
 				t.Fatalf("staged exact replay %s: %v", change, err)

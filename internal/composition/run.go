@@ -120,7 +120,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		writeDiagnostic(stderr, "mulgae: publication store is unavailable\n")
 		return 10
 	}
-	queryService, err := appquery.NewService(publicationStore, validator, nil, ports.PublicationStructuredMemberMaxBytes)
+	queryService, err := appquery.NewService(publicationStore, validator, ports.PublicationStructuredMemberMaxBytes)
 	if err != nil {
 		writeDiagnostic(stderr, "mulgae: publication query service is unavailable\n")
 		return 10
@@ -152,15 +152,14 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		return 10
 	}
 	g008Dependencies, err := mulgae.NewG008Dependencies(mulgae.G008Composition{
-		ArtifactRoot:         artifactRoot,
-		Queries:              queryService,
-		RequestResolver:      requestResolver,
-		Clock:                clock,
-		IDs:                  ids,
-		ExportInstaller:      exportInstaller,
-		PublicationAuthority: publicationStore,
-		CleanStore:           cleanupStore,
-		CleanValidator:       validator,
+		ArtifactRoot:    artifactRoot,
+		Queries:         queryService,
+		RequestResolver: requestResolver,
+		Clock:           clock,
+		IDs:             ids,
+		ExportInstaller: exportInstaller,
+		CleanStore:      cleanupStore,
+		CleanValidator:  validator,
 	})
 	if err != nil {
 		writeDiagnostic(stderr, "mulgae: G008 offline services are unavailable\n")

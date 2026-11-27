@@ -148,7 +148,7 @@ func TestHistoricalCorpusRead(t *testing.T) {
 	for _, c := range corpus.Cases {
 		t.Run(c.ID, func(t *testing.T) {
 			store, run := historicalQueryStore(t, c)
-			service := mustQueryService(t, store, validator, nil)
+			service := mustQueryService(t, store, validator)
 			got, err := service.ReadCommitted(context.Background(), run)
 			reason := c.Expected.ReadReason
 			if c.Family == "failed-recovery" {
@@ -242,7 +242,7 @@ func TestHistoricalCorpusAttempts(t *testing.T) {
 		delete(required, c.ID)
 		t.Run(c.ID, func(t *testing.T) {
 			store, run := historicalQueryStore(t, c)
-			service := mustQueryService(t, store, validator, nil)
+			service := mustQueryService(t, store, validator)
 			files := c.Artifacts()
 			var manifest manifestDTO
 			if err := json.Unmarshal(files[c.SessionID+"/"+c.RunID+"/manifest.json"], &manifest); err != nil {
@@ -330,7 +330,7 @@ func TestHistoricalCorpusRecovery(t *testing.T) {
 		}
 		t.Run(c.ID, func(t *testing.T) {
 			store, run := historicalQueryStore(t, c)
-			service := mustQueryService(t, store, validator, nil)
+			service := mustQueryService(t, store, validator)
 			if c.Expected.RecoveryReason != "" {
 				status, err := service.ReadRunStatus(context.Background(), run)
 				if c.Expected.RecoveryReason == "source_not_retained" {

@@ -43,10 +43,18 @@ var (
 	compositeManifestSchemaAsset = requiredSchemaAsset(compositeManifestSchemaURI)
 )
 
+// PublicationReadStore supplies durable publication data for verified queries.
+type PublicationReadStore interface {
+	ResolveRun(context.Context, ports.ResolvePublicationRunRequest) (ports.PublicationRun, error)
+	ObserveRun(context.Context, ports.ObserveRunRequest) (ports.PublicationObservation, error)
+	ReadCommittedSnapshot(context.Context, ports.ReadCommittedSnapshotRequest) (ports.CommittedPublicationSnapshot, error)
+	ReadAuxiliaryArtifact(context.Context, ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error)
+}
+
 // Service reads only physically safe P2 snapshots, then independently verifies
 // their schema and semantic identities before exposing consumer-facing views.
 type Service struct {
-	store        ports.PublicationStore
+	store        PublicationReadStore
 	validator    SchemaValidator
 	maxReadBytes int64
 }
@@ -112,13 +120,10 @@ type observedRun struct {
 
 type runtimeSupportIndexDTO = artifactwire.SupportIndex
 
-// NewService constructs the shared committed-read service. The immutable target
-// reader remains an accepted dependency for source compatibility, but v2
-// publications require their own durable excerpts and never fall back to it.
+// NewService constructs the shared committed-read service.
 func NewService(
-	store ports.PublicationStore,
+	store PublicationReadStore,
 	validator SchemaValidator,
-	_ evidence.ImmutableTargetReader,
 	maxReadBytes int64,
 ) (*Service, error) {
 	if missingDependency(store) {

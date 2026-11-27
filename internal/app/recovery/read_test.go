@@ -92,9 +92,6 @@ type recoveryReadStore struct {
 	onRead    func()
 }
 
-func (*recoveryReadStore) PersistAuxiliaryArtifact(context.Context, ports.PersistAuxiliaryArtifactRequest) (ports.PersistAuxiliaryArtifactResult, error) {
-	return ports.PersistAuxiliaryArtifactResult{}, errors.New("unexpected write")
-}
 func (store *recoveryReadStore) ReadAuxiliaryArtifact(_ context.Context, request ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error) {
 	store.reads++
 	if store.onRead != nil {

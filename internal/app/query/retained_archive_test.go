@@ -44,7 +44,7 @@ func TestRuntimeTargetReconstructsFrozenArchive(t *testing.T) {
 		}
 		t.Run(c.ID, func(t *testing.T) {
 			store, run := historicalQueryStore(t, c)
-			service := mustQueryService(t, store, validator, nil)
+			service := mustQueryService(t, store, validator)
 			got, err := service.ReadRuntimeTarget(context.Background(), run)
 			if err != nil {
 				t.Fatal(err)

@@ -260,7 +260,7 @@ func TestIntegrationLivePublicationRetainsEvidenceAndRecoversExactP1(t *testing.
 	if !ok || final != bundle.Final().Identity() {
 		t.Fatal("recovery changed final identity")
 	}
-	queries, _ := appquery.NewService(store, schema, nil, 8<<20)
+	queries, _ := appquery.NewService(store, schema, 8<<20)
 	committed, err := queries.ReadCommitted(ctx, run)
 	if err != nil {
 		t.Fatalf("read live P2: %v", err)
@@ -497,7 +497,7 @@ func TestIntegrationLiveNoChangePublishesP2WithoutProviderOrCaptureWork(t *testi
 		t.Fatalf("publish live no-change: %v", err)
 	}
 	run, _ := ports.NewPublicationRun(root, candidate.SessionID(), candidate.RunID())
-	queries, _ := appquery.NewService(store, schema, nil, 8<<20)
+	queries, _ := appquery.NewService(store, schema, 8<<20)
 	committed, err := queries.ReadCommitted(ctx, run)
 	if err != nil {
 		t.Fatal(err)
@@ -786,7 +786,7 @@ func TestIntegrationLivePublicationTimeoutScenarios(t *testing.T) {
 			}
 
 			runRef, _ := ports.NewPublicationRun(artifactRoot, candidate.SessionID(), candidate.RunID())
-			queries, _ := appquery.NewService(store, schema, nil, 8<<20)
+			queries, _ := appquery.NewService(store, schema, 8<<20)
 			committed, err := queries.ReadCommitted(ctx, runRef)
 			if err != nil {
 				t.Fatalf("ReadCommitted (%s): %v", tc.name, err)
