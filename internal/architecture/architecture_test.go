@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -247,188 +248,121 @@ func TestRootGoSurface(t *testing.T) {
 	}
 }
 
+var makeReleaseVersion = regexp.MustCompile(`(?m)^RELEASE_VERSION := (v[0-9]+\.[0-9]+\.[0-9]+)$`)
+
 func TestMakefileContract(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repositoryRoot(t), "Makefile"))
+	root := repositoryRoot(t)
+	data, err := os.ReadFile(filepath.Join(root, "Makefile"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(data)
+	lines := strings.Split(text, "\n")
+
+	rule := func(target string) (string, string) {
+		t.Helper()
+		matches := func(line string) bool { return strings.HasPrefix(line, target+":") }
+		start := slices.IndexFunc(lines, matches)
+		if start < 0 {
+			t.Fatalf("Makefile missing target %s", target)
+		}
+		if slices.ContainsFunc(lines[start+1:], matches) {
+			t.Fatalf("Makefile defines target %s more than once", target)
+		}
+		end := start + 1
+		for end < len(lines) {
+			line := lines[end]
+			continued := end > start+1 && strings.HasSuffix(lines[end-1], "\\")
+			if !continued && line != "" && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "#") {
+				break
+			}
+			end++
+		}
+		return lines[start], strings.Join(lines[start+1:end], "\n")
+	}
+	for _, target := range []string{"test", "test-offline", "test-prepare"} {
+		rule(target)
+	}
 	for _, target := range []string{"test-e2e", "test-grok", "test-mcp-clients"} {
-		start := strings.Index(text, "\n"+target+":\n")
-		if start < 0 || !strings.HasPrefix(text[start+len(target)+3:], "\t@$(validate_installed_test_inputs)\n") {
-			t.Fatalf("%s must validate sealed installed inputs before any workload", target)
+		header, recipe := rule(target)
+		first, _, _ := strings.Cut(recipe, "\n")
+		if strings.TrimRight(header, " \t") != target+":" || first != "\t@$(validate_installed_test_inputs)" {
+			t.Errorf("%s must have no prerequisites and validate sealed installed inputs before any workload", target)
 		}
 	}
-	for _, target := range []string{"test:", "test-offline:", "test-prepare:", "test-unit:", "test-int:", "test-release:", "test-e2e:", "test-herdr:", "test-grok:"} {
-		if !strings.Contains(text, target) {
-			t.Errorf("Makefile missing %s", target)
+	for _, retired := range []string{"test-e2e-opt-in", "test-agy"} {
+		if slices.ContainsFunc(lines, func(line string) bool {
+			header, tail, ok := strings.Cut(line, ":")
+			return ok && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(tail, "=") &&
+				!strings.ContainsAny(header, "#=") && slices.Contains(strings.Fields(header), retired)
+		}) || strings.Contains(text, "$(MAKE) "+retired) {
+			t.Errorf("Makefile still defines or calls retired target %s", retired)
 		}
 	}
-	for _, retired := range []string{"test-e2e-opt-in:", "test-agy:"} {
-		if strings.Contains(text, retired) {
-			t.Errorf("Makefile still defines retired target %s", retired)
-		}
-	}
-	testStart := strings.Index(text, "\ntest:")
-	offlineStart := strings.Index(text, "\ntest-offline:")
-	prepareStart := strings.Index(text, "\ntest-prepare:")
-	if testStart < 0 || offlineStart <= testStart || prepareStart <= offlineStart {
-		t.Fatal("Makefile does not define test, test-offline, and test-prepare in order")
-	}
-	testTarget := text[testStart:offlineStart]
-	fullPositions := []int{
-		strings.Index(testTarget, "$(MAKE) test-offline"),
-		strings.Index(testTarget, "$(MAKE) test-release"),
-		strings.Index(testTarget, "$(MAKE) test-e2e"),
-	}
-	for index, position := range fullPositions {
-		if position < 0 || index > 0 && position <= fullPositions[index-1] {
-			t.Fatalf("Makefile test order is not sequential: %v", fullPositions)
-		}
-	}
-	for _, duplicated := range []string{"$(MAKE) test-prepare", "$(MAKE) test-unit", "$(MAKE) test-int"} {
-		if strings.Contains(testTarget, duplicated) {
-			t.Fatalf("Makefile test target duplicates offline stage %q", duplicated)
-		}
-	}
-	offlineTarget := text[offlineStart:prepareStart]
-	offlinePositions := []int{
-		strings.Index(offlineTarget, "$(MAKE) test-prepare"),
-		strings.Index(offlineTarget, "$(MAKE) test-unit"),
-		strings.Index(offlineTarget, "$(MAKE) test-int"),
-	}
-	for index, position := range offlinePositions {
-		if position < 0 || index > 0 && position <= offlinePositions[index-1] {
-			t.Fatalf("Makefile test-offline order is not sequential: %v", offlinePositions)
-		}
-	}
-	for _, forbidden := range []string{"test-release", "test-e2e", "test-e2e-opt-in", "test-herdr", "test-grok", "test-agy"} {
-		if strings.Contains(offlineTarget, forbidden) {
-			t.Fatalf("Makefile test-offline references non-offline stage %q", forbidden)
-		}
-	}
-	gaoriData, err := os.ReadFile(filepath.Join(repositoryRoot(t), ".gaori", "tester.yaml"))
+
+	gaoriData, err := os.ReadFile(filepath.Join(root, ".gaori", "tester.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	gaoriText := string(gaoriData)
-	if !strings.Contains(gaoriText, "\n  offline:\n    command: [\"make\", \"test-offline\"]\n") {
+	if !strings.Contains(string(gaoriData), "\n  offline:\n    command: [\"make\", \"test-offline\"]\n") {
 		t.Fatal(".gaori/tester.yaml does not map offline to make test-offline")
 	}
-	unitStart := strings.Index(text, "\ntest-unit:")
-	unitEnd := strings.Index(text, "\ntest-int:")
-	if unitStart < 0 || unitEnd <= unitStart || !strings.Contains(text[unitStart:unitEnd], "test -p 1 ") {
-		t.Fatal("test-unit does not serialize race-instrumented package execution")
-	}
-	integrationStart := unitEnd
-	integrationEnd := strings.Index(text, "\ntest-release:")
-	if integrationEnd <= integrationStart || !strings.Contains(text[integrationStart:integrationEnd], "test -p 1 ") {
-		t.Fatal("test-int does not serialize race-instrumented package execution")
-	}
-	if !regexp.MustCompile(`(?m)^RELEASE_VERSION := v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(text) {
-		t.Fatal("Makefile does not declare a valid RELEASE_VERSION := v<major>.<minor>.<patch>")
-	}
-	releaseStart := integrationEnd
-	releaseEnd := strings.Index(text, "\ntest-e2e:")
-	if releaseEnd <= releaseStart {
-		t.Fatal("Makefile test-release target is not before test-e2e")
-	}
-	releaseTarget := text[releaseStart:releaseEnd]
-	for _, required := range []string{
-		"GOBIN=", "$(GO) install", "-trimpath", "main.buildVersion=$(RELEASE_VERSION)",
-		"main.buildRevision=", "-tags=releasecheck", "MULGAE_RELEASE_BINARY",
-		"MULGAE_RELEASE_GOBIN", "MULGAE_RELEASE_VERSION", "MULGAE_RELEASE_REVISION",
-		"TestIntegrationIsolatedReleaseFixtureLiveSelectors",
-		"TestIntegrationIsolatedReleaseFixtureCancelsLiveReviewWithoutReplay",
-	} {
-		if !strings.Contains(releaseTarget, required) {
-			t.Errorf("test-release missing installation-contract token %q", required)
+	for _, target := range []string{"test-unit", "test-int"} {
+		_, recipe := rule(target)
+		if !strings.Contains(recipe, "test -p 1 ") {
+			t.Errorf("%s does not serialize race-instrumented package execution", target)
 		}
 	}
-	override := "github.com/irootkernel/mulgae/internal/adapters/environment.buildNativeHomeOverride="
-	if strings.Count(releaseTarget, override) != 1 || !strings.Contains(releaseTarget, "release_fixture_ldflags=") {
-		t.Fatal("test-release must bind the native-home override exactly once in the isolated fixture build")
+
+	if !makeReleaseVersion.Match(data) {
+		t.Fatal("Makefile does not declare a valid RELEASE_VERSION := v<major>.<minor>.<patch>")
 	}
-	installEnd := strings.Index(releaseTarget, "./internal/releasecheck")
-	if installEnd < 0 || strings.Contains(releaseTarget[:installEnd], override) {
-		t.Fatal("test-release production installation must not contain the test-only native-home override")
-	}
-	if !strings.Contains(text, "go build") && !strings.Contains(text, "$(GO) build") {
-		t.Fatal("test-e2e does not build the production binary")
-	}
-	if strings.Contains(text, "$(MAKE) test-agy") || strings.Contains(text, "$(MAKE) test-e2e-opt-in") {
-		t.Fatal("Makefile references retired AGY or opt-in Codex targets")
-	}
-	grokStart := strings.Index(text, "\ntest-grok:")
-	mcpClientStart := strings.Index(text, "\ntest-mcp-clients:")
-	if grokStart <= releaseEnd || mcpClientStart <= grokStart {
-		t.Fatal("Makefile does not define test-e2e, test-grok, and test-mcp-clients in order")
-	}
-	e2eTarget := text[releaseEnd:grokStart]
-	for _, required := range []string{
-		"zcode_app=", `test -d "$$zcode_app"`,
-		"MULGAE_LIVE_ZCODE_APP_BUNDLE",
-		"-tags=liveprovider", "-run '^TestLiveZCodeCapability$$|^TestLiveCapability(FailureEvidenceIsPrivateAndScreened|MismatchGuidanceDoesNotInventRootCause)$$'", "MULGAE_E2E_BINARY", "MULGAE_E2E_PROJECT_ROOT",
-		"MULGAE_E2E_ZCODE_APP_BUNDLE",
-		"-tags=live_e2e", "-run '^Test(E2E|Live)'", "[test-e2e] failed; preserved private project:",
+	const version = "main.buildVersion=$(RELEASE_VERSION)"
+	_, release := rule("test-release")
+	for _, token := range []string{
+		version, "main.buildRevision=$$release_commit", `-ldflags "$$release_ldflags"`,
+		"-tags=releasecheck", "MULGAE_RELEASE_BINARY", "MULGAE_RELEASE_GOBIN",
+		`MULGAE_RELEASE_VERSION="$(RELEASE_VERSION)"`, "MULGAE_RELEASE_REVISION", "./internal/releasecheck",
 	} {
-		if !strings.Contains(e2eTarget, required) {
-			t.Errorf("test-e2e missing fail-closed family-capability token %q", required)
+		if !strings.Contains(release, token) {
+			t.Errorf("test-release missing installation-contract token %q", token)
+		}
+	}
+	for _, tc := range []struct{ name, revision string }{
+		{"test-e2e", "$$MULGAE_E2E_COMMIT"}, {"test-grok", "$$grok_commit"}, {"test-mcp-clients", "$$mcp_commit"},
+	} {
+		_, recipe := rule(tc.name)
+		if !slices.ContainsFunc(strings.Split(recipe, "\n"), func(line string) bool {
+			return strings.Contains(line, "-ldflags ") && strings.Contains(line, version) &&
+				strings.Contains(line, "main.buildRevision="+tc.revision)
+		}) {
+			t.Errorf("%s must pass release version and source revision to -ldflags", tc.name)
+		}
+	}
+
+	_, e2e := rule("test-e2e")
+	for _, required := range []string{"zcode_app=", `test -d "$$zcode_app"`} {
+		if !strings.Contains(e2e, required) {
+			t.Errorf("test-e2e missing ZCode app prerequisite %q", required)
 		}
 	}
 	for _, forbidden := range []string{"Contents/MacOS/", "Contents/Resources/", "MULGAE_LIVE_CODEX_BIN", "MULGAE_E2E_CODEX_HOME", "MULGAE_E2E_CODEX_FALLBACK_HOME"} {
-		if strings.Contains(e2eTarget, forbidden) {
+		if strings.Contains(e2e, forbidden) {
 			t.Errorf("mandatory test-e2e still requires retired launch token %q", forbidden)
 		}
 	}
-	if strings.Contains(e2eTarget, "$(MAKE) test-grok") {
+	if strings.Contains(e2e, "$(MAKE) test-grok") {
 		t.Fatal("mandatory test-e2e still nests the standalone Grok review target")
 	}
-	grokTarget := text[grokStart:mcpClientStart]
-	for _, required := range []string{
-		"$(MAKE) test-herdr",
-		"MULGAE_LIVE_GROK_BIN", "-tags=liveprovider", "-run '^TestLiveGrokCapability$$'",
-		"MULGAE_E2E_GROK_EXECUTABLE", "main.buildVersion=$(RELEASE_VERSION)",
-		"-tags='live_e2e live_grok'", "-run '^TestE2EGrokReleaseBinaryReview$$'",
-	} {
-		if !strings.Contains(grokTarget, required) {
-			t.Errorf("test-grok missing exact-binary review token %q", required)
-		}
-	}
-	herdrStart := strings.Index(text, "\ntest-herdr:")
-	vmStart := strings.Index(text, "\ntest-vm:")
-	if herdrStart < 0 || vmStart <= herdrStart {
-		t.Fatal("Makefile does not define test-herdr before test-vm")
-	}
-	herdrTarget := text[herdrStart:vmStart]
+
+	_, herdr := rule("test-herdr")
 	for _, required := range []string{
 		"-tags=live_herdr", "./internal/adapters/herdr",
 		"test-herdr requires an executable hc/herdr-core binary",
 	} {
-		if !strings.Contains(herdrTarget, required) {
+		if !strings.Contains(herdr, required) {
 			t.Errorf("test-herdr missing required token %q", required)
 		}
-	}
-	capabilityEnd := strings.Index(grokTarget, "./internal/adapters/providercli &&")
-	reviewStart := strings.Index(grokTarget, "MULGAE_E2E_BINARY=")
-	if capabilityEnd < 0 || reviewStart <= capabilityEnd {
-		t.Fatal("test-grok does not stop before the exact-binary review when capability certification fails")
-	}
-	mcpClientTarget := text[mcpClientStart:]
-	for targetName, targetSlice := range map[string]string{
-		"test-release":     releaseTarget,
-		"test-e2e":         e2eTarget,
-		"test-grok":        grokTarget,
-		"test-mcp-clients": mcpClientTarget,
-	} {
-		if !strings.Contains(targetSlice, "main.buildVersion=$(RELEASE_VERSION)") {
-			t.Errorf("%s does not stamp main.buildVersion=$(RELEASE_VERSION)", targetName)
-		}
-	}
-	capability := strings.Index(e2eTarget, "-tags=liveprovider")
-	workflow := strings.Index(e2eTarget, "-tags=live_e2e")
-	if workflow < 0 || capability <= workflow {
-		t.Fatal("test-e2e does not run the login-recovering exact-binary production workflow before family capability certification")
 	}
 }
 
@@ -528,122 +462,286 @@ func TestMakefileOfflineAndFullGateOrchestration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	makefilePath := filepath.Join(root, "Makefile")
-	bin := t.TempDir()
-	fakeGo := filepath.Join(bin, "fake-go")
-	if err := os.WriteFile(fakeGo, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	fakeMake := filepath.Join(bin, "fake-make")
+	fixtures := t.TempDir()
+	fakeGo := writeReleaseGateFakeGo(t, fixtures)
+	fakeMake := filepath.Join(fixtures, "fake-make")
 	fakeMakeScript := `#!/bin/sh
-target=""
-for arg in "$@"; do
-	case "$arg" in
-		test|test-offline|test-prepare|test-unit|test-int|test-release|test-e2e|test-grok)
-			target="$arg"
-			;;
-	esac
-done
-printf '%s\n' "$target" >> "$FAKE_MAKE_LOG"
-if [ "$target" = "test" ] || [ "$target" = "test-offline" ]; then
-	MAKEFLAGS= exec "$REAL_MAKE" --no-print-directory -f "$MAKEFILE_PATH" "MAKE=$SELF_MAKE" "GO=$FAKE_GO" "$target"
-fi
-if [ "$target" = "${FAKE_MAKE_FAIL_TARGET:-}" ]; then
-	exit 17
-fi
-exit 0
+printf 'make:%s\n' "$@" >> "$FAKE_STAGE_TRACE" || exit 18
+[ "$#" -eq 1 ] || exit 19
+[ "$1" != "$FAKE_MAKE_FAIL_TARGET" ] || exit 17
+case "$FAKE_STAGE_GATE:$1" in
+	test:test-offline)
+		exec "$REAL_MAKE" --no-print-directory -f "$MAKEFILE_PATH" "MAKE=$0" "GO=$FAKE_GO" "$1" ;;
+	test:test-prepare|test:test-unit|test:test-int|test:test-release|test:test-e2e|\
+	test-offline:test-prepare|test-offline:test-unit|test-offline:test-int|test-grok:test-herdr)
+		exit 0 ;;
+esac
+exit 19
 `
 	if err := os.WriteFile(fakeMake, []byte(fakeMakeScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
-
-	runGate := func(t *testing.T, target string, failTarget string) (string, string, error) {
-		t.Helper()
-		logPath := filepath.Join(t.TempDir(), "make.log")
-		command := exec.Command(fakeMake, target)
-		command.Dir = root
-		command.Env = append(
-			os.Environ(),
-			"REAL_MAKE="+makeBinary,
-			"MAKEFILE_PATH="+makefilePath,
-			"SELF_MAKE="+fakeMake,
-			"FAKE_GO="+fakeGo,
-			"FAKE_MAKE_LOG="+logPath,
-			"FAKE_MAKE_FAIL_TARGET="+failTarget,
-		)
-		output, runErr := command.CombinedOutput()
-		logBytes, readErr := os.ReadFile(logPath)
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		return string(output), string(logBytes), runErr
+	appBundle := filepath.Join(fixtures, "ZCode.app")
+	if err := os.Mkdir(appBundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	grok := filepath.Join(fixtures, "grok")
+	if err := os.WriteFile(grok, []byte("#!/bin/sh\nexit 99\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	grok, err = filepath.EvalSymlinks(grok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Observe native mktemp allocations without changing their arguments or chosen parent.
+	shimDir := filepath.Dir(fakeGo)
+	mktemp := `#!/bin/sh
+created=$(/usr/bin/mktemp "$@") || exit $?
+if [ "$#" -eq 1 ] && [ "$1" = "-d" ]; then
+	printf '%s\n' "$created" >> "$FAKE_MKTEMP_LOG" || { /bin/rmdir "$created"; exit 1; }
+fi
+printf '%s\n' "$created"
+`
+	if err := os.WriteFile(filepath.Join(shimDir, "mktemp"), []byte(mktemp), 0o700); err != nil {
+		t.Fatal(err)
 	}
 
-	t.Run("test-offline runs prepare unit and int once in order", func(t *testing.T) {
-		output, logText, runErr := runGate(t, "test-offline", "")
-		if runErr != nil {
-			t.Fatalf("test-offline failed: %v\n%s", runErr, output)
-		}
-		wantLog := "test-offline\ntest-prepare\ntest-unit\ntest-int\n"
-		if logText != wantLog {
-			t.Fatalf("test-offline invocation log = %q, want %q", logText, wantLog)
-		}
-		if !strings.Contains(output, "[test-offline] completed\n") {
-			t.Fatalf("test-offline output missing completion marker:\n%s", output)
-		}
-	})
-
-	t.Run("test runs test-offline once before release and live stages", func(t *testing.T) {
-		output, logText, runErr := runGate(t, "test", "")
-		if runErr != nil {
-			t.Fatalf("test failed: %v\n%s", runErr, output)
-		}
-		wantLog := "test\ntest-offline\ntest-prepare\ntest-unit\ntest-int\ntest-release\ntest-e2e\n"
-		if logText != wantLog {
-			t.Fatalf("test invocation log = %q, want %q", logText, wantLog)
-		}
-		if !strings.Contains(output, "[test-offline] completed\n") || !strings.Contains(output, "[test] completed\n") {
-			t.Fatalf("test output missing completion markers:\n%s", output)
-		}
-	})
-
 	for _, tc := range []struct {
-		name       string
-		gate       string
-		failTarget string
-		wantLog    string
+		name, gate, failMake, failGo string
+		trace                        string
+		offlineCompleted             bool
 	}{
-		{
-			name:       "test-offline stops when test-prepare fails",
-			gate:       "test-offline",
-			failTarget: "test-prepare",
-			wantLog:    "test-offline\ntest-prepare\n",
-		},
-		{
-			name:       "test-offline stops when test-unit fails",
-			gate:       "test-offline",
-			failTarget: "test-unit",
-			wantLog:    "test-offline\ntest-prepare\ntest-unit\n",
-		},
-		{
-			name:       "test stops before release and live stages when test-int fails",
-			gate:       "test",
-			failTarget: "test-int",
-			wantLog:    "test\ntest-offline\ntest-prepare\ntest-unit\ntest-int\n",
-		},
+		{name: "offline-stages", gate: "test-offline", trace: "make:test-prepare\nmake:test-unit\nmake:test-int\n"},
+		{name: "full-stages", gate: "test", trace: "make:test-offline\nmake:test-prepare\nmake:test-unit\nmake:test-int\nmake:test-release\nmake:test-e2e\n", offlineCompleted: true},
+		{name: "offline-prepare-failure", gate: "test-offline", failMake: "test-prepare", trace: "make:test-prepare\n"},
+		{name: "offline-unit-failure", gate: "test-offline", failMake: "test-unit", trace: "make:test-prepare\nmake:test-unit\n"},
+		{name: "full-integration-failure", gate: "test", failMake: "test-int", trace: "make:test-offline\nmake:test-prepare\nmake:test-unit\nmake:test-int\n"},
+		{name: "full-release-failure", gate: "test", failMake: "test-release", trace: "make:test-offline\nmake:test-prepare\nmake:test-unit\nmake:test-int\nmake:test-release\n", offlineCompleted: true},
+		{name: "zcode-ordinary-build", gate: "test-e2e", trace: "go:build\ngo:zcode-workflow\ngo:zcode-capability\n"},
+		{name: "zcode-workflow-failure", gate: "test-e2e", failGo: "zcode-workflow", trace: "go:build\ngo:zcode-workflow\n"},
+		{name: "grok-ordinary-build", gate: "test-grok", trace: "go:build\nmake:test-herdr\ngo:grok-capability\ngo:grok-review\n"},
+		{name: "grok-herdr-failure", gate: "test-grok", failMake: "test-herdr", trace: "go:build\nmake:test-herdr\n"},
+		{name: "grok-capability-failure", gate: "test-grok", failGo: "grok-capability", trace: "go:build\nmake:test-herdr\ngo:grok-capability\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			output, logText, runErr := runGate(t, tc.gate, tc.failTarget)
-			if runErr == nil {
-				t.Fatalf("%s succeeded when %s failed:\n%s", tc.gate, tc.failTarget, output)
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
 			}
-			if logText != tc.wantLog {
-				t.Fatalf("%s invocation log on %s failure = %q, want %q", tc.gate, tc.failTarget, logText, tc.wantLog)
+			trace := filepath.Join(base, "stages")
+			if err := os.WriteFile(trace, nil, 0o600); err != nil {
+				t.Fatal(err)
 			}
-			if strings.Contains(output, "[test-offline] completed") || strings.Contains(output, "[test] completed") {
-				t.Fatalf("%s printed completion marker after %s failure:\n%s", tc.gate, tc.failTarget, output)
+			makefile := filepath.Join(root, "Makefile")
+			command := exec.Command(makeBinary, "--no-print-directory", "-f", makefile, "MAKE="+fakeMake, "GO="+fakeGo, tc.gate)
+			command.Dir = root
+			command.Env = makeTraceEnv(
+				"TMPDIR="+base, "PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"REAL_MAKE="+makeBinary, "MAKEFILE_PATH="+makefile, "FAKE_GO="+fakeGo, "FAKE_MKTEMP_LOG="+trace+".mktemp",
+				"FAKE_STAGE_TRACE="+trace, "FAKE_STAGE_GATE="+tc.gate,
+				"FAKE_MAKE_FAIL_TARGET="+tc.failMake, "FAKE_GO_FAIL_STAGE="+tc.failGo,
+				"MULGAE_E2E_ZCODE_APP_BUNDLE="+appBundle, "MULGAE_E2E_GROK_EXECUTABLE="+grok,
+			)
+			if tc.gate == "test" || tc.gate == "test-offline" {
+				command.Env = append(command.Env, "FAKE_GO_FORBID_WORK=1")
+			}
+			output, runErr := command.CombinedOutput()
+			temps := readMakeTempDirs(t, trace+".mktemp")
+			if tc.gate == "test-grok" {
+				for _, dir := range temps {
+					cleanMakeTempDir(t, dir)
+				}
+			}
+			assertMakeStageTrace(t, trace, tc.trace, output)
+			failed := tc.failMake != "" || tc.failGo != ""
+			if (runErr != nil) != failed {
+				t.Fatalf("%s error = %v, want failure %t\n%s", tc.gate, runErr, failed, output)
+			}
+			completed := !failed
+			if strings.Contains(string(output), "["+tc.gate+"] completed\n") != completed {
+				t.Fatalf("%s completion marker present = %t, want %t\n%s", tc.gate, !completed, completed, output)
+			}
+			if tc.gate == "test" && strings.Contains(string(output), "[test-offline] completed\n") != tc.offlineCompleted {
+				t.Fatalf("offline completion marker should be %t\n%s", tc.offlineCompleted, output)
+			}
+			switch tc.gate {
+			case "test-e2e":
+				if len(temps) != 1 {
+					t.Fatalf("ZCode template-less mktemp paths = %q, want one", temps)
+				}
+				t.Logf("ZCode native mktemp directory: %s", temps[0])
+				assertZCodeMakeInvocations(t, trace, base, filepath.Join(temps[0], "mulgae"), appBundle, failed, output)
+			case "test-grok":
+				if len(temps) != 2 {
+					t.Fatalf("Grok template-less mktemp paths = %q, want two", temps)
+				}
+				runtimeDir, err := filepath.EvalSymlinks(temps[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("Grok native mktemp directories: build=%s runtime=%s", temps[0], runtimeDir)
+				assertGrokMakeInvocations(t, trace, filepath.Join(temps[0], "mulgae"), runtimeDir, grok, tc.failMake, tc.failGo, output)
 			}
 		})
+	}
+}
+
+func assertZCodeMakeInvocations(t *testing.T, trace, base, wantBinary, appBundle string, failed bool, output []byte) {
+	t.Helper()
+	binary := readMakeGoInvocation(t, trace, "build").argument("-o")
+	workflow := readMakeGoInvocation(t, trace, "zcode-workflow")
+	workflow.assertTest(t, "live_e2e", "^Test(E2E|Live)", "./test/e2e")
+	project := workflow.env["MULGAE_E2E_PROJECT_ROOT"]
+	if binary != wantBinary || filepath.Dir(project) != base ||
+		workflow.env["MULGAE_E2E_BINARY"] != binary || workflow.env["MULGAE_E2E_ZCODE_APP_BUNDLE"] != appBundle {
+		t.Fatalf("ZCode workflow did not receive its build output, private project and app bundle: %v", workflow.env)
+	}
+	if failed {
+		if info, err := os.Stat(project); err != nil || !info.IsDir() {
+			t.Fatalf("ZCode workflow did not preserve its private project: %v", err)
+		}
+		if !strings.Contains(string(output), "[test-e2e] failed; preserved private project: "+project+"\n") {
+			t.Fatalf("ZCode workflow failure did not report its private project:\n%s", output)
+		}
+		return
+	}
+	capability := readMakeGoInvocation(t, trace, "zcode-capability")
+	capability.assertTest(t, "liveprovider", "^TestLiveZCodeCapability$|^TestLiveCapability(FailureEvidenceIsPrivateAndScreened|MismatchGuidanceDoesNotInventRootCause)$", "./internal/adapters/providercli")
+	if capability.env["MULGAE_LIVE_ZCODE_APP_BUNDLE"] != appBundle {
+		t.Fatalf("ZCode capability received the wrong app bundle: %v", capability.env)
+	}
+}
+
+func assertGrokMakeInvocations(t *testing.T, trace, wantBinary, runtimeDir, grok, failMake, failGo string, output []byte) {
+	t.Helper()
+	binary := readMakeGoInvocation(t, trace, "build").argument("-o")
+	if binary != wantBinary {
+		t.Fatalf("Grok build output = %q, want %q", binary, wantBinary)
+	}
+	if !strings.Contains(string(output), "[test-grok] retained private runtime: "+runtimeDir+"\n") {
+		t.Fatalf("Grok did not report its retained native runtime %q:\n%s", runtimeDir, output)
+	}
+	if failMake != "" {
+		return
+	}
+	capability := readMakeGoInvocation(t, trace, "grok-capability")
+	capability.assertTest(t, "liveprovider", "^TestLiveGrokCapability$", "./internal/adapters/providercli")
+	if capability.env["TMPDIR"] != runtimeDir || capability.env["MULGAE_LIVE_GROK_BIN"] != grok {
+		t.Fatalf("Grok capability did not receive its executable and retained runtime: %v\n%s", capability.env, output)
+	}
+	if failGo != "" {
+		return
+	}
+	review := readMakeGoInvocation(t, trace, "grok-review")
+	review.assertTest(t, "live_e2e live_grok", "^TestE2EGrokReleaseBinaryReview$", "./test/e2e")
+	if review.env["TMPDIR"] != runtimeDir || review.env["MULGAE_E2E_BINARY"] != binary || review.env["MULGAE_E2E_GROK_EXECUTABLE"] != grok {
+		t.Fatalf("Grok review did not receive its build output, executable and retained runtime: %v", review.env)
+	}
+}
+
+func readMakeTempDirs(t *testing.T, logPath string) []string {
+	t.Helper()
+	data, err := os.ReadFile(logPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	for _, dir := range dirs {
+		suffix, ok := strings.CutPrefix(filepath.Base(dir), "tmp.")
+		if !filepath.IsAbs(dir) || !ok || suffix == "" {
+			t.Fatalf("unexpected template-less mktemp path: %q", dir)
+		}
+	}
+	return dirs
+}
+
+func cleanMakeTempDir(t *testing.T, dir string) {
+	t.Helper()
+	original, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return // The Make recipe already removed its build directory.
+	}
+	if err != nil || !original.IsDir() {
+		t.Errorf("cannot claim test-created temporary directory %q: %v", dir, err)
+		return
+	}
+	t.Cleanup(func() {
+		current, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			return
+		}
+		if err != nil || !os.SameFile(original, current) {
+			t.Errorf("test-created temporary directory %q changed before cleanup: %v", dir, err)
+			return
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("clean test-created temporary directory %q: %v", dir, err)
+		}
+	})
+}
+
+func makeTraceEnv(values ...string) []string {
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "GOBIN", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "MAKEOVERRIDES", "MAKELEVEL", "MULGAE_HERDR_CORE_BIN":
+			return true
+		}
+		return strings.HasPrefix(name, "FAKE_") || strings.HasPrefix(name, "MULGAE_TEST_") ||
+			strings.HasPrefix(name, "MULGAE_E2E_") || strings.HasPrefix(name, "MULGAE_LIVE_") || strings.HasPrefix(name, "MULGAE_RELEASE_")
+	})
+	return append(env, values...)
+}
+
+func assertMakeStageTrace(t *testing.T, path, want string, output []byte) {
+	t.Helper()
+	trace, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read stage trace: %v\n%s", err, output)
+	}
+	if string(trace) != want {
+		t.Fatalf("stage trace mismatch: got %q, want %q\n%s", trace, want, output)
+	}
+}
+
+type makeGoInvocation struct {
+	argv []string
+	env  map[string]string
+}
+
+func readMakeGoInvocation(t *testing.T, trace, stage string) makeGoInvocation {
+	t.Helper()
+	data, err := os.ReadFile(trace + "." + stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envText, argvText, ok := strings.Cut(string(data), "\x00\x00")
+	if !ok || argvText == "" {
+		t.Fatalf("malformed Go invocation for %s", stage)
+	}
+	env := make(map[string]string)
+	for _, entry := range strings.Split(envText, "\x00") {
+		key, value, _ := strings.Cut(entry, "=")
+		env[key] = value
+	}
+	return makeGoInvocation{argv: strings.Split(strings.TrimSuffix(argvText, "\x00"), "\x00"), env: env}
+}
+
+func (inv makeGoInvocation) argument(flag string) string {
+	if index := slices.Index(inv.argv, flag); index >= 0 && index+1 < len(inv.argv) {
+		return inv.argv[index+1]
+	}
+	return ""
+}
+
+func (inv makeGoInvocation) assertTest(t *testing.T, tags, selector, pkg string) {
+	t.Helper()
+	if inv.argv[0] != "test" || !slices.Contains(inv.argv, "-tags="+tags) ||
+		!slices.Contains(inv.argv, "-count=1") || inv.argument("-run") != selector || inv.argv[len(inv.argv)-1] != pkg {
+		t.Fatalf("unexpected Go test arguments: %q", inv.argv)
 	}
 }
 
@@ -759,25 +857,118 @@ func TestMakefileReleaseGateRejectsUnprotectedTemporaryBase(t *testing.T) {
 	}
 }
 
+const nativeHomeOverride = "github.com/irootkernel/mulgae/internal/adapters/environment.buildNativeHomeOverride="
+
 func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
-	root := repositoryRoot(t)
-	parent := t.TempDir()
-	base := filepath.Join(parent, "release base")
-	if err := os.Mkdir(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	fakeGo := writeReleaseGateFakeGo(t, bin)
-	makeBinary, err := exec.LookPath("make")
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-release", "GO="+fakeGo)
-	command.Dir = root
-	command.Env = append(os.Environ(), "TMPDIR="+base, "FAKE_GO_LOG="+filepath.Join(parent, "go.log"))
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("test-release rejected a protected temporary base containing spaces: %v\n%s", err, output)
-	}
+	t.Run("production-and-fixture-isolation", func(t *testing.T) {
+		root := repositoryRoot(t)
+		parent, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := filepath.Join(parent, "release base")
+		if err := os.Mkdir(base, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		fakeGo := writeReleaseGateFakeGo(t, parent)
+		makeBinary, err := exec.LookPath("make")
+		if err != nil {
+			t.Fatal(err)
+		}
+		makefile := filepath.Join(root, "Makefile")
+		trace := filepath.Join(parent, "stages")
+		command := exec.Command(makeBinary, "-f", makefile, "test-release", "GO="+fakeGo)
+		command.Dir = root
+		command.Env = makeTraceEnv("TMPDIR="+base, "FAKE_STAGE_TRACE="+trace)
+		output, runErr := command.CombinedOutput()
+		assertMakeStageTrace(t, trace, "go:install\ngo:releasecheck\ngo:build\ngo:release-fixture\n", output)
+		if runErr != nil {
+			t.Fatalf("test-release rejected a protected temporary base containing spaces: %v\n%s", runErr, output)
+		}
+
+		install := readMakeGoInvocation(t, trace, "install")
+		installFlags := install.argument("-ldflags")
+		if strings.Contains(installFlags, nativeHomeOverride) {
+			t.Fatalf("production install received native-home override: %q", installFlags)
+		}
+		releasecheck := readMakeGoInvocation(t, trace, "releasecheck")
+		build := readMakeGoInvocation(t, trace, "build")
+		fixture := readMakeGoInvocation(t, trace, "release-fixture")
+		if !slices.Equal(install.argv, []string{"install", "-trimpath", "-ldflags", installFlags, "."}) ||
+			!slices.Equal(releasecheck.argv, []string{"test", "-tags=releasecheck", "-count=1", "./internal/releasecheck"}) {
+			t.Fatalf("unexpected production install or releasecheck arguments: %q, %q", install.argv, releasecheck.argv)
+		}
+
+		gobin := install.env["GOBIN"]
+		releaseRoot := filepath.Dir(gobin)
+		if filepath.Base(gobin) != "bin" || filepath.Dir(releaseRoot) != base ||
+			!strings.HasPrefix(filepath.Base(releaseRoot), "mulgae-release.") {
+			t.Fatalf("GOBIN did not point to the isolated production directory: %q", gobin)
+		}
+		revisionCmd := exec.Command("git", "rev-parse", "HEAD")
+		revisionCmd.Dir = root
+		head, err := revisionCmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(makefile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		version := makeReleaseVersion.FindSubmatch(data)
+		if len(version) != 2 {
+			t.Fatal("missing release version declaration")
+		}
+		revision := strings.TrimSpace(string(head))
+		for name, want := range map[string]string{
+			"MULGAE_RELEASE_BINARY":   filepath.Join(gobin, "mulgae"),
+			"MULGAE_RELEASE_GOBIN":    gobin,
+			"MULGAE_RELEASE_VERSION":  string(version[1]),
+			"MULGAE_RELEASE_REVISION": revision,
+		} {
+			if got := releasecheck.env[name]; got != want {
+				t.Errorf("releasecheck %s = %q, want %q", name, got, want)
+			}
+		}
+
+		fixtureBinary := filepath.Join(releaseRoot, "mulgae-isolated-release-fixture")
+		fixtureFlags := build.argument("-ldflags")
+		if !slices.Equal(build.argv, []string{"build", "-trimpath", "-ldflags", fixtureFlags, "-o", fixtureBinary, "."}) ||
+			fixture.env["MULGAE_E2E_BINARY"] != fixtureBinary || build.env["GOBIN"] != "" {
+			t.Fatalf("isolated fixture used the wrong build or binary: %q, %v", build.argv, fixture.env)
+		}
+		for _, flags := range []string{installFlags, fixtureFlags} {
+			if !hasMakeLinkerAssignment(flags, "main.buildVersion="+string(version[1])) ||
+				!hasMakeLinkerAssignment(flags, "main.buildRevision="+revision) {
+				t.Errorf("missing version or revision linker assignment: %q", flags)
+			}
+		}
+		if strings.Count(fixtureFlags, nativeHomeOverride) != 1 ||
+			!hasMakeLinkerAssignment(fixtureFlags, nativeHomeOverride+fixtureBinary+".native-home") {
+			t.Fatalf("fixture build must receive one isolated native-home assignment: %q", fixtureFlags)
+		}
+
+		selector := "^(TestIntegrationIsolatedReleaseFixtureLiveSelectors|TestIntegrationIsolatedReleaseFixtureCancelsLiveReviewWithoutReplay|" +
+			"TestIntegrationIsolatedReleaseFixtureProjectContext|TestIntegrationIsolatedReleaseFixtureGuardedAdmission|" +
+			"TestIntegrationIsolatedReleaseFixtureVerifiedContent|TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow|" +
+			"TestIntegrationIsolatedReleaseFixtureRequirements|TestIntegrationSelectiveRecoveryCheckpoint)$"
+		if !slices.Equal(fixture.argv, []string{"test", "-count=1", "-run", selector, "./test/e2e"}) {
+			t.Fatalf("unexpected release fixture test arguments: %q", fixture.argv)
+		}
+		if _, err := os.Stat(releaseRoot); !os.IsNotExist(err) {
+			t.Fatalf("test-release left its temporary root: %v", err)
+		}
+		if info, err := os.Stat(base); err != nil || !info.IsDir() {
+			t.Fatalf("test-release did not preserve the temporary base: %v", err)
+		}
+	})
+}
+
+func hasMakeLinkerAssignment(flags, assignment string) bool {
+	padded := " " + flags + " "
+	return strings.Contains(padded, " -X "+assignment+" ") ||
+		strings.Contains(padded, " -X '"+assignment+"' ") ||
+		strings.Contains(padded, " -X \""+assignment+"\" ")
 }
 
 func TestMakefileReleaseGateFailsWhenCleanupCannotRemoveTemporaryRoot(t *testing.T) {
@@ -813,6 +1004,10 @@ func writeReleaseGateFakeGo(t *testing.T, directory string) string {
 		t.Fatal("missing Go execution pin")
 	}
 	script := `#!/bin/sh
+if [ "$FAKE_GO_FORBID_WORK" = 1 ]; then
+	printf 'go:unexpected\n' >> "$FAKE_STAGE_TRACE" || exit 24
+	exit 25
+fi
 if [ "$1" = "version" ]; then
 	printf 'go version go__PIN__ darwin/arm64\n'
 	exit 0
@@ -823,6 +1018,38 @@ if [ "$1" = "env" ]; then
 		GOROOT) printf '%s\n' "${0%/bin/go}" ;;
 		GOARCH) printf '%s\n' arm64 ;;
 	esac
+	exit 0
+fi
+if [ -n "$FAKE_STAGE_TRACE" ]; then
+	stage=unexpected
+	case "$1" in
+		install|build) stage=$1 ;;
+		test)
+			case " $* " in
+				*" -tags=live_e2e live_grok "*) stage=grok-review ;;
+				*" -tags=live_e2e "*) stage=zcode-workflow ;;
+				*" -tags=liveprovider "*)
+					case "$FAKE_STAGE_GATE" in
+						test-e2e) stage=zcode-capability ;;
+						test-grok) stage=grok-capability ;;
+					esac ;;
+				*" -tags=releasecheck "*) stage=releasecheck ;;
+				*) stage=release-fixture ;;
+			esac ;;
+	esac
+	printf 'go:%s\n' "$stage" >> "$FAKE_STAGE_TRACE" || exit 24
+	[ "$stage" != unexpected ] || exit 25
+	{
+		printf '%s\000' "TMPDIR=$TMPDIR" "GOBIN=$GOBIN" \
+			"MULGAE_RELEASE_BINARY=$MULGAE_RELEASE_BINARY" "MULGAE_RELEASE_GOBIN=$MULGAE_RELEASE_GOBIN" \
+			"MULGAE_RELEASE_VERSION=$MULGAE_RELEASE_VERSION" "MULGAE_RELEASE_REVISION=$MULGAE_RELEASE_REVISION" \
+			"MULGAE_E2E_BINARY=$MULGAE_E2E_BINARY" "MULGAE_E2E_PROJECT_ROOT=$MULGAE_E2E_PROJECT_ROOT" \
+			"MULGAE_E2E_ZCODE_APP_BUNDLE=$MULGAE_E2E_ZCODE_APP_BUNDLE" "MULGAE_LIVE_ZCODE_APP_BUNDLE=$MULGAE_LIVE_ZCODE_APP_BUNDLE" \
+			"MULGAE_E2E_GROK_EXECUTABLE=$MULGAE_E2E_GROK_EXECUTABLE" "MULGAE_LIVE_GROK_BIN=$MULGAE_LIVE_GROK_BIN"
+		printf '\000'
+		printf '%s\000' "$@"
+	} > "$FAKE_STAGE_TRACE.$stage" || exit 24
+	[ "$stage" != "$FAKE_GO_FAIL_STAGE" ] || exit 23
 	exit 0
 fi
 if [ "$1" = "list" ]; then

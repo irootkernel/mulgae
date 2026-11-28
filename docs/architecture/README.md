@@ -128,17 +128,14 @@ composition remain supported. These guards preserve existing product contracts.
 
 ### Internal file responsibilities
 
-These files keep responsibilities within their existing packages. Public APIs
-and runtime behavior are unchanged.
-
 | Package | File responsibility |
 |---|---|
 | `internal/app/query` | [excerpt.go](../../internal/app/query/excerpt.go) contains committed finding excerpt reads, rendering and persisted-source access. Service orchestration and schema initializers remain in `service.go`. |
 | `internal/adapters/filesystem` | [publication_documents_darwin.go](../../internal/adapters/filesystem/publication_documents_darwin.go) contains publication document types and interpretation, retaining the filesystem's distinct JSON mechanics and Darwin/arm64 activation. Storage, locking and durability operations remain in `publicationstore_darwin.go`. |
 | `internal/entrypoint/mulgae` | [doctor_handlers.go](../../internal/entrypoint/mulgae/doctor_handlers.go) contains doctor projection, local-service wiring and human formatting. Shared constants, provider handlers and dispatch remain in `handlers.go`. |
 
-The [relocation checks](../implementation-tips/README.md#ownership-guard-and-relocation-checks)
-describe verification for these file boundaries.
+Run the [ownership checks](../implementation-tips/README.md#ownership-checks)
+when changing these boundaries.
 
 ## Role catalog
 

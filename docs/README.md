@@ -32,150 +32,19 @@ public README rather than a separate documentation role. Versioned runtime
 schemas, prompts, roles, examples, and help remain owned by
 `internal/builtin/assets`.
 
-## Adopted development
+## Review contracts and operations
 
-[Verified review contracts](specs/verified-review-contracts.md) describes native
-project/preflight binding, coherent public result reads, and retained composite
-evidence. Its canonical outcomes are linked from
-[EPIC-007](roadmap/README.md#epic-007-verified-review-contracts).
-
-Current public execution follows [live workspace and Git review](specs/live-workspace-and-git-review.md)
-for EPIC-009. [Contracts](specs/contracts.md), [security](specs/security.md),
-[architecture](architecture/README.md), and [verification guidance](implementation-tips/README.md)
-describe the implemented model and its limits.
-
-[Review completeness and iteration](specs/review-completeness-and-iteration.md)
-defines the implemented optional requirements assessment scope approved on 2026-10-27.
-TASK-026 contract foundations, TASK-027 admission/preflight, TASK-028 internal
-assessment/publication and TASK-029 verified reads/activation are complete.
-Batch rechecks and cross-run comparison remain outside current membership and
-acceptance. Local requirements admission and provider-free CLI/MCP preflight
-are available. Git-bound requirements execution includes verified CLI/MCP pages,
-content resources and rendered reports. TASK-033 has completed integrated
-full/live/client certification.
-
-The active provider portfolio is ZCode and Grok. Cursor ACP
-([EPIC-010](roadmap/README.md#epic-010-cursor-acp-review-provider),
-[retired Cursor ADR](architecture-decision-records/cursor-acp-transport.md)),
-Codex app-server review provider
-([EPIC-005](roadmap/README.md#epic-005-codex-app-server-provider-transport),
-[retired Codex ADR](architecture-decision-records/codex-app-server-transport.md)),
-and AGY stream-JSON review provider
-([EPIC-011](roadmap/README.md#epic-011-agy-stream-json-review-provider),
-[retired AGY ADR](architecture-decision-records/agy-stream-json-transport.md))
-have been retired from the active review provider portfolio (Codex remains
-verified as an external MCP client). The roadmap records their historical
-acceptance.
-
-[EPIC-012 correctness and historical compatibility](roadmap/README.md#epic-012-correctness-and-historical-compatibility)
-has completed its member Tasks (`TASK-046` through `TASK-052`), the
-deterministic gates, and ZCode-only live certification, with its durable
-outcomes promoted to the canonical documents and roadmap; Master accepted the
-completed Epic result on 2026-10-22.
-[EPIC-013 verified operation reuse](roadmap/README.md#epic-013-verified-operation-reuse)
-has completed its member Tasks (`TASK-053` through `TASK-059`), the
-deterministic gates, ZCode-only live certification and a cross-version
-comparison against the EPIC-012 baseline, with its durable outcomes promoted
-to the canonical documents and roadmap; Master accepted the completed Epic
-result on 2026-10-24.
-[EPIC-014 application and contract ownership](roadmap/README.md#epic-014-application-and-contract-ownership)
-consolidates wire, application and provider-mechanics ownership and removes
-retired producers under the frozen historical compatibility corpus. Its durable
-outcomes are in the canonical documents linked from the roadmap. The temporary
-execution dossier is retired. Its original Tasks (`TASK-060` through
-`TASK-067`), integrated verification and Epic review are complete, and Master
-accepted that result. Master adopted AGY and Grok CLI compatibility follow-ups
-(`TASK-068` and `TASK-069`) on 2026-10-27; each owns its provider verification.
-The roadmap records follow-up execution and the Epic's separate acceptance
-conditions.
-
-[EPIC-015 development verification simplification](roadmap/README.md#epic-015-development-verification-simplification)
-reduces repeated fixture construction, cold test builds, and brittle assertions.
-Its member Tasks (`TASK-070` through `TASK-074`) and integrated candidate
-verification (`make test-offline`, `make test-release`, and `make test`) are
-complete, its temporary execution dossier is retired, and its durable guidance
-and measured outcomes are promoted to
-[development verification](implementation-tips/development-verification.md) and
-the [roadmap](roadmap/README.md#epic-015-development-verification-simplification);
-Master accepted the completed Epic result on 2026-10-31.
-
-[EPIC-017 herdr-core terminal runtime and Grok migration](roadmap/README.md#epic-017-herdr-core-terminal-runtime-and-grok-migration)
-introduces a reusable isolated `herdr-core` terminal runtime backed by Mulgae's
-trusted pane trampoline (`__mulgae_paneexec_v1`), hardened outer macOS Seatbelt
-(control-plane socket denials, exact `PANE_TTY` binding, and the five-control
-`B-1` Bash gate on Git scopes), disposable `HOME`/`GROK_HOME`, and scratch-file
-prompt/output delivery, migrating Grok CLI (`FamilyGrok`, `1.0.89`+) in Phase 1
-while leaving ZCode, Codex, Cursor, AGY transports, Config v5, and embedded JSON
-schemas/examples unchanged (following standalone maintenance `TASK-083`). Its
-member Tasks (`TASK-084` through `TASK-087`), cold whole-Epic validation, and
-exact-candidate gates (`make test-offline`, `make test-release`,
-`make test-herdr`, `make test-e2e`, and live `make test-grok`) are complete, its
-temporary execution dossier is retired, and its durable outcomes are promoted to
-[architecture](architecture/README.md), [security](specs/security.md),
-[contracts](specs/contracts.md),
-[live workspace and Git review](specs/live-workspace-and-git-review.md),
-[gating rules](gating-rules.md),
-[implementation guidance](implementation-tips/README.md), the accepted
-[herdr-core terminal transport ADR](architecture-decision-records/herdr-core-terminal-transport.md),
-embedded help assets, and `DF-030` in
-[deferred feedback](deferred-feedback/README.md); Master accepted the completed
-Epic result on 2026-11-21.
-
-The [roadmap](roadmap/README.md#adopted-execution-order) owns Task identities,
-execution order, dependencies, and status. The
-[design decision](architecture-decision-records/verified-review-iteration.md)
-records the grouping and responsibility boundaries.
-
-[EPIC-019 ZCode herdr-core terminal runtime migration via herdr-zcode](roadmap/README.md#epic-019-zcode-herdr-core-terminal-runtime-migration-via-herdr-zcode)
-completed `TASK-094` through `TASK-098`. The
-[accepted ZCode transport ADR](architecture-decision-records/zcode-herdr-core-transport.md)
-records the migration and native certification. Mulgae uses the shared
-`herdr-core` terminal runtime for ZCode through `herdr-zcode`, and the
-companion owns Desktop access. ZCode workspace reviews run shell-free.
-
-New ZCode projects default to `GLM-5.4` with `max` reasoning effort.
-`mulgae-command-result.v26` reports the source of each setting. Config v5
-and `doctor-result.v9` remain current, and omitted model or effort settings
-inherit the corresponding session setting.
-
-## Native Haepari review coordination
-
-[EPIC-016](roadmap/README.md#epic-016-native-haepari-review-coordination-and-release-qualification)
-delivered native capacity-one coordination for CLI and both MCP review modes
-in v0.1.27. The roadmap records the local closeout and limits of the release
-qualification. The [specification](specs/haepari-review-coordination.md) defines
-the contract, the [ADR](architecture-decision-records/haepari-review-coordination.md)
-records the decision, and the [Haepari VM qualification harness](../test/vm/README.md)
-documents the guest checks.
-
-## Live review reliability and ZCode efficiency
-
-[EPIC-018](roadmap/README.md#epic-018-live-review-reliability-extraction-fidelity-and-zcode-efficiency)
-delivers live-review reliability, structured-extraction, requirements
-assessment, and ZCode efficiency improvements across six completed Tasks
-(`TASK-088` through `TASK-093`): fail-safe timeout publication and requirements
-error/diagnostic isolation, extraction prompt alignment and per-item
-requirements verification, lossless `001-initial` read-plan compaction
-(`review:live-read-plan` v2), same-profile ZCode qualification sharing and
-Git-scope tool hygiene, readiness fixture wording hardening (`v4`), and a
-single-goroutine batched FIFO coordinator event loop, while keeping `DF-030`
-ZCode outer Seatbelt hardening, Config v5, public JSON schemas, all-or-nothing
-findings, and `dd91e69` complete-report retention unchanged. Its member Tasks,
-cold whole-Epic validation, and integrated gates (`make test-offline`,
-`make test-release`, live `make test-agy` for `TASK-090`, mandatory live ZCode
-`make test-e2e` and multi-role `--stage` + `--requirements` verification, and
-Master's `make test` check, with non-ZCode `TASK-092` live probes explicitly
-deferred to the release gate per `EPIC-014` quota policy) are complete, its
-temporary execution dossier is retired, and its durable outcomes are promoted
-to [architecture](architecture/README.md), [contracts](specs/contracts.md),
-[security](specs/security.md),
-[live workspace and Git review](specs/live-workspace-and-git-review.md),
-[review completeness and iteration](specs/review-completeness-and-iteration.md),
-[implementation guidance](implementation-tips/README.md),
-[ZCode transport ADR](architecture-decision-records/zcode-app-server-transport.md),
-[AGY stream-json transport ADR](architecture-decision-records/agy-stream-json-transport.md),
-and embedded prompt assets; Master accepted the completed Epic result on
-2026-11-23.
+- [Live workspace and Git review](specs/live-workspace-and-git-review.md)
+  defines original-source selection and execution.
+- [Verified review contracts](specs/verified-review-contracts.md) covers
+  project binding, preflight guards, and verified result reads.
+- [Requirements assessment](specs/review-completeness-and-iteration.md)
+  defines optional assessments and how to read them.
+- The [final provider portfolio](architecture-decision-records/final-provider-portfolio.md)
+  records the ZCode and Grok review routes and the provider retirements.
+- [Haepari review coordination](specs/haepari-review-coordination.md) defines
+  the shared CLI and MCP grant. The
+  [VM qualification harness](../test/vm/README.md) documents the guest checks.
 
 ## Source-of-truth precedence
 
