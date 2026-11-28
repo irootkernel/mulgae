@@ -118,6 +118,20 @@ credentials or project directory and sends no prompt or source. `providers`
 does not execute a live model request. Neither command starts an MCP server,
 creates a review run, or records remote logs.
 
+Startup provider discovery binds the descriptor used for the initial
+executable lookup to the captured physical PATH directory. It verifies
+that binding on both a hit and a miss. Mulgae checks the original directory
+and symlink relationships before admitting or skipping an absolute entry.
+A path that enters the project root or any descendant fails discovery,
+including a symlink chain that later leaves the project. Lookup stops on
+identity changes, permission errors, or an executable link through the
+project. Mulgae opens executable candidates without following symlinks or
+blocking on a replacement FIFO. It verifies the regular-file identity before
+reading bytes. For a ZCode candidate found through the frozen PATH, the
+verified package launcher must match the observed path, device and inode
+before either open can read its bytes. Mulgae rechecks the original link
+chain before running offline diagnostics.
+
 Local diagnosis confirms native-home identity after the permitted binary and
 version observations. A non-cancellation mismatch at that point returns unsafe
 readiness with `native_home_mismatch` and exit 8, clearing derived provider and

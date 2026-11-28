@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -332,12 +333,7 @@ type BootstrapEnvironment struct {
 	locales                             map[string]string
 	digest                              string
 	pathErr                             error
-	projectRoot                         string
-}
-
-type frozenPathEntry struct {
-	path     string
-	identity executableSnapshot
+	project                             startupProjectRoot
 }
 
 var allowedLocaleNames = map[string]struct{}{
@@ -348,9 +344,6 @@ var allowedLocaleNames = map[string]struct{}{
 // NewBootstrapEnvironment captures explicit startup values. At most one project
 // root is accepted; PATH directories beneath it are rejected.
 func NewBootstrapEnvironment(home, xdgConfigHome, path, tempRoot string, locales map[string]string, projectRoots ...ports.AnchoredRoot) (*BootstrapEnvironment, error) {
-	if len(projectRoots) > 1 {
-		return nil, errors.New("environment bootstrap: multiple project roots")
-	}
 	for _, value := range []struct{ name, path string }{{"HOME", home}, {"temp root", tempRoot}} {
 		if _, err := canonicalDirectoryIdentity(value.path); err != nil {
 			return nil, fmt.Errorf("environment bootstrap: invalid %s", value.name)
@@ -361,35 +354,9 @@ func NewBootstrapEnvironment(home, xdgConfigHome, path, tempRoot string, locales
 			return nil, errors.New("environment bootstrap: invalid XDG_CONFIG_HOME")
 		}
 	}
-	if path == "" {
-		return nil, errors.New("environment bootstrap: empty PATH")
-	}
-	root := ""
-	if len(projectRoots) == 1 {
-		if !projectRoots[0].Valid() {
-			return nil, errors.New("environment bootstrap: invalid project root")
-		}
-		root = projectRoots[0].String()
-		if _, err := canonicalDirectoryIdentity(root); err != nil {
-			return nil, errors.New("environment bootstrap: invalid project root")
-		}
-	}
-	entries := strings.Split(path, ":")
-	frozen := make([]frozenPathEntry, 0, len(entries))
-	seen := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
-		identity, err := canonicalDirectoryIdentity(entry)
-		if err != nil {
-			return nil, errors.New("environment bootstrap: invalid PATH entry")
-		}
-		if _, exists := seen[entry]; exists {
-			return nil, errors.New("environment bootstrap: duplicate PATH entry")
-		}
-		if root != "" && pathWithin(entry, root) {
-			return nil, errors.New("environment bootstrap: PATH entry beneath project root")
-		}
-		seen[entry] = struct{}{}
-		frozen = append(frozen, frozenPathEntry{path: entry, identity: identity})
+	project, frozen, err := freezeStartupPath(path, projectRoots)
+	if err != nil {
+		return nil, err
 	}
 	frozenLocales := make(map[string]string, len(locales))
 	for name, value := range locales {
@@ -400,7 +367,7 @@ func NewBootstrapEnvironment(home, xdgConfigHome, path, tempRoot string, locales
 	}
 	environment := &BootstrapEnvironment{
 		home: home, xdgConfigHome: xdgConfigHome, path: path, tempRoot: tempRoot,
-		pathEntries: frozen, locales: frozenLocales,
+		pathEntries: frozen, locales: frozenLocales, project: project,
 	}
 	environment.digest = environmentDigest(home, xdgConfigHome, path, tempRoot, frozenLocales)
 	return environment, nil
@@ -412,40 +379,11 @@ func NewBootstrapEnvironment(home, xdgConfigHome, path, tempRoot string, locales
 // Relative executable lookup revalidates every captured
 // PATH directory identity and never consults the ambient environment again.
 func NewStartupDiscoveryInspector(pathValue string, projectRoots ...ports.AnchoredRoot) *FrozenInspector {
+	project, frozen, err := freezeStartupPath(pathValue, projectRoots)
 	environment := &BootstrapEnvironment{
-		path: pathValue, locales: map[string]string{},
+		path: pathValue, locales: map[string]string{}, project: project, pathEntries: frozen, pathErr: err,
+		digest: environmentDigest("", "", pathValue, "", nil),
 	}
-	root := ""
-	if len(projectRoots) > 1 || len(projectRoots) == 1 && !projectRoots[0].Valid() {
-		environment.pathErr = errors.New("environment bootstrap: invalid project root")
-	} else if len(projectRoots) == 1 {
-		root = projectRoots[0].String()
-		environment.projectRoot = root
-	}
-	if pathValue == "" {
-		environment.pathErr = errors.Join(environment.pathErr, errors.New("environment bootstrap: empty PATH"))
-	} else if environment.pathErr == nil {
-		entries := strings.Split(pathValue, ":")
-		seen := make(map[string]struct{}, len(entries))
-		for _, entry := range entries {
-			identity, err := canonicalDirectoryIdentity(entry)
-			if err != nil {
-				environment.pathErr = errors.New("environment bootstrap: invalid PATH entry")
-				break
-			}
-			if _, exists := seen[entry]; exists {
-				environment.pathErr = errors.New("environment bootstrap: duplicate PATH entry")
-				break
-			}
-			if root != "" && pathWithin(entry, root) {
-				environment.pathErr = errors.New("environment bootstrap: PATH entry beneath project root")
-				break
-			}
-			seen[entry] = struct{}{}
-			environment.pathEntries = append(environment.pathEntries, frozenPathEntry{path: entry, identity: identity})
-		}
-	}
-	environment.digest = environmentDigest("", "", pathValue, "", nil)
 	return &FrozenInspector{environment: environment}
 }
 
@@ -518,24 +456,34 @@ func pathWithin(path, root string) bool {
 }
 
 func canonicalDirectoryIdentity(path string) (executableSnapshot, error) {
-	if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return executableSnapshot{}, errors.New("not a canonical absolute directory")
-	}
-	fd, err := unix.Open("/", unix.O_EVTONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := openCanonicalDirectory(path)
 	if err != nil {
 		return executableSnapshot{}, err
 	}
-	defer func() { _ = unix.Close(fd) }()
-	if path != "/" {
-		for _, component := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
-			next, openErr := openCanonicalDirectoryComponent(fd, component)
-			if openErr != nil {
-				return executableSnapshot{}, openErr
-			}
-			_ = unix.Close(fd)
-			fd = next
-		}
+	defer unix.Close(fd)
+	return directoryFDSnapshot(fd)
+}
+
+func openCanonicalDirectory(path string) (int, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return -1, errors.New("not a canonical absolute directory")
 	}
+	fd, err := unix.Open("/", unix.O_EVTONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil || path == "/" {
+		return fd, err
+	}
+	for _, component := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		next, err := openCanonicalDirectoryComponent(fd, component)
+		_ = unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = next
+	}
+	return fd, nil
+}
+
+func directoryFDSnapshot(fd int) (executableSnapshot, error) {
 	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil || stat.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return executableSnapshot{}, errors.New("not a directory")
@@ -580,15 +528,24 @@ func observeNativeHomeIdentity(ctx context.Context, path string) (ports.NativeHo
 }
 
 func (environment *BootstrapEnvironment) revalidatePathEntry(entry frozenPathEntry) error {
+	if err := environment.project.verify(); err != nil {
+		return err
+	}
 	identity, err := canonicalDirectoryIdentity(entry.path)
 	if err != nil || !entry.identity.stableSince(identity) {
-		return errors.New("frozen PATH directory changed")
+		return identitySecurity("frozen PATH directory changed")
 	}
 	return nil
 }
 
 // FrozenInspector resolves executables through an immutable BootstrapEnvironment.
-type FrozenInspector struct{ environment *BootstrapEnvironment }
+type FrozenInspector struct {
+	environment       *BootstrapEnvironment
+	openLeaf          executableLeafOpener
+	statLeaf          func(int, string) (executableSnapshot, error)
+	verifyZCodeBundle func(string, ...string) error
+	checkExecutable   func(executableDescriptor, executableSnapshot) (bool, error)
+}
 
 var _ ports.EnvironmentInspector = (*FrozenInspector)(nil)
 
@@ -650,10 +607,10 @@ func (inspector *FrozenInspector) ObserveExecutableIdentity(ctx context.Context,
 		return ports.ExecutableObservation{}, errors.New("executable observation invalid name")
 	}
 	if filepath.IsAbs(name) {
-		if filepath.Clean(name) != name {
+		if filepath.Clean(name) != name || name == "/" {
 			return ports.ExecutableObservation{}, identitySecurity("executable path is not canonical")
 		}
-		observation, observeErr := observeFrozenExecutable(ctx, name, name)
+		observation, observeErr := inspector.observeFrozenExecutable(ctx, name, name, nil)
 		if errors.Is(observeErr, fs.ErrNotExist) {
 			return absent, nil
 		}
@@ -670,53 +627,57 @@ func (inspector *FrozenInspector) ObserveExecutableIdentity(ctx context.Context,
 			return ports.ExecutableObservation{}, err
 		}
 		candidate := filepath.Join(entry.path, name)
-		resolved, resolveErr := filepath.EvalSymlinks(candidate)
-		if resolveErr != nil {
-			if errors.Is(resolveErr, fs.ErrNotExist) {
-				continue
-			}
-			return ports.ExecutableObservation{}, errors.New("executable resolution failed")
+		resolved, err := resolveStartupPath(candidate, inspector.environment.project, false, startupPathLookup{
+			parent: &entry, openLeaf: inspector.openLeaf,
+		})
+		if err != nil {
+			return ports.ExecutableObservation{}, err
 		}
-		resolved = filepath.Clean(resolved)
-		if !filepath.IsAbs(resolved) || inspector.environment.projectRoot != "" && pathWithin(resolved, inspector.environment.projectRoot) {
-			return ports.ExecutableObservation{}, errors.New("executable resolution escaped startup authority")
-		}
-		observation, observeErr := observeFrozenExecutable(ctx, name, resolved)
-		if observeErr == nil {
+		if resolved.absence == unix.ENOENT {
 			if err := inspector.environment.revalidatePathEntry(entry); err != nil {
 				return ports.ExecutableObservation{}, err
 			}
-			return observation, nil
-		}
-		if errors.Is(observeErr, fs.ErrNotExist) {
 			continue
 		}
-		return ports.ExecutableObservation{}, observeErr
+		observation, err := inspector.observeFrozenExecutable(ctx, name, resolved.path, &resolved.identity)
+		if err != nil {
+			return ports.ExecutableObservation{}, err
+		}
+		if err := resolved.verify(candidate, inspector.environment.project, false); err != nil {
+			return ports.ExecutableObservation{}, err
+		}
+		if err := inspector.environment.revalidatePathEntry(entry); err != nil {
+			return ports.ExecutableObservation{}, err
+		}
+		return observation, nil
 	}
 	return absent, nil
 }
 
-func observeFrozenExecutable(ctx context.Context, name, path string) (ports.ExecutableObservation, error) {
-	parentIdentity, err := canonicalDirectoryIdentity(filepath.Dir(path))
+func (inspector *FrozenInspector) observeFrozenExecutable(ctx context.Context, name, path string, expected *executableSnapshot) (ports.ExecutableObservation, error) {
+	file, parentIdentity, err := inspector.openFrozenExecutable(path, expected)
 	if err != nil {
-		return ports.ExecutableObservation{}, identitySecurity("executable parent directory is unsafe")
-	}
-	file, err := openCanonicalExecutable(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOENT) {
-			return ports.ExecutableObservation{}, fs.ErrNotExist
-		}
-		if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
-			return ports.ExecutableObservation{}, identityUnavailable("executable is unavailable")
-		}
-		return ports.ExecutableObservation{}, identitySecurity("executable descriptor open failed")
+		return ports.ExecutableObservation{}, err
 	}
 	defer func() { _ = file.Close() }()
 	before, err := file.Stat()
+	if expected != nil && (err != nil || !expected.stableSince(before)) {
+		return ports.ExecutableObservation{}, identitySecurity("observed executable changed before hash")
+	}
 	if err != nil || !before.isRegular() || before.size < 0 || before.size > maximumExecutableSize {
 		return ports.ExecutableObservation{}, identityUnavailable("executable is not a bounded regular file")
 	}
-	executable, err := file.EffectiveExecutable(before)
+	checkExecutable := executableDescriptor.EffectiveExecutable
+	if inspector.checkExecutable != nil {
+		checkExecutable = inspector.checkExecutable
+	}
+	executable, err := checkExecutable(file, before)
+	if errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) {
+		return ports.ExecutableObservation{}, identitySecurity("observed executable changed during permission check")
+	}
+	if expected != nil && err != nil {
+		return ports.ExecutableObservation{}, identitySecurity("observed executable permission check failed")
+	}
 	if err != nil || !executable {
 		return ports.ExecutableObservation{}, identityUnavailable("executable permission is unavailable")
 	}
@@ -728,7 +689,7 @@ func observeFrozenExecutable(ctx context.Context, name, path string) (ports.Exec
 	if err != nil || !before.stableSince(after) {
 		return ports.ExecutableObservation{}, identitySecurity("executable identity changed during hash")
 	}
-	reopened, err := openCanonicalExecutable(path)
+	reopened, err := openCanonicalExecutableWith(path, inspector.openLeaf, false)
 	if err != nil {
 		return ports.ExecutableObservation{}, identitySecurity("executable identity changed during hash")
 	}
@@ -737,12 +698,76 @@ func observeFrozenExecutable(ctx context.Context, name, path string) (ports.Exec
 	if statErr != nil || !after.stableSince(reopenedSnapshot) {
 		return ports.ExecutableObservation{}, identitySecurity("executable identity changed during hash")
 	}
-	parentAfter, err := canonicalDirectoryIdentity(filepath.Dir(path))
-	if err != nil || !parentIdentity.stableSince(parentAfter) {
-		return ports.ExecutableObservation{}, identitySecurity("executable parent directory changed")
+	if err := verifyExecutableParent(filepath.Dir(path), parentIdentity); err != nil {
+		return ports.ExecutableObservation{}, err
 	}
 	if err := observationContext(ctx, "executable observation"); err != nil {
 		return ports.ExecutableObservation{}, err
 	}
 	return ports.NewExecutableObservation(name, true, path, "", "sha256:"+hex.EncodeToString(hash.Sum(nil)))
+}
+
+func (inspector *FrozenInspector) openFrozenExecutable(path string, expected *executableSnapshot) (executableDescriptor, executableSnapshot, error) {
+	parentPath := filepath.Dir(path)
+	fd, err := openCanonicalDirectory(parentPath)
+	if err != nil {
+		return nil, executableSnapshot{}, identitySecurity("executable parent directory is unsafe")
+	}
+	// The returned executable descriptor takes ownership only on success.
+	defer func() {
+		if fd >= 0 {
+			_ = unix.Close(fd)
+		}
+	}()
+	parent, err := directoryFDSnapshot(fd)
+	if err != nil {
+		return nil, executableSnapshot{}, identitySecurity("executable parent directory is unsafe")
+	}
+	name := filepath.Base(path)
+	statLeaf := startupSnapshotAt
+	if inspector.statLeaf != nil {
+		statLeaf = inspector.statLeaf
+	}
+	before, err := statLeaf(fd, name)
+	if expected == nil && errors.Is(err, unix.ENOENT) {
+		if err := verifyExecutableParent(parentPath, parent); err != nil {
+			return nil, executableSnapshot{}, err
+		}
+		return nil, executableSnapshot{}, fs.ErrNotExist
+	}
+	if err != nil || expected != nil && !expected.stableSince(before) {
+		return nil, executableSnapshot{}, identitySecurity("observed executable changed before open")
+	}
+	if expected == nil && uint32(before.mode)&unix.S_IFMT == unix.S_IFDIR {
+		current, err := startupSnapshotAt(fd, name)
+		if err != nil || !before.stableSince(current) {
+			return nil, executableSnapshot{}, identitySecurity("executable directory target changed")
+		}
+		if err := verifyExecutableParent(parentPath, parent); err != nil {
+			return nil, executableSnapshot{}, err
+		}
+		return nil, executableSnapshot{}, identityUnavailable("executable is not a bounded regular file")
+	}
+	if !before.isRegular() {
+		return nil, executableSnapshot{}, identitySecurity("executable target is unsafe")
+	}
+	fileFD, openErr := inspector.openLeaf.open(fd, name)
+	if expected == nil && (errors.Is(openErr, unix.EACCES) || errors.Is(openErr, unix.EPERM)) {
+		return nil, executableSnapshot{}, identityUnavailable("executable is unavailable")
+	}
+	fileFD, err = verifyObservedExecutableFD(fileFD, openErr, before)
+	if err != nil {
+		return nil, executableSnapshot{}, identitySecurity("executable descriptor open failed")
+	}
+	file := &darwinExecutableDescriptor{file: os.NewFile(uintptr(fileFD), path), parentFD: fd, name: name}
+	fd = -1
+	return file, parent, nil
+}
+
+func verifyExecutableParent(path string, expected executableSnapshot) error {
+	current, err := canonicalDirectoryIdentity(path)
+	if err != nil || !expected.stableSince(current) {
+		return identitySecurity("executable parent directory changed")
+	}
+	return nil
 }

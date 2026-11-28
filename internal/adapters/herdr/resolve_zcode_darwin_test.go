@@ -487,3 +487,142 @@ esac
 		})
 	}
 }
+
+func TestResolveFrozenZCodePackageRejectsProtectedCandidateWithoutFallback(t *testing.T) {
+	root := canonicalTempDir(t)
+	first := makeZCodePackageFixture(t, filepath.Join(root, "first"), "#!/bin/sh\nexit 0\n")
+	later := makeZCodePackageFixture(t, filepath.Join(root, "later"), "#!/bin/sh\nexit 0\n")
+	nativeHome := filepath.Join(root, "home")
+	native := makeZCodePackageFixture(t, filepath.Join(nativeHome, ".local"), "#!/bin/sh\nexit 0\n")
+	opts := ResolveOptions{NativeHome: nativeHome}
+	var stat unix.Stat_t
+	if err := unix.Stat(first, &stat); err != nil {
+		t.Fatal(err)
+	}
+	expected := FrozenZCodeLauncher{Path: first, Device: stat.Dev, Inode: stat.Ino}
+	for _, test := range []struct {
+		name   string
+		adjust func(t *testing.T, expected FrozenZCodeLauncher) FrozenZCodeLauncher
+		want   string
+	}{
+		{"path mismatch", func(_ *testing.T, expected FrozenZCodeLauncher) FrozenZCodeLauncher {
+			expected.Path = later
+			return expected
+		}, "launcher path changed"},
+		{"device mismatch", func(_ *testing.T, expected FrozenZCodeLauncher) FrozenZCodeLauncher {
+			expected.Device++
+			return expected
+		}, "launcher identity changed"},
+		{"inode mismatch", func(_ *testing.T, expected FrozenZCodeLauncher) FrozenZCodeLauncher {
+			expected.Inode++
+			return expected
+		}, "launcher identity changed"},
+		{"permission change", func(t *testing.T, expected FrozenZCodeLauncher) FrozenZCodeLauncher {
+			if err := os.Chmod(first, 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(first, 0700); err != nil {
+					t.Error(err)
+				}
+			})
+			return expected
+		}, "not executable"},
+		{"missing package member", func(t *testing.T, expected FrozenZCodeLauncher) FrozenZCodeLauncher {
+			if err := os.Remove(filepath.Join(root, "first", "package.json")); err != nil {
+				t.Fatal(err)
+			}
+			return expected
+		}, "companion member"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var tried []string
+			pkg, err := ResolveFrozenZCodePackage(opts, []string{filepath.Dir(first), filepath.Dir(later)}, func(candidate string) (FrozenZCodeLauncher, error) {
+				tried = append(tried, candidate)
+				return test.adjust(t, expected), nil
+			})
+			if pkg != (ZCodePackage{}) || !errors.Is(err, ErrUnsafeExecutable) || !strings.Contains(err.Error(), test.want) ||
+				!slices.Equal(tried, []string{first}) {
+				t.Fatalf("protected result = %+v, %v, attempted %v", pkg, err, tried)
+			}
+		})
+	}
+
+	pkg, err := ResolveFrozenZCodePackage(opts, []string{filepath.Dir(first)}, func(string) (FrozenZCodeLauncher, error) {
+		return FrozenZCodeLauncher{}, nil
+	})
+	if err != nil || pkg.Launcher.Path != native {
+		t.Fatalf("verified miss did not permit native-home fallback: %+v, %v", pkg, err)
+	}
+}
+
+func TestResolveFrozenZCodePackageBindsObservedLinkTarget(t *testing.T) {
+	root := canonicalTempDir(t)
+	first := makeZCodePackageFixture(t, filepath.Join(root, "first"), "#!/bin/sh\nexit 0\n")
+	later := makeZCodePackageFixture(t, filepath.Join(root, "later"), "#!/bin/sh\nexit 0\n")
+	directory := filepath.Join(root, "search")
+	intermediate := filepath.Join(root, "target")
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(directory, zcodeLauncherName)
+	if err := os.Symlink(intermediate, entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(first, intermediate); err != nil {
+		t.Fatal(err)
+	}
+	var stat unix.Stat_t
+	if err := unix.Stat(first, &stat); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := ResolveFrozenZCodePackage(ResolveOptions{}, []string{directory, filepath.Dir(later)}, func(candidate string) (FrozenZCodeLauncher, error) {
+		if candidate != entry {
+			t.Fatalf("tried later candidate %q after protected drift", candidate)
+		}
+		if err := os.Remove(intermediate); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(later, intermediate); err != nil {
+			t.Fatal(err)
+		}
+		return FrozenZCodeLauncher{Path: first, Device: stat.Dev, Inode: stat.Ino}, nil
+	})
+	if pkg != (ZCodePackage{}) || !errors.Is(err, ErrUnsafeExecutable) || !strings.Contains(err.Error(), "launcher path changed") {
+		t.Fatalf("retargeted link result = %+v, %v", pkg, err)
+	}
+}
+
+func TestZCodePackageMemberRejectsLauncherDriftBeforeHash(t *testing.T) {
+	root := canonicalTempDir(t)
+	const script = "#!/bin/sh\nexit 0\n"
+	launcher := makeZCodePackageFixture(t, root, script)
+	expected, err := verifyExecutableCandidate(launcher, uint32(unix.Geteuid()), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+
+	wrongPath := expected
+	wrongPath.Path += "-different"
+	size, digest, _, err := hashZCodePackageMember(fd, root, "bin/herdr-zcode", uint32(unix.Geteuid()), &wrongPath)
+	if size != 0 || digest != "" || err == nil || !strings.Contains(err.Error(), "launcher path changed before hash") {
+		t.Fatalf("second open did not reject the wrong canonical path: %d, %q, %v", size, digest, err)
+	}
+
+	replacement := launcher + "-replacement"
+	if err := os.WriteFile(replacement, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, launcher); err != nil {
+		t.Fatal(err)
+	}
+	size, digest, _, err = hashZCodePackageMember(fd, root, "bin/herdr-zcode", uint32(unix.Geteuid()), &expected)
+	if size != 0 || digest != "" || err == nil || !strings.Contains(err.Error(), "launcher identity changed before hash") {
+		t.Fatalf("second open did not reject the replacement inode: %d, %q, %v", size, digest, err)
+	}
+}

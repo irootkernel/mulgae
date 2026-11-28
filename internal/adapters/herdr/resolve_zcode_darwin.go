@@ -118,17 +118,50 @@ func DefaultZCodeResolveOptions(nativeHome string, excludedRoots ...string) Reso
 	return opts
 }
 
+// FrozenZCodeLauncher is the path and file identity observed by startup discovery.
+type FrozenZCodeLauncher struct {
+	Path   string
+	Device int32
+	Inode  uint64
+}
+
+// ResolveFrozenZCodePackage verifies a returned launcher against the startup
+// observer. The zero observation permits continuing after a verified miss.
+func ResolveFrozenZCodePackage(opts ResolveOptions, dirs []string, observe func(string) (FrozenZCodeLauncher, error)) (ZCodePackage, error) {
+	if observe == nil {
+		return ZCodePackage{}, ErrUnsafeExecutable
+	}
+	return resolveZCodePackage(opts, dirs, observe)
+}
+
 func ResolveZCodePackage(opts ResolveOptions) (ZCodePackage, error) {
+	return resolveZCodePackage(opts, filepath.SplitList(opts.PathEnv), nil)
+}
+
+func resolveZCodePackage(opts ResolveOptions, dirs []string, observe func(string) (FrozenZCodeLauncher, error)) (ZCodePackage, error) {
 	excluded, err := normalizeExcludedRoots(opts.ExcludedRoots)
 	if err != nil {
 		return ZCodePackage{}, fmt.Errorf("%w: invalid companion search exclusions", ErrUnsafeExecutable)
 	}
 	euid := uint32(unix.Geteuid())
 	if opts.HasOverride {
-		return verifyZCodePackage(opts.OverridePath, euid, excluded)
+		return verifyZCodePackage(opts.OverridePath, euid, excluded, nil)
 	}
 
-	dirs := filepath.SplitList(opts.PathEnv)
+	if observe != nil {
+		for _, dir := range dirs {
+			candidate := filepath.Join(dir, zcodeLauncherName)
+			expected, err := observe(candidate)
+			if err != nil {
+				return ZCodePackage{}, err
+			}
+			if expected == (FrozenZCodeLauncher{}) {
+				continue
+			}
+			return verifyZCodePackage(candidate, euid, excluded, &expected)
+		}
+		dirs = nil
+	}
 	if validCanonicalAbsolutePath(opts.NativeHome) {
 		dirs = append(dirs, filepath.Join(opts.NativeHome, ".local", "bin"))
 	}
@@ -141,7 +174,7 @@ func ResolveZCodePackage(opts ResolveOptions) (ZCodePackage, error) {
 		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		pkg, err := verifyZCodePackage(candidate, euid, excluded)
+		pkg, err := verifyZCodePackage(candidate, euid, excluded, nil)
 		if err == nil {
 			return pkg, nil
 		}
@@ -155,8 +188,8 @@ func ResolveZCodePackage(opts ResolveOptions) (ZCodePackage, error) {
 	return ZCodePackage{}, ErrExecutableNotFound
 }
 
-func verifyZCodePackage(candidate string, euid uint32, excluded []string) (ZCodePackage, error) {
-	launcher, err := verifyExecutableCandidate(candidate, euid, excluded)
+func verifyZCodePackage(candidate string, euid uint32, excluded []string, expected *FrozenZCodeLauncher) (ZCodePackage, error) {
+	launcher, err := verifyExecutableCandidate(candidate, euid, excluded, expected)
 	if err != nil {
 		return ZCodePackage{}, fmt.Errorf("%w: companion launcher: %v", ErrUnsafeExecutable, err)
 	}
@@ -185,19 +218,26 @@ func verifyZCodePackage(candidate string, euid uint32, excluded []string) (ZCode
 		if pathWithinAnyRoot(filepath.Join(root, member), excluded) {
 			return ZCodePackage{}, fmt.Errorf("%w: companion member lies inside an excluded root", ErrUnsafeExecutable)
 		}
-		size, digest, stat, err := hashZCodePackageMember(fd, root, member, euid)
+		var expectedMember *ResolvedExecutable
+		if member == "bin/herdr-zcode" {
+			expectedMember = &launcher
+		}
+		size, digest, stat, err := hashZCodePackageMember(fd, root, member, euid, expectedMember)
 		if err != nil {
 			return ZCodePackage{}, fmt.Errorf("%w: companion member %s: %v", ErrUnsafeExecutable, member, err)
 		}
-		if member == "bin/herdr-zcode" && (stat.Dev != launcher.device || stat.Ino != launcher.inode || "sha256:"+digest != launcher.SHA256) {
+		if expectedMember != nil && (stat.Dev != launcher.device || stat.Ino != launcher.inode || "sha256:"+digest != launcher.SHA256) {
 			return ZCodePackage{}, fmt.Errorf("%w: companion launcher changed during verification", ErrUnsafeExecutable)
 		}
 		_, _ = fmt.Fprintf(aggregate, "%s\t%d\t%s\n", member, size, digest)
 	}
+	if expected != nil && (launcher.Path != expected.Path || launcher.device != expected.Device || launcher.inode != expected.Inode) {
+		return ZCodePackage{}, fmt.Errorf("%w: frozen companion launcher changed", ErrUnsafeExecutable)
+	}
 	return ZCodePackage{Launcher: launcher, PackageSHA256: hex.EncodeToString(aggregate.Sum(nil))}, nil
 }
 
-func hashZCodePackageMember(rootFD int, root, member string, euid uint32) (int64, string, unix.Stat_t, error) {
+func hashZCodePackageMember(rootFD int, root, member string, euid uint32, expected *ResolvedExecutable) (int64, string, unix.Stat_t, error) {
 	dirFD := rootFD
 	components := strings.Split(member, "/")
 	for _, component := range components[:len(components)-1] {
@@ -223,12 +263,19 @@ func hashZCodePackageMember(rootFD int, root, member string, euid uint32) (int64
 	}
 	file := os.NewFile(uintptr(fd), member)
 	defer file.Close()
-	if err := descriptorPathMatches(fd, filepath.Join(root, member)); err != nil {
+	memberPath := filepath.Join(root, member)
+	if expected != nil && memberPath != expected.Path {
+		return 0, "", unix.Stat_t{}, errors.New("companion launcher path changed before hash")
+	}
+	if err := descriptorPathMatches(fd, memberPath); err != nil {
 		return 0, "", unix.Stat_t{}, err
 	}
 	var before, after unix.Stat_t
 	if err := unix.Fstat(fd, &before); err != nil {
 		return 0, "", unix.Stat_t{}, err
+	}
+	if expected != nil && (before.Dev != expected.device || before.Ino != expected.inode) {
+		return 0, "", unix.Stat_t{}, errors.New("companion launcher identity changed before hash")
 	}
 	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 ||
 		(before.Uid != 0 && before.Uid != euid) || before.Mode&0o7022 != 0 {
@@ -252,7 +299,7 @@ func hashZCodePackageMember(rootFD int, root, member string, euid uint32) (int64
 
 // VerifySpawn revalidates the retained launcher identity and all runtime bytes.
 func (p ZCodePackage) VerifySpawn() error {
-	current, err := verifyZCodePackage(p.Launcher.Path, uint32(unix.Geteuid()), nil)
+	current, err := verifyZCodePackage(p.Launcher.Path, uint32(unix.Geteuid()), nil, nil)
 	if err != nil {
 		return err
 	}

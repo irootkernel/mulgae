@@ -1129,6 +1129,25 @@ the authority. Mulgae does not claim a later minimum for observing the field.
 Its compatibility check accepts absence or an observed literal `true` and
 rejects an observed false value when the configuration requested true.
 
+## Startup provider discovery
+
+Mulgae skips empty and relative startup PATH entries without consulting the
+current directory. It also skips a verified missing entry or an ordinary
+file where a directory is required, including through a symlink. It resolves
+absolute directory aliases and searches physical directories in order of
+first occurrence, deduplicated by device and inode. Permission failures,
+symlink loops, project traversal, identity changes, and special nodes such
+as sockets and FIFOs stop discovery.
+
+With no usable startup PATH directories, deferred discovery fails on lookup
+by name. Help and version remain available. An explicitly supplied canonical
+absolute executable path is checked through a verified parent descriptor.
+Only an initial miss for the final name can return an absent executable.
+A stable directory supplied as the explicit executable is unavailable.
+For this case, `doctor` reports `provider_binary_observation_failed` with
+exit 4. A changed parent, a symlink, or an unsafe special node such as a
+FIFO or socket fails the security check.
+
 ## Provider qualification readiness
 
 Grok CLI `1.0.89` is both the minimum supported release and the verified latest
@@ -1157,13 +1176,17 @@ provider. New project initialization continues to write `grok-4.7` and `high`
 while existing Config v5 omission retains provider defaults independently.
 
 Mulgae resolves `herdr-zcode` through `MULGAE_HERDR_ZCODE_BIN` when set.
-An unsafe override fails closed. With no override, it searches safe `PATH`
-directories and then `<nativeHome>/.local/bin/herdr-zcode`. It verifies the canonical
-executable and its symlink chain, checks the package against excluded roots,
-and binds the SHA-256 digest of all 20 runtime files to the discovered identity.
-The aggregate hashes each manifest member's relative path, byte length and
-SHA-256 in manifest order. Mulgae revalidates the executable identity and
-complete package before each spawn and refuses drift.
+An unsafe override fails closed. Without an override, Mulgae searches the
+eligible PATH directories, then `<nativeHome>/.local/bin/herdr-zcode`.
+Frozen startup companion discovery requires a usable startup PATH even when
+an override is set. When a frozen candidate fails path, permission, package,
+or identity verification, discovery stops before searching any later
+location. Mulgae verifies the canonical executable and its symlink chain,
+checks the package against excluded roots, and binds the SHA-256 digest
+of all 20 runtime files to the discovered identity. The aggregate hashes
+each manifest member's relative path, byte length and SHA-256 in manifest
+order. Mulgae revalidates the executable identity and complete package
+before each spawn and refuses drift.
 
 When ZCode or Grok is configured, `mulgae doctor` inspects the `herdr-core`
 (`hc` / `herdr-core`) executable offline without starting a daemon and reports

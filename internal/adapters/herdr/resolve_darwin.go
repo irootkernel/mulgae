@@ -117,7 +117,7 @@ func ResolveExecutable(opts ResolveOptions) (ResolvedExecutable, error) {
 	}
 
 	if opts.HasOverride {
-		resolved, err := verifyExecutableCandidate(opts.OverridePath, euid, excluded)
+		resolved, err := verifyExecutableCandidate(opts.OverridePath, euid, excluded, nil)
 		if err != nil {
 			return ResolvedExecutable{}, fmt.Errorf("%w: %s: %v", ErrUnsafeExecutable, EnvHerdrCoreBin, err)
 		}
@@ -144,7 +144,7 @@ func ResolveExecutable(opts ResolveOptions) (ResolvedExecutable, error) {
 			if _, statErr := os.Lstat(candidate); errors.Is(statErr, os.ErrNotExist) {
 				continue
 			}
-			resolved, verifyErr := verifyExecutableCandidate(candidate, euid, excluded)
+			resolved, verifyErr := verifyExecutableCandidate(candidate, euid, excluded, nil)
 			if verifyErr == nil {
 				return resolved, nil
 			}
@@ -163,7 +163,7 @@ func ResolveExecutable(opts ResolveOptions) (ResolvedExecutable, error) {
 					if _, statErr := os.Lstat(candidate); errors.Is(statErr, os.ErrNotExist) {
 						continue
 					}
-					resolved, verifyErr := verifyExecutableCandidate(candidate, euid, excluded)
+					resolved, verifyErr := verifyExecutableCandidate(candidate, euid, excluded, nil)
 					if verifyErr == nil {
 						return resolved, nil
 					}
@@ -181,7 +181,7 @@ func ResolveExecutable(opts ResolveOptions) (ResolvedExecutable, error) {
 	return ResolvedExecutable{}, ErrExecutableNotFound
 }
 
-func verifyExecutableCandidate(candidate string, euid uint32, excluded []string) (ResolvedExecutable, error) {
+func verifyExecutableCandidate(candidate string, euid uint32, excluded []string, expected *FrozenZCodeLauncher) (ResolvedExecutable, error) {
 	if !validCanonicalAbsolutePath(candidate) {
 		return ResolvedExecutable{}, fmt.Errorf("path must be absolute and canonical")
 	}
@@ -198,10 +198,13 @@ func verifyExecutableCandidate(candidate string, euid uint32, excluded []string)
 	if pathWithinAnyRoot(canonical, excluded) {
 		return ResolvedExecutable{}, fmt.Errorf("resolved path lies inside an excluded root")
 	}
-	return openAndHashVerifiedExecutable(canonical, euid)
+	if expected != nil && canonical != expected.Path {
+		return ResolvedExecutable{}, errors.New("frozen companion launcher path changed")
+	}
+	return openAndHashVerifiedExecutable(canonical, euid, expected)
 }
 
-func openAndHashVerifiedExecutable(canonical string, euid uint32) (ResolvedExecutable, error) {
+func openAndHashVerifiedExecutable(canonical string, euid uint32, expected *FrozenZCodeLauncher) (ResolvedExecutable, error) {
 	components := splitAbsoluteComponents(canonical)
 	if len(components) == 0 || len(components) > maxResolvePathComponents {
 		return ResolvedExecutable{}, fmt.Errorf("invalid executable path")
@@ -243,6 +246,9 @@ func openAndHashVerifiedExecutable(canonical string, euid uint32) (ResolvedExecu
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
 		return ResolvedExecutable{}, fmt.Errorf("executable is not a regular file")
+	}
+	if expected != nil && (stat.Dev != expected.Device || stat.Ino != expected.Inode) {
+		return ResolvedExecutable{}, errors.New("frozen companion launcher identity changed")
 	}
 	if stat.Uid != 0 && stat.Uid != euid {
 		return ResolvedExecutable{}, fmt.Errorf("executable has untrusted owner uid %d", stat.Uid)

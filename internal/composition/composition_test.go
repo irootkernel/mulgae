@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -22,6 +23,8 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
+	appdoctor "github.com/irootkernel/mulgae/internal/app/doctor"
+	appinit "github.com/irootkernel/mulgae/internal/app/init"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -742,5 +745,161 @@ func TestStructuredMemberLimitsStayEqual(t *testing.T) {
 	if jsonschema.MaxInputBytes != ports.PublicationStructuredMemberMaxBytes {
 		t.Fatalf("structured member limits diverged: json validation %d vs publication %d",
 			jsonschema.MaxInputBytes, ports.PublicationStructuredMemberMaxBytes)
+	}
+}
+
+func TestRunInitUsesFrozenStartupPath(t *testing.T) {
+	fixture := canonicalTestTempDir(t)
+	marker := filepath.Join(fixture, "grok-executed")
+	first, later := filepath.Join(fixture, "first"), filepath.Join(fixture, "later")
+	for _, bin := range []string{first, later} {
+		if err := os.Mkdir(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\n: > '" + marker + "'\n"
+		if err := os.WriteFile(filepath.Join(bin, "grok"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(fixture, "alias")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name     string
+		source   string
+		override bool
+	}{
+		{name: "mixed", source: "startup_path"},
+		{name: "project traversal"},
+		{name: "explicit with all stale PATH", source: "override", override: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			project := canonicalTestTempDir(t)
+			t.Chdir(project)
+			path := ":" + fixture + "/missing:relative:" + alias + "//./:" + later + ":"
+			if test.name == "project traversal" {
+				path += project + "/../" + filepath.Base(project)
+			}
+			if test.override {
+				path = ":" + fixture + "/missing:relative:"
+			}
+			t.Setenv("PATH", path)
+			args := []string{"mulgae", "init", "--providers", "grok", "--roles", "logic", "--output", "json"}
+			if test.override {
+				var output, stderr bytes.Buffer
+				if exit := Run([]string{"mulgae", "help"}, strings.NewReader(""), &output, &stderr, BuildOverrides{}); exit != 0 || output.Len() == 0 {
+					t.Fatalf("help with all-stale PATH = %d, %q, %q", exit, &output, &stderr)
+				}
+				args = append(args, "--grok-executable", filepath.Join(first, "grok"))
+			}
+
+			var output, stderr bytes.Buffer
+			exit := Run(args, strings.NewReader(""), &output, &stderr, BuildOverrides{})
+			var envelope struct {
+				Result appinit.InitializeProjectResult `json:"result"`
+			}
+			if err := json.Unmarshal(output.Bytes(), &envelope); err != nil {
+				t.Fatalf("decode init = %d, %s, %s, %v", exit, &output, &stderr, err)
+			}
+			if test.source == "" {
+				diagnostic := output.String() + stderr.String()
+				if exit != 4 || envelope.Result.WriteState != "not_attempted" || envelope.Result.Committed ||
+					strings.Contains(diagnostic, path) || strings.Contains(diagnostic, alias) || strings.Contains(diagnostic, "openat") {
+					t.Fatalf("protected startup discovery = %d, %s, %s", exit, &output, &stderr)
+				}
+				if _, err := os.Lstat(filepath.Join(project, ".mulgae")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("protected discovery reached config writes: %v", err)
+				}
+				return
+			}
+			if exit != 0 || !envelope.Result.Committed {
+				t.Fatalf("init = %d, %s, %s", exit, &output, &stderr)
+			}
+			found := false
+			for _, row := range envelope.Result.Discovery {
+				if row.Family == "grok" {
+					found = row.ExecutableSource == test.source && row.Configured
+				}
+			}
+			if !found {
+				t.Fatalf("Grok discovery provenance = %+v", envelope.Result.Discovery)
+			}
+			local, err := os.ReadFile(filepath.Join(project, ".mulgae", "local.yaml"))
+			if err != nil || !bytes.Contains(local, []byte(filepath.Join(first, "grok"))) ||
+				bytes.Contains(local, []byte(filepath.Join(later, "grok"))) {
+				t.Fatalf("init did not record the first physical executable: %s, %v", local, err)
+			}
+		})
+	}
+	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Grok identity discovery executed the fixture: %v", err)
+	}
+}
+
+func TestRunDoctorExplicitExecutableIdentity(t *testing.T) {
+	project := canonicalTestTempDir(t)
+	command := exec.CommandContext(t.Context(), "/usr/bin/git", "-C", project, "init", "--quiet")
+	command.Env = gittarget.DeterministicEnvironment()
+	if raw, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("doctor fixture Git locality: %v %s", err, raw)
+	}
+	t.Chdir(project)
+	bin := canonicalTestTempDir(t)
+	t.Setenv("PATH", bin)
+	executable := filepath.Join(bin, "grok")
+	marker := filepath.Join(bin, "grok-executed")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > '"+marker+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var output, stderr bytes.Buffer
+	args := []string{"mulgae", "init", "--providers", "grok", "--roles", "logic", "--output", "json", "--grok-executable", executable}
+	if exit := Run(args, strings.NewReader(""), &output, &stderr, BuildOverrides{}); exit != 0 {
+		t.Fatalf("init fixture = %d, %s, %s", exit, &output, &stderr)
+	}
+	original := executable + "-original"
+	if err := os.Rename(executable, original); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		change func() error
+		exit   int
+		reason string
+	}{
+		{"stable directory is unavailable", func() error { return os.Mkdir(executable, 0700) }, 4, "provider_binary_observation_failed"},
+		{"explicit symlink is unsafe", func() error { return os.Symlink(original, executable) }, 8, "provider_executable_unsafe_identity"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := test.change(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Remove(executable); err != nil {
+					t.Error(err)
+				}
+			})
+			output.Reset()
+			stderr.Reset()
+			exit := Run([]string{"mulgae", "doctor", "--output", "json"}, strings.NewReader(""), &output, &stderr, BuildOverrides{})
+			var envelope struct {
+				Result struct {
+					Doctor *appdoctor.LocalDoctorResult `json:"doctor"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(output.Bytes(), &envelope); err != nil || exit != test.exit || envelope.Result.Doctor == nil {
+				t.Fatalf("doctor = %d, %s, %s, %v", exit, &output, &stderr, err)
+			}
+			for _, row := range envelope.Result.Doctor.ProviderInventory {
+				if row.Family == "grok" && row.Reason == test.reason {
+					return
+				}
+			}
+			t.Fatalf("doctor did not report %s: %+v", test.reason, envelope.Result.Doctor.ProviderInventory)
+		})
+	}
+	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fixture executable was run: %v", err)
 	}
 }

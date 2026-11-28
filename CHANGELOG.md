@@ -35,6 +35,9 @@ This file records concise shipped outcomes and the planned next stable release.
   selected roster, including the provider and reason for each blocked role.
 - Preserve verified peer results after provider login failures and report the
   affected providers with sign-in guidance in CLI and MCP.
+- Skip stale startup PATH entries and keep the first occurrence of each
+  physical search directory. Project traversal and identity failures still
+  stop provider discovery.
 
 ## v0.1.28 - 2026-11-27
 

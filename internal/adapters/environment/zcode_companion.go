@@ -5,8 +5,8 @@ package environment
 import (
 	"context"
 	"errors"
-	"os"
-	"strings"
+	"path/filepath"
+	"slices"
 
 	"github.com/irootkernel/mulgae/internal/adapters/herdr"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -18,33 +18,82 @@ var (
 )
 
 func (*Inspector) ObserveZCodeCompanion(ctx context.Context, bundle string, excluded ...string) (ports.ZCodeCompanionObservation, error) {
-	return observeZCodeCompanion(ctx, bundle, "", false, excluded)
+	return observeZCodeCompanion(ctx, bundle, excluded, nil)
 }
 
 func (inspector *FrozenInspector) ObserveZCodeCompanion(ctx context.Context, bundle string, excluded ...string) (ports.ZCodeCompanionObservation, error) {
 	if inspector == nil || inspector.environment == nil || inspector.environment.pathErr != nil {
 		return ports.ZCodeCompanionObservation{}, identitySecurity("frozen companion search authority unavailable")
 	}
-	dirs := make([]string, 0, len(inspector.environment.pathEntries))
-	for _, entry := range inspector.environment.pathEntries {
-		if err := inspector.environment.revalidatePathEntry(entry); err != nil {
-			return ports.ZCodeCompanionObservation{}, identitySecurity("frozen companion search authority changed")
-		}
-		dirs = append(dirs, entry.path)
+	search := &frozenCompanionSearch{environment: inspector.environment, verifyBundle: inspector.verifyZCodeBundle}
+	if root := inspector.environment.project.path; root != "" {
+		excluded = append(slices.Clone(excluded), root)
 	}
-	observed, err := observeZCodeCompanion(ctx, bundle, strings.Join(dirs, string(os.PathListSeparator)), true, excluded)
-	if err != nil && !observed.PackageVerified() {
+	if err := search.verify(); err != nil {
 		return ports.ZCodeCompanionObservation{}, err
 	}
-	for _, entry := range inspector.environment.pathEntries {
-		if err := inspector.environment.revalidatePathEntry(entry); err != nil {
-			return ports.ZCodeCompanionObservation{}, identitySecurity("frozen companion search authority changed")
-		}
+	observed, err := observeZCodeCompanion(ctx, bundle, excluded, search)
+	if errors.Is(err, ports.ErrProviderDiscoveryDrainUnverified) {
+		return observed, err
+	}
+	if verifyErr := search.verify(); verifyErr != nil {
+		return ports.ZCodeCompanionObservation{}, verifyErr
 	}
 	return observed, err
 }
 
-func observeZCodeCompanion(ctx context.Context, bundle, frozenPath string, hasFrozenPath bool, excluded []string) (ports.ZCodeCompanionObservation, error) {
+type frozenCompanionSearch struct {
+	environment  *BootstrapEnvironment
+	candidate    string
+	walk         startupPathWalk
+	verifyBundle func(string, ...string) error
+}
+
+func (search *frozenCompanionSearch) resolve(options herdr.ResolveOptions) (herdr.ZCodePackage, error) {
+	dirs := make([]string, 0, len(search.environment.pathEntries))
+	entries := make(map[string]frozenPathEntry, len(search.environment.pathEntries))
+	for _, entry := range search.environment.pathEntries {
+		dirs = append(dirs, entry.path)
+		entries[entry.path] = entry
+	}
+	return herdr.ResolveFrozenZCodePackage(options, dirs, func(candidate string) (herdr.FrozenZCodeLauncher, error) {
+		entry := entries[filepath.Dir(candidate)]
+		if err := search.environment.revalidatePathEntry(entry); err != nil {
+			return herdr.FrozenZCodeLauncher{}, err
+		}
+		observed, err := search.observe(candidate, entry)
+		if err != nil {
+			return herdr.FrozenZCodeLauncher{}, err
+		}
+		if err := search.environment.revalidatePathEntry(entry); err != nil {
+			return herdr.FrozenZCodeLauncher{}, err
+		}
+		return observed, nil
+	})
+}
+
+func (search *frozenCompanionSearch) observe(candidate string, entry frozenPathEntry) (herdr.FrozenZCodeLauncher, error) {
+	walk, err := resolveStartupPath(candidate, search.environment.project, false, startupPathLookup{parent: &entry})
+	if err != nil || walk.absence != 0 {
+		return herdr.FrozenZCodeLauncher{}, err
+	}
+	search.candidate, search.walk = candidate, walk
+	return herdr.FrozenZCodeLauncher{Path: walk.path, Device: walk.identity.device, Inode: walk.identity.inode}, nil
+}
+
+func (search *frozenCompanionSearch) verify() error {
+	for _, entry := range search.environment.pathEntries {
+		if err := search.environment.revalidatePathEntry(entry); err != nil {
+			return identitySecurity("frozen companion search authority changed")
+		}
+	}
+	if search.candidate != "" {
+		return search.walk.verify(search.candidate, search.environment.project, false)
+	}
+	return nil
+}
+
+func observeZCodeCompanion(ctx context.Context, bundle string, excluded []string, search *frozenCompanionSearch) (ports.ZCodeCompanionObservation, error) {
 	if ctx == nil {
 		return ports.ZCodeCompanionObservation{}, identityUnavailable("missing companion observation context")
 	}
@@ -56,10 +105,16 @@ func observeZCodeCompanion(ctx context.Context, bundle, frozenPath string, hasFr
 		return ports.ZCodeCompanionObservation{}, identityUnavailable("installed user indiscoverable")
 	}
 	options := herdr.DefaultZCodeResolveOptions(installed.HomeDir, excluded...)
-	if hasFrozenPath {
-		options.PathEnv = frozenPath
+	resolve := herdr.ResolveZCodePackage
+	if search != nil {
+		resolve = search.resolve
 	}
-	pkg, err := herdr.ResolveZCodePackage(options)
+	pkg, err := resolve(options)
+	if search != nil {
+		if verifyErr := search.verify(); verifyErr != nil {
+			return ports.ZCodeCompanionObservation{}, verifyErr
+		}
+	}
 	if errors.Is(err, herdr.ErrExecutableNotFound) {
 		return ports.ZCodeCompanionObservation{}, nil
 	}
@@ -70,11 +125,20 @@ func observeZCodeCompanion(ctx context.Context, bundle, frozenPath string, hasFr
 		Executable: pkg.Launcher.Path, ExecutableSHA256: pkg.Launcher.SHA256, PackageSHA256: pkg.PackageSHA256,
 		BundleOverride: bundle,
 	}
-	if err := herdr.VerifyZCodeAppBundle(bundle, excluded...); err != nil {
+	verifyBundle := herdr.VerifyZCodeAppBundle
+	if search != nil && search.verifyBundle != nil {
+		verifyBundle = search.verifyBundle
+	}
+	if err := verifyBundle(bundle, excluded...); err != nil {
 		if errors.Is(err, herdr.ErrUnsafeExecutable) {
 			return ports.ZCodeCompanionObservation{}, identitySecurity("unsafe configured ZCode bundle")
 		}
 		return observed, identityUnavailable("ZCode bundle unavailable")
+	}
+	if search != nil {
+		if err := search.verify(); err != nil {
+			return ports.ZCodeCompanionObservation{}, err
+		}
 	}
 	desktop, err := herdr.ObserveZCodeCompanion(ctx, pkg, bundle)
 	observed.Version = desktop.Version

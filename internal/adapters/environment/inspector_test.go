@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -109,6 +110,22 @@ func TestSpawnVerifierRejectsZCodeCompanionExecutableDrift(t *testing.T) {
 	executable := filepath.Join(directory, "herdr-zcode")
 	contents := []byte("#!/bin/sh\nexit 0\n")
 	writeExecutable(t, executable, contents)
+	definition := testZCodeSpawnDefinition(t, executable, contents)
+	verifier := NewSpawnVerifier()
+	if err := verifier.VerifyProviderSpawn(t.Context(), definition); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifier.VerifyProviderSpawn(t.Context(), definition); !errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) {
+		t.Fatalf("companion drift = %v", err)
+	}
+}
+
+func testZCodeSpawnDefinition(t *testing.T, executable string, contents []byte) providercli.RuntimeDefinition {
+	t.Helper()
+	directory := filepath.Dir(executable)
 	digest := testDigest(contents)
 	companion := ports.ZCodeCompanionObservation{
 		Executable: executable, ExecutableSHA256: digest, PackageSHA256: strings.Repeat("a", 64),
@@ -122,17 +139,7 @@ func TestSpawnVerifierRejectsZCodeCompanionExecutableDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifier := NewSpawnVerifier()
-	definition := runtime.(providercli.RuntimeDefinition)
-	if err := verifier.VerifyProviderSpawn(t.Context(), definition); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifier.VerifyProviderSpawn(t.Context(), definition); !errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) {
-		t.Fatalf("companion drift = %v", err)
-	}
+	return runtime.(providercli.RuntimeDefinition)
 }
 
 func testDigest(contents []byte) string {
@@ -726,6 +733,13 @@ func TestBootstrapEnvironmentDefensiveValuesAndDeterministicDigest(t *testing.T)
 	if first.Digest() != second.Digest() {
 		t.Fatalf("digest = %q, want deterministic digest", first.Digest())
 	}
+	withEmpty, err := NewBootstrapEnvironment(home, xdg, ":"+bin, temp, first.Locales())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withEmpty.Path() != ":"+bin || withEmpty.Digest() == first.Digest() {
+		t.Fatal("bootstrap metadata did not retain the raw PATH")
+	}
 }
 
 func TestBootstrapEnvironmentRejectsUnsafePathEntries(t *testing.T) {
@@ -740,9 +754,15 @@ func TestBootstrapEnvironmentRejectsUnsafePathEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"", bin + "::" + temp, "relative", bin + ":" + bin} {
+	for _, path := range []string{"", "relative"} {
 		if _, err := NewBootstrapEnvironment(home, "", path, temp, nil); err == nil {
 			t.Fatalf("PATH %q accepted", path)
+		}
+	}
+	for path, count := range map[string]int{bin + "::" + temp: 2, bin + ":" + bin: 1} {
+		environment, err := NewBootstrapEnvironment(home, "", path, temp, nil)
+		if err != nil || len(environment.pathEntries) != count {
+			t.Fatalf("PATH %q did not admit %d directories: %v", path, count, err)
 		}
 	}
 	if _, err := NewBootstrapEnvironment(home, "", bin, temp, nil, project); err == nil {
@@ -1295,26 +1315,732 @@ func TestObserveExecutableRejectsAncestorRenameAndPathReplacement(t *testing.T) 
 
 func TestStartupDiscoveryInspectorRejectsPathSymlinkIntoProject(t *testing.T) {
 	root := canonicalBootstrapTempDir(t)
-	pathDirectory := filepath.Join(root, "path")
-	projectDirectory := filepath.Join(root, "project")
-	for _, directory := range []string{pathDirectory, projectDirectory} {
-		if err := os.Mkdir(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	projectDirectory := startupTestDir(t, root, "project")
+	later := startupTestDir(t, root, "later")
 	target := filepath.Join(projectDirectory, "grok")
-	if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, filepath.Join(pathDirectory, "grok")); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, target, []byte("project"))
+	laterTarget := filepath.Join(later, "grok")
+	writeExecutable(t, laterTarget, []byte("later"))
 	project, err := ports.NewAnchoredRoot(projectDirectory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	inspector := NewStartupDiscoveryInspector(pathDirectory, project)
-	if _, err := inspector.ObserveExecutableIdentity(context.Background(), "grok"); err == nil {
-		t.Fatal("PATH symlink into project accepted")
+	for _, test := range []struct {
+		name, target string
+	}{
+		{"into", target},
+		{"through", projectDirectory + "/../later/grok"},
+		{"dangling", filepath.Join(projectDirectory, "missing")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pathDirectory := startupTestDir(t, root, test.name)
+			startupTestLink(t, test.target, filepath.Join(pathDirectory, "grok"))
+			for _, inspector := range startupTestInspectors(t, root, pathDirectory+":"+later, project) {
+				got, err := inspector.ObserveExecutableIdentity(t.Context(), "grok")
+				if got.Found() {
+					t.Fatal("PATH lookup accepted a candidate after project traversal")
+				}
+				assertProtectedStartupError(t, err, root)
+			}
+		})
+	}
+}
+
+func startupTestDir(t *testing.T, base, name string) string {
+	t.Helper()
+	path := filepath.Join(base, name)
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func startupTestLink(t *testing.T, target, path string) string {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func startupTestInspectors(t *testing.T, home, path string, roots ...ports.AnchoredRoot) []*FrozenInspector {
+	t.Helper()
+	bootstrap, err := NewBootstrapEnvironment(home, "", path, home, nil, roots...)
+	if err != nil {
+		t.Fatalf("bootstrap admission: %v", err)
+	}
+	startup := NewStartupDiscoveryInspector(path, roots...)
+	if startup.environment.pathErr != nil {
+		t.Fatalf("deferred admission: %v", startup.environment.pathErr)
+	}
+	return []*FrozenInspector{bootstrap.Inspector(), startup}
+}
+
+func TestStartupPathToleratesStaleAndUnnormalizedEntries(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	t.Chdir(root)
+	bin := startupTestDir(t, root, "bin")
+	otherBin := startupTestDir(t, root, "external/bin")
+	child := startupTestDir(t, root, "external/child")
+	relative := startupTestDir(t, root, "relative")
+	writeExecutable(t, filepath.Join(bin, "provider"), []byte("lexical"))
+	writeExecutable(t, filepath.Join(relative, "provider"), []byte("relative"))
+	writeExecutable(t, filepath.Join(root, "provider"), []byte("current directory"))
+	program := filepath.Join(otherBin, "provider")
+	payload := []byte("physical")
+	writeExecutable(t, program, payload)
+	file := filepath.Join(root, "ordinary")
+	writeExecutable(t, file, []byte("not a directory"))
+	alias := startupTestLink(t, child, filepath.Join(root, "alias"))
+	dangling := startupTestLink(t, "missing", filepath.Join(root, "dangling"))
+	fileLink := startupTestLink(t, "ordinary/", filepath.Join(root, "file-link"))
+	raw := strings.Join([]string{
+		"", "relative", root + "/missing/../bin", file, file + "/../bin", dangling, fileLink,
+		"", alias + "/..//bin/./", root + "//bin/", "",
+	}, ":")
+	for _, inspector := range startupTestInspectors(t, root, raw) {
+		got, err := inspector.ObserveExecutableIdentity(t.Context(), "provider")
+		if err != nil || !got.Found() || got.ResolvedPath() != program || got.SHA256() != testDigest(payload) {
+			t.Errorf("startup lookup = %#v, %v", got, err)
+		}
+		if inspector.environment.Path() != raw {
+			t.Fatal("startup PATH metadata changed")
+		}
+	}
+}
+
+func TestStartupPathPhysicalPrecedence(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	first := startupTestDir(t, root, "First")
+	second := startupTestDir(t, root, "second")
+	alias := startupTestLink(t, first, filepath.Join(root, "alias"))
+	for _, directory := range []string{first, second} {
+		writeExecutable(t, filepath.Join(directory, "provider"), []byte(directory))
+	}
+	orders := []struct {
+		path string
+		dirs []string
+	}{
+		{strings.Join([]string{alias, second, first, first}, ":"), []string{first, second}},
+		{strings.Join([]string{second, alias, first, second}, ":"), []string{second, first}},
+	}
+	for _, order := range orders {
+		for _, inspector := range startupTestInspectors(t, root, order.path) {
+			entries := inspector.environment.pathEntries
+			if len(entries) != len(order.dirs) {
+				t.Fatalf("frozen entries = %v", entries)
+			}
+			for i, directory := range order.dirs {
+				expected, err := canonicalDirectoryIdentity(directory)
+				if err != nil || entries[i].path != directory || !entries[i].identity.sameFile(expected) {
+					t.Fatalf("entry[%d] = %v, expected %q, %v", i, entries[i], directory, err)
+				}
+			}
+			got, err := inspector.ObserveExecutableIdentity(t.Context(), "provider")
+			if err != nil || got.ResolvedPath() != filepath.Join(order.dirs[0], "provider") ||
+				got.SHA256() != testDigest([]byte(order.dirs[0])) {
+				t.Fatalf("winner = %#v, %v", got, err)
+			}
+		}
+	}
+	t.Run("case alias preserves first-seen physical order", func(t *testing.T) {
+		lower := filepath.Join(root, "first")
+		physical, err := os.Stat(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		alternate, err := os.Stat(lower)
+		if errors.Is(err, os.ErrNotExist) {
+			t.Skip("filesystem is case-sensitive")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(physical, alternate) {
+			t.Skip("alternate case does not identify the same directory")
+		}
+		for _, inspector := range startupTestInspectors(t, root, lower+":"+second+":"+first+":"+alias) {
+			entries := inspector.environment.pathEntries
+			if len(entries) != 2 || entries[0].path != first || entries[1].path != second {
+				t.Fatalf("case alias changed physical order or was not deduplicated: %v", entries)
+			}
+			got, err := inspector.ObserveExecutableIdentity(t.Context(), "provider")
+			if err != nil || got.ResolvedPath() != filepath.Join(first, "provider") ||
+				got.SHA256() != testDigest([]byte(first)) {
+				t.Fatalf("case alias winner = %#v, %v", got, err)
+			}
+		}
+	})
+
+	inspectors := startupTestInspectors(t, root, alias+":"+second)
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	startupTestLink(t, second, alias)
+	for _, inspector := range inspectors {
+		got, err := inspector.ObserveExecutableIdentity(t.Context(), "provider")
+		if err != nil || got.ResolvedPath() != filepath.Join(first, "provider") {
+			t.Fatalf("retargeted PATH alias changed lookup = %#v, %v", got, err)
+		}
+	}
+}
+
+func assertProtectedStartupError(t *testing.T, err error, private ...string) {
+	t.Helper()
+	kind, ok := ports.IdentityObservationFailure(err)
+	if !ok || kind != ports.IdentityObservationSecurity {
+		t.Fatalf("expected protected startup error, got %v", err)
+	}
+	message := err.Error()
+	if len(message) > 160 {
+		t.Fatalf("unbounded message: %q", message)
+	}
+	for _, fragment := range private {
+		if strings.Contains(message, fragment) {
+			t.Errorf("protected error exposed %q: %v", fragment, err)
+		}
+	}
+}
+
+func TestStartupPathRejectsProjectTraversal(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	project := startupTestDir(t, root, "Project")
+	inside := startupTestDir(t, project, "bin")
+	sibling := startupTestDir(t, root, "Project-backup")
+	outside := startupTestDir(t, root, "outside")
+	file := filepath.Join(project, "file")
+	writeExecutable(t, file, []byte("regular"))
+	anchored, err := ports.NewAnchoredRoot(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startupTestInspectors(t, root, sibling, anchored)
+	for _, entry := range []string{
+		project, inside, project + "//bin/./", project + "/../outside",
+		startupTestLink(t, project, filepath.Join(root, "project-alias")),
+		startupTestLink(t, inside, filepath.Join(root, "bin-alias")),
+		startupTestLink(t, project+"/../outside", filepath.Join(root, "transit")),
+		startupTestLink(t, project+"/missing", filepath.Join(root, "dangling")),
+		startupTestLink(t, file, filepath.Join(root, "project-file")),
+	} {
+		assertRejectedStartupAdmission(t, root, outside+":"+entry, anchored)
+	}
+	caseAlias := filepath.Join(root, "project")
+	if stat, err := os.Stat(caseAlias); err == nil && stat.IsDir() {
+		assertRejectedStartupAdmission(t, root, outside+":"+caseAlias, anchored)
+	}
+}
+
+func assertRejectedStartupAdmission(t *testing.T, home, path string, roots ...ports.AnchoredRoot) {
+	t.Helper()
+	env, err := NewBootstrapEnvironment(home, "", path, home, nil, roots...)
+	if env != nil {
+		t.Fatal("bootstrap exposed partial admission")
+	}
+	assertProtectedStartupError(t, err, home, path, "permission denied", "too many levels", "lstat", "openat")
+	inspector := NewStartupDiscoveryInspector(path, roots...)
+	if len(inspector.environment.pathEntries) != 0 {
+		t.Fatal("startup inspector exposed partial admission")
+	}
+	_, err = inspector.ObserveExecutableIdentity(t.Context(), "provider")
+	assertProtectedStartupError(t, err, home, path, "permission denied", "too many levels", "lstat", "openat")
+}
+
+func TestStartupPathReplaysObservedEdges(t *testing.T) {
+	for _, terminal := range []string{"directory", "missing", "file"} {
+		for _, change := range []string{"move ancestor", "retarget link"} {
+			t.Run(terminal+"/"+change, func(t *testing.T) {
+				root := canonicalBootstrapTempDir(t)
+				ancestor := startupTestDir(t, root, "ancestor")
+				leaf := filepath.Join(ancestor, "leaf")
+				switch terminal {
+				case "directory":
+					startupTestDir(t, ancestor, "leaf")
+				case "file":
+					writeExecutable(t, leaf, []byte("ordinary file"))
+				}
+				alias := startupTestLink(t, ancestor, filepath.Join(root, "alias"))
+				candidate := alias + "/leaf"
+				walk, err := walkStartupPath(candidate, startupProjectRoot{}, true, startupPathLookup{})
+				if err != nil || terminal == "directory" && walk.absence != 0 ||
+					terminal == "missing" && walk.absence != unix.ENOENT || terminal == "file" && walk.absence != unix.ENOTDIR {
+					t.Fatalf("provisional %s walk = %#v, %v", terminal, walk, err)
+				}
+				switch change {
+				case "move ancestor":
+					dirFD, err := unix.Open(ancestor, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer unix.Close(dirFD)
+					if err := os.Rename(ancestor, filepath.Join(root, "moved")); err != nil {
+						t.Fatal(err)
+					}
+					if terminal == "missing" {
+						_, err := startupSnapshotAt(dirFD, "leaf")
+						if !errors.Is(err, unix.ENOENT) {
+							t.Fatalf("held, moved parent did not produce ENOENT: %v", err)
+						}
+					}
+				case "retarget link":
+					if err := os.Remove(alias); err != nil {
+						t.Fatal(err)
+					}
+					startupTestLink(t, "ancestor", alias)
+				}
+				assertProtectedStartupError(t, walk.verify(candidate, startupProjectRoot{}, true), root, "no such file")
+			})
+		}
+	}
+
+	t.Run("replays branch abandoned by dot dot", func(t *testing.T) {
+		root := canonicalBootstrapTempDir(t)
+		startupTestDir(t, root, "branch")
+		startupTestDir(t, root, "bin")
+		candidate := root + "/branch/../bin"
+		walk, err := walkStartupPath(candidate, startupProjectRoot{}, true, startupPathLookup{})
+		if err != nil || walk.absence != 0 {
+			t.Fatalf("walk = %#v, %v", walk, err)
+		}
+		if err := os.Rename(filepath.Join(root, "branch"), filepath.Join(root, "moved")); err != nil {
+			t.Fatal(err)
+		}
+		startupTestDir(t, root, "branch")
+		assertProtectedStartupError(t, walk.verify(candidate, startupProjectRoot{}, true), root)
+	})
+}
+
+func TestStartupPathRejectsProtectedComponents(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	good := startupTestDir(t, root, "good")
+	start := good
+	for i := 1; i <= maxStartupPathHops+1; i++ {
+		start = startupTestLink(t, start, filepath.Join(root, fmt.Sprintf("hop-%d", i)))
+		if i == maxStartupPathHops {
+			startupTestInspectors(t, root, start)
+		}
+	}
+	self := startupTestLink(t, "self", filepath.Join(root, "self"))
+	cycle := startupTestLink(t, "cycle2", filepath.Join(root, "cycle1"))
+	startupTestLink(t, "cycle1", filepath.Join(root, "cycle2"))
+	fifo := filepath.Join(root, "fifo")
+	if err := unix.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(root, "socket")
+	// A relative socket name fits the Darwin Unix socket path limit.
+	t.Chdir(root)
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: "socket"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, unsafe := range []string{start, self, cycle, fifo, socket, root + "/" + strings.Repeat("x", 300)} {
+		assertRejectedStartupAdmission(t, root, unsafe+":"+good)
+	}
+}
+
+func TestStartupPathSearchPermissionDenial(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("search-permission check requires a non-root UID")
+	}
+	root := canonicalBootstrapTempDir(t)
+	good := startupTestDir(t, root, "good")
+	denied := startupTestDir(t, root, "denied")
+	child := startupTestDir(t, denied, "child")
+	if err := os.Chmod(denied, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(denied, 0700); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, path := range []string{denied, child} {
+		assertRejectedStartupAdmission(t, root, path+":"+good)
+	}
+}
+
+func TestStartupPathExecutableTrailingSlashRejectsCandidate(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	first := startupTestDir(t, root, "first")
+	later := startupTestDir(t, root, "later")
+	regular := filepath.Join(root, "file")
+	writeExecutable(t, regular, []byte("regular"))
+	writeExecutable(t, filepath.Join(later, "provider"), []byte("later candidate"))
+	startupTestLink(t, regular+"/", filepath.Join(first, "provider"))
+	for _, inspector := range startupTestInspectors(t, root, first+":"+later) {
+		_, err := inspector.ObserveExecutableIdentity(t.Context(), "provider")
+		assertProtectedStartupError(t, err, root, "not a directory")
+	}
+}
+
+func TestStartupPathFrozenDirectoryDriftStopsSearch(t *testing.T) {
+	for _, change := range []string{"replace", "remove", "symlink", "metadata"} {
+		t.Run(change, func(t *testing.T) {
+			root := canonicalBootstrapTempDir(t)
+			first := startupTestDir(t, root, "first")
+			later := startupTestDir(t, root, "later")
+			writeExecutable(t, filepath.Join(later, "provider"), []byte("later candidate"))
+			inspectors := startupTestInspectors(t, root, first+":"+later)
+			if change == "metadata" {
+				if err := os.Chmod(first, 0750); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Rename(first, filepath.Join(root, "moved")); err != nil {
+					t.Fatal(err)
+				}
+				switch change {
+				case "replace":
+					startupTestDir(t, root, "first")
+				case "symlink":
+					startupTestLink(t, later, first)
+				}
+			}
+			for _, inspector := range inspectors {
+				_, err := inspector.ObserveExecutableIdentity(t.Context(), "provider")
+				assertProtectedStartupError(t, err, root)
+			}
+		})
+	}
+}
+
+func TestStartupPathEmptySearch(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	executable := filepath.Join(root, "program")
+	writeExecutable(t, executable, []byte("explicit"))
+	valid := startupTestDir(t, root, "valid")
+	for _, value := range []string{"", ":relative:" + root + "/missing:" + executable + ":"} {
+		env, err := NewBootstrapEnvironment(root, "", value, root, nil)
+		if env != nil || err == nil || err.Error() != "environment bootstrap: no usable PATH directories" {
+			t.Fatalf("bootstrap empty search = %v, %v", env, err)
+		}
+		inspector := NewStartupDiscoveryInspector(value)
+		if _, err := inspector.ObservePlatform(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := inspector.ObserveExecutableIdentity(t.Context(), "program"); got.Found() || err == nil ||
+			err.Error() != "environment bootstrap: no usable PATH directories" {
+			t.Fatalf("bare lookup = %#v, %v", got, err)
+		}
+		if got, err := inspector.ObserveExecutableIdentity(t.Context(), executable); err != nil || !got.Found() {
+			t.Fatalf("explicit executable = %#v, %v", got, err)
+		}
+		if got, err := inspector.ObserveExecutableIdentity(t.Context(), filepath.Join(valid, "absent")); err != nil || got.Found() {
+			t.Fatalf("explicit missing leaf = %#v, %v", got, err)
+		}
+		t.Setenv("MULGAE_HERDR_ZCODE_BIN", executable)
+		if got, err := inspector.ObserveZCodeCompanion(t.Context(), ""); got.PackageVerified() ||
+			err == nil || !strings.Contains(err.Error(), "frozen companion search authority unavailable") {
+			t.Fatalf("companion empty search = %#v, %v", got, err)
+		}
+	}
+	for _, inspector := range startupTestInspectors(t, root, valid) {
+		if got, err := inspector.ObserveExecutableIdentity(t.Context(), "absent"); err != nil || got.Found() {
+			t.Fatalf("stable initial miss = %#v, %v", got, err)
+		}
+	}
+}
+
+func TestStartupPathObservedExecutableOpenIsNonblocking(t *testing.T) {
+	const childMode = "MULGAE_TEST_STARTUP_FIFO_CHILD"
+	if os.Getenv(childMode) != "1" {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupPathObservedExecutableOpenIsNonblocking$")
+		command.Env = append(os.Environ(), childMode+"=1")
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("FIFO regression subprocess = %v, %s", err, out)
+		}
+		return
+	}
+	for _, boundary := range []string{"lookup", "spawn"} {
+		t.Run(boundary, func(t *testing.T) {
+			checkStartupExecutableOpenBoundary(t, boundary, 1, true, func(path string, fd int, name string) (int, error) {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := unix.Mkfifo(path, 0600); err != nil {
+					t.Fatal(err)
+				}
+				return openExecutableAt(fd, name)
+			})
+		})
+	}
+}
+
+func TestStartupPathObservedExecutableOpenErrorsRefuseLookupAndSpawn(t *testing.T) {
+	for _, stage := range []struct {
+		name, boundary string
+		openNumber     int
+	}{
+		{"lookup initial", "lookup", 1},
+		{"lookup reopen after hash", "lookup", 4},
+		{"spawn initial", "spawn", 1},
+		{"spawn reopen after hash", "spawn", 2},
+	} {
+		for _, cause := range []unix.Errno{unix.ENOENT, unix.ENOTDIR, unix.EACCES, unix.EPERM, unix.EIO} {
+			t.Run(stage.name+"/"+cause.Error(), func(t *testing.T) {
+				checkStartupExecutableOpenBoundary(t, stage.boundary, stage.openNumber, cause != unix.EIO, func(path string, _ int, _ string) (int, error) {
+					return -1, &os.PathError{Op: "openat", Path: path, Err: cause}
+				})
+			})
+		}
+	}
+}
+
+func checkStartupExecutableOpenBoundary(t *testing.T, boundary string, openNumber int, wantDrift bool, inject func(string, int, string) (int, error)) {
+	t.Helper()
+	root := canonicalBootstrapTempDir(t)
+	first := startupTestDir(t, root, "first")
+	later := startupTestDir(t, root, "later")
+	name := "herdr-zcode"
+	path := filepath.Join(first, name)
+	contents := []byte("original executable")
+	writeExecutable(t, path, contents)
+	writeExecutable(t, filepath.Join(later, name), []byte("valid later candidate"))
+	opens := 0
+	openLeaf := func(fd int, leaf string) (int, error) {
+		parent, err := startupDescriptorPath(fd)
+		if err != nil || parent != first || leaf != name {
+			t.Fatalf("unexpected open, including any fallback: parent=%q leaf=%q err=%v", parent, leaf, err)
+		}
+		opens++
+		if opens == openNumber {
+			if _, err := executableSnapshotAt(fd, name); err != nil {
+				t.Fatalf("injection point did not contain an observed regular file: %v", err)
+			}
+			return inject(path, fd, name)
+		}
+		return openExecutableAt(fd, leaf)
+	}
+	switch boundary {
+	case "lookup":
+		inspector := NewStartupDiscoveryInspector(first + ":" + later)
+		inspector.openLeaf = openLeaf
+		observed, err := inspector.ObserveExecutable(t.Context(), name)
+		if observed.Found() {
+			t.Fatal("startup lookup returned an executable after protected drift")
+		}
+		assertProtectedStartupError(t, err, root, "openat", "no such file", "not a directory", "permission denied", "operation not permitted")
+	case "spawn":
+		verifier := SpawnVerifier{openLeaf: openLeaf}
+		err := verifier.VerifyProviderSpawn(t.Context(), testZCodeSpawnDefinition(t, path, contents))
+		if err == nil || errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) != wantDrift {
+			t.Fatalf("spawn verification must refuse with drift=%t, got %v", wantDrift, err)
+		}
+		if strings.Contains(err.Error(), root) || strings.Contains(err.Error(), "openat") {
+			t.Fatalf("spawn error leaked private lookup detail: %v", err)
+		}
+	default:
+		t.Fatalf("unexpected test boundary %q", boundary)
+	}
+	if opens != openNumber {
+		t.Fatalf("expected injection on open %d, observed %d calls", openNumber, opens)
+	}
+}
+
+func TestFrozenExplicitPathMissRequiresVerifiedParent(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replace=%t", replace), func(t *testing.T) {
+			parent := startupTestDir(t, root, t.Name())
+			candidate := filepath.Join(parent, "missing")
+			inspector := NewStartupDiscoveryInspector("")
+			observed, err := inspector.ObserveExecutableIdentity(t.Context(), candidate)
+			if err != nil || observed.Found() {
+				t.Fatalf("stable initial leaf miss = %#v, %v", observed, err)
+			}
+			checked := false
+			inspector.statLeaf = func(fd int, name string) (executableSnapshot, error) {
+				actual, err := startupDescriptorPath(fd)
+				if err != nil || actual != parent || name != "missing" {
+					t.Fatalf("leaf lookup was not through the verified parent: %q, %q, %v", actual, name, err)
+				}
+				checked = true
+				if err := os.Rename(parent, parent+"-moved"); err != nil {
+					t.Fatal(err)
+				}
+				if replace {
+					writeExecutable(t, parent, []byte("ordinary file"))
+				}
+				snapshot, err := startupSnapshotAt(fd, name)
+				if !errors.Is(err, unix.ENOENT) {
+					t.Fatalf("held parent leaf lookup = %v, want ENOENT", err)
+				}
+				return snapshot, err
+			}
+			observed, err = inspector.ObserveExecutableIdentity(t.Context(), candidate)
+			if !checked || observed.Found() {
+				t.Fatalf("vanished-parent regression did not run: %#v", observed)
+			}
+			assertProtectedStartupError(t, err, parent, "no such file")
+		})
+	}
+}
+
+func TestFrozenExplicitDirectoryIsUnavailableAndUnsafeTargetsAreRejected(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	directory := startupTestDir(t, root, "directory")
+	inspector := NewStartupDiscoveryInspector("")
+	got, err := inspector.ObserveExecutableIdentity(t.Context(), directory)
+	kind, ok := ports.IdentityObservationFailure(err)
+	if got.Found() || !ok || kind != ports.IdentityObservationUnavailable {
+		t.Fatalf("stable explicit directory = %#v, %v", got, err)
+	}
+
+	regular := filepath.Join(root, "regular")
+	writeExecutable(t, regular, []byte("regular executable"))
+	symlink := startupTestLink(t, regular, filepath.Join(root, "symlink"))
+	fifo := filepath.Join(root, "fifo")
+	if err := unix.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{symlink, fifo} {
+		_, err := inspector.ObserveExecutableIdentity(t.Context(), path)
+		assertProtectedStartupError(t, err, root)
+	}
+	inspector.openLeaf = func(fd int, name string) (int, error) {
+		if err := os.Rename(regular, regular+"-original"); err != nil {
+			t.Fatal(err)
+		}
+		startupTestLink(t, regular+"-original", regular)
+		return openExecutableAt(fd, name)
+	}
+	_, err = inspector.ObserveExecutableIdentity(t.Context(), regular)
+	assertProtectedStartupError(t, err, root)
+}
+
+func TestFrozenExplicitPathRejectsPostOpenReplacement(t *testing.T) {
+	for _, kind := range []string{"FIFO", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			root := canonicalBootstrapTempDir(t)
+			path := filepath.Join(root, "grok")
+			writeExecutable(t, path, []byte("regular executable"))
+			inspector := NewStartupDiscoveryInspector("")
+			replaced := false
+			inspector.checkExecutable = func(file executableDescriptor, expected executableSnapshot) (bool, error) {
+				current, err := file.Stat()
+				if err != nil || !expected.isRegular() || !expected.stableSince(current) {
+					t.Fatalf("replacement fixture did not reach a verified regular descriptor: %v", err)
+				}
+				original := path + "-original"
+				if err := os.Rename(path, original); err != nil {
+					t.Fatal(err)
+				}
+				if kind == "FIFO" {
+					err = unix.Mkfifo(path, 0600)
+				} else {
+					err = os.Symlink(original, path)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				replaced = true
+				executable, err := file.EffectiveExecutable(expected)
+				if executable || !errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) {
+					t.Fatalf("descriptor access check = %t, %v, want confirmed drift", executable, err)
+				}
+				return executable, err
+			}
+			got, err := inspector.ObserveExecutableIdentity(t.Context(), path)
+			if got.Found() || !replaced {
+				t.Fatalf("post-open replacement did not refuse the observed file: %#v, %v", got, err)
+			}
+			assertProtectedStartupError(t, err, root)
+		})
+	}
+}
+
+func TestStartupPathBindsFrozenLookupParentOnHitAndMiss(t *testing.T) {
+	for _, foreignHit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("foreign_hit=%t", foreignHit), func(t *testing.T) {
+			root := canonicalBootstrapTempDir(t)
+			ancestor := startupTestDir(t, root, "ancestor")
+			bin := startupTestDir(t, ancestor, "bin")
+			inspector := NewStartupDiscoveryInspector(bin)
+			if inspector.environment.pathErr != nil {
+				t.Fatal(inspector.environment.pathErr)
+			}
+			entry := inspector.environment.pathEntries[0]
+			if err := inspector.environment.revalidatePathEntry(entry); err != nil {
+				t.Fatal(err)
+			}
+			candidate := filepath.Join(bin, "provider")
+			moved := filepath.Join(root, "moved")
+			if err := os.Rename(ancestor, moved); err != nil {
+				t.Fatal(err)
+			}
+			startupTestDir(t, ancestor, "bin")
+			if foreignHit {
+				writeExecutable(t, candidate, []byte("foreign executable"))
+			}
+			unbound, err := resolveStartupPath(candidate, startupProjectRoot{}, false, startupPathLookup{})
+			if err != nil || foreignHit && unbound.path != candidate || !foreignHit && unbound.absence != unix.ENOENT {
+				t.Fatalf("control walk = %#v, %v", unbound, err)
+			}
+			_, err = resolveStartupPath(candidate, startupProjectRoot{}, false, startupPathLookup{parent: &entry})
+			assertProtectedStartupError(t, err, root)
+		})
+	}
+}
+
+func TestStartupPathAdmittedExecutableReplacementRefusesSpawn(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	bin := startupTestDir(t, root, "bin")
+	path := filepath.Join(bin, "provider")
+	writeExecutable(t, path, []byte("initial"))
+	inspector := NewStartupDiscoveryInspector(bin)
+	observed, err := inspector.ObserveExecutableIdentity(t.Context(), "provider")
+	if err != nil || !observed.Found() {
+		t.Fatalf("admitted executable = %#v, %v", observed, err)
+	}
+	replacement := filepath.Join(bin, "replacement")
+	writeExecutable(t, replacement, []byte("replacement"))
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySpawnIdentity(t.Context(), observed.ResolvedPath(), observed.SHA256()); !errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) {
+		t.Fatalf("spawn verification = %v, want executable drift", err)
+	}
+}
+
+func TestStartupPathAdmittedNonRegularReplacementRefusesSpawn(t *testing.T) {
+	for _, kind := range []string{"FIFO", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			bin := canonicalBootstrapTempDir(t)
+			path := filepath.Join(bin, "herdr-zcode")
+			contents := []byte("original executable")
+			writeExecutable(t, path, contents)
+			definition := testZCodeSpawnDefinition(t, path, contents)
+			verifier := SpawnVerifier{}
+			if err := verifier.VerifyProviderSpawn(t.Context(), definition); err != nil {
+				t.Fatalf("original executable did not verify: %v", err)
+			}
+
+			original := path + "-original"
+			if err := os.Rename(path, original); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "FIFO" {
+				if err := unix.Mkfifo(path, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(original, path); err != nil {
+				t.Fatal(err)
+			}
+
+			verifier.openLeaf = func(int, string) (int, error) {
+				t.Fatal("first type check should refuse the replacement before opening it")
+				return -1, unix.EIO
+			}
+			if err := verifier.VerifyProviderSpawn(t.Context(), definition); !errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) {
+				t.Fatalf("spawn verification = %v, want executable drift", err)
+			}
+		})
 	}
 }
