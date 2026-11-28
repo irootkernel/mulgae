@@ -8,7 +8,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/testsupport/preflightfixture"
 )
 
-func TestMCPPreflightWireMatchesPinnedV13(t *testing.T) {
+func TestMCPPreflightWireMatchesPinnedV14(t *testing.T) {
 	for _, input := range preflightfixture.Cases() {
 		t.Run(input.Name, func(t *testing.T) {
 			const id = "i_019f596a-cf80-7c67-b265-f37053d51ccf"
@@ -30,7 +30,7 @@ func TestMCPPreflightWireMatchesPinnedV13(t *testing.T) {
 				"outcome": "success", "error": nil, "data": input.Expected(t, true),
 			}
 			if !reflect.DeepEqual(want, got) {
-				t.Fatalf("MCP preflight wire differs from pinned v13 data: %s", wire)
+				t.Fatalf("MCP preflight wire differs from pinned v14 data: %s", wire)
 			}
 		})
 	}

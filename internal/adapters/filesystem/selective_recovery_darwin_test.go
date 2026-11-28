@@ -283,6 +283,36 @@ func installUndurableOrdinaryEpoch(t *testing.T, fixture publicationStoreTestFix
 	}
 }
 
+func TestJournalAdoptionWithMissingTerminalStatus(t *testing.T) {
+	fixture := canonicalV6StoreFixture(t)
+	prepared := prepareOrdinaryFixture(t, fixture)
+	installUndurableOrdinaryEpoch(t, fixture, prepared)
+	store, _ := restartOrdinaryFixture(t, fixture)
+	request, err := ports.NewObserveRunRequest(fixture.run, publicationMaximumReadBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, reasons := store.readPublicationJournal(request)
+	if len(reasons) != 0 || files.facts == nil || files.status != nil {
+		t.Fatalf("expected a journal and no terminal status: %v", reasons)
+	}
+	err = store.withLockContext(t.Context(), fixture.run.Root(), func(tx context.Context) error {
+		observation, snapshot, err := store.observeWithJournal(tx, request, files, false)
+		if err != nil {
+			return err
+		}
+		material, ok := observation.RecoveryMaterial()
+		status, statusObserved := material.Status()
+		if snapshot == nil || !ok || !statusObserved || status.Present() || status.Path() != publicationStatusPath(fixture.run) {
+			t.Fatal("adoption did not preserve absence of terminal status for recovery")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIntegrationResumePreflightReadOnlyStore(t *testing.T) {
 	fixture := canonicalV6StoreFixture(t)
 	prepared := prepareOrdinaryFixture(t, fixture)
@@ -337,6 +367,27 @@ func TestIntegrationResumePreflightReadOnlyStore(t *testing.T) {
 	check(true)
 	if _, err := os.Lstat(filepath.Dir(lock)); !os.IsNotExist(err) {
 		t.Fatalf("preflight created lock directory: %v", err)
+	}
+}
+
+func TestExactPublicationInspectionDistinguishesAbsentFromIncomplete(t *testing.T) {
+	fixture := newPublicationStoreFixture(t)
+	observe, err := ports.NewObserveRunRequest(fixture.run, publicationMaximumReadBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe = observe.ForExactInspection()
+	if _, err := fixture.store.ObserveRun(t.Context(), observe); !errors.Is(err, ports.ErrExactPublicationRunAbsent) {
+		t.Fatalf("absent exact run: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(fixture.root, fixture.run.SessionID().String(), fixture.run.RunID().String()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.store.ObserveRun(t.Context(), observe); err == nil || errors.Is(err, ports.ErrExactPublicationRunAbsent) {
+		t.Fatalf("present run with no manifest: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.root, publicationLockDirectory)); !os.IsNotExist(err) {
+		t.Fatalf("exact inspect created store lock directory: %v", err)
 	}
 }
 
@@ -457,7 +508,7 @@ func TestIntegrationSelectiveRecoveryPreP2Restart(t *testing.T) {
 			if mutation == "legacy" {
 				version = artifactwire.ReviewArtifactV5
 			}
-			if err := store.validateOrdinaryRecovery(t.Context(), fixture.run, version, fixture.composite.Manifest().Bytes(), fixture.final.Bytes()); err == nil || !strings.Contains(err.Error(), expected) {
+			if err := store.validateLiveRecovery(t.Context(), fixture.run, version, fixture.composite.Manifest().Bytes(), fixture.final.Bytes()); err == nil || !strings.Contains(err.Error(), expected) {
 				t.Fatalf("fixture reached wrong validation failure, want %q: %v", expected, err)
 			}
 			if mutation == "legacy" {

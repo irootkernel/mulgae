@@ -16,13 +16,17 @@ type preparedRequirements struct {
 
 // WithRequirements binds exact admitted input/results to the ordinary live producer.
 func WithRequirements(live PreparedLiveCandidate, result validation.RequirementResults) (PreparedLiveCandidate, error) {
+	roles := make([]domain.Role, len(live.candidate.roles))
+	for i, r := range live.candidate.roles {
+		roles[i] = r.role
+	}
+	return withRequirements(live, result, roles, nil)
+}
+
+func withRequirements(live PreparedLiveCandidate, result validation.RequirementResults, roles []domain.Role, retained []liveBinaryEvidenceWire) (PreparedLiveCandidate, error) {
 	candidate := live.candidate
 	if !candidate.Valid() || candidate.requirements != nil || !result.Valid() || result.SourceIdentitySHA256() != candidate.target.sha256 || candidate.noChange != (result.Evaluation().Availability() == domain.AssessmentNotRun) {
 		return PreparedLiveCandidate{}, fmt.Errorf("requirements publication: invalid candidate binding")
-	}
-	roles := make([]domain.Role, len(candidate.roles))
-	for i, r := range candidate.roles {
-		roles[i] = r.role
 	}
 	if err := domain.ValidateRequirements(result.Input().Requirements(), roles); err != nil {
 		return PreparedLiveCandidate{}, err
@@ -30,9 +34,12 @@ func WithRequirements(live PreparedLiveCandidate, result validation.RequirementR
 	selected, evaluated, _ := result.Evaluation().Counts()
 	wire := requirementsSupportWire{SchemaVersion: RequirementsSupportVersion, InputPath: RequirementsInputPath, InputSHA256: result.Input().SHA256(), InputByteLength: int64(len(result.Input().Bytes())), Availability: result.Evaluation().Availability(), SelectedCount: selected, EvaluatedCount: evaluated, Items: make([]requirementSupportItemWire, selected)}
 	content := result.Contents()
-	images := make(map[string]string)
+	images := make(map[string]bool)
 	for _, image := range candidate.target.live.binary {
-		images[string(image.Side())+"\x00"+image.Path().String()] = image.FileSHA256()
+		images[string(image.Side())+"\x00"+image.Path().String()+"\x00"+image.FileSHA256()] = true
+	}
+	for _, image := range retained {
+		images[image.Side+"\x00"+image.Path+"\x00"+image.SHA256] = true
 	}
 	blocked := make(map[domain.Role]bool)
 	for _, role := range candidate.roles {
@@ -134,9 +141,9 @@ func validatePublishedRequirements(final finalReviewWire, artifacts map[string]p
 		}
 		expected[prefix+RequirementsSupportPath] = true
 		expected[prefix+RequirementsInputPath] = true
-		images := make(map[string]string)
+		images := make(map[string]bool)
 		for _, image := range final.Target.LiveSource.BinaryEvidence {
-			images[image.Side+"\x00"+image.Path] = image.SHA256
+			images[image.Side+"\x00"+image.Path+"\x00"+image.SHA256] = true
 		}
 		blocked := make(map[domain.Role]bool)
 		for _, role := range final.RoleOutcomes {
@@ -169,9 +176,9 @@ func validatePublishedRequirements(final finalReviewWire, artifacts map[string]p
 	return nil
 }
 
-func validateRequirementImages(content validation.RequirementContent, images map[string]string) error {
+func validateRequirementImages(content validation.RequirementContent, images map[string]bool) error {
 	for _, item := range content.Evidence {
-		if item.Visual != nil && images[string(item.Current.Side)+"\x00"+item.Visual.Path] != item.Visual.SHA256 {
+		if item.Visual != nil && !images[string(item.Current.Side)+"\x00"+item.Visual.Path+"\x00"+item.Visual.SHA256] {
 			return fmt.Errorf("requirements publication: visual reference lacks selected binary")
 		}
 	}

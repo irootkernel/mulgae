@@ -21,6 +21,7 @@ type RoleReportProjection struct {
 
 // RunStatusProjection is the typed input to the MCP public run-status shape.
 type RunStatusProjection struct {
+	CompositeAttempts    []query.CompositeAttempt
 	SelectedRoles        []domain.Role
 	RoleFailures         []domain.RoleFailure
 	FailedRunRecovery    recovery.Status
@@ -115,6 +116,9 @@ func ProjectRunStatus(status RunStatusProjection, expectedSessionID domain.Sessi
 	}
 	if len(status.SelectedRoles) != 0 {
 		data["selected_roles"] = status.SelectedRoles
+	}
+	if len(status.CompositeAttempts) != 0 {
+		data["composite_attempts"] = status.CompositeAttempts
 	}
 	roleReports := make([]any, 0, len(status.RoleReports))
 	rolePrefix := ".mulgae/" + sessionID.String() + "/" + runID.String() + "/role-reports/"

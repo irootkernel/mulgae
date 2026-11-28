@@ -29,6 +29,7 @@ import (
 	approles "github.com/irootkernel/mulgae/internal/app/roles"
 	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	appschema "github.com/irootkernel/mulgae/internal/app/schema"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -149,6 +150,17 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 		if err != nil {
 			return execution{failureData: reviewPreflightFailureJSON(), failure: executionFailureFor(invocation.Command(), err, domain.FailureConfiguration)}
 		}
+		if _, resume := request.ResumeParentRunID(); resume {
+			result, err := reviewrun.ReviewResumePreflight(ctx, application.reviewRuns, request, projectRoot)
+			if err != nil {
+				return execution{failureData: reviewPreflightFailureJSON(), failure: executionFailureFor(invocation.Command(), err, domain.FailureConfiguration)}
+			}
+			data, err := json.Marshal(map[string]any{"kind": "review_preflight", "preflight": reviewrun.ProjectResumePreflight(result)})
+			if err != nil {
+				return execution{failureData: reviewPreflightFailureJSON(), failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
+			}
+			return execution{human: []byte(fmt.Sprintf("resume preflight: %s\nqualification: not_run\n%s", result.ParentRunID.String(), result.Comparison)), data: data, exit: app.ExitCodeSuccess}
+		}
 		result, err := reviewrun.PreflightReview(ctx, application.reviewRuns, request, projectRoot)
 		if err != nil {
 			if errors.Is(err, reviewrun.ErrPreflightResultInvariant) {
@@ -213,6 +225,10 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
 	}
+	var parentRunID, resumeCoverage string
+	if result.ResumeParent().String() != "" {
+		parentRunID, resumeCoverage = result.ResumeParent().String(), string(result.CoverageStatus())
+	}
 	data, err := json.Marshal(struct {
 		Kind              string `json:"kind"`
 		SessionID         string `json:"session_id"`
@@ -226,7 +242,9 @@ func (application *Application) handleReview(ctx context.Context, invocation Inv
 		Guarded              bool   `json:"guarded"`
 		ProjectBinding       string `json:"project_binding"`
 		SourceIdentitySHA256 string `json:"source_identity_sha256"`
-	}{"review_started", sessionID, runID, runManifestURI, reviewArtifactURI, roleReportURIs, result.Guarded(), result.ProjectBinding().String(), result.SourceIdentitySHA256()})
+		ParentRunID          string `json:"parent_run_id,omitempty"`
+		CoverageStatus       string `json:"coverage_status,omitempty"`
+	}{"review_started", sessionID, runID, runManifestURI, reviewArtifactURI, roleReportURIs, result.Guarded(), result.ProjectBinding().String(), result.SourceIdentitySHA256(), parentRunID, resumeCoverage})
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
 	}
@@ -1369,24 +1387,25 @@ func statusResultData(request StatusRequest, status RunStatusView) ([]byte, erro
 		return nil, err
 	}
 	return json.Marshal(struct {
-		SelectedRoles     []domain.Role   `json:"selected_roles,omitempty"`
-		FailedRunRecovery recovery.Status `json:"failed_run_recovery"`
-		Kind              string          `json:"kind"`
-		RunID             string          `json:"run_id"`
-		RunState          *string         `json:"run_state"`
-		PublicationStatus string          `json:"publication_status"`
-		RecoveryAction    string          `json:"recovery_action"`
-		FinalArtifactURI  *string         `json:"final_artifact_uri"`
-		ContentVerdict    *string         `json:"content_verdict,omitempty"`
-		CoverageStatus    *string         `json:"coverage_status,omitempty"`
-		CIDecision        *string         `json:"ci_decision,omitempty"`
+		CompositeAttempts []artifactwire.CompositeAttempt `json:"composite_attempts,omitempty"`
+		SelectedRoles     []domain.Role                   `json:"selected_roles,omitempty"`
+		FailedRunRecovery recovery.Status                 `json:"failed_run_recovery"`
+		Kind              string                          `json:"kind"`
+		RunID             string                          `json:"run_id"`
+		RunState          *string                         `json:"run_state"`
+		PublicationStatus string                          `json:"publication_status"`
+		RecoveryAction    string                          `json:"recovery_action"`
+		FinalArtifactURI  *string                         `json:"final_artifact_uri"`
+		ContentVerdict    *string                         `json:"content_verdict,omitempty"`
+		CoverageStatus    *string                         `json:"coverage_status,omitempty"`
+		CIDecision        *string                         `json:"ci_decision,omitempty"`
 		RoleReportURIs    []struct {
 			Role string `json:"role"`
 			URI  string `json:"uri"`
 		} `json:"role_report_uris"`
 		DiagnosticSummary *diagnosticSummaryResult `json:"diagnostic_summary,omitempty"`
 	}{
-		SelectedRoles: status.SelectedRoles, FailedRunRecovery: status.FailedRunRecovery, Kind: "status_read", RunID: status.RunID, RunState: runState,
+		CompositeAttempts: status.CompositeAttempts, SelectedRoles: status.SelectedRoles, FailedRunRecovery: status.FailedRunRecovery, Kind: "status_read", RunID: status.RunID, RunState: runState,
 		PublicationStatus: string(status.PublicationState), RecoveryAction: recoveryAction,
 		FinalArtifactURI: finalArtifactURI, ContentVerdict: contentVerdict,
 		CoverageStatus: coverageStatus, CIDecision: ciDecision, RoleReportURIs: roleReportURIs,

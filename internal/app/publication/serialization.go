@@ -226,6 +226,20 @@ func (candidate PreparedCandidate) assembleBoundMembers(
 			return PublicationBundle{}, err
 		}
 	}
+
+	return candidate.sealPublication(epoch, paths, final, staged, lineageEdge, manifestBytes, excerpts, candidate.ValidatedCandidateSHA256())
+}
+
+func (candidate PreparedCandidate) sealPublication(
+	epoch uint64,
+	paths publicationPathsSet,
+	final ports.FinalReviewArtifact,
+	staged ports.ImmutablePublicationArtifact,
+	lineageEdge ports.ImmutablePublicationArtifact,
+	manifestBytes []byte,
+	excerpts []ports.ImmutablePublicationArtifact,
+	candidateDigest string,
+) (PublicationBundle, error) {
 	manifest, err := immutableArtifact(paths.manifest, manifestBytes)
 	if err != nil {
 		return PublicationBundle{}, fmt.Errorf("publication build: manifest: %w", err)
@@ -256,7 +270,7 @@ func (candidate PreparedCandidate) assembleBoundMembers(
 		PersistedJournalState:    string(domain.JournalManifestCommitted),
 		ExpectedStaged:           artifactIdentityWire{Path: staged.Path().String(), SHA256: staged.SHA256()},
 		ExpectedFinal:            artifactIdentityWire{Path: final.Identity().Path().String(), SHA256: final.Identity().SHA256()},
-		ValidatedCandidateSHA256: candidate.ValidatedCandidateSHA256(),
+		ValidatedCandidateSHA256: candidateDigest,
 		StoreEpoch:               epoch,
 		NormalExit:               candidate.exitCode,
 		ManifestPath:             manifest.Path().String(),
@@ -1167,30 +1181,31 @@ type followupOutcomeWire struct {
 }
 
 type finalReviewWire struct {
-	RecoverySupport            json.RawMessage       `json:"recovery_support,omitempty"`
-	RequirementsSupport        *artifactIdentityWire `json:"requirements_support,omitempty"`
-	SchemaVersion              string                `json:"schema_version"`
-	SessionID                  string                `json:"session_id"`
-	RunID                      string                `json:"run_id"`
-	ReviewID                   string                `json:"review_id"`
-	RunType                    string                `json:"run_type"`
-	CreatedAt                  string                `json:"created_at"`
-	Mulgae                     mulgaeWire            `json:"mulgae"`
-	ImmutableLineage           immutableLineageWire  `json:"immutable_lineage"`
-	FollowupOutcome            *followupOutcomeWire  `json:"followup_outcome,omitempty"`
-	Target                     finalTargetWire       `json:"target"`
-	Validation                 validationWire        `json:"validation"`
-	ContentVerdict             string                `json:"content_verdict"`
-	CoverageStatus             string                `json:"coverage_status"`
-	StructuredExtractionStatus string                `json:"structured_extraction_status"`
-	PublicationStatus          string                `json:"publication_status"`
-	CIDecision                 string                `json:"ci_decision"`
-	CIReasonCodes              []string              `json:"ci_reason_codes"`
-	SeverityThreshold          severityThresholdWire `json:"severity_threshold"`
-	RoleOutcomes               []roleOutcomeWire     `json:"role_outcomes"`
-	Findings                   []finalFindingWire    `json:"findings"`
-	Limitations                []string              `json:"limitations"`
-	Provenance                 provenanceWire        `json:"provenance"`
+	Composition                *artifactwire.LiveComposition `json:"live_composition,omitempty"`
+	RecoverySupport            json.RawMessage               `json:"recovery_support,omitempty"`
+	RequirementsSupport        *artifactIdentityWire         `json:"requirements_support,omitempty"`
+	SchemaVersion              string                        `json:"schema_version"`
+	SessionID                  string                        `json:"session_id"`
+	RunID                      string                        `json:"run_id"`
+	ReviewID                   string                        `json:"review_id"`
+	RunType                    string                        `json:"run_type"`
+	CreatedAt                  string                        `json:"created_at"`
+	Mulgae                     mulgaeWire                    `json:"mulgae"`
+	ImmutableLineage           immutableLineageWire          `json:"immutable_lineage"`
+	FollowupOutcome            *followupOutcomeWire          `json:"followup_outcome,omitempty"`
+	Target                     finalTargetWire               `json:"target"`
+	Validation                 validationWire                `json:"validation"`
+	ContentVerdict             string                        `json:"content_verdict"`
+	CoverageStatus             string                        `json:"coverage_status"`
+	StructuredExtractionStatus string                        `json:"structured_extraction_status"`
+	PublicationStatus          string                        `json:"publication_status"`
+	CIDecision                 string                        `json:"ci_decision"`
+	CIReasonCodes              []string                      `json:"ci_reason_codes"`
+	SeverityThreshold          severityThresholdWire         `json:"severity_threshold"`
+	RoleOutcomes               []roleOutcomeWire             `json:"role_outcomes"`
+	Findings                   []finalFindingWire            `json:"findings"`
+	Limitations                []string                      `json:"limitations"`
+	Provenance                 provenanceWire                `json:"provenance"`
 }
 
 type manifestRoleReportWire = artifactwire.ManifestRoleReport
@@ -1219,6 +1234,7 @@ type finalReviewIdentityWire = artifactwire.FinalReviewIdentity
 type manifestFailureWire = artifactwire.ManifestFailure
 
 type runManifestWire struct {
+	Composition                *artifactwire.LiveComposition      `json:"live_composition,omitempty"`
 	RecoverySupport            json.RawMessage                    `json:"recovery_support,omitempty"`
 	QualificationBlocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks,omitempty"`
 	RequirementsSupport        *artifactIdentityWire              `json:"requirements_support,omitempty"`

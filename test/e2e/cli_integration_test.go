@@ -301,7 +301,7 @@ func loginFixtureCLI(t *testing.T, binary, project string, environment []string,
 	result := runMulgaeBinaryWithEnv(t, binary, project, environment, append(args, "--output", "json")...)
 	var envelope map[string]any
 	if result.exitCode != exit || json.Unmarshal(result.stdout, &envelope) != nil ||
-		envelope["schema_version"] != "mulgae-command-result.v26" {
+		envelope["schema_version"] != "mulgae-command-result.v27" {
 		logFakeProviderPanic(t, project)
 		t.Fatalf("CLI %v: exit=%d want=%d stdout=%s stderr=%s", args, result.exitCode, exit, result.stdout, result.stderr)
 	}
@@ -1421,8 +1421,18 @@ func main() {
 		role := roleGuide.FindStringSubmatch(prompt)
 		if len(role) == 2 {
 			switch {
-			case mode == "exec-login-all" || role[1] == "SECURITY" && (mode == "exec-login-blocked" || mode == "exec-login-mixed"):
+			case mode == "exec-login-all" || role[1] == "SECURITY" && (mode == "exec-login-blocked" || mode == "exec-login-mixed" || mode == "resume-partial-repair"):
 				block("AUTH")
+				return
+			case mode == "resume-mixed-parent" && (role[1] == "SECURITY" || role[1] == "TESTING"),
+				role[1] == "SECURITY" && (mode == "resume-mixed-unavailable" || mode == "resume-mixed-accepted" || mode == "resume-login-barrier"):
+				if mode == "resume-login-barrier" { waitForPeer() }
+				block("AUTH")
+				return
+			case mode == "resume-execution-unavailable", mode == "resume-mixed-unavailable" && role[1] == "TESTING":
+				fmt.Println("service unavailable")
+				fmt.Println("MULGAE_FIXTURE_ERROR")
+				_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 				return
 			case role[1] == "LOGIC" && mode == "exec-login-mixed":
 				block("QUOTA")
@@ -1509,6 +1519,13 @@ func report(prompt string) string {
 	role := roleGuide.FindStringSubmatch(prompt)
 	if len(role) != 2 {
 		panic("ZCode review prompt omits the role guide")
+	}
+	if "__FAKE_ZCODE_MODE__" == "resume-partial-repair" && role[1] == "TESTING" {
+		if strings.Contains(prompt, "Mulgae ROOT REVIEW REPAIR PLAN/1") {
+			return "{\"schema_version\":\"mulgae-provider-review-output.v1\",\"summary\":\"Testing report.\",\"completeness\":\"complete\",\"limitations\":[],\"findings\":[]}"
+		}
+		fence := strings.Repeat(string(rune(96)), 3)
+		return fence + "json\n{\"findings\":\n" + fence
 	}
 	if "__FAKE_ZCODE_MODE__" == "fail_security_review" && role[1] == "SECURITY" {
 		deadline := time.Now().Add(30*time.Second)

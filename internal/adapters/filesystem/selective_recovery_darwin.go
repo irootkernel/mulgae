@@ -22,8 +22,22 @@ func ordinarySupportReadLimit(kind ports.RunSupportArtifactKind) int64 {
 
 // validateOrdinaryRecovery checks the manifest-bound index before commit or
 // adoption, and when observing immutable files without adopting them.
-func (store *PublicationStore) validateOrdinaryRecovery(ctx context.Context, run ports.PublicationRun, version string, manifest, final []byte) error {
-	if !artifactwire.LiveReviewFormat(version) {
+func validateLiveCompositeLineage(version string, final []byte, edge artifactwire.LineageEdge) error {
+	if version != artifactwire.CompositeReviewArtifactV3 {
+		return nil
+	}
+	var document struct {
+		Composition artifactwire.LiveComposition `json:"live_composition"`
+	}
+	if err := json.Unmarshal(final, &document); err != nil {
+		return err
+	}
+	return coreapp.ValidateLiveCompositeLineage(document.Composition.Parent, edge)
+}
+
+func (store *PublicationStore) validateLiveRecovery(ctx context.Context, run ports.PublicationRun, version string, manifest, final []byte) error {
+	composite := version == artifactwire.CompositeReviewArtifactV3
+	if !artifactwire.LiveReviewFormat(version) && !composite {
 		return nil
 	}
 	indexPath := artifactwire.RunPath(run.SessionID().String(), run.RunID().String(), artifactwire.SupportIndexPath)
@@ -36,12 +50,22 @@ func (store *PublicationStore) validateOrdinaryRecovery(ctx context.Context, run
 		if err != nil {
 			return nil, err
 		}
-		file, err := readPublicationFile(run.Root(), path, ordinarySupportReadLimit(kind))
+		limit := ordinarySupportReadLimit(kind)
+		if composite && kind == ports.RunSupportArtifactRoleReport {
+			limit = math.MaxInt64 - 1
+		}
+		file, err := readPublicationFile(run.Root(), path, limit)
 		return file.bytes, err
 	}
 	index, err := read(indexPath)
 	if err != nil {
 		return publicationRecoveryFailure("ordinary_recovery_index_invalid", err)
+	}
+	if composite {
+		if _, err := coreapp.ValidateLiveCompositeSupport(ctx, store.validator, run, final, manifest, index, read); err != nil {
+			return publicationRecoveryFailure("live_composite_support_invalid", err)
+		}
+		return nil
 	}
 	if version == artifactwire.ReviewArtifactV6 {
 		indexSchema, _ := ports.ParseAssetID(artifactwire.SupportIndexV5Schema)

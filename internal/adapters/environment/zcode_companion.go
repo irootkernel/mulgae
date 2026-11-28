@@ -79,15 +79,22 @@ func observeZCodeCompanion(ctx context.Context, bundle, frozenPath string, hasFr
 	desktop, err := herdr.ObserveZCodeCompanion(ctx, pkg, bundle)
 	observed.Version = desktop.Version
 	if err != nil {
-		if ctx.Err() != nil {
-			return ports.ZCodeCompanionObservation{}, ctx.Err()
-		}
-		if errors.Is(err, herdr.ErrUnsafeExecutable) {
-			return ports.ZCodeCompanionObservation{}, identitySecurity("herdr-zcode package changed")
-		}
-		return observed, identityUnavailable("herdr-zcode or Desktop diagnostic failed")
+		return classifyZCodeCompanionObservationError(ctx, observed, err)
 	}
 	observed.AppVersion, observed.AppBundle = desktop.AppVersion, desktop.AppBundle
 	observed.MinimumAppVersion, observed.DesktopBelowMinimum = desktop.MinimumVersion, desktop.BelowMinimum
 	return observed, nil
+}
+
+func classifyZCodeCompanionObservationError(ctx context.Context, observed ports.ZCodeCompanionObservation, err error) (ports.ZCodeCompanionObservation, error) {
+	if errors.Is(err, herdr.ErrZCodeCompanionTeardown) {
+		return ports.ZCodeCompanionObservation{}, errors.Join(ports.ErrProviderDiscoveryDrainUnverified, err)
+	}
+	if ctx.Err() != nil {
+		return ports.ZCodeCompanionObservation{}, ctx.Err()
+	}
+	if errors.Is(err, herdr.ErrUnsafeExecutable) {
+		return ports.ZCodeCompanionObservation{}, identitySecurity("herdr-zcode package changed")
+	}
+	return observed, identityUnavailable("herdr-zcode or Desktop diagnostic failed")
 }

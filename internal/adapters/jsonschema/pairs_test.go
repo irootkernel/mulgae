@@ -293,6 +293,14 @@ var authoritativePairs = []schemaExamplePair{
 	{"https://mulgae.local/schemas/mulgae-doctor-result.v9.schema.json", "example:doctor-result.v9.valid.json"},
 	{"https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v6.schema.json", "example:provider-heartbeat-result.v6.valid.json"},
 	{"https://mulgae.local/schemas/mulgae-review-preflight.v13.schema.json", "example:review-preflight.v13.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-composite-review-artifact.v3.schema.json", "example:composite-review-artifact.v3.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-composite-run-manifest.v3.schema.json", "example:composite-run-manifest.v3.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-run-support-index.v6.schema.json", "example:run-support-index.v6.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-selective-recovery.v2.schema.json", "example:selective-recovery.v2.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-publication-receipt.v3.schema.json", "example:publication-receipt.v3.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-requirements-read.v2.schema.json", "example:requirements-read.v2.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-review-preflight.v14.schema.json", "example:review-preflight.v14.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-command-result.v27.schema.json", "example:command-result.v27.valid.json"},
 }
 
 func TestValidatorAcceptsExactAuthoritativePairs(t *testing.T) {

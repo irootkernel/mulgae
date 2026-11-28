@@ -32,6 +32,13 @@ fail-closed integrity. A no-change run publishes with zero attempts and no
 provider identity. Interrupted publication is reconciled without provider
 execution; a read never fabricates a final result or repairs damaged support.
 
+Live selective recovery publishes a v3 composite artifact and manifest,
+support index v6, and receipt v3. The child has its own role reports and
+verified evidence and requirements copies. It stores attempts only for roles
+it ran. Reused attempts refer to origins by exact receipt. If cleanup removes
+an origin, the child's verified result remains available and attempt content
+becomes unavailable. Missing or altered child support fails integrity.
+
 Historical ordinary, child, composite and failed-run records keep their old
 artifact layouts. Their readers verify the complete bound capture/blob and
 lineage inventory. Composite evidence remains self-contained where retained;
@@ -51,6 +58,9 @@ sidecar. They exclude native paths, credentials, raw provider streams and full
 private source archives. Cleanup uses native dry-run eligibility and retains
 active, incomplete, corrupt and required-ancestor state. Never delete runtime
 files to simulate recovery or bypass cleanup protection.
+An active resume marks its protected parent with the existing `active`
+clean-plan reason. Redacted live composite exports keep origin receipt
+identifiers with normalized findings and evidence and exclude private support.
 
 Qualification blocks remain in
 the selected roster with a provider and reason, and have no attempt or role

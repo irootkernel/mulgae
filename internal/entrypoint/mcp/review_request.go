@@ -23,6 +23,15 @@ var ErrReviewTargetInvalid = errors.New("MCP review target is invalid")
 // byte guard and role normalization. It does not recreate every private CLI
 // parsing cause for arbitrary malformed direct calls.
 func NewReviewRequest(input RunReviewInput, root, requestID string, preflight bool) (reviewrun.Request, error) {
+	if input.resume != nil {
+		if err := validateReviewIdentity(root, requestID); err != nil {
+			return reviewrun.Request{}, err
+		}
+		if input.resume.Preflight() != preflight {
+			return reviewrun.Request{}, errInvalidToolArguments
+		}
+		return *input.resume, nil
+	}
 	target, err := ports.NewLiveSourceSelector(domain.LiveSourceScope(input.Target.Kind), input.Target.Value)
 	if err != nil {
 		return reviewrun.Request{}, ErrReviewTargetInvalid
@@ -128,14 +137,16 @@ type resumeReviewWire struct {
 	Mode         json.RawMessage `json:"artist_input_mode"`
 }
 
-// mapResumeReview remains private to admission fixtures until public tool
-// registration advertises the corresponding request shape.
 func mapResumeReview(raw json.RawMessage, root, requestID string, preflight bool) (reviewrun.Request, error) {
-	var input resumeReviewWire
-	if err := decodeArguments(raw, &input); err != nil {
+	if err := validateReviewIdentity(root, requestID); err != nil {
 		return reviewrun.Request{}, err
 	}
-	if err := validateReviewIdentity(root, requestID); err != nil {
+	return decodeResumeReview(raw, preflight)
+}
+
+func decodeResumeReview(raw json.RawMessage, preflight bool) (reviewrun.Request, error) {
+	var input resumeReviewWire
+	if err := decodeArguments(raw, &input); err != nil {
 		return reviewrun.Request{}, err
 	}
 	var mapped = reviewrun.ResumeRequestInput{Preflight: preflight, TargetSupplied: input.Target != nil, RolesSupplied: input.Roles != nil, RequirementsSupplied: input.Requirements != nil}
@@ -178,4 +189,37 @@ func decodeResumeField(raw json.RawMessage, target any) error {
 		return errInvalidToolArguments
 	}
 	return nil
+}
+
+func decodeReviewToolInput(raw json.RawMessage, preflight bool) (RunReviewInput, error) {
+	var fields map[string]json.RawMessage
+	if err := decodeArguments(raw, &fields); err != nil {
+		return RunReviewInput{}, err
+	}
+	_, resume := fields["resume_run_id"]
+	if resume {
+		request, err := decodeResumeReview(raw, preflight)
+		if err != nil {
+			return RunReviewInput{}, err
+		}
+		input := RunReviewInput{resume: &request}
+		if binding := request.ExpectedProjectBinding(); binding != "" {
+			input.ExpectedProjectBinding = &binding
+		}
+		return input, nil
+	}
+	var input RunReviewInput
+	if err := decodeArguments(raw, &input); err != nil {
+		return RunReviewInput{}, err
+	}
+	if err := validateRunReviewInput(input); err != nil {
+		return RunReviewInput{}, err
+	}
+	return input, validateReviewGuard(input, preflight)
+}
+
+const resumeReviewInputSchema = `{"type":"object","additionalProperties":false,"required":["resume_run_id"],"properties":{"resume_run_id":{"type":"string","pattern":"^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"objective":{"type":"string"},"expected_project_binding":{"type":"string"},"artist_brief_path":{"type":"string"},"artist_design_specs":{"type":"array","maxItems":16,"minItems":1,"items":{"type":"string"},"uniqueItems":true},"artist_input_mode":{"enum":["explicit","automatic"]}}}`
+
+func reviewToolInputSchema(ordinary string) json.RawMessage {
+	return json.RawMessage(`{"type":"object","oneOf":[` + ordinary + "," + resumeReviewInputSchema + "]}")
 }

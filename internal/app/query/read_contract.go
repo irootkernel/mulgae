@@ -13,12 +13,13 @@ import (
 )
 
 const (
-	InspectionReceiptVersion     = "mulgae-publication-receipt.v1"
-	LiveInspectionReceiptVersion = "mulgae-publication-receipt.v2"
-	FindingCursorVersion         = "mulgae-finding-cursor.v1"
-	DefaultFindingPageSize       = 100
-	MaxFindingPageSize           = 1000
-	MaxVerifiedContentChunkBytes = 16 * 1024
+	InspectionReceiptVersion              = "mulgae-publication-receipt.v1"
+	LiveInspectionReceiptVersion          = "mulgae-publication-receipt.v2"
+	LiveCompositeInspectionReceiptVersion = "mulgae-publication-receipt.v3"
+	FindingCursorVersion                  = "mulgae-finding-cursor.v1"
+	DefaultFindingPageSize                = 100
+	MaxFindingPageSize                    = 1000
+	MaxVerifiedContentChunkBytes          = 16 * 1024
 )
 
 type ReadContractError string
@@ -74,7 +75,8 @@ func (receipt InspectionReceipt) Identity() (domain.PublicationReceipt, error) {
 	invalid := func() (domain.PublicationReceipt, error) {
 		return domain.PublicationReceipt{}, fmt.Errorf("publication receipt: invalid verified identity")
 	}
-	live := receipt.SchemaVersion == LiveInspectionReceiptVersion
+	composite := receipt.SchemaVersion == LiveCompositeInspectionReceiptVersion
+	live := receipt.SchemaVersion == LiveInspectionReceiptVersion || composite
 	if !live && receipt.SchemaVersion != InspectionReceiptVersion || receipt.Epoch == 0 {
 		return invalid()
 	}
@@ -92,7 +94,11 @@ func (receipt InspectionReceipt) Identity() (domain.PublicationReceipt, error) {
 	}
 	identityDigest := receipt.TargetSHA256
 	if live {
-		if receipt.TargetSHA256 != "" || receipt.RunType != string(domain.RunTypeReview) || receipt.CaptureIdentity != "" || receipt.CaptureAvailability != "not_captured" {
+		expected := domain.RunTypeReview
+		if composite {
+			expected = domain.RunTypeComposite
+		}
+		if receipt.TargetSHA256 != "" || receipt.RunType != string(expected) || receipt.CaptureIdentity != "" || receipt.CaptureAvailability != "not_captured" {
 			return invalid()
 		}
 		identityDigest = receipt.SourceIdentitySHA256

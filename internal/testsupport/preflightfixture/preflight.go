@@ -1,4 +1,4 @@
-// Package preflightfixture constructs typed inputs and pinned v13 expectations.
+// Package preflightfixture constructs typed inputs and pinned v14 expectations.
 package preflightfixture
 
 import (
@@ -120,7 +120,7 @@ func safePath(t testing.TB, value string) ports.SafeRelativePath {
 	return path
 }
 
-// Expected starts from the pinned v13 specimen and applies the frozen policy
+// Expected starts from the pinned v14 specimen and applies the frozen policy
 // for each independent case. It never consumes a transport's output.
 func (input Case) Expected(t testing.TB, mcp bool) map[string]any {
 	t.Helper()
@@ -128,7 +128,7 @@ func (input Case) Expected(t testing.TB, mcp bool) map[string]any {
 	if !ok {
 		t.Fatal("locate preflight fixture")
 	}
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "builtin", "assets", "examples", "review-preflight.v13.valid.json"))
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "builtin", "assets", "examples", "review-preflight.v14.valid.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

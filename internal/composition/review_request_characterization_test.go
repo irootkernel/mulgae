@@ -409,8 +409,8 @@ func testTypedWorkflowExecutionWire(t *testing.T) {
 				cliWant["run_manifest_uri"], cliWant["review_artifact_uri"] = prefix+"manifest.json", prefix+"review_test.json"
 				cliWant["guarded"], cliWant["project_binding"], cliWant["source_identity_sha256"], cliWant["role_report_uris"] = false, "", sourceDigest, reportRows
 			}
-			if cliWire["schema_version"] != "mulgae-command-result.v26" || !reflect.DeepEqual(cliWant, cliWire["result"]) {
-				t.Fatalf("CLI v26 result = %s, want %+v", cli.Stdout(), cliWant)
+			if cliWire["schema_version"] != "mulgae-command-result.v27" || !reflect.DeepEqual(cliWant, cliWire["result"]) {
+				t.Fatalf("CLI v27 result = %s, want %+v", cli.Stdout(), cliWant)
 			}
 			reasons := cliWire["reasons"].([]any)
 			wantCodes := []string{tc.reason}
@@ -547,7 +547,7 @@ func testTypedWorkflowPreflightWire(t *testing.T) {
 			wire := reviewWireObject(t, cli.Stdout())
 			reasons := wire["reasons"].([]any)
 			if int(cli.ExitCode()) != tc.cliExit || len(reasons) != 1 || reasons[0].(map[string]any)["code"] != tc.cliCode ||
-				!reflect.DeepEqual(wire["result"], map[string]any{"kind": "review_preflight_failed", "schema_version": "mulgae-review-preflight.v13", "eligible": false}) {
+				!reflect.DeepEqual(wire["result"], map[string]any{"kind": "review_preflight_failed", "schema_version": "mulgae-review-preflight.v14", "eligible": false}) {
 				t.Fatalf("CLI preflight failure: %s", cli.Stdout())
 			}
 			withReviewToolClient(t, backend, func(call reviewToolCall) {

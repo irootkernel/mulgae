@@ -319,6 +319,13 @@ excluded from candidate discovery and protected by the native execution boundary
 
 `--dirty`, `--patch`, `--stdin`, `followup`, `delta`, `rerun`, `compose` and
 capture-bound request guards are retired and rejected before providers run.
+To continue an exact partial live Git-backed review, run
+`mulgae review --resume-run "$run_id" --preflight --output json`, then repeat
+without `--preflight` if eligible and authorized. Resume inherits the original
+target, roster and requirements. It acquires fresh coordination and runs only
+pending roles on their configured providers. The resulting child has a new
+run ID and can serve as another resume parent if coverage is still incomplete.
+
 Historical artifacts from active providers remain supported by verified readers
 and exports, while artifacts with direct or transitive retired-provider lineage
 (`kimi`, `cursor`, `codex`, `agy`) fail closed on public reads and exports with
@@ -708,12 +715,13 @@ trap - EXIT
 
 ## Review results
 
-A successful publication creates `.mulgae/{session_id}/{run_id}/` with a v4
-manifest and final review, complete accepted role reports, attempt/validation
-records, private runtime diagnostics, `source/source.json`, verified excerpts
-and selected PNG/JPEG/WebP observations. Requirements requests also retain exact
+A successful publication creates `.mulgae/{session_id}/{run_id}/` with a v6
+manifest and final review for an ordinary run or a v3 pair for a live composite.
+The run directory also contains accepted role reports, attempt and validation
+records, private diagnostics, `source/source.json`, verified excerpts, and
+selected PNG, JPEG, or WebP observations. Requirements requests also retain exact
 input and hash-bound per-item assessment content; absent input is explicit null
-in both v4 records. It creates no source snapshot or
+in both the manifest and final review. It creates no source snapshot or
 full-source replay archive. Prompt payloads, reports and complete provider
 streams have no product byte ceiling. Source closure and provider drain are
 separate provenance; atomic publication retains at most one top-level final.

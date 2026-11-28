@@ -49,7 +49,7 @@ import (
 
 const (
 	foundationRequestID           = "i_019f596a-cf80-7c67-b265-f37053d51ccf"
-	commandSchemaID               = "https://mulgae.local/schemas/mulgae-command-result.v26.schema.json"
+	commandSchemaID               = "https://mulgae.local/schemas/mulgae-command-result.v27.schema.json"
 	foundationProviderEvidenceURI = "https://evidence.example.test/providers/authority.json"
 	globalConfigAssetID           = "test:legacy-config-source"
 )
@@ -497,11 +497,9 @@ func TestApplicationHelpAndUsageOutput(t *testing.T) {
 		t.Fatal("no-argument help did not render the embedded help asset")
 	}
 
-	for _, args := range [][]string{{"help", "workflows"}, {"schema", "show", "https://mulgae.local/schemas/mulgae-command-result.v26.schema.json"}} {
-		discovery := fixture.application.Run(ctx, args, root)
-		if discovery.ExitCode() != app.ExitCodeSuccess || bytes.Contains(discovery.Stdout(), []byte("--resume-run")) {
-			t.Fatalf("unexpected review recovery discovery in %v: %s", args, discovery.Stdout())
-		}
+	discovery := fixture.application.Run(ctx, []string{"help", "workflows"}, root)
+	if discovery.ExitCode() != app.ExitCodeSuccess || !bytes.Contains(discovery.Stdout(), []byte("--resume-run")) {
+		t.Fatalf("workflow help omitted selective recovery: %s", discovery.Stdout())
 	}
 	machine := fixture.application.Run(ctx, []string{"help", "security", "--output", "json"}, root)
 	assertFoundationEnvelope(t, fixture, machine, app.ExitCodeSuccess)
@@ -2074,7 +2072,7 @@ func TestApplicationProvidersListsOnlyUnverifiedProfilesWithoutProbing(t *testin
 	machine := fixture.application.Run(context.Background(), []string{"providers", "--include-unverified", "--output", "json"}, root)
 	assertFoundationEnvelope(t, fixture, machine, app.ExitCodeSuccess)
 	// The CLI providers result is a closed four-field summary pinned by the
-	// mulgae-command-result.v26 schema with additionalProperties: false;
+	// mulgae-command-result.v27 schema with additionalProperties: false;
 	// profiles and transports exist only in the service-layer projection.
 	var machineEnvelope struct {
 		SchemaVersion string          `json:"schema_version"`
@@ -2083,7 +2081,7 @@ func TestApplicationProvidersListsOnlyUnverifiedProfilesWithoutProbing(t *testin
 	if err := json.Unmarshal(machine.Stdout(), &machineEnvelope); err != nil {
 		t.Fatal(err)
 	}
-	if machineEnvelope.SchemaVersion != "mulgae-command-result.v26" {
+	if machineEnvelope.SchemaVersion != "mulgae-command-result.v27" {
 		t.Fatalf("providers envelope schema_version = %q, want the current command schema identity", machineEnvelope.SchemaVersion)
 	}
 	var machineResult struct {
@@ -5352,7 +5350,7 @@ func TestSharedFoundationAssetsConcurrentReuseAndIsolation(t *testing.T) {
 	}
 
 	schemaID := mustFoundationAssetID(t, commandSchemaID)
-	exampleID := mustFoundationAssetID(t, "example:command-result.v26.valid.json")
+	exampleID := mustFoundationAssetID(t, "example:command-result.v27.valid.json")
 	wantMeta, wantBytes, err := wantCatalog.Read(ctx, schemaID)
 	if err != nil {
 		t.Fatal(err)

@@ -82,6 +82,7 @@ type Inspection struct {
 	CaptureAvailability        string                   `json:"capture_availability"`
 	Capabilities               VerifiedReadCapabilities `json:"capabilities"`
 	RoleReports                []InspectionRoleReport   `json:"role_reports"`
+	CompositeAttempts          []CompositeAttempt       `json:"composite_attempts,omitempty"`
 	MinimumSeverity            string                   `json:"minimum_severity"`
 	FindingCount               int                      `json:"finding_count"`
 	ReturnedCount              int                      `json:"returned_count"`
@@ -184,9 +185,15 @@ func (service *Service) Inspect(ctx context.Context, run ports.PublicationRun, b
 	}
 	result.SourceIdentitySHA256 = review.SourceIdentitySHA256()
 	result.RoleFailures = append([]domain.RoleFailure(nil), review.roleFailures...)
-	if review.hasQualificationBlocks() {
+	if review.hasQualificationBlocks() || review.liveComposition != nil {
 		for _, role := range review.Roles() {
 			result.SelectedRoles = append(result.SelectedRoles, role.Name())
+		}
+	}
+	if review.liveComposition != nil && request.QueryKind == "inspect" {
+		result.CompositeAttempts, err = service.projectCompositeAttempts(ctx, node, binding, identity)
+		if err != nil {
+			return Inspection{}, err
 		}
 	}
 	for _, report := range review.RoleReports() {
@@ -262,6 +269,9 @@ func (service *Service) inspectCommitted(ctx context.Context, context *readConte
 	receipt := InspectionReceipt{SchemaVersion: InspectionReceiptVersion, ProjectBinding: binding.String(), SessionID: review.SessionID().String(), RunID: review.RunID().String(), ReviewID: review.ReviewID().String(), RunType: string(review.RunType()), TargetSHA256: review.TargetSHA256(), FinalSHA256: review.FinalSHA256(), ManifestSHA256: review.ManifestSHA256(), SupportSHA256: envelope.CompositeIdentity.SupportIndex.SHA256, LineageSHA256: review.LineageEdgeSHA256(), Epoch: review.Epoch(), CaptureAvailability: "capture_identity_unavailable"}
 	if review.liveSource != nil {
 		receipt.SchemaVersion, receipt.SourceIdentitySHA256, receipt.CaptureAvailability = LiveInspectionReceiptVersion, review.SourceIdentitySHA256(), "not_captured"
+		if review.RunType() == domain.RunTypeComposite {
+			receipt.SchemaVersion = LiveCompositeInspectionReceiptVersion
+		}
 		return review, receipt, index, nil
 	}
 	if review.compositeSupport != nil {

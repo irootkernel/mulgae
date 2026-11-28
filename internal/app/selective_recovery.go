@@ -122,19 +122,30 @@ func DecodeRecoverySource(source artifactwire.RecoverySource) (ports.RecoverySou
 // EncodeSelectiveRecovery produces deterministic bytes and explicit nulls for
 // the nullable members of the active source variant.
 func EncodeSelectiveRecovery(doc artifactwire.SelectiveRecovery) ([]byte, error) {
-	sourceJSON, err := json.Marshal(doc.Source)
+	source, err := EncodeRecoverySource(doc.Source)
 	if err != nil {
 		return nil, err
 	}
-	var source map[string]any
-	if err := json.Unmarshal(sourceJSON, &source); err != nil {
+	type recoveryDocument artifactwire.SelectiveRecovery
+	return json.Marshal(struct {
+		recoveryDocument
+		Source json.RawMessage `json:"source"`
+	}{recoveryDocument(doc), source})
+}
+
+// EncodeRecoverySource includes the explicit nulls used by ordinary
+// recovery metadata and resume preflight.
+func EncodeRecoverySource(value artifactwire.RecoverySource) (json.RawMessage, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
 		return nil, err
 	}
-	if doc.Source.Count != nil {
-		source["change_count"] = *doc.Source.Count
+	var source map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &source); err != nil {
+		return nil, err
 	}
 	var nullable []string
-	switch doc.Source.Basis {
+	switch value.Basis {
 	case artifactwire.ResolvedGit:
 		nullable = []string{"base_oid", "range_operator", "left_oid"}
 	case artifactwire.StageInventory:
@@ -142,14 +153,10 @@ func EncodeSelectiveRecovery(doc artifactwire.SelectiveRecovery) ([]byte, error)
 	}
 	for _, key := range nullable {
 		if _, ok := source[key]; !ok {
-			source[key] = nil
+			source[key] = json.RawMessage("null")
 		}
 	}
-	type recoveryDocument artifactwire.SelectiveRecovery
-	return json.Marshal(struct {
-		recoveryDocument
-		Source map[string]any `json:"source"`
-	}{recoveryDocument(doc), source})
+	return json.Marshal(source)
 }
 
 func DecodeSelectiveRecovery(raw []byte) (artifactwire.SelectiveRecovery, error) {

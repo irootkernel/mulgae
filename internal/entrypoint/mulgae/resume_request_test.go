@@ -51,14 +51,23 @@ func TestResumeReviewMappingFixture(t *testing.T) {
 	}
 }
 
-func TestPublicResumeSyntaxDisabled(t *testing.T) {
+func TestPublicResumeSyntax(t *testing.T) {
+	const requestID = "i_01234567-89ab-7cde-8f01-23456789abcd"
+	for _, options := range [][]string{{}, {"--preflight"}} {
+		syntax := append([]string{"review", "--resume-run", cliResumeFixtureID}, options...)
+		invocation, err := Parse(syntax, "/project", requestID)
+		request, ok := invocation.Review()
+		parent, resume := request.ResumeParentRunID()
+		if err != nil || !ok || !resume || parent.String() != cliResumeFixtureID || request.Preflight() != (len(options) != 0) {
+			t.Fatalf("public grammar did not map %v: %v", syntax, err)
+		}
+	}
 	for _, args := range [][]string{
-		{"review", "--resume-run", cliResumeFixtureID},
-		{"review", "--resume-run", cliResumeFixtureID, "--preflight"},
+		{"review", "--resume-run", "latest"},
 		{"review", "--workspace", "--resume-run", cliResumeFixtureID},
+		{"review", "--resume-run", cliResumeFixtureID, "--session", "s_019f596a-cf80-7c67-b265-f37053d51ccf"},
 	} {
-		_, err := Parse(args, "/project", "i_01234567-89ab-7cde-8f01-23456789abcd")
-		if !errors.Is(err, ErrUsage) {
+		if _, err := Parse(args, "/project", requestID); !errors.Is(err, ErrUsage) {
 			t.Fatalf("public grammar admitted %v: %v", args, err)
 		}
 	}

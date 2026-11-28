@@ -28,6 +28,10 @@ Commit the generated `.mulgae/config.yaml` project policy, but keep
 `.mulgae/local.yaml` and all runtime artifacts untracked. After cloning a
 configured project, run `mulgae init` to create the local file.
 
+For an exact partial live Git-backed result, check eligibility with
+`mulgae review --resume-run "$run_id" --preflight --output json`. Remove
+`--preflight` to execute the pending roles after authorization.
+
 Install with:
 
 ```bash

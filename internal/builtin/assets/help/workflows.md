@@ -46,7 +46,7 @@ It is not an idempotency key or a content/request digest. Retired capture-bound
 request guards, `--dirty`, `--patch`, `--stdin`, `followup`, `delta`, `rerun`, and
 `compose` are rejected before provider execution. Request no automatic fallback.
 
-Preflight v13 reports source selection identity, candidate count, native read
+Preflight v14 reports source selection identity, candidate count, native read
 plan, configured routes, timeouts and enclosing budgets. Its source identity
 hashes selection metadata, not workspace/index file contents. It discovers and
 invokes no provider and creates no run, diagnostics or publication. Ordinary
@@ -131,3 +131,13 @@ Historical ordinary, child, composite, failed and no-change records remain
 verified and unchanged. Query, report, export, cleanup ancestry protection and
 provider-free P0/P1/P2 reconciliation remain supported. They grant no source
 replay or new child/composite execution authority.
+
+For a verified partial live Git-backed result, preflight the exact run with
+`review --resume-run <run_id> --preflight`. Execute the same request without
+`--preflight`. In MCP, send `resume_run_id` to `preflight_review`,
+`run_review`, or `start_review` when `selective_recovery: v1` is advertised.
+Use an exact ID. Target, role and requirements overrides are refused, and any
+artist selectors must match the parent.
+The original objective bytes must match when the parent used an objective.
+Each resume acquires a fresh coordination grant. Retained roles make no
+provider calls or qualification probes.

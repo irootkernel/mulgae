@@ -640,6 +640,32 @@ func (result RequirementResults) Valid() bool {
 	return known && selected > 0 && selected == len(result.input.Requirements()) && selected == len(result.content) && result.source != ""
 }
 
+// RetainRequirementAnswers replaces the pending execution's derived rows for
+// retained owners with the previously verified assessments and exact bytes.
+func RetainRequirementAnswers(
+	result RequirementResults, prior domain.RequirementEvaluation, contents [][]byte,
+	retained map[domain.Role]bool,
+) (RequirementResults, error) {
+	rows, previous := result.evaluation.Assessments(), prior.Assessments()
+	if !result.Valid() || prior.Availability() != domain.AssessmentEvaluated || len(rows) != len(previous) || len(rows) != len(contents) {
+		return RequirementResults{}, fmt.Errorf("composite requirements inventories disagree")
+	}
+	current := result.Contents()
+	for i, row := range rows {
+		if row.RequirementID() != previous[i].RequirementID() || row.OwnerRole() != previous[i].OwnerRole() {
+			return RequirementResults{}, fmt.Errorf("composite requirements owner or input order changed")
+		}
+		if retained[row.OwnerRole()] {
+			rows[i], current[i] = previous[i], append([]byte(nil), contents[i]...)
+		}
+	}
+	evaluation, err := domain.NewRequirementEvaluation(domain.AssessmentEvaluated, result.input.Requirements(), rows)
+	if err != nil {
+		return RequirementResults{}, err
+	}
+	return RequirementResults{input: result.input, evaluation: evaluation, content: current, source: result.source}, nil
+}
+
 func NormalizeRequirements(input RequirementsInput, answers []ValidatedRequirementAnswer, reasons map[string]domain.AssessmentReason, identity string, noChange bool) (RequirementResults, error) {
 	selected := input.Requirements()
 	if len(selected) == 0 {

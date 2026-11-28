@@ -103,10 +103,10 @@ func TestRequirementsPublicationRejectsInputAndBindingTamper(t *testing.T) {
 func TestRequirementsPublicationVisualBindingRejectsMissingOrOtherSideImage(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	content := validation.RequirementContent{Evidence: []validation.RequirementContentEvidence{{Current: validation.RequirementCurrentEvidence{Side: validation.CurrentEvidenceSideIndex}, Visual: &artifactwire.VisualEvidence{Path: "design.png", SHA256: digest}}}}
-	if err := validateRequirementImages(content, map[string]string{"index\x00design.png": digest}); err != nil {
+	if err := validateRequirementImages(content, map[string]bool{"index\x00design.png\x00" + digest: true}); err != nil {
 		t.Fatal(err)
 	}
-	for _, images := range []map[string]string{nil, {"head\x00design.png": digest}, {"index\x00design.png": "sha256:" + strings.Repeat("b", 64)}} {
+	for _, images := range []map[string]bool{nil, {"head\x00design.png\x00" + digest: true}, {"index\x00design.png\x00sha256:" + strings.Repeat("b", 64): true}} {
 		if err := validateRequirementImages(content, images); err == nil {
 			t.Fatal("unbound visual accepted")
 		}

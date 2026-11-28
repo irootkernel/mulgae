@@ -47,7 +47,9 @@ result, evidence status, lineage, and a durable publication record.
 9. **Historical integrity.** Existing ordinary, child, composite, failed and
    no-change artifacts remain verified, readable and exportable. Native cleanup
    protects required ancestors; publication reconciliation stays provider-free.
-   New execution provides no source replay or child/composite recovery operation.
+   Selective recovery accepts an exact, verified partial live Git-backed run.
+   It keeps accepted roles and runs pending roles against the original source
+   after checking the saved comparison basis and policy.
 
 ## Non-goals
 

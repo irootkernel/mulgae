@@ -12,6 +12,7 @@ import (
 	"time"
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
+	"github.com/irootkernel/mulgae/internal/app/config"
 	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/validation"
@@ -23,6 +24,7 @@ import (
 type ResumeParentInput struct {
 	SessionID         domain.SessionID
 	RunID             domain.RunID
+	ReviewID          domain.ReviewID
 	Receipt           domain.PublicationReceipt
 	Binding           domain.ProjectBinding
 	Source            ports.RecoverySourceObservation
@@ -111,6 +113,19 @@ type ResumePreflightResult struct {
 	Comparison          string
 }
 
+type resumeSourceAdmission struct {
+	ResumePreflightResult
+	plan         ExecutionPlan
+	requirements validation.RequirementsInput
+	artist       resumeArtistAdmission
+}
+
+type resumeArtistAdmission struct {
+	identity *artifactwire.RecoveryArtist
+	inputs   ports.ArtistReviewInputs
+	context  liveArtistContext
+}
+
 func (service ResumeAdmissionService) PreflightResume(ctx context.Context, request Request, root ports.AnchoredRoot) (result ResumePreflightResult, err error) {
 	if ctx == nil || !root.Valid() || request.resume == nil || !request.Preflight() ||
 		nilInterface(service.Parents) || nilInterface(service.Projects) || nilInterface(service.Policy) {
@@ -168,7 +183,8 @@ func (service ResumeAdmissionService) PreflightResume(ctx context.Context, reque
 	if err != nil {
 		return result, liveSourceAdmissionFailure(err)
 	}
-	return admitResumeOnSource(ctx, request, parent, policy, source)
+	admitted, err := admitResumeOnSource(ctx, request, parent, policy, source)
+	return admitted.ResumePreflightResult, err
 }
 
 func checkRecoveryProject(observed ports.ProjectBindingObservation, root ports.AnchoredRoot, parent ResumeParentInput, expected domain.ProjectBinding) error {
@@ -184,8 +200,8 @@ func checkRecoveryProject(observed ports.ProjectBindingObservation, root ports.A
 
 // admitResumeOnSource is also the comparison boundary for a fresh post-queue
 // lease. The previous preview carries no execution or coordination authority.
-func admitResumeOnSource(ctx context.Context, request Request, parent ResumeParentInput, policy ResumePolicyInput, source ports.RecoverySourceReader) (ResumePreflightResult, error) {
-	var zero ResumePreflightResult
+func admitResumeOnSource(ctx context.Context, request Request, parent ResumeParentInput, policy ResumePolicyInput, source ports.RecoverySourceReader) (resumeSourceAdmission, error) {
+	var zero resumeSourceAdmission
 	observed, err := source.RevalidateExecution(ctx)
 	if err != nil {
 		return zero, liveSourceAdmissionFailure(err)
@@ -259,9 +275,12 @@ func admitResumeOnSource(ctx context.Context, request Request, parent ResumePare
 	if err := checkRecoveryProject(after, source.Root(), parent, argument.ExpectedProjectBinding); err != nil {
 		return zero, err
 	}
-	result := ResumePreflightResult{ParentRunID: parent.RunID, ParentReceipt: parent.Receipt, ProjectBinding: parent.Binding,
-		Observation: snapshot, Accepted: slices.Clone(parent.Accepted), Pending: slices.Clone(parent.Pending), Budget: budget,
-		RequirementsCount: len(requirements.Requirements()), RequirementsSHA256: requirements.SHA256()}
+	result := resumeSourceAdmission{
+		ResumePreflightResult: ResumePreflightResult{ParentRunID: parent.RunID, ParentReceipt: parent.Receipt, ProjectBinding: parent.Binding,
+			Observation: snapshot, Accepted: slices.Clone(parent.Accepted), Pending: slices.Clone(parent.Pending), Budget: budget,
+			RequirementsCount: len(requirements.Requirements()), RequirementsSHA256: requirements.SHA256()},
+		plan: pending, requirements: requirements, artist: artist,
+	}
 	for _, row := range pending.Budgets {
 		route := row.Primary()
 		result.Routes = append(result.Routes, PreflightRoute{Role: row.Role(), Family: Family(strings.SplitN(route.Route().ProviderInstance(), "-", 2)[0]), ProviderInstance: route.Route().ProviderInstance(), Timeout: route.Limits().Timeout()})
@@ -274,11 +293,11 @@ func admitResumeOnSource(ctx context.Context, request Request, parent ResumePare
 	default:
 		result.Comparison = "Git scope uses the recorded objects and original range semantics."
 	}
-	if artist != nil {
-		if artist.BriefSHA256 != nil {
-			result.ArtistBriefSHA256 = *artist.BriefSHA256
+	if artist.identity != nil {
+		if artist.identity.BriefSHA256 != nil {
+			result.ArtistBriefSHA256 = *artist.identity.BriefSHA256
 		}
-		result.ArtistVisualCount, result.ArtistVisualsSHA256 = artist.VisualCount, artist.VisualsSHA256
+		result.ArtistVisualCount, result.ArtistVisualsSHA256 = artist.identity.VisualCount, artist.identity.VisualsSHA256
 	}
 	return result, nil
 }
@@ -300,20 +319,21 @@ func compatibleRecoveryPolicy(parent, current artifactwire.RecoveryPolicy, pendi
 	return reflect.DeepEqual(parent, current)
 }
 
-func admitResumeArtist(ctx context.Context, input ResumeRequestInput, parent ResumeParentInput, roles RolePolicy, source ports.LiveSourceReader) (*artifactwire.RecoveryArtist, error) {
+func admitResumeArtist(ctx context.Context, input ResumeRequestInput, parent ResumeParentInput, roles RolePolicy, source ports.LiveSourceReader) (resumeArtistAdmission, error) {
+	var zero resumeArtistAdmission
 	previous := parent.Inputs.Artist
 	if !slices.Contains(parent.Pending, domain.RoleArtist) {
 		if input.ArtistBrief != nil || input.ArtistGlobs != nil || input.ArtistMode != nil {
-			return nil, guardFailure(GuardError("resume_artist_override_forbidden"))
+			return zero, guardFailure(GuardError("resume_artist_override_forbidden"))
 		}
-		return nil, nil
+		return zero, nil
 	}
 	if previous == nil {
-		return nil, workflowFailure("review.resume", domain.FailureArtifact, "resume_artist_identity_missing", nil)
+		return zero, workflowFailure("review.resume", domain.FailureArtifact, "resume_artist_identity_missing", nil)
 	}
 	defaults, _, err := roles.artistDefaults()
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	brief, globs := defaults.BriefPath(), defaults.DesignSpecGlobs()
 	if input.ArtistBrief != nil {
@@ -327,7 +347,7 @@ func admitResumeArtist(ctx context.Context, input ResumeRequestInput, parent Res
 		automatic = *input.ArtistMode == "automatic"
 	}
 	if brief != previous.BriefPath || !slices.Equal(globs, previous.DesignSpecGlobs) || automatic != previous.Automatic {
-		return nil, guardFailure(GuardError("resume_artist_selectors_changed"))
+		return zero, guardFailure(GuardError("resume_artist_selectors_changed"))
 	}
 	constructor := ports.NewArtistReviewInputs
 	if automatic {
@@ -335,15 +355,81 @@ func admitResumeArtist(ctx context.Context, input ResumeRequestInput, parent Res
 	}
 	selection, err := constructor(brief, globs)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	artist, err := prepareLiveArtistContext(ctx, source, selection)
 	if err != nil {
-		return nil, projectAdmissionFailure(err)
+		return zero, projectAdmissionFailure(err)
 	}
 	current, err := artistRecoveryInputs(selection, artist)
-	if err == nil && source.Target().Selector().Scope() != domain.LiveSourceWorkspace && !reflect.DeepEqual(previous, current) {
-		return nil, guardFailure(GuardError("resume_artist_inputs_changed"))
+	if err != nil {
+		return zero, err
 	}
-	return current, err
+	if source.Target().Selector().Scope() != domain.LiveSourceWorkspace && !reflect.DeepEqual(previous, current) {
+		return zero, guardFailure(GuardError("resume_artist_inputs_changed"))
+	}
+	return resumeArtistAdmission{identity: current, inputs: selection, context: artist}, nil
+}
+
+const ResumePreflightSchemaVersion = "mulgae-review-preflight.v14"
+
+func ReviewResumePreflight(ctx context.Context, service RunService, request Request, root ports.AnchoredRoot) (ResumePreflightResult, error) {
+	preflight, ok := service.(interface {
+		PreflightResume(context.Context, Request, ports.AnchoredRoot) (ResumePreflightResult, error)
+	})
+	if !ok || nilInterface(preflight) {
+		return ResumePreflightResult{}, guardFailure(GuardError("resume_preflight_unavailable"))
+	}
+	return preflight.PreflightResume(ctx, request, root)
+}
+
+// ProjectResumePreflight exposes the same provider-free proof and budget on
+// CLI and MCP. Inputs are represented only by bounded counts and identities.
+func ProjectResumePreflight(result ResumePreflightResult) map[string]any {
+	source, _ := coreapp.EncodeRecoverySource(coreapp.RecoverySourceWire(result.Observation))
+	var requirements, artist any
+	if result.RequirementsCount != 0 {
+		requirements = map[string]any{"selected_count": result.RequirementsCount, "input_sha256": result.RequirementsSHA256}
+	}
+	if result.ArtistVisualsSHA256 != "" {
+		var brief any
+		if result.ArtistBriefSHA256 != "" {
+			brief = result.ArtistBriefSHA256
+		}
+		artist = map[string]any{"brief_sha256": brief, "visual_count": result.ArtistVisualCount, "visuals_sha256": result.ArtistVisualsSHA256}
+	}
+	transmissions := make([]map[string]any, 0, len(result.Routes))
+	for _, route := range result.Routes {
+		transmissions = append(transmissions, map[string]any{
+			"role": route.Role, "route_kind": "primary", "provider_instance": route.ProviderInstance, "provider_family": route.Family,
+			"configured_timeout": config.ProviderTimeoutText(route.Timeout), "permission_mode": "read_only", "target_channel": "native_source",
+		})
+	}
+	paths := []map[string]any{}
+	budget := result.Budget
+	for _, path := range budget.RolePathDeadlines() {
+		paths = append(paths, map[string]any{
+			"role": path.Role(), "provider_instance": path.ProviderInstance(), "invocation_count": path.InvocationCount(),
+			"transition_count": path.TransitionCount(), "invocation_timeouts": path.InvocationTimeouts().String(), "deadline": path.Deadline().String(),
+		})
+	}
+	ceilings := budget.Ceilings()
+	return map[string]any{
+		"schema_version": ResumePreflightSchemaVersion, "mode": "resume", "status": "eligible", "qualification": "not_run",
+		"capabilities":  map[string]string{"live_source": "v1", "project_binding": "v1", "composite_evidence": "v1", "selective_recovery": "v1"},
+		"parent_run_id": result.ParentRunID.String(), "parent_publication_receipt": result.ParentReceipt.String(),
+		"project_binding": result.ProjectBinding.String(), "source": source, "comparison": result.Comparison,
+		"accepted_roles": result.Accepted, "pending_roles": result.Pending, "transmissions": transmissions,
+		"requirements": requirements, "artist": artist,
+		"budget": map[string]any{
+			"eligible": budget.Eligible(), "reason_code": budget.ReasonCode(), "max_active_lanes": budget.MaxActiveLanes(),
+			"total_invocations": budget.TotalInvocations(), "critical_path_deadline": budget.CriticalPathDeadline().String(),
+			"run_deadline": budget.RunDeadline().String(), "role_paths": paths,
+			"ceilings": map[string]any{
+				"provider_timeout": config.ProviderTimeoutText(ceilings.MaxTimeout()), "role_path_deadline": ceilings.MaxRolePathDeadline().String(),
+				"run_deadline": ceilings.MaxRunDeadline().String(), "max_invocations_per_role": ceilings.MaxInvocationsPerRole(),
+				"max_invocations_per_run": ceilings.MaxInvocationsPerRun(),
+			},
+		},
+	}
 }

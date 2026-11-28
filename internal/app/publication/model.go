@@ -217,6 +217,12 @@ func (context RunPublicationContext) validate() error {
 	if context.production != nil {
 		return fmt.Errorf("child publication context cannot contain production provenance")
 	}
+	if lineage.runType == domain.RunTypeComposite && lineage.parentRunID != nil &&
+		lineage.sourceRunID == nil && lineage.sourceReviewID == nil && lineage.sourceRecoveryManifestSHA256 == nil &&
+		lineage.sourceAttemptID == nil && lineage.sourceFindingRef == nil && lineage.replayMode == nil {
+		_, err := domain.ParseRunID(lineage.parentRunID.String())
+		return err
+	}
 	if lineage.parentRunID == nil || lineage.sourceRunID == nil || (lineage.sourceReviewID == nil) == (lineage.sourceRecoveryManifestSHA256 == nil) {
 		return fmt.Errorf("%s lineage requires parent run, source run, and source review", lineage.runType)
 	}
@@ -2104,8 +2110,13 @@ func validatePublicationBundleSemantics(bundle PublicationBundle) error {
 	var envelope struct {
 		SchemaVersion string `json:"schema_version"`
 	}
-	if err := json.Unmarshal(bundle.final.Bytes(), &envelope); err == nil && (envelope.SchemaVersion == artifactwire.CompositeReviewArtifactV1 || envelope.SchemaVersion == artifactwire.CompositeReviewArtifactV2) {
-		return validateCompositeBundleSemantics(bundle)
+	if err := json.Unmarshal(bundle.final.Bytes(), &envelope); err == nil {
+		switch envelope.SchemaVersion {
+		case artifactwire.CompositeReviewArtifactV1, artifactwire.CompositeReviewArtifactV2:
+			return validateCompositeBundleSemantics(bundle)
+		case artifactwire.CompositeReviewArtifactV3:
+			return validateLiveCompositeBundle(bundle)
+		}
 	}
 	normalExit, err := validatePublicationCompositeSemantics(
 		bundle.final,
@@ -2550,22 +2561,25 @@ func validatePublicationCompositeSemantics(
 		!validSHA256(manifest.CompositeIdentity.SupportIndex.SHA256) {
 		return 0, fmt.Errorf("manifest does not match the final review and immutable composite")
 	}
-	repaired, err := validateManifestRoleBindings(manifest, finalWire)
-	if err != nil {
-		return 0, err
-	}
-	if err := validateCommittedStructuredExtractionStatus(manifest, finalWire); err != nil {
-		return 0, err
+	liveComposite := artifactwire.LiveCompositePair(finalWire.SchemaVersion, manifest.SchemaVersion)
+	if !liveComposite {
+		repaired, err := validateManifestRoleBindings(manifest, finalWire)
+		if err != nil {
+			return 0, err
+		}
+		if err := validateCommittedStructuredExtractionStatus(manifest, finalWire); err != nil {
+			return 0, err
+		}
+		expectedValidationStatus := "valid"
+		if repaired {
+			expectedValidationStatus = "repaired_valid"
+		}
+		if finalWire.Validation.Status != expectedValidationStatus {
+			return 0, fmt.Errorf("final review validation status does not match repaired attempt facts")
+		}
 	}
 	if err := validateManifestRoleReports(manifest, finalWire); err != nil {
 		return 0, err
-	}
-	expectedValidationStatus := "valid"
-	if repaired {
-		expectedValidationStatus = "repaired_valid"
-	}
-	if finalWire.Validation.Status != expectedValidationStatus {
-		return 0, fmt.Errorf("final review validation status does not match repaired attempt facts")
 	}
 
 	normalExit := normalExitForPublicationAxes(coverage, ci)
@@ -2731,7 +2745,7 @@ func validateFinalOutcomeSemantics(runType domain.RunType, replayMode *string, f
 		}
 	}
 	var coverage domain.CoverageStatus
-	if runType == domain.RunTypeFollowup ||
+	if runType == domain.RunTypeFollowup || final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 ||
 		(runType == domain.RunTypeRerun && replayMode != nil && *replayMode == string(ReplayModeRecompose)) {
 		coverage = coverageForSelectedFinalRoles(roles)
 	} else {
@@ -2772,6 +2786,10 @@ func validateFinalOutcomeSemantics(runType domain.RunType, replayMode *string, f
 	ci := domain.CIPass
 	if content == domain.ContentRequestChanges || coverage != domain.CoverageComplete {
 		ci = domain.CIFail
+	}
+	if final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
+		// The recovery support validator checks CI against the original policy.
+		ci = domain.CIDecision(final.CIDecision)
 	}
 	if domain.ContentVerdict(final.ContentVerdict) != content ||
 		domain.CoverageStatus(final.CoverageStatus) != coverage ||
@@ -2894,6 +2912,21 @@ func validateFinalFindingBindings(final finalReviewWire) error {
 				item.Source.ReviewID == final.ReviewID &&
 				item.Source.FindingID == finding.ID &&
 				sourceEvidenceIdentity(item.Source) == final.Target.identitySHA256()
+			if final.Composition != nil {
+				sourceValid = false
+				for _, origin := range final.Composition.Origins {
+					if origin.Role != finding.Role {
+						continue
+					}
+					for _, binding := range origin.FindingBindings {
+						if binding.FindingID == finding.ID {
+							sourceValid = item.Source.SessionID == origin.SessionID && item.Source.RunID == origin.RunID &&
+								item.Source.ReviewID == origin.ReviewID && item.Source.FindingID == binding.OriginFindingID &&
+								item.Source.SourceIdentitySHA256 == origin.SourceIdentitySHA256
+						}
+					}
+				}
+			}
 			if followupSource {
 				sourceValid = final.ImmutableLineage.SourceRunID != nil && final.ImmutableLineage.SourceReviewID != nil &&
 					final.ImmutableLineage.SourceFindingRef != nil &&
@@ -2904,7 +2937,7 @@ func validateFinalFindingBindings(final finalReviewWire) error {
 					validSHA256(item.Source.SourceTargetSHA256)
 			}
 			if final.Target.LiveSource != nil {
-				sourceValid = sourceValid && item.Source.SourceTargetSHA256 == "" && item.Source.SourceIdentitySHA256 == final.Target.identitySHA256()
+				sourceValid = sourceValid && item.Source.SourceTargetSHA256 == "" && (final.Composition != nil || item.Source.SourceIdentitySHA256 == final.Target.identitySHA256())
 			} else {
 				sourceValid = sourceValid && item.Source.SourceIdentitySHA256 == ""
 			}
@@ -3040,6 +3073,15 @@ func validateManifestRoleReports(manifest runManifestWire, final finalReviewWire
 			return fmt.Errorf("manifest role report %q does not match final role outcome authority", report.Role)
 		}
 		attempt, ok := attemptsByID[report.AttemptID]
+		if !ok && final.Composition != nil {
+			for _, origin := range final.Composition.Origins {
+				if origin.Role == report.Role && origin.AttemptID == report.AttemptID && origin.ProviderInstance == report.ProviderInstance && origin.RunID != final.RunID && origin.PublicationReceipt != nil {
+					ok = true
+					attempt = manifestAttemptWire{Role: origin.Role, ProviderInstance: origin.ProviderInstance, State: string(domain.AttemptSucceeded)}
+					break
+				}
+			}
+		}
 		if !ok || attempt.Role != report.Role ||
 			attempt.ProviderInstance != report.ProviderInstance ||
 			attempt.State != string(domain.AttemptSucceeded) {

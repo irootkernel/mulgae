@@ -10,14 +10,18 @@ invoke no provider and do not create report files.
 Use `get_context` or verified inspection `capabilities` and the host's connected
 tools/resources for read support. Historical preflight v9 has a narrower
 advertisement and leaves the inspection/page/content fields empty. Current
-preflight v13 advertises binding-dependent requirements execution. The
+preflight v14 advertises binding-dependent requirements execution. The
 relevant values are `inspection`, `finding_pages`, `finding_details`,
 `report_content`, `indexed_evidence`, and `composite_evidence`, each `v1` when
 supported. Unknown or absent versions do not establish support. Binary support
 and per-artifact availability are separate: an older composite can remain
 readable while its evidence is unavailable. Read `requirements_assessment: v1`
 separately when requirements are requested; capability alone does not establish
-that this artifact has assessment support.
+that this artifact has assessment support. Advertised
+`selective_recovery: v1` enables exact-parent resume and preflight. Live
+composites use `mulgae-publication-receipt.v3` and
+`mulgae-requirements-read.v2`. Ordinary live reads use receipt v2 and
+requirements-read v1.
 
 If the host cannot expose a resource but the CLI supports its read contract,
 use CLI from the independently established root with the same expected binding

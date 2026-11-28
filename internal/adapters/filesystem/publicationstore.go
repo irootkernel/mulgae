@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"time"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -30,13 +31,18 @@ type ReviewIDGenerator interface {
 	NewReviewID(time.Time) (domain.ReviewID, error)
 }
 
+// ResumeParentVerifier reads the protected parent through the transaction's
+// non-adopting view.
+type ResumeParentVerifier func(context.Context, ports.AnchoredRoot, domain.RunID) (*coreapp.LiveCompositeParentMaterial, error)
+
 // PublicationStore is the Darwin durable publication authority. Mutations are
 // serialized by the project-local on-disk flock.
 type PublicationStore struct {
-	validator PublicationSchemaValidator
-	clock     ports.Clock
-	ids       ReviewIDGenerator
-	writer    ports.SecureFileWriter
+	validator            PublicationSchemaValidator
+	clock                ports.Clock
+	ids                  ReviewIDGenerator
+	writer               ports.SecureFileWriter
+	resumeParentVerifier ResumeParentVerifier
 
 	finalSchema             ports.AssetID
 	manifestSchema          ports.AssetID

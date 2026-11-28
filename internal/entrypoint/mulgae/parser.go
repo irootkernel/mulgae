@@ -682,26 +682,27 @@ func reviewOptionGrammar() map[string]bool {
 		"--roles": true, "--artist-brief": true, "--artist-design-specs": true,
 		"--session": true, "--preflight": false, "--output": true,
 		"--expected-project-binding": true, "--requirements": true,
+		"--resume-run": true, "--artist-input-mode": true,
 	}
 }
 
-// parseResumeReview is a private syntax seam for provider-free admission
-// fixtures. The public parser never selects this grammar.
 func parseResumeReview(arguments []string) (ReviewRequest, error) {
-	grammar := reviewOptionGrammar()
-	grammar["--resume-run"] = true
-	grammar["--artist-input-mode"] = true
-	positionals, options, err := parseOptions(arguments, grammar)
+	positionals, options, err := parseOptions(arguments, reviewOptionGrammar())
 	if err != nil {
 		return ReviewRequest{}, err
 	}
 	if len(positionals) != 0 {
 		return ReviewRequest{}, usageError("review accepts no positional arguments")
 	}
+	return parseResumeOptions(options)
+}
+
+func parseResumeOptions(options map[string]string) (ReviewRequest, error) {
 	_, preflight := options["--preflight"]
-	if _, session := options["--session"]; session && preflight {
-		return ReviewRequest{}, usageError("review --preflight cannot import a session")
+	if _, session := options["--session"]; session {
+		return ReviewRequest{}, usageError("review --resume-run cannot import a session")
 	}
+	var err error
 	input := reviewrun.ResumeRequestInput{ParentRunID: options["--resume-run"], Preflight: preflight}
 	for _, flag := range []string{"--workspace", "--stage", "--head", "--diff", "--commit"} {
 		if _, found := options[flag]; found {
@@ -747,6 +748,36 @@ func parseReview(arguments []string, requestID string) (Invocation, error) {
 	}
 	if len(positionals) != 0 {
 		return Invocation{}, usageError("review accepts no positional arguments")
+	}
+	if id, resume := options["--resume-run"]; resume {
+		request, err := parseResumeOptions(options)
+		if err != nil {
+			return Invocation{}, fmt.Errorf("%w: %w", ErrUsage, err)
+		}
+		output, err := optionOutputFormat(options)
+		if err != nil {
+			return Invocation{}, err
+		}
+		wire := map[string]any{"request_id": requestID, "command": "review", "resume_run_id": id, "output_format": string(output)}
+		for flag, key := range map[string]string{"--objective": "objective", "--expected-project-binding": "expected_project_binding", "--artist-brief": "artist_brief", "--artist-input-mode": "artist_input_mode"} {
+			if value, ok := options[flag]; ok {
+				wire[key] = value
+			}
+		}
+		if value, ok := options["--artist-design-specs"]; ok {
+			wire["artist_design_specs"], _ = parseArtistGlobsCSV(value)
+		}
+		if request.Preflight() {
+			wire["preflight"] = true
+		}
+		raw, err := marshalRequest(wire)
+		if err != nil {
+			return Invocation{}, err
+		}
+		return Invocation{command: app.CommandReview, availability: AvailabilityFoundation, requestID: requestID, outputFormat: output, requestJSON: raw, hasRequestJSON: true, review: &request}, nil
+	}
+	if _, supplied := options["--artist-input-mode"]; supplied {
+		return Invocation{}, usageError("--artist-input-mode requires --resume-run")
 	}
 	target, err := optionLiveTarget(options)
 	if err != nil {

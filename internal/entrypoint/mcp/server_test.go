@@ -261,8 +261,8 @@ func TestServeRegistersBoundedToolSurfaceAndReturnsCommonEnvelope(t *testing.T) 
 		switch tool["name"] {
 		case "preflight_review", toolRunReview, toolStartReview:
 			input, err := json.Marshal(tool["inputSchema"])
-			if err != nil || strings.Contains(string(input), "resume_run_id") {
-				t.Fatalf("unexpected recovery discovery in %s: %s", tool["name"], input)
+			if err != nil || !strings.Contains(string(input), "resume_run_id") {
+				t.Fatalf("missing selective recovery input in %s: %s", tool["name"], input)
 			}
 		}
 	}

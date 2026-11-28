@@ -55,9 +55,6 @@ func StartReviewRun(
 	request Request,
 	projectRoot ports.AnchoredRoot,
 ) (RunResult, error) {
-	if err := RejectResumeExecution(request); err != nil {
-		return RunResult{}, err
-	}
 	if nilInterface(reviewRuns) || !projectRoot.Valid() {
 		return RunResult{}, workflowFailure("review.start", domain.FailureInternal, "review application is unavailable", nil)
 	}
@@ -119,9 +116,6 @@ func (service *deferredRunService) PreflightResume(ctx context.Context, request 
 }
 
 func (service *deferredRunService) StartReviewRun(ctx context.Context, request Request, root ports.AnchoredRoot) (RunResult, error) {
-	if err := RejectResumeExecution(request); err != nil {
-		return RunResult{}, err
-	}
 	composed, err := service.PrepareReviewRun(ctx, root)
 	if err != nil {
 		return RunResult{}, err

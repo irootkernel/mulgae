@@ -83,7 +83,7 @@ func decodeVerifiedConsumerEnvelope(raw []byte, transport, operation string, leg
 		return nil, err
 	}
 	if transport == "cli" {
-		if envelope.Command != operation || envelope.SchemaVersion != "mulgae-command-result.v13" && (legacy || envelope.SchemaVersion != "mulgae-command-result.v18" && envelope.SchemaVersion != "mulgae-command-result.v19" && envelope.SchemaVersion != "mulgae-command-result.v20" && envelope.SchemaVersion != "mulgae-command-result.v21" && envelope.SchemaVersion != "mulgae-command-result.v22" && envelope.SchemaVersion != "mulgae-command-result.v23" && envelope.SchemaVersion != "mulgae-command-result.v24" && envelope.SchemaVersion != "mulgae-command-result.v25" && envelope.SchemaVersion != "mulgae-command-result.v26") {
+		if envelope.Command != operation || envelope.SchemaVersion != "mulgae-command-result.v13" && (legacy || envelope.SchemaVersion != "mulgae-command-result.v18" && envelope.SchemaVersion != "mulgae-command-result.v19" && envelope.SchemaVersion != "mulgae-command-result.v20" && envelope.SchemaVersion != "mulgae-command-result.v21" && envelope.SchemaVersion != "mulgae-command-result.v22" && envelope.SchemaVersion != "mulgae-command-result.v23" && envelope.SchemaVersion != "mulgae-command-result.v24" && envelope.SchemaVersion != "mulgae-command-result.v25" && envelope.SchemaVersion != "mulgae-command-result.v26" && envelope.SchemaVersion != "mulgae-command-result.v27") {
 			return nil, fmt.Errorf("unsupported CLI contract")
 		}
 		if envelope.Exit == nil || envelope.Exit.Code == nil || *envelope.Exit.Code != 0 || envelope.Exit.Kind != "success" || envelope.Reasons == nil {
@@ -118,7 +118,7 @@ func decodeVerifiedConsumerResult(raw []byte) (verifiedConsumerResult, error) {
 	}
 	for name, version := range value.Capabilities {
 		switch name {
-		case "project_binding", "execution_guard", "capture_identity", "inspection", "finding_pages", "finding_details", "report_content", "indexed_evidence", "composite_evidence", "live_source", "source_evidence", "requirements_assessment":
+		case "project_binding", "execution_guard", "capture_identity", "inspection", "finding_pages", "finding_details", "report_content", "indexed_evidence", "composite_evidence", "live_source", "source_evidence", "requirements_assessment", "selective_recovery":
 		default:
 			return value, fmt.Errorf("unknown capability %s", name)
 		}
@@ -231,7 +231,7 @@ func TestVerifiedConsumerAcceptsCurrentEnvelopeWithoutUpgradingHistoricalIdentit
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		t.Fatal(err)
 	}
-	envelope["schema_version"] = json.RawMessage(`"mulgae-command-result.v26"`)
+	envelope["schema_version"] = json.RawMessage(`"mulgae-command-result.v27"`)
 	raw, err = json.Marshal(envelope)
 	if err != nil {
 		t.Fatal(err)
@@ -244,13 +244,18 @@ func TestVerifiedConsumerAcceptsCurrentEnvelopeWithoutUpgradingHistoricalIdentit
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
 	}
-	result["capabilities"].(map[string]any)["requirements_assessment"] = "v1"
+	capabilities := result["capabilities"].(map[string]any)
+	capabilities["requirements_assessment"] = "v1"
+	capabilities["selective_recovery"] = "v1"
 	data, err = json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodeVerifiedConsumerResult(data); err != nil {
-		t.Fatal(err)
+	if decoded, err := decodeVerifiedConsumerResult(data); err != nil || decoded.Capabilities["selective_recovery"] != "v1" {
+		t.Fatalf("current selective recovery capability was not accepted: %v", err)
+	}
+	if _, err := decodeVerifiedConsumerResult([]byte(`{"capabilities":{"selective_recovery":"v2"}}`)); err == nil {
+		t.Fatal("unknown selective recovery capability version was accepted")
 	}
 	if _, err := decodeVerifiedConsumerEnvelope(raw, "cli", "inspect", true); err == nil {
 		t.Fatal("current contract invented historical identity")

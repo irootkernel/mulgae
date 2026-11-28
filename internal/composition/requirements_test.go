@@ -308,7 +308,7 @@ func TestIntegrationRequirementsPreflightCLIAndMCPRemainProviderFree(t *testing.
 	assertCLI := func(exit int, kind string, reasons []any, result map[string]any) {
 		t.Helper()
 		want := map[string]any{
-			"schema_version": "mulgae-command-result.v26", "command": "review", "completed_at": "2026-09-04T08:00:00.000Z",
+			"schema_version": "mulgae-command-result.v27", "command": "review", "completed_at": "2026-09-04T08:00:00.000Z",
 			"request": map[string]any{
 				"request_id": rejectionRequestID, "command": "review", "target": map[string]any{"kind": "stage", "value": ""},
 				"roles": []any{"logic"}, "role_selection": "explicit", "objective": objective, "requirements_path": path,
@@ -336,7 +336,7 @@ func TestIntegrationRequirementsPreflightCLIAndMCPRemainProviderFree(t *testing.
 	assertCLI(8, "security", []any{map[string]any{
 		"category": "security", "code": "unsafe_source", "retryable": false, "artifact_uri": nil,
 		"message": "Review source admission failed at stage review.source; hint: run mulgae help workflows.",
-	}}, map[string]any{"kind": "review_preflight_failed", "schema_version": "mulgae-review-preflight.v13", "eligible": false})
+	}}, map[string]any{"kind": "review_preflight_failed", "schema_version": "mulgae-review-preflight.v14", "eligible": false})
 	assertNoEffects(3)
 	withReviewToolClient(t, backend, func(call reviewToolCall) {
 		assertMCPReviewWire(t, call("preflight_review", input), "preflight_review", "error", nil, map[string]any{

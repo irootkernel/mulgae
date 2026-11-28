@@ -9,7 +9,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/testsupport/preflightfixture"
 )
 
-func TestReviewPreflightWireMatchesPinnedV13(t *testing.T) {
+func TestReviewPreflightWireMatchesPinnedV14(t *testing.T) {
 	for _, input := range preflightfixture.Cases() {
 		t.Run(input.Name, func(t *testing.T) {
 			fixture := newFoundationFixture(t)
@@ -31,8 +31,8 @@ func TestReviewPreflightWireMatchesPinnedV13(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := map[string]any{"kind": "review_preflight", "preflight": input.Expected(t, false)}
-			if got.Version != "mulgae-command-result.v26" || !reflect.DeepEqual(want, got.Result) {
-				t.Fatalf("CLI preflight differs from pinned v13: keys=%v fixture=%s", len(got.Result), input.Name)
+			if got.Version != "mulgae-command-result.v27" || !reflect.DeepEqual(want, got.Result) {
+				t.Fatalf("CLI preflight differs from pinned v14: keys=%v fixture=%s", len(got.Result), input.Name)
 			}
 		})
 	}

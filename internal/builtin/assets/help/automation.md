@@ -1,7 +1,7 @@
 # Automation, CI, and exit codes
 
-Use `--output json` for a `mulgae-command-result.v26` envelope. Command-result
-v5 through v25 remain available for explicit backward reads; v2/v3/v4 and
+Use `--output json` for a `mulgae-command-result.v27` envelope. Command-result
+v5 through v26 remain available for explicit backward reads; v2/v3/v4 and
 review-preflight v2 are not accepted by this revision. Process exit codes
 remain authoritative:
 
@@ -31,3 +31,9 @@ For incomplete reviews, read the artifact URI and the role reasons. Status and
 inspect can report qualification blocks with zero review attempts. An exact
 run ID returned with `provider_login_required` identifies the terminal
 diagnostic record.
+
+A published resume with incomplete coverage uses exit 4 and carries
+`review_started`, committed artifact URIs and `coverage_status: incomplete`.
+MCP includes `terminal_exit_code: 4`. If login controls a resume with zero
+newly accepted roles, the CLI also exits 4, with null committed URIs and
+`provider_login_required`. MCP returns a typed tool error for that diagnostic.

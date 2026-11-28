@@ -132,6 +132,7 @@ func reportFinalFromCommitted(review query.CommittedReview) (reportFinalDTO, err
 		SchemaVersion     string              `json:"schema_version"`
 		CreatedAt         string              `json:"created_at"`
 		CIReasonCodes     []string            `json:"ci_reason_codes"`
+		Mulgae            reportMulgaeDTO     `json:"mulgae"`
 		Target            reportTargetDTO     `json:"target"`
 		Validation        reportValidationDTO `json:"validation"`
 		SeverityThreshold reportSeverityDTO   `json:"severity_threshold"`
@@ -149,6 +150,13 @@ func reportFinalFromCommitted(review query.CommittedReview) (reportFinalDTO, err
 		final.SeverityThreshold = metadata.SeverityThreshold
 		final.Limitations = metadata.Limitations
 		final.Provenance = metadata.Provenance
+	}
+	if metadata.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
+		final.Mulgae = metadata.Mulgae
+		if parent, ok := review.Lineage().ParentRunID(); ok {
+			value := parent.String()
+			final.ImmutableLineage.ParentRunID = &value
+		}
 	}
 	for _, role := range review.Roles() {
 		attempt, hasAttempt := role.AttemptID()
@@ -198,7 +206,7 @@ func decodeReportStrictObject(raw []byte, destination any) error {
 }
 
 func (final reportFinalDTO) consistentWith(review query.CommittedReview) error {
-	if final.SchemaVersion != artifactwire.ReviewArtifactV1 && final.SchemaVersion != artifactwire.ReviewArtifactV2 && !(artifactwire.LiveReviewFormat(final.SchemaVersion) && review.SourceIdentitySHA256() != "") && (final.SchemaVersion != artifactwire.CompositeReviewArtifactV1 && final.SchemaVersion != artifactwire.CompositeReviewArtifactV2) ||
+	if final.SchemaVersion != artifactwire.ReviewArtifactV1 && final.SchemaVersion != artifactwire.ReviewArtifactV2 && !((artifactwire.LiveReviewFormat(final.SchemaVersion) || final.SchemaVersion == artifactwire.CompositeReviewArtifactV3) && review.SourceIdentitySHA256() != "") && (final.SchemaVersion != artifactwire.CompositeReviewArtifactV1 && final.SchemaVersion != artifactwire.CompositeReviewArtifactV2) ||
 		final.SessionID != review.SessionID().String() ||
 		final.RunID != review.RunID().String() ||
 		final.ReviewID != review.ReviewID().String() ||
@@ -258,9 +266,12 @@ func (final reportFinalDTO) consistentWith(review query.CommittedReview) error {
 		}
 		evidence := finding.Evidence()
 		if review.SourceIdentitySHA256() != "" && len(value.Evidence) == 0 {
-			// Live claims are verified by query against retained source support.
+			sourceSHA256 := review.SourceIdentitySHA256()
+			if origin, ok := review.LiveRoleOrigin(finding.Role()); ok {
+				sourceSHA256 = origin.SourceIdentitySHA256
+			}
 			for _, claim := range evidence {
-				if claim.SourceIdentitySHA256() != review.SourceIdentitySHA256() || claim.TargetSHA256() != "" || claim.Verification() != appevidence.ReceiptVerified {
+				if claim.SourceIdentitySHA256() != sourceSHA256 || claim.TargetSHA256() != "" || claim.Verification() != appevidence.ReceiptVerified {
 					return fmt.Errorf("finding %d live evidence is not bound to source support", index)
 				}
 			}
@@ -359,7 +370,7 @@ func canonicalReportProvenance(
 	if manifest != review.ManifestPath().String() {
 		return reportProvenanceDTO{}, fmt.Errorf("manifest path does not match the committed snapshot")
 	}
-	if review.RunType() == domain.RunTypeComposite {
+	if review.RunType() == domain.RunTypeComposite && review.SourceIdentitySHA256() == "" {
 		if provenance.AggregationPath != "" || provenance.FinalValidationPath != "" {
 			return reportProvenanceDTO{}, fmt.Errorf("composite provenance contains provider validation references")
 		}
@@ -614,6 +625,14 @@ func renderMarkdown(
 		writeField(&output, "Role", string(role.Name()))
 		writeField(&output, "Required", fmt.Sprintf("%t", role.Required()))
 		writeField(&output, "Outcome", role.Outcome())
+		if origin, ok := review.LiveRoleOrigin(role.Name()); ok {
+			writeField(&output, "Origin run ID", origin.RunID)
+			writeField(&output, "Origin source selection SHA-256", origin.SourceIdentitySHA256)
+			writeOptionalField(&output, "Origin publication receipt", origin.PublicationReceipt)
+			if origin.Source.Basis == artifactwire.WorkspaceCount {
+				writeField(&output, "Comparison limit", "Workspace candidate counts do not prove unchanged source bytes.")
+			}
+		}
 		if attemptID, ok := role.AttemptID(); ok {
 			writeField(&output, "Attempt ID", attemptID.String())
 		} else {

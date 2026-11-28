@@ -14,8 +14,9 @@ import (
 )
 
 type cleanupCoordinationProof struct {
-	material  string
-	protected bool
+	material           string
+	protected          bool
+	ownedDrainVerified bool
 }
 
 func coordinationIntentIdentity(stat unix.Stat_t) string {
@@ -54,6 +55,7 @@ func cleanupCoordinationProofAt(fd int, session domain.SessionID, run domain.Run
 	switch record.SchemaVersion {
 	case artifactwire.HaepariLockIntentSchemaV2:
 		proof.protected = record.ObservedRequest == nil || !record.ObservedRequest.State.IsTerminal() || record.LocalDrainState != ports.ReviewLocalDrainNotStarted && record.LocalDrainState != ports.ReviewLocalDrainVerified
+		proof.ownedDrainVerified = !proof.protected && record.LocalDrainState == ports.ReviewLocalDrainVerified
 	case artifactwire.HaepariLockIntentSchemaV3:
 		proof.protected = record.LocalDrainState != ports.ReviewLocalDrainNotStarted && record.LocalDrainState != ports.ReviewLocalDrainVerified
 	default:

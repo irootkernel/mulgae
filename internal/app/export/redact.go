@@ -31,8 +31,12 @@ var (
 
 func validateProjection(source VerifiedSourceProjection, options BuildOptions) error {
 	live := source.LiveSource != nil
+	liveComposite := artifactwire.LiveCompositePair(source.Review.SchemaVersion, source.Run.SchemaVersion)
+	if liveComposite && !live {
+		return fmt.Errorf("%w: missing live composite identity", ErrMalformedProjection)
+	}
 	if live {
-		if !artifactwire.LiveOrdinaryPair(source.Review.SchemaVersion, source.Run.SchemaVersion) || !source.LiveSource.Identity.Valid() || source.SourceIdentity.SourceTargetSHA256 != "" || source.CurrentIdentity.TargetSHA256 != "" || source.SourceIdentity.SourceIdentitySHA256 != source.LiveSource.Identity.SHA256() || source.CurrentIdentity.SourceIdentitySHA256 != source.LiveSource.Identity.SHA256() {
+		if !liveComposite && !artifactwire.LiveOrdinaryPair(source.Review.SchemaVersion, source.Run.SchemaVersion) || !source.LiveSource.Identity.Valid() || source.SourceIdentity.SourceTargetSHA256 != "" || source.CurrentIdentity.TargetSHA256 != "" || !liveComposite && source.SourceIdentity.SourceIdentitySHA256 != source.LiveSource.Identity.SHA256() || source.CurrentIdentity.SourceIdentitySHA256 != source.LiveSource.Identity.SHA256() {
 			return fmt.Errorf("%w: live selection identity", ErrMalformedProjection)
 		}
 		if len(source.BinaryEvidence) != len(source.LiveSource.BinaryEvidence) {
@@ -44,6 +48,11 @@ func validateProjection(source VerifiedSourceProjection, options BuildOptions) e
 			file, fileErr := ports.NewLiveSourceFile(path, image.Bytes, image.MediaType)
 			if err != nil || fileErr != nil || file.SHA256() != image.SHA256 || image.Side != expected.Side || image.Path != expected.Path || image.SHA256 != expected.SHA256 || image.MediaType != expected.MediaType || len(image.Bytes) != expected.ByteLength || !source.LiveSource.Identity.SupportsSide(evidence.Side(image.Side)) {
 				return fmt.Errorf("%w: selected binary evidence", ErrMalformedProjection)
+			}
+			if image.ObservationSHA256 != expected.ObservationSHA256 ||
+				liveComposite && !sha256Pattern.MatchString(image.ObservationSHA256) ||
+				!liveComposite && image.ObservationSHA256 != "" {
+				return fmt.Errorf("%w: binary observation receipt", ErrMalformedProjection)
 			}
 		}
 	} else if artifactwire.LiveReviewFormat(source.Review.SchemaVersion) || artifactwire.LiveManifestFormat(source.Run.SchemaVersion) || source.SourceIdentity.SourceIdentitySHA256 != "" || source.CurrentIdentity.SourceIdentitySHA256 != "" || len(source.BinaryEvidence) != 0 {
@@ -70,7 +79,7 @@ func validateProjection(source VerifiedSourceProjection, options BuildOptions) e
 	if err := validateCurrentIdentity(source.CurrentIdentity); err != nil {
 		return err
 	}
-	findings := make(map[string]struct{}, len(source.Findings))
+	findings := make(map[string]*FindingOrigin, len(source.Findings))
 	for _, finding := range source.Findings {
 		if !findingIDPattern.MatchString(finding.ID) || !sha256Pattern.MatchString(finding.Fingerprint) {
 			return fmt.Errorf("%w: finding", ErrMalformedProjection)
@@ -78,13 +87,32 @@ func validateProjection(source VerifiedSourceProjection, options BuildOptions) e
 		if _, exists := findings[finding.ID]; exists {
 			return fmt.Errorf("%w: duplicate finding", ErrMalformedProjection)
 		}
-		findings[finding.ID] = struct{}{}
+		if liveComposite != (finding.Origin != nil) {
+			return fmt.Errorf("%w: finding origin inventory", ErrMalformedProjection)
+		}
+		if origin := finding.Origin; origin != nil {
+			if !idPatterns["session"].MatchString(origin.SessionID) || !idPatterns["run"].MatchString(origin.RunID) ||
+				!idPatterns["review"].MatchString(origin.ReviewID) || !findingIDPattern.MatchString(origin.FindingID) ||
+				!sha256Pattern.MatchString(origin.SourceSHA256) || !sha256Pattern.MatchString(origin.PublicationReceipt) {
+				return fmt.Errorf("%w: finding origin identity", ErrMalformedProjection)
+			}
+		}
+		findings[finding.ID] = finding.Origin
 	}
 	sourceFindingBound := source.SourceIdentity.FindingID == ""
 	for _, item := range source.Evidence {
 		identityValid := sha256Pattern.MatchString(item.SourceTargetSHA256) && sha256Pattern.MatchString(item.TargetSHA256) && item.SourceIdentitySHA256 == ""
 		if live {
 			identityValid = item.SourceTargetSHA256 == "" && item.TargetSHA256 == "" && item.SourceIdentitySHA256 == source.LiveSource.Identity.SHA256() && item.SourceSessionID == source.SessionID && item.SourceRunID == source.RunID && item.SourceReviewID == source.ReviewID && source.LiveSource.Identity.SupportsSide(evidence.Side(item.Side))
+		}
+		if liveComposite {
+			origin := findings[item.FindingID]
+			identityValid = origin != nil && item.SourceTargetSHA256 == "" && item.TargetSHA256 == "" &&
+				item.SourceSessionID == origin.SessionID && item.SourceRunID == origin.RunID && item.SourceReviewID == origin.ReviewID &&
+				item.SourceFindingID == origin.FindingID && item.SourceIdentitySHA256 == origin.SourceSHA256 &&
+				item.SourcePublicationReceipt == origin.PublicationReceipt && source.LiveSource.Identity.SupportsSide(evidence.Side(item.Side))
+		} else if item.SourcePublicationReceipt != "" {
+			identityValid = false
 		}
 		if !findingIDPattern.MatchString(item.FindingID) || !idPatterns["session"].MatchString(item.SourceSessionID) || !idPatterns["run"].MatchString(item.SourceRunID) || !idPatterns["review"].MatchString(item.SourceReviewID) || !findingIDPattern.MatchString(item.SourceFindingID) || !identityValid || !sha256Pattern.MatchString(item.SourceExcerptSHA256) || !sha256Pattern.MatchString(item.CurrentExcerptSHA256) || !canonicalPathPattern.MatchString(item.Path) || item.LineStart < 1 || item.LineEnd < item.LineStart || !validSide(item.Side) || !validVerification(item.Verification) {
 			return fmt.Errorf("%w: evidence", ErrMalformedProjection)
@@ -98,6 +126,11 @@ func validateProjection(source VerifiedSourceProjection, options BuildOptions) e
 	}
 	if !sourceFindingBound {
 		return fmt.Errorf("%w: source identity does not bind exported evidence", ErrMalformedProjection)
+	}
+	if liveComposite && len(source.Evidence) == 0 && source.SourceIdentity != (SourceIdentity{
+		SessionID: source.SessionID, RunID: source.RunID, ReviewID: source.ReviewID, SourceIdentitySHA256: source.LiveSource.Identity.SHA256(),
+	}) {
+		return fmt.Errorf("%w: empty composite source summary", ErrMalformedProjection)
 	}
 	compositeWithoutEvidence := (source.Review.SchemaVersion == artifactwire.CompositeReviewArtifactV1 || source.Review.SchemaVersion == artifactwire.CompositeReviewArtifactV2) &&
 		(source.Run.SchemaVersion == artifactwire.CompositeRunManifestV1 || source.Run.SchemaVersion == artifactwire.CompositeRunManifestV2) &&

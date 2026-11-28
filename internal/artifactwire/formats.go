@@ -30,10 +30,14 @@ const (
 	CompositeReviewArtifactV1Schema = "https://mulgae.local/schemas/mulgae-composite-review-artifact.v1.schema.json"
 	CompositeReviewArtifactV2       = "mulgae-composite-review-artifact.v2"
 	CompositeReviewArtifactV2Schema = "https://mulgae.local/schemas/mulgae-composite-review-artifact.v2.schema.json"
+	CompositeReviewArtifactV3       = "mulgae-composite-review-artifact.v3"
+	CompositeReviewArtifactV3Schema = "https://mulgae.local/schemas/mulgae-composite-review-artifact.v3.schema.json"
 	CompositeRunManifestV1          = "mulgae-composite-run-manifest.v1"
 	CompositeRunManifestV1Schema    = "https://mulgae.local/schemas/mulgae-composite-run-manifest.v1.schema.json"
 	CompositeRunManifestV2          = "mulgae-composite-run-manifest.v2"
 	CompositeRunManifestV2Schema    = "https://mulgae.local/schemas/mulgae-composite-run-manifest.v2.schema.json"
+	CompositeRunManifestV3          = "mulgae-composite-run-manifest.v3"
+	CompositeRunManifestV3Schema    = "https://mulgae.local/schemas/mulgae-composite-run-manifest.v3.schema.json"
 	PublicationJournalV1            = "mulgae-publication-journal.v1"
 	PublicationStatusV1             = "mulgae-publication-status.v1"
 	PublicationEpochV1              = "mulgae-publication-epoch.v1"
@@ -71,9 +75,13 @@ func LiveReviewFormat(version string) bool {
 	}
 }
 
+func LiveCompositePair(review, manifest string) bool {
+	return review == CompositeReviewArtifactV3 && manifest == CompositeRunManifestV3
+}
+
 func LiveManifestFormat(version string) bool {
 	switch version {
-	case RunManifestV3, RunManifestV4, RunManifestV5, RunManifestV6:
+	case RunManifestV3, RunManifestV4, RunManifestV5, RunManifestV6, CompositeRunManifestV3:
 		return true
 	default:
 		return false
@@ -82,7 +90,7 @@ func LiveManifestFormat(version string) bool {
 
 func ReviewHasRequirementsBinding(version string) bool {
 	switch version {
-	case ReviewArtifactV4, ReviewArtifactV5, ReviewArtifactV6:
+	case ReviewArtifactV4, ReviewArtifactV5, ReviewArtifactV6, CompositeReviewArtifactV3:
 		return true
 	default:
 		return false
@@ -91,7 +99,7 @@ func ReviewHasRequirementsBinding(version string) bool {
 
 func ManifestHasRequirementsBinding(version string) bool {
 	switch version {
-	case RunManifestV4, RunManifestV5, RunManifestV6:
+	case RunManifestV4, RunManifestV5, RunManifestV6, CompositeRunManifestV3:
 		return true
 	default:
 		return false
@@ -100,18 +108,24 @@ func ManifestHasRequirementsBinding(version string) bool {
 
 // QualificationPairCompatible only adds the v5 pairing constraint to historical store rules.
 func QualificationPairCompatible(review, manifest string) bool {
+	if review == CompositeReviewArtifactV3 || manifest == CompositeRunManifestV3 {
+		return review == CompositeReviewArtifactV3 && manifest == CompositeRunManifestV3
+	}
 	return !ReviewHasQualificationBlocks(review) && !ManifestHasQualificationBlocks(manifest) || LiveOrdinaryPair(review, manifest)
 }
 
 func ReviewHasQualificationBlocks(version string) bool {
-	return version == ReviewArtifactV5 || version == ReviewArtifactV6
+	return version == ReviewArtifactV5 || version == ReviewArtifactV6 || version == CompositeReviewArtifactV3
 }
 
 func ManifestHasQualificationBlocks(version string) bool {
-	return version == RunManifestV5 || version == RunManifestV6
+	return version == RunManifestV5 || version == RunManifestV6 || version == CompositeRunManifestV3
 }
 
 func LiveSupportIndexVersion(manifest string) string {
+	if manifest == CompositeRunManifestV3 {
+		return SupportIndexV6
+	}
 	if manifest == RunManifestV6 {
 		return SupportIndexV5
 	}

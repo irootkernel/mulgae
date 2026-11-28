@@ -287,8 +287,16 @@ func (store *PublicationStore) ObserveRun(ctx context.Context, request ports.Obs
 	}
 
 	var result ports.PublicationObservation
-	err := store.withLock(ctx, request.Run().Root(), func() error {
-		observation, _, observeErr := store.observeLocked(ctx, request)
+	if request.ExactInspection() {
+		err := store.WithResumePreflightStore(ctx, request.Run().Root(), func(view ResumePreflightStore) error {
+			var readErr error
+			result, readErr = view.ObserveRun(ctx, request)
+			return readErr
+		})
+		return result, err
+	}
+	err := store.withLockContext(ctx, request.Run().Root(), func(tx context.Context) error {
+		observation, _, observeErr := store.observeLocked(tx, request)
 		result = observation
 		return observeErr
 	})
@@ -507,6 +515,14 @@ func (store *PublicationStore) ReadAuxiliaryArtifact(ctx context.Context, reques
 	}
 
 	var result ports.ImmutablePublicationArtifact
+	if request.ExactInspection() {
+		err := store.WithResumePreflightStore(ctx, request.Run().Root(), func(view ResumePreflightStore) error {
+			var readErr error
+			result, readErr = view.ReadAuxiliaryArtifact(ctx, request)
+			return readErr
+		})
+		return result, err
+	}
 	err := store.withLock(ctx, request.Run().Root(), func() error {
 		var err error
 		result, err = readPublicationAuxiliary(request)
@@ -547,13 +563,13 @@ func (store *PublicationStore) PrepareComposite(ctx context.Context, request por
 	}
 
 	var result ports.PreparedComposite
-	err := store.withLock(ctx, request.Composite().Run().Root(), func() error {
+	err := store.withLockContext(ctx, request.Composite().Run().Root(), func(tx context.Context) error {
 		composite := request.Composite()
 		observe, err := ports.NewObserveRunRequest(composite.Run(), publicationMaximumReadBytes)
 		if err != nil {
 			return fmt.Errorf("prepare composite: immutable observation request: %w", err)
 		}
-		_, _, _, p2Present, p2Err := store.discoverImmutableP2(ctx, observe, adoptPublication)
+		_, _, _, p2Present, p2Err := store.discoverImmutableP2(tx, observe, adoptPublication)
 		if p2Present {
 			if p2Err != nil {
 				return fmt.Errorf("prepare composite: immutable P2 namespace is unsafe: %w", p2Err)
@@ -572,6 +588,10 @@ func (store *PublicationStore) PrepareComposite(ctx context.Context, request por
 			return fmt.Errorf("prepare composite: validated candidate: %w", err)
 		}
 		if err := store.validateCompositePayload(ctx, composite, candidateFile.bytes); err != nil {
+			return err
+		}
+		if err := store.checkLiveResumeCommit(tx, composite.Run(), composite.Manifest(), composite.LineageEdge(),
+			composite.Epoch().Record(), candidateFile.bytes, composite.Epoch().Value(), true); err != nil {
 			return err
 		}
 
@@ -1353,7 +1373,15 @@ func (store *PublicationStore) ReplaceMutable(ctx context.Context, request ports
 			return fmt.Errorf("replace mutable: close replacement: %w", err)
 		}
 		if syncErr != nil {
+			if request.Document() == ports.MutablePublicationJournal {
+				syncErr = errors.Join(syncErr, abortActiveResumePublication(request.Run()))
+			}
 			return fmt.Errorf("replace mutable: replaced but undurable: %w", syncErr)
+		}
+		if request.Document() == ports.MutablePublicationJournal {
+			if err := recordCommittedResumeJournal(request); err != nil {
+				return err
+			}
 		}
 		built, err := ports.NewMutableReplaceResult(request, result.Receipt(), ports.MutableReplaceDurable)
 		if err != nil {
@@ -1397,7 +1425,7 @@ func (store *PublicationStore) CommitPreparedComposite(ctx context.Context, prep
 	}
 
 	var result ports.CompositeCommitResult
-	err := store.withLock(ctx, prepared.Composite().Run().Root(), func() error {
+	err := store.withLockContext(ctx, prepared.Composite().Run().Root(), func(tx context.Context) error {
 		composite := prepared.Composite()
 		finalFile, err := readPublicationFile(composite.Run().Root(), composite.Final().Path(), publicationMaximumReadBytes)
 		if err != nil {
@@ -1430,9 +1458,16 @@ func (store *PublicationStore) CommitPreparedComposite(ctx context.Context, prep
 		if err := store.validateCompositePayload(ctx, composite, finalFile.bytes); err != nil {
 			return err
 		}
+		if err := store.checkLiveResumeCommit(tx, composite.Run(), composite.Manifest(), composite.LineageEdge(),
+			composite.Epoch().Record(), finalFile.bytes, composite.Epoch().Value(), false); err != nil {
+			return err
+		}
 		moved, moveErr := store.resumePreparedComposite(composite.Run(), members)
 		if moved.Valid() {
 			result = moved
+		}
+		if moveErr != nil {
+			moveErr = errors.Join(moveErr, abortActiveResumePublication(composite.Run()))
 		}
 		return moveErr
 	})
@@ -1820,12 +1855,20 @@ func (store *PublicationStore) ReadCommittedSnapshot(ctx context.Context, reques
 	}
 
 	var result ports.CommittedPublicationSnapshot
-	err := store.withLock(ctx, request.Run().Root(), func() error {
+	if request.ExactInspection() {
+		err := store.WithResumePreflightStore(ctx, request.Run().Root(), func(view ResumePreflightStore) error {
+			var readErr error
+			result, readErr = view.ReadCommittedSnapshot(ctx, request)
+			return readErr
+		})
+		return result, err
+	}
+	err := store.withLockContext(ctx, request.Run().Root(), func(tx context.Context) error {
 		observe, err := ports.NewObserveRunRequest(request.Run(), request.MaxReadBytes())
 		if err != nil {
 			return fmt.Errorf("read committed snapshot: observation request: %w", err)
 		}
-		observation, snapshot, err := store.observeLocked(ctx, observe)
+		observation, snapshot, err := store.observeLocked(tx, observe)
 		if err != nil {
 			return err
 		}
@@ -1857,7 +1900,7 @@ func (store *PublicationStore) WriteCorruptionDiagnostic(ctx context.Context, re
 	}
 
 	var result ports.CorruptionDiagnosticResult
-	err := store.withLock(ctx, request.Run().Root(), func() error {
+	err := store.withLockContext(ctx, request.Run().Root(), func(tx context.Context) error {
 		observeRequest, err := ports.NewObserveRunRequest(
 			request.Run(),
 			publicationMaximumReadBytes,
@@ -1865,7 +1908,7 @@ func (store *PublicationStore) WriteCorruptionDiagnostic(ctx context.Context, re
 		if err != nil {
 			return fmt.Errorf("write corruption diagnostic: observation request: %w", err)
 		}
-		current, _, err := store.observeLocked(ctx, observeRequest)
+		current, _, err := store.observeLocked(tx, observeRequest)
 		if err != nil {
 			return fmt.Errorf("write corruption diagnostic: re-observe: %w", err)
 		}
@@ -1974,7 +2017,23 @@ func (store *PublicationStore) WithNextPublicationEpoch(
 		return errors.New("next publication epoch: nil callback")
 	}
 	return store.withLockContext(ctx, root, func(commitCtx context.Context) error {
-		epoch, err := nextPublicationEpoch(root)
+		pins, err := observeResumePins(root)
+		if err != nil {
+			return err
+		}
+		var reserved uint64
+		seen := make(map[uint64]bool, len(pins))
+		for _, pin := range pins {
+			if pin.Reservation != nil {
+				epoch := pin.Reservation.Epoch
+				if seen[epoch] {
+					return errors.New("duplicate resume epoch reservation")
+				}
+				seen[epoch] = true
+				reserved = max(reserved, epoch)
+			}
+		}
+		epoch, err := nextPublicationEpoch(root, reserved)
 		if err != nil {
 			return fmt.Errorf("next publication epoch: scan: %w", err)
 		}
@@ -2024,14 +2083,17 @@ func (store *PublicationStore) withLockContext(ctx context.Context, root ports.A
 	return nil
 }
 
-func nextPublicationEpoch(root ports.AnchoredRoot) (uint64, error) {
+func nextPublicationEpoch(root ports.AnchoredRoot, reserved uint64) (uint64, error) {
 	epochsPath, err := ports.NewSafeRelativePath("store/epochs")
 	if err != nil {
 		return 0, fmt.Errorf("epoch directory path: %w", err)
 	}
 	directory, err := walkPrivateDirectory(root, strings.Split(epochsPath.String(), "/"), false)
 	if errors.Is(err, unix.ENOENT) {
-		return 1, nil
+		if reserved == ^uint64(0) {
+			return 0, errors.New("epoch overflow")
+		}
+		return reserved + 1, nil
 	}
 	if err != nil {
 		return 0, fmt.Errorf("open epoch directory: %w", err)
@@ -2067,7 +2129,7 @@ func nextPublicationEpoch(root ports.AnchoredRoot) (uint64, error) {
 		return 0, fmt.Errorf("close epoch directory: %w", err)
 	}
 	scanClosed = true
-	return resolveNextPublicationEpoch(root, epochsPath, directory, identity, highest)
+	return resolveNextPublicationEpoch(root, epochsPath, directory, identity, max(highest, reserved))
 }
 
 // scanPublicationEpochDirectory streams the epoch directory in bounded
@@ -2868,11 +2930,11 @@ func (store *PublicationStore) validatePublicationSchema(
 		finalFamily := schema == store.finalSchema || schema == store.compositeFinalSchema
 		selected := ""
 		switch envelope.SchemaVersion {
-		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.RunManifestV5, artifactwire.RunManifestV6, artifactwire.CompositeRunManifestV2:
+		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.RunManifestV5, artifactwire.RunManifestV6, artifactwire.CompositeRunManifestV2, artifactwire.CompositeRunManifestV3:
 			if manifestFamily {
 				selected = envelope.SchemaVersion
 			}
-		case artifactwire.ReviewArtifactV2, artifactwire.ReviewArtifactV3, artifactwire.ReviewArtifactV4, artifactwire.ReviewArtifactV5, artifactwire.ReviewArtifactV6, artifactwire.CompositeReviewArtifactV2:
+		case artifactwire.ReviewArtifactV2, artifactwire.ReviewArtifactV3, artifactwire.ReviewArtifactV4, artifactwire.ReviewArtifactV5, artifactwire.ReviewArtifactV6, artifactwire.CompositeReviewArtifactV2, artifactwire.CompositeReviewArtifactV3:
 			if finalFamily {
 				selected = envelope.SchemaVersion
 			}
@@ -3202,6 +3264,7 @@ const (
 	adoptPublication immutableP2Mode = iota
 	inspectPublicationForCleanup
 	inspectPublicationForResume
+	inspectPublicationForSettlement
 )
 
 func (store *PublicationStore) discoverImmutableP2(
@@ -3318,14 +3381,31 @@ func (store *PublicationStore) discoverImmutableP2(
 	); err != nil {
 		return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, err
 	}
-	if mode != adoptPublication {
-		if mode == inspectPublicationForResume || manifestFacts.schemaVersion == artifactwire.RunManifestV6 {
-			if err := confirmPublicationDurabilityProof(request, facts, manifestFile.bytes); err != nil {
+	switch mode {
+	case inspectPublicationForSettlement:
+		witness, err := readPublicationDurabilityWitness(request, facts, manifestFile.bytes)
+		if err != nil {
+			return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, err
+		}
+		if err := store.confirmResumePublicationDurability(ctx, request.Run(), snapshot, witness); err != nil {
+			return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, errors.Join(errResumeJournalNotDurable, err)
+		}
+	case inspectPublicationForResume, inspectPublicationForCleanup:
+		live := manifestFacts.schemaVersion == artifactwire.CompositeRunManifestV3
+		if mode == inspectPublicationForResume || manifestFacts.schemaVersion == artifactwire.RunManifestV6 || live {
+			if err := confirmPublicationDurabilityProof(request, facts, snapshot, live); err != nil {
 				return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, err
 			}
 		}
-	} else if err := store.adoptCommittedSnapshot(request.Run(), snapshot); err != nil {
-		return ports.PublicationObservation{}, nil, publicationObservationFiles{}, false, nil
+	case adoptPublication:
+		if manifestFacts.schemaVersion == artifactwire.CompositeRunManifestV3 {
+			if err := store.checkLiveResumeAdoption(ctx, request, facts, snapshot); err != nil {
+				return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, err
+			}
+		}
+		if err := store.adoptCommittedSnapshot(request.Run(), snapshot); err != nil {
+			return ports.PublicationObservation{}, nil, publicationObservationFiles{}, false, nil
+		}
 	}
 	files, err := observeP2MutableDocuments(request)
 	if err != nil {
@@ -3668,6 +3748,15 @@ func (store *PublicationStore) observeWithJournal(ctx context.Context, request p
 			}
 			return publicationAmbiguity(files, []string{"composite_mismatch"})
 		}
+		manifestFacts, err := parsePublicationManifestFacts(manifestFile.bytes)
+		if err != nil {
+			return publicationAmbiguity(files, []string{"composite_mismatch"})
+		}
+		if manifestFacts.schemaVersion == artifactwire.CompositeRunManifestV3 {
+			if err := store.checkLiveResumeAdoption(ctx, request, facts, snapshot); err != nil {
+				return publicationAmbiguity(files, []string{"resume_protection_unverified"})
+			}
+		}
 		if err := store.adoptCommittedSnapshot(request.Run(), snapshot); err != nil {
 			material, materialErr := store.recoverCompositeMaterial(
 				ctx,
@@ -3697,7 +3786,14 @@ func (store *PublicationStore) observeWithJournal(ctx context.Context, request p
 			}
 			return observation, nil, nil
 		}
-		material, err := ports.NewPublicationRecoveryMaterialWithCommittedSnapshot(snapshot.Final(), *files.journal, *files.status, snapshot)
+		status, err := ports.NewMissingMutablePublicationDocument(ports.MutablePublicationStatus, publicationStatusPath(request.Run()))
+		if err != nil {
+			return publicationAmbiguity(files, []string{"p2_mutable_material_invalid"})
+		}
+		if files.status != nil {
+			status = *files.status
+		}
+		material, err := ports.NewPublicationRecoveryMaterialWithCommittedSnapshot(snapshot.Final(), *files.journal, status, snapshot)
 		if err != nil {
 			return publicationAmbiguity(files, []string{"p2_mutable_material_invalid"})
 		}
@@ -4351,11 +4447,14 @@ func (store *PublicationStore) validateCommittedSnapshot(
 	if err := validatePublicationQualificationBindings(finalFacts.schemaVersion, finalFile.bytes, manifestFile.bytes); err != nil {
 		return ports.CommittedPublicationSnapshot{}, err
 	}
-	if err := store.validateOrdinaryRecovery(ctx, run, finalFacts.schemaVersion, manifestFile.bytes, finalFile.bytes); err != nil {
+	if err := store.validateLiveRecovery(ctx, run, finalFacts.schemaVersion, manifestFile.bytes, finalFile.bytes); err != nil {
 		return ports.CommittedPublicationSnapshot{}, err
 	}
 	lineage, err := parsePublicationLineage(edgeFile.bytes)
 	if err != nil {
+		return ports.CommittedPublicationSnapshot{}, err
+	}
+	if err := validateLiveCompositeLineage(finalFacts.schemaVersion, finalFile.bytes, lineage); err != nil {
 		return ports.CommittedPublicationSnapshot{}, err
 	}
 	epoch, err := parsePublicationEpoch(epochFile.bytes)
@@ -4423,12 +4522,15 @@ func (store *PublicationStore) validateCompositePayload(ctx context.Context, req
 	if err := validatePublicationQualificationBindings(finalFacts.schemaVersion, finalBytes, request.Manifest().Bytes()); err != nil {
 		return fmt.Errorf("commit composite: %w", err)
 	}
-	if err := store.validateOrdinaryRecovery(ctx, request.Run(), finalFacts.schemaVersion, request.Manifest().Bytes(), finalBytes); err != nil {
+	if err := store.validateLiveRecovery(ctx, request.Run(), finalFacts.schemaVersion, request.Manifest().Bytes(), finalBytes); err != nil {
 		return err
 	}
 	lineage, err := parsePublicationLineage(request.LineageEdge().Bytes())
 	if err != nil {
 		return fmt.Errorf("commit composite: lineage wire: %w", err)
+	}
+	if err := validateLiveCompositeLineage(finalFacts.schemaVersion, finalBytes, lineage); err != nil {
+		return err
 	}
 	epoch, err := parsePublicationEpoch(request.Epoch().Record().Bytes())
 	if err != nil {

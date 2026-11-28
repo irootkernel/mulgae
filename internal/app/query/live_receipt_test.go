@@ -37,8 +37,9 @@ func TestLiveReceiptPreservesLegacyMeaningAndBindsSourceSelection(t *testing.T) 
 			r.CaptureIdentity = legacy.TargetSHA256
 		},
 		"absent source":   func(r *InspectionReceipt) { r.SourceIdentitySHA256 = "" },
-		"unknown version": func(r *InspectionReceipt) { r.SchemaVersion = "mulgae-publication-receipt.v3" },
+		"unknown version": func(r *InspectionReceipt) { r.SchemaVersion = "mulgae-publication-receipt.v99" },
 		"child lineage":   func(r *InspectionReceipt) { r.RunType = "rerun" },
+		"composite run":   func(r *InspectionReceipt) { r.RunType = string(domain.RunTypeComposite) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := live
@@ -56,6 +57,25 @@ func TestLiveReceiptPreservesLegacyMeaningAndBindsSourceSelection(t *testing.T) 
 	changed, _ := live.Identity()
 	if changed == identity {
 		t.Fatal("receipt omitted selection identity")
+	}
+}
+
+func TestLiveCompositeReceiptAndRequirementsPage(t *testing.T) {
+	raw, err := os.ReadFile("../../builtin/assets/examples/publication-receipt.v3.valid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := DecodeInspectionReceipt(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := (CommittedReview{}).requirementsPage(receipt, 0, "")
+	if err != nil || page.SchemaVersion != LiveCompositeRequirementsReadVersion || page.Receipt != receipt {
+		t.Fatalf("composite requirements page: %#v, %v", page, err)
+	}
+	receipt.RunType = string(domain.RunTypeReview)
+	if _, err := receipt.Identity(); err == nil {
+		t.Fatal("composite receipt admitted ordinary review")
 	}
 }
 

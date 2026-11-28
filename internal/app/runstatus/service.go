@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/irootkernel/mulgae/internal/app/recovery"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -21,6 +22,7 @@ type RoleReportURI struct {
 // Final artifacts, axes and role reports require independently verified P2
 // support. Transports retain their field-presence and projection validation.
 type PublicationStatus struct {
+	CompositeAttempts    []artifactwire.CompositeAttempt
 	SelectedRoles        []domain.Role
 	RoleFailures         []domain.RoleFailure
 	FailedRunRecovery    recovery.Status

@@ -565,6 +565,9 @@ func (observation FileIdentityObservation) SHA256() string       { return observ
 // IdentityObservationFailureKind classifies failures that are safe for
 // provider-family scoped admission handling. Unknown failures remain ordinary
 // errors and must not be downgraded by callers.
+// ErrProviderDiscoveryDrainUnverified means a discovery process may still be live.
+var ErrProviderDiscoveryDrainUnverified = errors.New("provider discovery process termination is unverified")
+
 type IdentityObservationFailureKind string
 
 const (

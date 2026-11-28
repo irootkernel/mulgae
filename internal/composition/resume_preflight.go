@@ -59,12 +59,56 @@ func (reader resumeParentReader) ReadResumeParent(ctx context.Context, artifactR
 		if err != nil {
 			return err
 		}
-		parent, err = reviewrun.NewResumeParent(reviewrun.ResumeParentInput{SessionID: session, RunID: id, Receipt: material.Receipt,
+		reviewID, _ := domain.ParseReviewID(material.Inspection.ReviewID)
+		parent, err = reviewrun.NewResumeParent(reviewrun.ResumeParentInput{SessionID: session, RunID: id, ReviewID: reviewID, Receipt: material.Receipt,
 			Binding: binding, Source: source, Policy: document.Policy, Inputs: document.Inputs, Accepted: material.Accepted,
 			Pending: material.Pending, Requirements: material.Requirements})
 		return err
 	})
 	return parent, err
+}
+
+func (reader resumeParentReader) PinResumeExecution(ctx context.Context, child ports.PublicationRun, parent reviewrun.ResumeParent) (reviewrun.ResumeExecutionPin, *coreapp.LiveCompositeParentMaterial, error) {
+	identity, binding := parent.Identity()
+	id, err := domain.ParseRunID(identity.RunID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var material *coreapp.LiveCompositeParentMaterial
+	pin, err := reader.store.PinResume(ctx, child, identity, binding, func(tx context.Context, _ filesystem.ResumePreflightStore) error {
+		verified, err := reader.readProtectedMaterial(tx, child.Root(), id)
+		if err != nil {
+			return err
+		}
+		if verified.Parent != identity || verified.Recovery.ProjectBinding == nil || *verified.Recovery.ProjectBinding != binding.String() {
+			return fmt.Errorf("resume parent changed under the store transaction")
+		}
+		material = verified
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return pin, material, nil
+}
+
+func (reader resumeParentReader) readProtectedMaterial(ctx context.Context, root ports.AnchoredRoot, id domain.RunID) (material *coreapp.LiveCompositeParentMaterial, err error) {
+	err = reader.store.WithResumePreflightStore(ctx, root, func(view filesystem.ResumePreflightStore) error {
+		service, err := query.NewService(view, reader.validator, ports.PublicationStructuredMemberMaxBytes)
+		if err != nil {
+			return err
+		}
+		verified, err := service.ReadResumeParentMaterial(ctx, root, id)
+		if err != nil {
+			return err
+		}
+		if verified.Material == nil || len(verified.Accepted) == 0 || len(verified.Pending) == 0 {
+			return fmt.Errorf("resume parent is missing verified partial material")
+		}
+		material = verified.Material
+		return nil
+	})
+	return material, err
 }
 
 type resumeGuideObserver struct {

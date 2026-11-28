@@ -276,6 +276,9 @@ func DiscoverConfiguredProviderProfiles(ctx context.Context, inspector ports.Env
 		}
 		profile, err := DiscoverProviderProfileWithOverride(ctx, inspector, family, paths[0], excluded...)
 		if err != nil {
+			if errors.Is(err, ports.ErrProviderDiscoveryDrainUnverified) {
+				return nil, err
+			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}

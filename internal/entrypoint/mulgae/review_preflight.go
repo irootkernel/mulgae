@@ -11,7 +11,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/domain"
 )
 
-const reviewPreflightSchemaVersion = "mulgae-review-preflight.v13"
+const reviewPreflightSchemaVersion = "mulgae-review-preflight.v14"
 
 type reviewPreflightWire struct {
 	Requirements         *requirementsPreflightWire     `json:"requirements"`

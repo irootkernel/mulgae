@@ -28,6 +28,7 @@ type CommittedReview struct {
 	roleFailures       []domain.RoleFailure
 	requirements       *verifiedRequirements
 	liveSource         *evidence.LiveSourceRead
+	liveComposition    *artifactwire.LiveComposition
 	compositeSupport   *compositesupport.Document
 	compositeArtifacts map[string]ports.ImmutablePublicationArtifact
 	sessionID          domain.SessionID
@@ -682,6 +683,7 @@ func (item Evidence) Verification() evidence.ReceiptStatus { return item.verific
 // artifact details are present only after an independent P2 committed read.
 // RoleReportURIs are present only after support-indexed artifact verification.
 type RunStatus struct {
+	compositeAttempts []CompositeAttempt
 	roleFailures      []domain.RoleFailure
 	selectedRoles     []domain.Role
 	failedRunRecovery recovery.Status
@@ -699,6 +701,10 @@ type RunStatus struct {
 	finalPath         ports.SafeRelativePath
 	hasFinalPath      bool
 	roleReportURIs    []RoleReportURI
+}
+
+func (status RunStatus) CompositeAttempts() []CompositeAttempt {
+	return append([]CompositeAttempt(nil), status.compositeAttempts...)
 }
 
 // Status is the report-facing alias for one safe run status projection.
@@ -752,30 +758,31 @@ func (status RunStatus) RoleReportURIs() []RoleReportURI {
 }
 
 type finalDTO struct {
-	RecoverySupport            json.RawMessage      `json:"recovery_support,omitempty"`
-	RequirementsSupport        json.RawMessage      `json:"requirements_support,omitempty"`
-	SchemaVersion              string               `json:"schema_version"`
-	SessionID                  string               `json:"session_id"`
-	RunID                      string               `json:"run_id"`
-	ReviewID                   string               `json:"review_id"`
-	RunType                    string               `json:"run_type"`
-	CreatedAt                  string               `json:"created_at"`
-	Mulgae                     finalMulgaeDTO       `json:"mulgae"`
-	ImmutableLineage           lineageDTO           `json:"immutable_lineage"`
-	FollowupOutcome            *followupOutcomeDTO  `json:"followup_outcome"`
-	Target                     finalTargetDTO       `json:"target"`
-	Validation                 finalValidationDTO   `json:"validation"`
-	ContentVerdict             string               `json:"content_verdict"`
-	CoverageStatus             string               `json:"coverage_status"`
-	StructuredExtractionStatus string               `json:"structured_extraction_status"`
-	PublicationStatus          string               `json:"publication_status"`
-	CIDecision                 string               `json:"ci_decision"`
-	CIReasonCodes              []string             `json:"ci_reason_codes"`
-	SeverityThreshold          severityThresholdDTO `json:"severity_threshold"`
-	RoleOutcomes               []finalRoleDTO       `json:"role_outcomes"`
-	Findings                   []finalFindingDTO    `json:"findings"`
-	Limitations                []string             `json:"limitations"`
-	Provenance                 provenanceDTO        `json:"provenance"`
+	LiveComposition            *artifactwire.LiveComposition `json:"live_composition,omitempty"`
+	RecoverySupport            json.RawMessage               `json:"recovery_support,omitempty"`
+	RequirementsSupport        json.RawMessage               `json:"requirements_support,omitempty"`
+	SchemaVersion              string                        `json:"schema_version"`
+	SessionID                  string                        `json:"session_id"`
+	RunID                      string                        `json:"run_id"`
+	ReviewID                   string                        `json:"review_id"`
+	RunType                    string                        `json:"run_type"`
+	CreatedAt                  string                        `json:"created_at"`
+	Mulgae                     finalMulgaeDTO                `json:"mulgae"`
+	ImmutableLineage           lineageDTO                    `json:"immutable_lineage"`
+	FollowupOutcome            *followupOutcomeDTO           `json:"followup_outcome"`
+	Target                     finalTargetDTO                `json:"target"`
+	Validation                 finalValidationDTO            `json:"validation"`
+	ContentVerdict             string                        `json:"content_verdict"`
+	CoverageStatus             string                        `json:"coverage_status"`
+	StructuredExtractionStatus string                        `json:"structured_extraction_status"`
+	PublicationStatus          string                        `json:"publication_status"`
+	CIDecision                 string                        `json:"ci_decision"`
+	CIReasonCodes              []string                      `json:"ci_reason_codes"`
+	SeverityThreshold          severityThresholdDTO          `json:"severity_threshold"`
+	RoleOutcomes               []finalRoleDTO                `json:"role_outcomes"`
+	Findings                   []finalFindingDTO             `json:"findings"`
+	Limitations                []string                      `json:"limitations"`
+	Provenance                 provenanceDTO                 `json:"provenance"`
 }
 
 type followupOutcomeDTO struct {
@@ -864,6 +871,7 @@ type productionProvenanceDTO = artifactwire.ProductionProvenance
 type productionProviderDTO = artifactwire.ProductionProvider
 
 type manifestDTO struct {
+	LiveComposition            *artifactwire.LiveComposition      `json:"live_composition,omitempty"`
 	RecoverySupport            json.RawMessage                    `json:"recovery_support,omitempty"`
 	QualificationBlocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks,omitempty"`
 	RequirementsSupport        json.RawMessage                    `json:"requirements_support,omitempty"`

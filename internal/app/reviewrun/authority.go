@@ -2,6 +2,7 @@ package reviewrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -58,6 +59,10 @@ func (adapter *RunAuthorityAdapter) NewQualifiedLiveRun(ctx context.Context, exe
 	}
 	candidates, err := source.NewLiveQualifiedRunCandidates(bound, execution.Target(), selection)
 	if err != nil {
+		if errors.Is(err, ports.ErrProviderDiscoveryDrainUnverified) {
+			failure, _ := domain.NewFailure("reviewrun.discovery", domain.FailureArtifact, "provider discovery termination could not be verified", err)
+			return nil, failure
+		}
 		return nil, newQualifiedRunConstructionError(err, ports.NewEmptyProviderRunTerminalReceipt())
 	}
 	return adapter.qualifyCandidates(bound, candidates, selection)

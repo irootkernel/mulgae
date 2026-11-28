@@ -51,34 +51,38 @@ func TestResumeReviewMappingFixture(t *testing.T) {
 		}
 	}
 	execute, err := mapResumeReview(raw, "/project", id, false)
-	if err != nil || execute.Preflight() || reviewrun.RejectResumeExecution(execute) == nil {
+	if err != nil || execute.Preflight() {
 		t.Fatalf("mapped execution bypassed guard: %v", err)
 	}
 }
 
-func TestPublicResumeSyntaxDisabled(t *testing.T) {
+func TestPublicResumeSyntax(t *testing.T) {
 	backend := &toolBackendFake{}
 	requests := []string{latestRequest(1, "server/discover", `{}`), latestRequest(2, "tools/list", `{}`)}
 	for _, name := range []string{toolPreflight, toolRunReview, toolStartReview} {
-		for _, target := range []string{"", `,"target":{"kind":"workspace"}`} {
-			body := fmt.Sprintf(`{"name":%q,"arguments":{"resume_run_id":%q%s}}`, name, mcpResumeFixtureID, target)
+		for _, invalid := range []string{
+			`{"resume_run_id":"latest"}`,
+			`{"resume_run_id":"` + mcpResumeFixtureID + `","target":null}`,
+			`{"resume_run_id":"` + mcpResumeFixtureID + `","roles":[]}`,
+		} {
+			body := fmt.Sprintf(`{"name":%q,"arguments":%s}`, name, invalid)
 			requests = append(requests, latestRequest(len(requests)+1, "tools/call", body))
 		}
 	}
 	replies := serveRequestsWithConfig(t, toolTestConfig(t, backend), requests...)
-	if strings.Contains(string(replies[1]), "resume_run_id") || strings.Contains(string(replies[1]), "selective_recovery") {
-		t.Fatal("public MCP lists recovery inputs")
+	if !strings.Contains(string(replies[1]), "resume_run_id") {
+		t.Fatal("public MCP does not list the resume selector")
 	}
 	for _, reply := range replies[2:] {
 		wire := decodeResponse(t, reply)
 		if wire["error"] == nil {
 			result, _ := wire["result"].(map[string]any)
 			if result["isError"] != true {
-				t.Fatalf("resume tool accepted: %s", reply)
+				t.Fatalf("invalid resume tool input accepted: %s", reply)
 			}
 		}
 		if strings.Contains(string(reply), "invocation_id") {
-			t.Fatalf("resume tool allocated an invocation: %s", reply)
+			t.Fatalf("invalid resume tool input allocated an invocation: %s", reply)
 		}
 	}
 }

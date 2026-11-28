@@ -104,16 +104,24 @@ remain readable; they supply no current replay or composition mutation.
 
 ## Recover a partially failed review
 
-New execution has no retained-source replay, child or compose operation.
+Use selective recovery only with explicit authority and an eligible exact
+partial live Git-backed parent. Use CLI `review --resume-run <run_id> --preflight`
+or MCP `preflight_review` with `resume_run_id` and capability
+`selective_recovery: v1`. Inspect the comparison basis and pending roster.
+The execution uses the same parent and objective. The parent supplies the
+target, roster and requirements, and any artist selectors must match.
+Observe the new run through its own identity. Exit 4 with committed URIs means
+a partial publication. Exit 4 with
+`provider_login_required` and null committed URIs means a diagnostic-only run.
+
 On operational partial-role failure, Mulgae preserves accepted role reports as
 historical evidence under the original run, completes native provider and source
 drain, and releases an owned `mulgae-review` grant before returning for a user
 decision (so unrelated queued reviews may proceed while the original result
 remains incomplete). Inspect the exact terminal identity once. Distinguish
 committed incomplete coverage, retained historical failed-run support,
-diagnostic-only status and `run_status_unavailable`. Do not rerun roles, compose
-reports, substitute another provider for a failed role, or combine coverage
-across runs. Any new full review of current source requires explicit user
+diagnostic-only status and `run_status_unavailable`. Keep each role on its
+configured provider. Any new full review of current source requires explicit user
 authority and acquires a new FIFO position on `mulgae-review`, inheriting no
 queue position, continuation, or lease from the prior run while leaving old
 results unchanged.

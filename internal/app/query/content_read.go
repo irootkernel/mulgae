@@ -147,18 +147,20 @@ func (service *Service) ReadSourceImage(ctx context.Context, run ports.Publicati
 		if snapshot.review.liveSource == nil || source != snapshot.review.SourceIdentitySHA256() {
 			return ContentChunk{}, ErrCursorMismatch
 		}
-		for _, image := range snapshot.review.liveSource.BinaryEvidence {
-			if image.Side != side || image.Path != path {
-				continue
-			}
-			artifactPath, _ := ports.NewSafeRelativePath(image.ArtifactPath)
-			artifact, err := snapshot.context.indexedArtifact(ctx, snapshot.node, artifactPath)
-			if err != nil {
-				return ContentChunk{}, err
-			}
-			return NewContentChunk(artifact.Bytes(), image.MediaType, false, identity, continuation)
+		digest := ""
+		if snapshot.review.liveComposition != nil {
+			digest = continuation.ContentSHA256
 		}
-		return ContentChunk{}, typedFailure("query.read_content", domain.FailureArtifact, "source image is unavailable", nil)
+		image, err := selectSourceImage(snapshot.review.liveSource.BinaryEvidence, side, path, "", digest)
+		if err != nil {
+			return ContentChunk{}, err
+		}
+		artifactPath, _ := ports.NewSafeRelativePath(image.ArtifactPath)
+		artifact, err := snapshot.context.indexedArtifact(ctx, snapshot.node, artifactPath)
+		if err != nil {
+			return ContentChunk{}, err
+		}
+		return NewContentChunk(artifact.Bytes(), image.MediaType, false, identity, continuation)
 	})
 }
 

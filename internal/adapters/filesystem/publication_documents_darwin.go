@@ -278,7 +278,7 @@ func parsePublicationFinalFacts(document []byte) (publicationFinalFacts, error) 
 		return publicationFinalFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || schema != artifactwire.ReviewArtifactV1 && schema != artifactwire.ReviewArtifactV2 && !artifactwire.LiveReviewFormat(schema) && (schema != artifactwire.CompositeReviewArtifactV1 && schema != artifactwire.CompositeReviewArtifactV2) {
+	if err != nil || schema != artifactwire.ReviewArtifactV1 && schema != artifactwire.ReviewArtifactV2 && !artifactwire.LiveReviewFormat(schema) && (schema != artifactwire.CompositeReviewArtifactV1 && schema != artifactwire.CompositeReviewArtifactV2 && schema != artifactwire.CompositeReviewArtifactV3) {
 		return publicationFinalFacts{}, errors.New("invalid final review schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")
@@ -311,7 +311,7 @@ func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, e
 		return publicationManifestFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || schema != artifactwire.RunManifestV1 && schema != artifactwire.RunManifestV2 && !artifactwire.LiveManifestFormat(schema) && (schema != artifactwire.CompositeRunManifestV1 && schema != artifactwire.CompositeRunManifestV2) {
+	if err != nil || schema != artifactwire.RunManifestV1 && schema != artifactwire.RunManifestV2 && !artifactwire.LiveManifestFormat(schema) && (schema != artifactwire.CompositeRunManifestV1 && schema != artifactwire.CompositeRunManifestV2 && schema != artifactwire.CompositeRunManifestV3) {
 		return publicationManifestFacts{}, errors.New("invalid manifest schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")

@@ -16,6 +16,7 @@ import (
 )
 
 const RequirementsReadVersion = "mulgae-requirements-read.v1"
+const LiveCompositeRequirementsReadVersion = "mulgae-requirements-read.v2"
 const requirementsCursorVersion = "mulgae-requirements-cursor.v1"
 
 type verifiedRequirements struct {
@@ -95,7 +96,7 @@ func verifyRequirementsSupport(ctx context.Context, validator SchemaValidator, r
 		return nil, err
 	}
 	v4 := artifactwire.ReviewHasRequirementsBinding(final.SchemaVersion)
-	if v4 != (indexVersion == artifactwire.SupportIndexV4 || indexVersion == artifactwire.SupportIndexV5) {
+	if v4 != (indexVersion == artifactwire.SupportIndexV4 || indexVersion == artifactwire.SupportIndexV5 || indexVersion == artifactwire.SupportIndexV6) {
 		return nil, fmt.Errorf("requirements support index version mismatch")
 	}
 	availability := domain.AssessmentUnavailable
@@ -134,9 +135,9 @@ func verifyRequirementsSupport(ctx context.Context, validator SchemaValidator, r
 		}
 		result = &verifiedRequirements{evaluation: evaluation, inputSHA256: admitted.SHA256(), references: refs}
 		expected[prefix+binding.Path], expected[prefix+validation.RequirementsInputPath] = true, true
-		images := map[string]string{}
+		images := map[string]bool{}
 		for _, image := range review.liveSource.BinaryEvidence {
-			images[image.Side+"\x00"+image.Path] = image.SHA256
+			images[image.OrderKey()] = true
 		}
 		rows := evaluation.Assessments()
 		blocked := make(map[domain.Role]bool)
@@ -165,8 +166,14 @@ func verifyRequirementsSupport(ctx context.Context, validator SchemaValidator, r
 				if err != nil || digest != current.CurrentExcerptSHA256 {
 					return nil, fmt.Errorf("requirements evidence is rebound")
 				}
-				if item.Visual != nil && (rows[i].OwnerRole() != domain.RoleArtist || images[string(current.Side)+"\x00"+item.Visual.Path] != item.Visual.SHA256) {
-					return nil, fmt.Errorf("requirements visual lacks selected retained binary")
+				if item.Visual != nil {
+					image := evidence.LiveBinaryObservation{Side: string(current.Side), Path: item.Visual.Path, SHA256: item.Visual.SHA256}
+					if origin, ok := review.LiveRoleOrigin(rows[i].OwnerRole()); ok {
+						image.ObservationSHA256 = origin.ObservationSHA256
+					}
+					if rows[i].OwnerRole() != domain.RoleArtist || !images[image.OrderKey()] {
+						return nil, fmt.Errorf("requirements visual lacks selected retained binary")
+					}
 				}
 			}
 			expected[prefix+ref.Path()] = true
@@ -223,7 +230,11 @@ func (review CommittedReview) requirementsPage(receipt InspectionReceipt, limit 
 		scope.Offset = offset
 	}
 	evaluation := review.RequirementsEvaluation()
-	result := RequirementsRead{SchemaVersion: RequirementsReadVersion, Receipt: receipt, Availability: evaluation.Availability(), Items: []RequirementItem{}}
+	version := RequirementsReadVersion
+	if receipt.SchemaVersion == LiveCompositeInspectionReceiptVersion {
+		version = LiveCompositeRequirementsReadVersion
+	}
+	result := RequirementsRead{SchemaVersion: version, Receipt: receipt, Availability: evaluation.Availability(), Items: []RequirementItem{}}
 	selected, evaluated, known := evaluation.Counts()
 	if known {
 		result.SelectedCount, result.EvaluatedCount = &selected, &evaluated

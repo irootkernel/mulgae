@@ -58,7 +58,7 @@ func TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow(t *testing.T) {
 	if !consumerDigest(expectedContext.ProjectBinding) {
 		t.Fatal("CLI context did not establish an independent binding")
 	}
-	for _, capability := range []string{"project_binding", "live_source", "source_evidence", "inspection", "report_content", "indexed_evidence", "composite_evidence"} {
+	for _, capability := range []string{"project_binding", "live_source", "source_evidence", "inspection", "report_content", "indexed_evidence", "composite_evidence", "selective_recovery"} {
 		if expectedContext.Capabilities[capability] != "v1" {
 			t.Fatalf("required capability %s unavailable", capability)
 		}

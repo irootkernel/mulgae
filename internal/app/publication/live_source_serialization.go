@@ -137,13 +137,17 @@ func validateLiveSupport(final finalReviewWire, artifacts map[string]ports.Immut
 	if err != nil {
 		return err
 	}
-	if err := evidence.VerifyLiveSourceArtifacts(final.Target.LiveSource, session, run, artifacts); err != nil {
+	verify := evidence.VerifyLiveSourceArtifacts
+	if final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
+		verify = evidence.VerifyCompositeLiveSourceArtifacts
+	}
+	if err := verify(final.Target.LiveSource, session, run, artifacts); err != nil {
 		return err
 	}
 	expected := make(map[string]struct{})
-	images := make(map[string]string)
+	images := make(map[string]bool)
 	for _, image := range final.Target.LiveSource.BinaryEvidence {
-		images[image.Side+"\x00"+image.Path] = image.SHA256
+		images[image.Side+"\x00"+image.Path+"\x00"+image.SHA256] = true
 	}
 	for _, finding := range final.Findings {
 		metadataPath := artifactwire.RunPath(session.String(), run.String(), "excerpts/"+artifactwire.FindingName(finding.ID))
@@ -160,7 +164,7 @@ func validateLiveSupport(final finalReviewWire, artifacts map[string]ports.Immut
 				return fmt.Errorf("live publication: missing or rebound excerpt")
 			}
 			expected[name] = struct{}{}
-			if item.Visual != nil && images[item.Current.Side+"\x00"+item.Visual.Path] != item.Visual.SHA256 {
+			if item.Visual != nil && !images[item.Current.Side+"\x00"+item.Visual.Path+"\x00"+item.Visual.SHA256] {
 				return fmt.Errorf("live publication: visual reference lacks selected binary")
 			}
 		}
@@ -188,7 +192,7 @@ func publicationOptionalStringsEqual(left, right *string) bool {
 
 func finalArtifactVersion(final finalReviewWire) string {
 	if final.Target.LiveSource != nil {
-		if artifactwire.LiveReviewFormat(final.SchemaVersion) {
+		if artifactwire.LiveReviewFormat(final.SchemaVersion) || final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
 			return final.SchemaVersion
 		}
 		return artifactwire.ReviewArtifactV3
@@ -205,6 +209,8 @@ func manifestArtifactVersion(final finalReviewWire) string {
 			return artifactwire.RunManifestV6
 		case artifactwire.ReviewArtifactV5:
 			return artifactwire.RunManifestV5
+		case artifactwire.CompositeReviewArtifactV3:
+			return artifactwire.CompositeRunManifestV3
 		}
 		return artifactwire.RunManifestV3
 	}
@@ -224,7 +230,8 @@ func validatePublicationTargetFormats(final finalReviewWire, manifest runManifes
 		}
 		return nil
 	}
-	if final.RunType != string(domain.RunTypeReview) || final.FollowupOutcome != nil || manifest.FollowupOutcome != nil || manifest.Target.ContentSHA256 != "" || manifest.Target.SourceIdentitySHA256 != final.Target.LiveSource.SourceIdentitySHA256 || final.Provenance.Production != nil || final.Provenance.LiveProduction == nil {
+	liveComposite := artifactwire.LiveCompositePair(final.SchemaVersion, manifest.SchemaVersion) && final.RunType == string(domain.RunTypeComposite)
+	if !liveComposite && final.RunType != string(domain.RunTypeReview) || final.FollowupOutcome != nil || manifest.FollowupOutcome != nil || manifest.Target.ContentSHA256 != "" || manifest.Target.SourceIdentitySHA256 != final.Target.LiveSource.SourceIdentitySHA256 || final.Provenance.Production != nil || final.Provenance.LiveProduction == nil {
 		return fmt.Errorf("live publication: mixed or absent source authority")
 	}
 	if _, err := validateLiveTargetWire(final.Target); err != nil {

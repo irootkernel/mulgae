@@ -663,6 +663,14 @@ func updateFileCatalog(assets string, pairs []contractPair) error {
 		{"run-manifest", "v6", "verified-publication"},
 		{"run-support-index", "v5", "verified-publication"},
 		{"selective-recovery", "v1", "verified-publication"},
+		{"composite-review-artifact", "v3", "verified-publication"},
+		{"composite-run-manifest", "v3", "verified-publication"},
+		{"run-support-index", "v6", "verified-publication"},
+		{"selective-recovery", "v2", "verified-publication"},
+		{"publication-receipt", "v3", "verified-review-contracts"},
+		{"requirements-read", "v2", "requirements-assessment"},
+		{"review-preflight", "v14", "review-preflight"},
+		{"command-result", "v27", "command-result"},
 	} {
 		schemaID := "mulgae-" + pair.name + "." + pair.version + ".schema.json"
 		schema := "sot/schemas/" + schemaID

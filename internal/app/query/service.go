@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -702,9 +703,30 @@ func (service *Service) statusWithin(ctx context.Context, context *readContext, 
 	}
 	status.roleReportURIs = roleReportURIs
 	status.roleFailures = review.roleFailures
-	if review.hasQualificationBlocks() {
+	if review.hasQualificationBlocks() || review.liveComposition != nil {
 		for _, role := range review.roles {
 			status.selectedRoles = append(status.selectedRoles, role.Name())
+		}
+	}
+	if review.liveComposition != nil {
+		if node.recovery == nil || node.recovery.ProjectBinding == nil {
+			return RunStatus{}, typedFailure(readStatusStage, domain.FailureArtifact, "composite project binding is unavailable", nil)
+		}
+		binding, err := domain.ParseProjectBinding(*node.recovery.ProjectBinding)
+		if err != nil {
+			return RunStatus{}, err
+		}
+		_, receipt, _, err := service.inspectCommitted(ctx, context, node, binding)
+		if err != nil {
+			return RunStatus{}, err
+		}
+		identity, err := receipt.Identity()
+		if err != nil {
+			return RunStatus{}, err
+		}
+		status.compositeAttempts, err = service.projectCompositeAttempts(ctx, node, binding, identity)
+		if err != nil {
+			return RunStatus{}, err
 		}
 	}
 	return status, nil
@@ -834,6 +856,10 @@ func (service *Service) buildSnapshotReview(
 		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV6Schema)
 		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV6Schema)
 	}
+	if schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
+		finalSchema = requiredSchemaAsset(artifactwire.CompositeReviewArtifactV3Schema)
+		manifestSchema = requiredSchemaAsset(artifactwire.CompositeRunManifestV3Schema)
+	}
 	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV5 {
 		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV5Schema)
 		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV5Schema)
@@ -933,8 +959,9 @@ func buildCommittedReview(
 		return CommittedReview{}, fmt.Errorf("manifest path is not canonical")
 	}
 
-	live := artifactwire.LiveReviewFormat(final.SchemaVersion)
-	if live && !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) || !live && (final.SchemaVersion != sourceLineageVersion(artifactwire.ReviewArtifactV1, final.ImmutableLineage.SourceRecoveryManifestSHA256) || manifest.SchemaVersion != sourceLineageVersion(artifactwire.RunManifestV1, manifest.ImmutableLineage.SourceRecoveryManifestSHA256)) {
+	liveComposite := final.SchemaVersion == artifactwire.CompositeReviewArtifactV3
+	live := artifactwire.LiveReviewFormat(final.SchemaVersion) || liveComposite
+	if live && !liveComposite && !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) || !live && (final.SchemaVersion != sourceLineageVersion(artifactwire.ReviewArtifactV1, final.ImmutableLineage.SourceRecoveryManifestSHA256) || manifest.SchemaVersion != sourceLineageVersion(artifactwire.RunManifestV1, manifest.ImmutableLineage.SourceRecoveryManifestSHA256)) {
 		return CommittedReview{}, fmt.Errorf("schema version does not match committed contract")
 	}
 	sessionID, err := domain.ParseSessionID(final.SessionID)
@@ -949,8 +976,17 @@ func buildCommittedReview(
 	if err != nil || reviewID != finalIdentity.ReviewID() {
 		return CommittedReview{}, fmt.Errorf("final review identity does not match artifact")
 	}
-	if !domain.RunType(final.RunType).Valid() || final.RunType != manifest.RunType {
+	if !domain.RunType(final.RunType).Valid() || final.RunType != manifest.RunType || liveComposite && (final.RunType != string(domain.RunTypeComposite) || final.LiveComposition == nil || manifest.LiveComposition == nil) {
 		return CommittedReview{}, fmt.Errorf("run type binding is invalid")
+	}
+	if liveComposite {
+		var edge artifactwire.LineageEdge
+		if err := decodeStrictDTO(lineageArtifact.Bytes(), &edge); err != nil {
+			return CommittedReview{}, err
+		}
+		if err := coreapp.ValidateLiveCompositeLineage(final.LiveComposition.Parent, edge); err != nil {
+			return CommittedReview{}, err
+		}
 	}
 	var source *evidence.LiveSourceRead
 	if live {
@@ -1065,6 +1101,7 @@ func buildCommittedReview(
 		expectedRoleFindingIDs,
 		roles,
 		sourceIdentity,
+		final.LiveComposition,
 	)
 	if err != nil {
 		return CommittedReview{}, err
@@ -1083,7 +1120,23 @@ func buildCommittedReview(
 	if err := coreapp.ValidateQualificationBindings(final.SchemaVersion, final.RoleOutcomes, manifest.QualificationBlocks, manifest.Attempts, final.Provenance.LiveProduction, binaryCount); err != nil {
 		return CommittedReview{}, err
 	}
-	if err := validateManifestRoleAttemptBindings(manifest.Attempts, roles); err != nil {
+	localRoles := roles
+	if liveComposite {
+		retained := make(map[domain.Role]bool)
+		for _, origin := range final.LiveComposition.Origins {
+			for index := range roles {
+				if string(roles[index].Name()) == origin.Role {
+					roles[index].reportsOnly = origin.ReportsOnly
+					break
+				}
+			}
+			if origin.RunID != final.RunID {
+				retained[domain.Role(origin.Role)] = true
+			}
+		}
+		localRoles = slices.DeleteFunc(slices.Clone(roles), func(role Role) bool { return retained[role.Name()] })
+	}
+	if err := validateManifestRoleAttemptBindings(manifest.Attempts, localRoles); err != nil {
 		return CommittedReview{}, err
 	}
 	attempts := make([]AttemptSummary, len(manifest.Attempts))
@@ -1100,16 +1153,27 @@ func buildCommittedReview(
 	if err != nil {
 		return CommittedReview{}, err
 	}
-	if err := validateManifestFailures(manifest.Failures, manifest.Attempts, roles); err != nil {
+	if err := validateManifestFailures(manifest.Failures, manifest.Attempts, localRoles); err != nil {
 		return CommittedReview{}, err
 	}
-	if !consistentCommittedRunState(domain.RunState(manifest.State), roles, coverage) {
+	if !liveComposite && !consistentCommittedRunState(domain.RunState(manifest.State), roles, coverage) {
 		return CommittedReview{}, fmt.Errorf("committed run state does not match role outcomes")
 	}
-	if err := validateOutcomeProjection(final, manifest, roles, findings, content, coverage, extraction, ci, decision); err != nil {
-		return CommittedReview{}, err
+	if !liveComposite {
+		if err := validateOutcomeProjection(final, manifest, roles, findings, content, coverage, extraction, ci, decision); err != nil {
+			return CommittedReview{}, err
+		}
 	}
-	lineage, err := buildCommittedLineage(domain.RunType(final.RunType), runID, final.ImmutableLineage)
+	var lineage CommittedLineage
+	if liveComposite {
+		parent, parseErr := domain.ParseRunID(final.LiveComposition.Parent.RunID)
+		if parseErr != nil {
+			return CommittedReview{}, parseErr
+		}
+		lineage = CommittedLineage{parentRunID: &parent}
+	} else {
+		lineage, err = buildCommittedLineage(domain.RunType(final.RunType), runID, final.ImmutableLineage)
+	}
 	if err != nil {
 		return CommittedReview{}, err
 	}
@@ -1118,7 +1182,7 @@ func buildCommittedReview(
 		return CommittedReview{}, err
 	}
 	return CommittedReview{
-		roleFailures: roleFailures, liveSource: source,
+		roleFailures: roleFailures, liveSource: source, liveComposition: final.LiveComposition,
 		sessionID: sessionID, runID: runID, reviewID: reviewID, runType: domain.RunType(final.RunType), runState: domain.RunState(manifest.State),
 		finalPath: finalIdentity.Path(), finalSHA256: finalIdentity.SHA256(),
 		manifestPath: manifestArtifact.Path(), manifestSHA256: manifestArtifact.SHA256(),
@@ -1708,7 +1772,7 @@ func buildFindings(
 	return buildFindingsForSource(values, sessionID, runID, reviewID, targetSHA256, runType, lineage, expectedRoleFindingIDs, roles, evidence.LiveSourceIdentity{})
 }
 
-func buildFindingsForSource(values []finalFindingDTO, sessionID domain.SessionID, runID domain.RunID, reviewID domain.ReviewID, targetSHA256 string, runType domain.RunType, lineage lineageDTO, expectedRoleFindingIDs map[domain.Role][]string, roles []Role, live evidence.LiveSourceIdentity) ([]Finding, error) {
+func buildFindingsForSource(values []finalFindingDTO, sessionID domain.SessionID, runID domain.RunID, reviewID domain.ReviewID, targetSHA256 string, runType domain.RunType, lineage lineageDTO, expectedRoleFindingIDs map[domain.Role][]string, roles []Role, live evidence.LiveSourceIdentity, composition ...*artifactwire.LiveComposition) ([]Finding, error) {
 	findings := make([]Finding, len(values))
 	actualRoleFindingIDs := make(map[domain.Role][]string, len(expectedRoleFindingIDs))
 	roleOutcomes := make(map[domain.Role]Role, len(roles))
@@ -1716,6 +1780,12 @@ func buildFindingsForSource(values []finalFindingDTO, sessionID domain.SessionID
 		roleOutcomes[role.Name()] = role
 	}
 	seen := make(map[string]struct{}, len(values))
+	origins := make(map[string]artifactwire.LiveCompositeRoleOrigin)
+	if len(composition) > 0 && composition[0] != nil {
+		for _, origin := range composition[0].Origins {
+			origins[origin.Role] = origin
+		}
+	}
 	for index, value := range values {
 		expectedID := fmt.Sprintf("F%03d", index+1)
 		if value.ID != expectedID || !validFindingID(value.ID) {
@@ -1763,6 +1833,27 @@ func buildFindingsForSource(values []finalFindingDTO, sessionID domain.SessionID
 			}
 			sourceSessionID, err := domain.ParseSessionID(item.Source.SessionID)
 			expectedSourceRunID, expectedSourceReviewID, expectedSourceFindingID := runID, reviewID, value.ID
+			expectedSourceSessionID := sessionID
+			if origin, ok := origins[value.Role]; ok {
+				expectedSourceSessionID, err = domain.ParseSessionID(origin.SessionID)
+				if err != nil {
+					return nil, err
+				}
+				expectedSourceRunID, err = domain.ParseRunID(origin.RunID)
+				if err != nil {
+					return nil, err
+				}
+				expectedSourceReviewID, err = domain.ParseReviewID(origin.ReviewID)
+				if err != nil {
+					return nil, err
+				}
+				index := slices.IndexFunc(origin.FindingBindings, func(binding artifactwire.LiveFindingBinding) bool { return binding.FindingID == value.ID })
+				if index < 0 {
+					return nil, fmt.Errorf("composite finding origin is absent")
+				}
+				expectedSourceFindingID = origin.FindingBindings[index].OriginFindingID
+				expectedDigest = origin.SourceIdentitySHA256
+			}
 			if runType == domain.RunTypeFollowup {
 				if lineage.SourceRunID == nil || lineage.SourceReviewID == nil || lineage.SourceFindingRef == nil {
 					return nil, fmt.Errorf("followup source lineage is absent")
@@ -1777,7 +1868,7 @@ func buildFindingsForSource(values []finalFindingDTO, sessionID domain.SessionID
 				}
 				expectedSourceFindingID = *lineage.SourceFindingRef
 			}
-			if err != nil || sourceSessionID != sessionID {
+			if err != nil || sourceSessionID != expectedSourceSessionID {
 				return nil, fmt.Errorf("source evidence session binding is invalid")
 			}
 			sourceRunID, err := domain.ParseRunID(item.Source.RunID)
@@ -2127,6 +2218,15 @@ func validateManifestRoleReports(manifest manifestDTO, roles []Role) ([]RoleRepo
 			return nil, fmt.Errorf("manifest role report %q does not match role outcome authority", report.Role)
 		}
 		attempt, ok := attemptsByID[report.AttemptID]
+		if !ok && manifest.LiveComposition != nil {
+			for _, origin := range manifest.LiveComposition.Origins {
+				if origin.Role == report.Role && origin.AttemptID == report.AttemptID && origin.ProviderInstance == report.ProviderInstance && origin.RunID != manifest.RunID && origin.PublicationReceipt != nil {
+					ok = true
+					attempt = manifestAttemptDTO{Role: origin.Role, ProviderInstance: origin.ProviderInstance, State: string(domain.AttemptSucceeded)}
+					break
+				}
+			}
+		}
 		if !ok || attempt.Role != report.Role ||
 			attempt.ProviderInstance != report.ProviderInstance ||
 			attempt.State != string(domain.AttemptSucceeded) {

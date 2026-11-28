@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -39,12 +40,21 @@ type LiveSourceChange struct {
 }
 
 type LiveBinaryObservation struct {
-	Side         string `json:"side"`
-	Path         string `json:"path"`
-	SHA256       string `json:"sha256"`
-	MediaType    string `json:"media_type"`
-	ByteLength   int    `json:"byte_length"`
-	ArtifactPath string `json:"artifact_path"`
+	Side              string `json:"side"`
+	Path              string `json:"path"`
+	SHA256            string `json:"sha256"`
+	MediaType         string `json:"media_type"`
+	ByteLength        int    `json:"byte_length"`
+	ArtifactPath      string `json:"artifact_path"`
+	ObservationSHA256 string `json:"observation_sha256,omitempty"`
+}
+
+func LiveImageObservationSHA256(sourceTerminalReceipt string) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(sourceTerminalReceipt)))
+}
+
+func (image LiveBinaryObservation) OrderKey() string {
+	return image.Side + "\x00" + image.Path + "\x00" + image.ObservationSHA256 + "\x00" + image.SHA256
 }
 
 func SourceConsistency(identity LiveSourceIdentity) string {
@@ -110,6 +120,14 @@ func ValidateLiveSourceMetadata(live *LiveSourceMetadata) (LiveSourceRead, error
 }
 
 func VerifyLiveSourceArtifacts(live *LiveSourceMetadata, sessionID domain.SessionID, runID domain.RunID, artifacts map[string]ports.ImmutablePublicationArtifact) error {
+	return verifyLiveSourceArtifacts(live, sessionID, runID, artifacts, false)
+}
+
+func VerifyCompositeLiveSourceArtifacts(live *LiveSourceMetadata, sessionID domain.SessionID, runID domain.RunID, artifacts map[string]ports.ImmutablePublicationArtifact) error {
+	return verifyLiveSourceArtifacts(live, sessionID, runID, artifacts, true)
+}
+
+func verifyLiveSourceArtifacts(live *LiveSourceMetadata, sessionID domain.SessionID, runID domain.RunID, artifacts map[string]ports.ImmutablePublicationArtifact, composite bool) error {
 	read, err := ValidateLiveSourceMetadata(live)
 	identity := read.Identity
 	if err != nil {
@@ -126,9 +144,13 @@ func VerifyLiveSourceArtifacts(live *LiveSourceMetadata, sessionID domain.Sessio
 		if err != nil || image.ArtifactPath != path.String() || image.ByteLength < 1 || !identity.SupportsSide(Side(image.Side)) {
 			return fmt.Errorf("live source support: invalid binary identity")
 		}
+		if composite != validSourceSupportSHA256(image.ObservationSHA256) || !composite && image.ObservationSHA256 != "" {
+			return fmt.Errorf("live source support: invalid binary observation receipt")
+		}
 		if index > 0 {
 			previous := live.BinaryEvidence[index-1]
-			if previous.Side+"\x00"+previous.Path >= image.Side+"\x00"+image.Path {
+			if composite && previous.OrderKey() >= image.OrderKey() ||
+				!composite && previous.Side+"\x00"+previous.Path >= image.Side+"\x00"+image.Path {
 				return fmt.Errorf("live source support: ambiguous or unordered binary observations")
 			}
 		}

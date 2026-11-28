@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -49,6 +50,7 @@ type LivePublicationCommitter interface {
 }
 
 type LiveDependencies struct {
+	Resume               *ResumeExecutionDependencies
 	RecoverySettings     map[Family]ProviderRecoverySettings
 	Coordination         *ReviewCoordinator
 	PublicationWriter    ports.SecureFileWriter
@@ -88,7 +90,11 @@ func NewLiveService(dependencies LiveDependencies) (*LiveService, error) {
 
 // Execute retains the original-source lease until every provider has drained
 // and evidence has been verified. Publication follows successful source closure.
-func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (result Result, err error) {
+func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (Result, error) {
+	return service.execute(ctx, request, nil)
+}
+
+func (service *LiveService) execute(ctx context.Context, request LiveRequest, resume *resumeExecution) (result Result, err error) {
 	if service == nil || ctx == nil || !request.ProjectRoot.Valid() || !request.ArtifactRoot.Valid() || !request.Target.Valid() || !request.Selection.Valid() || !request.HasObjective && len(request.Objective) != 0 {
 		return Result{}, fmt.Errorf("live review: malformed request")
 	}
@@ -96,7 +102,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	for _, role := range request.Selection.Roles() {
 		artistSelected = artistSelected || role == domain.RoleArtist
 	}
-	if artistSelected != request.HasArtistInputs || request.HasArtistInputs && !request.ArtistInputs.Valid() {
+	if resume == nil && (artistSelected != request.HasArtistInputs || request.HasArtistInputs && !request.ArtistInputs.Valid()) {
 		return Result{}, fmt.Errorf("live review: artist inputs do not match role selection")
 	}
 	if err := ctx.Err(); err != nil {
@@ -107,7 +113,12 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 			return Result{}, guardFailure(err)
 		}
 	}
-	source, err := service.dependencies.Sources.OpenLiveSource(ctx, request.ProjectRoot, request.Target)
+	var source ports.LiveSourceReader
+	if resume == nil {
+		source, err = service.dependencies.Sources.OpenLiveSource(ctx, request.ProjectRoot, request.Target)
+	} else {
+		source, err = resume.openSource(ctx, request.ProjectRoot)
+	}
 	if err != nil {
 		return Result{}, liveSourceAdmissionFailure(err)
 	}
@@ -123,6 +134,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	var owner reviewProtection
 	var terminal QualifiedRunTerminalReceipt
 	var dispositionErr error
+	resumeDispatched := false
 	cleanupAttempted := false
 	var cleanupErr error
 	finishCleanup := func() error {
@@ -156,6 +168,11 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 			}
 			protection, disposition := owner.finish(drain, sourceClosed && providerCompletionKnown)
 			cleanupErr, dispositionErr = errors.Join(cleanupErr, protection), disposition
+		}
+		if resumeDispatched && cleanupErr == nil && dispositionErr == nil && sourceClosed && providerCompletionKnown {
+			if err := resume.pin.MarkDrained(drain); err != nil {
+				cleanupErr = publicationCandidateFailure(err)
+			}
 		}
 		return cleanupErr
 	}
@@ -215,12 +232,26 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	if err != nil {
 		return Result{}, err
 	}
-	plan, err := service.dependencies.Admission.AdmitLive(ctx, request, source, binding)
+	var plan ExecutionPlan
+	var requirements validation.RequirementsInput
+	if resume == nil {
+		plan, err = service.dependencies.Admission.AdmitLive(ctx, request, source, binding)
+	} else {
+		resume.admitted, err = admitResumeOnSource(ctx, resume.request, resume.parent.value, resume.policy, source.(ports.RecoverySourceReader))
+		if err == nil {
+			plan, requirements = resume.admitted.plan, resume.admitted.requirements
+			if resume.admitted.artist.identity != nil {
+				request.ArtistInputs, request.HasArtistInputs = resume.admitted.artist.inputs, true
+			}
+		}
+	}
 	if err != nil {
 		return Result{}, err
 	}
-	var requirements validation.RequirementsInput
-	if request.HasRequirements {
+	if resume != nil && source.Target().NoChange() {
+		return Result{}, guardFailure(GuardError("resume_source_changed"))
+	}
+	if request.HasRequirements && resume == nil {
 		if !binding.Valid() {
 			return Result{}, guardFailure(ErrContractUnsupported)
 		}
@@ -231,7 +262,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		if err != nil {
 			return Result{}, err
 		}
-	} else if request.RequirementsPath != "" {
+	} else if !request.HasRequirements && request.RequirementsPath != "" {
 		return Result{}, fmt.Errorf("live review: unadmitted requirements path")
 	}
 	receipt, err := validatePlan(plan, request.Selection.Roles())
@@ -253,6 +284,11 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	if err != nil {
 		return Result{}, NewAllocatedRunIdentityError(identity.sessionID, identity.runID, err)
 	}
+	if resume != nil {
+		if err := resume.pinParent(ctx, service.dependencies.Resume.Pins, request.ArtifactRoot, identity); err != nil {
+			return Result{}, publicationCandidateFailure(err)
+		}
+	}
 	ctx = qualificationDiagnosticContext(ctx, diagnostics, service.dependencies.IDs)
 	sourceIdentity, err := evidence.NewLiveSourceIdentity(source.Target())
 	if err != nil {
@@ -262,8 +298,18 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	var requirementResults validation.RequirementResults
 	var artist liveArtistContext
 	var recovery *artifactwire.SelectiveRecovery
+	var resumedExecution artifactwire.RecoveryExecution
 	if !source.Target().NoChange() {
-		owner, err = service.dependencies.Coordination.startReview(ctx, ReviewAcquireRequest{Root: request.ArtifactRoot, SessionID: identity.sessionID, RunID: identity.runID}, receipt.RunDeadline())
+		acquire := ReviewAcquireRequest{Root: request.ArtifactRoot, SessionID: identity.sessionID, RunID: identity.runID}
+		if resume != nil {
+			var owned *ownedReview
+			owned, err = service.dependencies.Coordination.startOwnedReview(ctx, acquire, receipt.RunDeadline())
+			if owned != nil {
+				owner = owned
+			}
+		} else {
+			owner, err = service.dependencies.Coordination.startReview(ctx, acquire, receipt.RunDeadline())
+		}
 		if err != nil {
 			return Result{}, err
 		}
@@ -271,6 +317,28 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		defer cancelPreparation()
 		defer func() { err = owner.preparationFailure(preparation, err) }()
 		ctx = preparation
+		if resume != nil {
+			if err := source.Close(); err != nil {
+				return Result{}, projectAdmissionFailure(err)
+			}
+			sourceClosed = true
+			policy, err := service.dependencies.Resume.Admission.Policy.LoadResumePolicy(ctx, request.ProjectRoot)
+			if err != nil {
+				return Result{}, err
+			}
+			policy.Guide = liveExecutionGuide{service.dependencies.ReviewerHome}
+			resume.policy = policy
+			next, err := resume.openSource(ctx, request.ProjectRoot)
+			if err != nil {
+				return Result{}, err
+			}
+			source, sourceClosed = next, false
+			resume.admitted, err = admitResumeOnSource(ctx, resume.request, resume.parent.value, resume.policy, next)
+			if err != nil || !reflect.DeepEqual(resume.admitted.plan, plan) {
+				return Result{}, guardFailure(errors.Join(fmt.Errorf("resume admission changed while queued"), err))
+			}
+			requirements, artist = resume.admitted.requirements, resume.admitted.artist.context
+		}
 		current, readErr := source.RevalidateExecution(ctx)
 		if readErr != nil {
 			return Result{}, projectAdmissionFailure(readErr)
@@ -283,13 +351,13 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		if planErr != nil || !reflect.DeepEqual(currentPlan, plan) {
 			return Result{}, guardFailure(errors.Join(fmt.Errorf("admitted plan changed while waiting for coordination"), planErr))
 		}
-		if request.HasRequirements {
+		if request.HasRequirements && resume == nil {
 			currentRequirements, readErr := AdmitRequirementsInput(ctx, source, request.RequirementsPath, request.Selection.Roles())
 			if readErr != nil || !reflect.DeepEqual(currentRequirements, requirements) {
 				return Result{}, projectAdmissionFailure(errors.Join(fmt.Errorf("requirements changed while waiting for coordination"), readErr))
 			}
 		}
-		if request.HasArtistInputs {
+		if request.HasArtistInputs && resume == nil {
 			artist, err = prepareLiveArtistContext(ctx, source, request.ArtistInputs)
 			if err != nil {
 				return Result{}, projectAdmissionFailure(err)
@@ -305,7 +373,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 				return Result{}, projectAdmissionFailure(err)
 			}
 		}
-		if service.dependencies.RecoverySettings != nil {
+		if service.dependencies.RecoverySettings != nil && resume == nil {
 			reader, ok := source.(ports.RecoverySourceReader)
 			if !ok {
 				return Result{}, liveSourceAdmissionFailure(ports.NewLiveSourceError(ports.LiveSourceUnavailable, fmt.Errorf("recovery observation unavailable")))
@@ -336,6 +404,12 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		}
 		if err := diagnostics.observeRunEvent(ctx, domain.DiagnosticQualificationStarted, "qualification", "admit", ""); err != nil {
 			return Result{}, err
+		}
+		if resume != nil {
+			if err := resume.pin.MarkDispatched(ctx); err != nil {
+				return Result{}, publicationCandidateFailure(err)
+			}
+			resumeDispatched = true
 		}
 		providerCompletionKnown = false
 		qualified, err = service.dependencies.Authority.NewQualifiedLiveRun(ctx, execution, request.Selection)
@@ -505,6 +579,24 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		if err := coordinatorTerminalFailure(coordinated, blocks); err != nil {
 			return Result{}, err
 		}
+		if resume != nil {
+			accepted := false
+			for _, summary := range summaries {
+				accepted = accepted || summary.Valid()
+			}
+			if !accepted {
+				facts, err := coordinatorTerminalProviderFailures(summaries)
+				if err != nil {
+					return Result{}, err
+				}
+				aggregate := newProviderExecutionFailuresError(append(facts, qualificationTerminalFailures(blocks)...))
+				if winner, ok := AttemptedProviderFailureFromError(aggregate); ok {
+					return Result{}, workflowFailure("review.resume", winner.class, "pending roles produced no accepted result", aggregate)
+				}
+				return Result{}, workflowFailure("review.resume", domain.FailureProviderUnavailable, "pending roles produced no accepted result", aggregate)
+			}
+			resumedExecution = executionRecovery(qualifiedPlan, executionReceipt, summaries)
+		}
 		if request.HasRequirements {
 			requirementResults, err = runtime.RequirementsResult(plan.Extraction, blocks)
 			if err != nil {
@@ -547,13 +639,13 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	if err != nil {
 		return Result{}, publicationCandidateFailure(err)
 	}
-	if request.HasRequirements {
+	if request.HasRequirements && resume == nil {
 		candidate, err = publication.WithRequirements(candidate, requirementResults)
 		if err != nil {
 			return Result{}, publicationCandidateFailure(err)
 		}
 	}
-	if service.dependencies.RecoverySettings != nil {
+	if service.dependencies.RecoverySettings != nil && resume == nil {
 		candidate, err = publication.WithSelectiveRecovery(candidate, recovery)
 		if err != nil {
 			return Result{}, publicationCandidateFailure(err)
@@ -562,7 +654,16 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	if err := callerCtx.Err(); err != nil {
 		return Result{}, err
 	}
-	published, err := service.dependencies.Publication.PublishLiveNextObserved(callerCtx, request.ArtifactRoot, candidate, diagnostics)
+	var published publication.PublicationResult
+	if resume == nil {
+		published, err = service.dependencies.Publication.PublishLiveNextObserved(callerCtx, request.ArtifactRoot, candidate, diagnostics)
+	} else {
+		composite, buildErr := publication.PrepareLiveComposite(candidate, *resume.material, resumedExecution, resume.admitted.artist.identity, requirementResults)
+		if buildErr != nil {
+			return Result{}, publicationCandidateFailure(buildErr)
+		}
+		published, err = service.dependencies.Resume.Publisher.PublishLiveCompositeObserved(callerCtx, request.ArtifactRoot, composite, diagnostics)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -577,10 +678,23 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		return Result{}, err
 	}
 	result, err = newResult(identity.sessionID, identity.runID, coordinated, final, snapshot, reports, exit)
+	if err == nil && resume != nil {
+		var outcome struct {
+			Coverage domain.CoverageStatus `json:"coverage_status"`
+		}
+		err = json.Unmarshal(snapshot.Final().Bytes(), &outcome)
+		result.compositeCoverage = outcome.Coverage
+	}
 	if err == nil {
 		result.projectBinding, result.sourceIdentity = binding, sourceIdentity.SHA256()
 		result.guarded = request.ExpectedProjectBinding.String() != ""
 		result.blocks, result.selectedRoles = blocks, request.Selection.Roles()
+		if resume != nil {
+			result.resumeParent = resume.parent.value.RunID
+			for _, role := range resume.parent.value.Policy.Roster {
+				result.compositeRoles = append(result.compositeRoles, domain.Role(role.Role))
+			}
+		}
 	}
 	return result, err
 }

@@ -184,7 +184,7 @@ trigger a legacy fallback. Source identity hashes selection metadata, not an
 atomic content view. Hold workspace/index state unchanged until completion.
 There is no request-digest guard, source snapshot, full-tree fingerprint or drift
 monitor. Fixed committed operands are resolved once. Retired capture-bound
-requests, dirty/patch/stdin targets and child/compose execution fail closed.
+requests, dirty/patch/stdin targets and retired replay/compose execution fail closed.
 Never remove a requested guard, replace a failed provider or retry a mutation
 without authority. A project binding is not an idempotency key.
 
@@ -391,8 +391,10 @@ surfaces. A CLI process has no MCP invocation identity.
 - Use structured output, exact IDs, stable error codes, and command
   preconditions. Mulgae has no client idempotency key: review-like commands
   create new runs, so never blindly retry an uncertain mutation.
-- Child/replay/compose creation is retired. Historical artifacts and failed-run
-  inventories remain inspection facts and grant no execution authority.
+- Live selective recovery accepts an exact partial live Git-backed parent.
+  Use `--resume-run <run_id>` or MCP `resume_run_id` after provider-free
+  preflight and explicit authorization. Historical attempts and compose
+  remain outside the available execution surface.
 - Require explicit user intent for initialization, imported-session use,
   cancellation, cleanup, provider or role changes, or any requested reset,
   service control, goal change, or repair. Read

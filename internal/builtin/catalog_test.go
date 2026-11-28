@@ -231,8 +231,8 @@ func TestCatalogManifestUsesCanonicalSourceOrdering(t *testing.T) {
 	if manifest.Version != 1 {
 		t.Fatalf("manifest version = %d, want 1", manifest.Version)
 	}
-	if len(manifest.Assets) != 231 {
-		t.Fatalf("manifest asset count = %d, want 231", len(manifest.Assets))
+	if len(manifest.Assets) != 247 {
+		t.Fatalf("manifest asset count = %d, want 247", len(manifest.Assets))
 	}
 	for index := 1; index < len(manifest.Assets); index++ {
 		previous := manifest.Assets[index-1]
@@ -317,8 +317,8 @@ func TestCatalogSourceBytesAndIdentitiesMatchAuthoritativeSOT(t *testing.T) {
 		t.Fatalf("root role document must be a non-symlink regular file")
 	}
 	authoritativeSources[rootRoleSource] = struct{}{}
-	if len(authoritativeSources) != 220 {
-		t.Fatalf("authoritative runtime source count = %d, want 220", len(authoritativeSources))
+	if len(authoritativeSources) != 236 {
+		t.Fatalf("authoritative runtime source count = %d, want 236", len(authoritativeSources))
 	}
 	if len(bySource) != len(authoritativeSources) {
 		t.Fatalf("manifest has %d unique sources, authoritative SOT has %d", len(bySource), len(authoritativeSources))
@@ -646,9 +646,17 @@ func TestCatalogHasExactSchemaExampleInventoryWithoutOrphans(t *testing.T) {
 		{"https://mulgae.local/schemas/mulgae-doctor-result.v9.schema.json", "schemas/mulgae-doctor-result.v9.schema.json", "examples/doctor-result.v9.valid.json"},
 		{"https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v6.schema.json", "schemas/mulgae-provider-heartbeat-result.v6.schema.json", "examples/provider-heartbeat-result.v6.valid.json"},
 		{"https://mulgae.local/schemas/mulgae-review-preflight.v13.schema.json", "schemas/mulgae-review-preflight.v13.schema.json", "examples/review-preflight.v13.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-composite-review-artifact.v3.schema.json", "schemas/mulgae-composite-review-artifact.v3.schema.json", "examples/composite-review-artifact.v3.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-composite-run-manifest.v3.schema.json", "schemas/mulgae-composite-run-manifest.v3.schema.json", "examples/composite-run-manifest.v3.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-run-support-index.v6.schema.json", "schemas/mulgae-run-support-index.v6.schema.json", "examples/run-support-index.v6.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-selective-recovery.v2.schema.json", "schemas/mulgae-selective-recovery.v2.schema.json", "examples/selective-recovery.v2.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-publication-receipt.v3.schema.json", "schemas/mulgae-publication-receipt.v3.schema.json", "examples/publication-receipt.v3.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-requirements-read.v2.schema.json", "schemas/mulgae-requirements-read.v2.schema.json", "examples/requirements-read.v2.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-review-preflight.v14.schema.json", "schemas/mulgae-review-preflight.v14.schema.json", "examples/review-preflight.v14.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-command-result.v27.schema.json", "schemas/mulgae-command-result.v27.schema.json", "examples/command-result.v27.valid.json"},
 	}
-	if len(expected) != 98 {
-		t.Fatalf("test pair inventory contains %d pairs, want 98", len(expected))
+	if len(expected) != 106 {
+		t.Fatalf("test pair inventory contains %d pairs, want 106", len(expected))
 	}
 	authoritative := authoritativeSchemaExamplePairs(t)
 	if len(authoritative) != len(expected) {

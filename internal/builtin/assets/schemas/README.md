@@ -30,8 +30,10 @@ Draft 2020-12 and a canonical
 | `mulgae-command-result.v9` | `../examples/command-result.v9.valid.json` |
 | `mulgae-composite-review-artifact.v1` | `../examples/composite-review-artifact.v1.valid.json` |
 | `mulgae-composite-review-artifact.v2` | `../examples/composite-review-artifact.v2.valid.json` |
+| `mulgae-composite-review-artifact.v3` | `../examples/composite-review-artifact.v3.valid.json` |
 | `mulgae-composite-run-manifest.v1` | `../examples/composite-run-manifest.v1.valid.json` |
 | `mulgae-composite-run-manifest.v2` | `../examples/composite-run-manifest.v2.valid.json` |
+| `mulgae-composite-run-manifest.v3` | `../examples/composite-run-manifest.v3.valid.json` |
 | `mulgae-composite-support.v1` | `../examples/composite-support.v1.valid.json` |
 | `mulgae-doctor-result.v2` | `../examples/doctor-result.v2.valid.json` |
 | `mulgae-doctor-result.v3` | `../examples/doctor-result.v3.valid.json` |
@@ -58,6 +60,7 @@ Draft 2020-12 and a canonical
 | `mulgae-provider-review-wire.v1` | `../examples/provider-review-wire.v1.valid.json` |
 | `mulgae-publication-receipt.v1` | `../examples/publication-receipt.v1.valid.json` |
 | `mulgae-publication-receipt.v2` | `../examples/publication-receipt.v2.valid.json` |
+| `mulgae-publication-receipt.v3` | `../examples/publication-receipt.v3.valid.json` |
 | `mulgae-repair-patch.v1` | `../examples/repair-patch.json` |
 | `mulgae-repair-request.v1` | `../examples/repair-request.json` |
 | `mulgae-review-artifact.v1` | `../examples/review-artifact.v1.valid.json` |
@@ -80,6 +83,7 @@ Draft 2020-12 and a canonical
 | `mulgae-provider-requirements.v1` | `../examples/provider-requirements.v1.valid.json` |
 | `mulgae-requirements-support.v1` | `../examples/requirements-support.v1.valid.json` |
 | `mulgae-requirements-read.v1` | `../examples/requirements-read.v1.valid.json` |
+| `mulgae-requirements-read.v2` | `../examples/requirements-read.v2.valid.json` |
 | `mulgae-requirement-content.v1` | `../examples/requirement-content.v1.valid.json` |
 | `mulgae-command-result.v22` | `../examples/command-result.v22.valid.json` |
 | `mulgae-review-preflight.v10` | `../examples/review-preflight.v10.valid.json` |
@@ -92,7 +96,9 @@ Draft 2020-12 and a canonical
 | `mulgae-review-artifact.v6` | `../examples/review-artifact.v6.valid.json` |
 | `mulgae-run-manifest.v6` | `../examples/run-manifest.v6.valid.json` |
 | `mulgae-run-support-index.v5` | `../examples/run-support-index.v5.valid.json` |
+| `mulgae-run-support-index.v6` | `../examples/run-support-index.v6.valid.json` |
 | `mulgae-selective-recovery.v1` | `../examples/selective-recovery.v1.valid.json` |
+| `mulgae-selective-recovery.v2` | `../examples/selective-recovery.v2.valid.json` |
 | `mulgae-runtime-run-status.v4` | `../examples/runtime-run-status.v4.valid.json` |
 | `mulgae-run-support-index.v4` | `../examples/run-support-index.v4.valid.json` |
 | `mulgae-command-result.v23` | `../examples/command-result.v23.valid.json` |
@@ -104,17 +110,19 @@ Draft 2020-12 and a canonical
 | `mulgae-review-preflight.v12` | `../examples/review-preflight.v12.valid.json` |
 | `mulgae-command-result.v25` | `../examples/command-result.v25.valid.json` |
 | `mulgae-command-result.v26` | `../examples/command-result.v26.valid.json` |
+| `mulgae-command-result.v27` | `../examples/command-result.v27.valid.json` |
 | `mulgae-doctor-result.v9` | `../examples/doctor-result.v9.valid.json` |
 | `mulgae-provider-heartbeat-result.v6` | `../examples/provider-heartbeat-result.v6.valid.json` |
 | `mulgae-review-preflight.v13` | `../examples/review-preflight.v13.valid.json` |
+| `mulgae-review-preflight.v14` | `../examples/review-preflight.v14.valid.json` |
 
 Examples are structural fixtures, not evidence that a provider or platform
 contract has passed. Semantic validation, filesystem checks, cryptographic
 verification, and fail-closed readiness checks still apply after schema
 validation.
 
-Breaking changes require a new schema version. Current commands emit v26,
-doctor emits v9, provider heartbeat emits v6, and review preflight emits v13.
+Breaking changes require a new schema version. Current commands emit v27,
+doctor emits v9, provider heartbeat emits v6, and review preflight emits v14.
 Earlier command, doctor, heartbeat, and preflight schemas remain frozen
 for historical validation dependencies. Current live publications use review
 artifact v6, run manifest v6 and `mulgae-run-support-index.v5`. Receipt and export v2 bind
@@ -126,3 +134,7 @@ Execution and verified reads advertise `requirements_assessment: v1` only with
 an existing Git/common-directory binding. Support/read metadata contains content references;
 raw requirements and per-item rationale/evidence content use separate retained
 files and verified content chunks under the canonical requirements specification.
+
+Live selective recovery selects the composite v3 pair, support index v6,
+selective recovery v2, receipt v3, and requirements-read v2. Redacted exports
+continue to use export manifest v2.

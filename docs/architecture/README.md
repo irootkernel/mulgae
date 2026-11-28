@@ -313,6 +313,15 @@ separate read-only store view. It cannot obtain provider or publication
 authority. Composition wires the guide observer through the application
 interface.
 
+Live resume pins the exact parent receipt under the publication store lock,
+then acquires fresh native coordination for the pending roster. Publication
+binds the child's local attempts, copies of accepted result support, and
+references to retained attempts. Each child uses the same P2 journal and epoch
+mechanism as ordinary review. Recovery checks the durable pin, local
+termination proof and parent receipt before adopting an unproven epoch.
+Once an epoch is durable, verified result reads use the child's immutable
+copies. See [live selective composite recovery](../architecture-decision-records/live-selective-composite-recovery.md).
+
 ## Live reviewer execution
 
 The public execution path separates `LiveSourceReader` from `ReviewerHome`

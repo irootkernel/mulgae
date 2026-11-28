@@ -140,19 +140,22 @@ type RoleReportURI struct {
 
 // Result exposes only the coherent P2 authority returned by publication.
 type Result struct {
-	blocks         []domain.QualificationBlock
-	selectedRoles  []domain.Role
-	projectBinding domain.ProjectBinding
-	sourceIdentity string
-	guarded        bool
-	sessionID      domain.SessionID
-	runID          domain.RunID
-	coordinator    review.CoordinatorResult
-	final          ports.FinalReviewIdentity
-	snapshot       ports.CommittedPublicationSnapshot
-	exit           domain.OperationalExitDecision
-	roleReportURIs []RoleReportURI
-	diagnostic     ports.SafeRelativePath
+	compositeRoles    []domain.Role
+	resumeParent      domain.RunID
+	compositeCoverage domain.CoverageStatus
+	blocks            []domain.QualificationBlock
+	selectedRoles     []domain.Role
+	projectBinding    domain.ProjectBinding
+	sourceIdentity    string
+	guarded           bool
+	sessionID         domain.SessionID
+	runID             domain.RunID
+	coordinator       review.CoordinatorResult
+	final             ports.FinalReviewIdentity
+	snapshot          ports.CommittedPublicationSnapshot
+	exit              domain.OperationalExitDecision
+	roleReportURIs    []RoleReportURI
+	diagnostic        ports.SafeRelativePath
 }
 
 func newResult(sessionID domain.SessionID, runID domain.RunID, coordinator review.CoordinatorResult, final ports.FinalReviewIdentity, snapshot ports.CommittedPublicationSnapshot, roleReportURIs []RoleReportURI, exit domain.OperationalExitDecision) (Result, error) {
@@ -184,6 +187,9 @@ func (result Result) TerminalExit() domain.OperationalExitDecision { return resu
 
 // CoverageStatus reports the typed coverage of the verified live result.
 func (result Result) CoverageStatus() domain.CoverageStatus {
+	if result.compositeCoverage.Valid() {
+		return result.compositeCoverage
+	}
 	if len(result.blocks) != 0 {
 		return domain.CoverageIncomplete
 	}

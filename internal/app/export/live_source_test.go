@@ -9,9 +9,63 @@ import (
 	"testing"
 
 	"github.com/irootkernel/mulgae/internal/app/evidence"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
+
+func TestLiveCompositeExportKeepsChildAndOriginIdentities(t *testing.T) {
+	base := func(t *testing.T) VerifiedSourceProjection {
+		t.Helper()
+		source := liveExportProjection(t, nil, "", "")
+		source.Review.SchemaVersion = artifactwire.CompositeReviewArtifactV3
+		source.Run.SchemaVersion = artifactwire.CompositeRunManifestV3
+		source.SchemaVersions = []string{source.Review.SchemaVersion, source.Run.SchemaVersion}
+		source.CurrentIdentity = CurrentIdentity{SourceIdentitySHA256: source.LiveSource.Identity.SHA256()}
+		return source
+	}
+	t.Run("no findings", func(t *testing.T) {
+		source := base(t)
+		source.Findings, source.Evidence = nil, nil
+		source.SourceIdentity = SourceIdentity{SessionID: source.SessionID, RunID: source.RunID, ReviewID: source.ReviewID,
+			SourceIdentitySHA256: source.CurrentIdentity.SourceIdentitySHA256}
+		_, manifest, err := BuildRedactedBundle(source, validOptions())
+		if err != nil || manifest.SchemaVersion != liveManifestSchemaVersion || manifest.SourceIdentity != source.SourceIdentity ||
+			manifest.CurrentIdentity != source.CurrentIdentity {
+			t.Fatalf("zero-finding identity = %+v (%v)", manifest, err)
+		}
+	})
+	t.Run("all findings from an earlier origin", func(t *testing.T) {
+		source := base(t)
+		origin := FindingOrigin{
+			SessionID: "s_018f0d1a-0000-7000-8000-000000000011", RunID: "r_018f0d1a-0000-7000-8000-000000000012",
+			ReviewID: "018f0d1a-0000-7000-8000-000000000013", FindingID: "F001", SourceSHA256: testHash("a"), PublicationReceipt: testHash("c"),
+		}
+		source.Findings[0].Origin = &origin
+		item := &source.Evidence[0]
+		item.SourceSessionID, item.SourceRunID, item.SourceReviewID = origin.SessionID, origin.RunID, origin.ReviewID
+		item.SourceFindingID, item.SourceIdentitySHA256, item.SourcePublicationReceipt = origin.FindingID, origin.SourceSHA256, origin.PublicationReceipt
+		source.SourceIdentity = SourceIdentity{SessionID: origin.SessionID, RunID: origin.RunID, ReviewID: origin.ReviewID,
+			FindingID: origin.FindingID, SourceIdentitySHA256: origin.SourceSHA256, SourceExcerptSHA256: item.SourceExcerptSHA256}
+		bundle, manifest, err := BuildRedactedBundle(source, validOptions())
+		if err != nil || manifest.SourceIdentity != source.SourceIdentity || manifest.CurrentIdentity != source.CurrentIdentity ||
+			manifest.SourceIdentity.SourceIdentitySHA256 == manifest.CurrentIdentity.SourceIdentitySHA256 {
+			t.Fatalf("reused finding identity = %+v (%v)", manifest, err)
+		}
+		var findings []Finding
+		var exported []Evidence
+		decodeBundleMember(t, bundle, "findings.json", &findings)
+		decodeBundleMember(t, bundle, "evidence.json", &exported)
+		if len(findings) != 1 || findings[0].Origin == nil || *findings[0].Origin != origin ||
+			len(exported) != 1 || exported[0].FindingID != findings[0].ID || exported[0].SourcePublicationReceipt != origin.PublicationReceipt {
+			t.Fatalf("origin projection differs: %+v / %+v", findings, exported)
+		}
+		item.SourcePublicationReceipt = testHash("f")
+		if _, _, err := BuildRedactedBundle(source, validOptions()); !errors.Is(err, ErrMalformedProjection) {
+			t.Fatalf("foreign receipt substitution returned %v", err)
+		}
+	})
+}
 
 func liveExportProjection(t *testing.T, data []byte, mediaType, path string) VerifiedSourceProjection {
 	t.Helper()

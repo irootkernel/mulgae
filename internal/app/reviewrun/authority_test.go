@@ -11,7 +11,10 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-type authorityCandidateSource struct{ candidates []QualifiedRunCandidate }
+type authorityCandidateSource struct {
+	candidates []QualifiedRunCandidate
+	err        error
+}
 
 func authorityLiveExecution(t *testing.T) ports.LiveReviewExecution {
 	t.Helper()
@@ -34,7 +37,7 @@ func (source authorityCandidateSource) BindLiveQualifiedRunContext(ctx context.C
 	return ctx, nil
 }
 func (source authorityCandidateSource) NewLiveQualifiedRunCandidates(context.Context, ports.LiveSourceTarget, RunSelection) ([]QualifiedRunCandidate, error) {
-	return source.candidates, nil
+	return source.candidates, source.err
 }
 
 func TestRunAuthorityAdapterMapsQualifiedRunToServiceAuthority(t *testing.T) {

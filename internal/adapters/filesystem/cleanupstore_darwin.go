@@ -40,9 +40,14 @@ type CleanupStore struct {
 	clock              ports.Clock
 	operations         secureWriterOperations
 	coordinationProofs map[string]cleanupCoordinationProof
+	resumeRecovery     ResumePublicationRecovery
 }
 
 var _ clean.ApplyStore = (*CleanupStore)(nil)
+
+func (store *CleanupStore) SetResumeRecovery(recover ResumePublicationRecovery) {
+	store.resumeRecovery = recover
+}
 
 func NewCleanupStore(root ports.AnchoredRoot, publication *PublicationStore, clock ports.Clock) (*CleanupStore, error) {
 	if !root.Valid() || publication == nil || clock == nil {
@@ -69,18 +74,24 @@ func (store *CleanupStore) WithCleanupTransaction(ctx context.Context, callback 
 	if store == nil || store.publication == nil || callback == nil {
 		return errors.New("cleanup store: publication authority and transaction callback are required")
 	}
-	return store.publication.withLock(ctx, store.root, func() error {
+	return store.publication.withLockContext(ctx, store.root, func(tx context.Context) error {
+		if err := store.publication.reconcileResumePins(tx, store.root, store.resumeRecovery); err != nil {
+			return err
+		}
 		scoped := *store
 		scoped.coordinationProofs = nil
-		return callback(cleanupTransaction{&scoped})
+		return callback(cleanupTransaction{CleanupStore: &scoped, context: tx})
 	})
 }
 
-type cleanupTransaction struct{ *CleanupStore }
+type cleanupTransaction struct {
+	*CleanupStore
+	context context.Context
+}
 
-func (transaction cleanupTransaction) Snapshot(ctx context.Context) (clean.RetentionSnapshot, error) {
+func (transaction cleanupTransaction) Snapshot(_ context.Context) (clean.RetentionSnapshot, error) {
 	transaction.coordinationProofs = make(map[string]cleanupCoordinationProof)
-	return transaction.CleanupStore.snapshot(ctx, false)
+	return transaction.CleanupStore.snapshot(transaction.context, false)
 }
 func (transaction cleanupTransaction) PersistDryRunPlan(ctx context.Context, plan clean.CleanPlan) error {
 	return transaction.CleanupStore.persistDryRunPlan(ctx, plan)
@@ -139,6 +150,27 @@ func (store *CleanupStore) snapshot(ctx context.Context, readOnly bool) (clean.R
 	runs, edges, protectedBytes, material, err := store.observeRuns(ctx, readOnly)
 	if err != nil {
 		return clean.RetentionSnapshot{}, err
+	}
+	pins, err := observeResumePins(store.root)
+	if err != nil {
+		return clean.RetentionSnapshot{}, err
+	}
+	protected := make(map[string]bool, len(pins)*2)
+	for _, pin := range pins {
+		protected[pin.Parent.RunID] = true
+		protected[pin.RunID] = true
+	}
+	for i := range runs {
+		if protected[runs[i].RunID] {
+			runs[i].Active = true
+		}
+	}
+	if len(pins) != 0 {
+		evidence, err := json.Marshal(pins)
+		if err != nil {
+			return clean.RetentionSnapshot{}, err
+		}
+		material = append(material, evidence...)
 	}
 	digest := sha256.Sum256(material)
 	value := int64(uint64(digest[0])<<56|uint64(digest[1])<<48|uint64(digest[2])<<40|uint64(digest[3])<<32|uint64(digest[4])<<24|uint64(digest[5])<<16|uint64(digest[6])<<8|uint64(digest[7])) & 0x7fffffffffffffff
@@ -250,6 +282,9 @@ func (store *CleanupStore) Tombstone(ctx context.Context, tombstone clean.Tombst
 	if !cleanupTombstone(tombstone) {
 		return errors.New("cleanup store: invalid tombstone")
 	}
+	if err := store.rejectProtectedResumeRun(tombstone.RunID); err != nil {
+		return err
+	}
 	data, err := json.Marshal(tombstone)
 	if err != nil {
 		return err
@@ -263,6 +298,9 @@ func (store *CleanupStore) DeleteTombstoned(ctx context.Context, tombstone clean
 	}
 	if !cleanupTombstone(tombstone) {
 		return errors.New("cleanup store: invalid tombstone")
+	}
+	if err := store.rejectProtectedResumeRun(tombstone.RunID); err != nil {
+		return err
 	}
 	name := cleanupTombstoneName(tombstone)
 	directory, err := walkPrivateDirectory(store.root, []string{"store", "clean", "tombstones"}, false)
@@ -295,6 +333,19 @@ func (store *CleanupStore) DeleteTombstoned(ctx context.Context, tombstone clean
 		return err
 	}
 	return unix.Fsync(directory)
+}
+
+func (store *CleanupStore) rejectProtectedResumeRun(runID string) error {
+	pins, err := observeResumePins(store.root)
+	if err != nil {
+		return err
+	}
+	for _, pin := range pins {
+		if pin.RunID == runID || pin.Parent.RunID == runID {
+			return errors.New("cleanup store: run is protected by an unsettled resume")
+		}
+	}
+	return nil
 }
 
 func (store *CleanupStore) observeRuns(ctx context.Context, readOnly bool) ([]clean.RunObservation, []clean.LineageEdgeObservation, int64, []byte, error) {

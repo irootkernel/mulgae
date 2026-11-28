@@ -380,11 +380,11 @@ func TestResumeArtistComparisons(t *testing.T) {
 		}
 		setBodies(255, "second")
 		observed, err := admitResumeArtist(t.Context(), ResumeRequestInput{}, parent, policy.Roles, source)
-		if err != nil || reflect.DeepEqual(observed.BriefSHA256, parent.Inputs.Artist.BriefSHA256) {
+		if err != nil || reflect.DeepEqual(observed.identity.BriefSHA256, parent.Inputs.Artist.BriefSHA256) {
 			t.Fatalf("changed workspace brief rejected: %v", err)
 		}
-		if automatic && (observed.VisualCount != 0 || observed.VisualsSHA256 != parent.Inputs.Artist.VisualsSHA256) ||
-			!automatic && (observed.VisualCount != 1 || observed.VisualsSHA256 == parent.Inputs.Artist.VisualsSHA256) {
+		if automatic && (observed.identity.VisualCount != 0 || observed.identity.VisualsSHA256 != parent.Inputs.Artist.VisualsSHA256) ||
+			!automatic && (observed.identity.VisualCount != 1 || observed.identity.VisualsSHA256 == parent.Inputs.Artist.VisualsSHA256) {
 			t.Fatalf("wrong visual comparison in automatic=%t mode", automatic)
 		}
 	}
@@ -577,22 +577,94 @@ func TestResumeTemplatePolicyMatchesExecutionFraming(t *testing.T) {
 	}
 }
 
-func TestResumeExecutionDisabled(t *testing.T) {
+func TestResumeQueueReadmissionRejectsChangedImmutableArtistInput(t *testing.T) {
+	for _, scope := range []domain.LiveSourceScope{domain.LiveSourceStage, domain.LiveSourceHead} {
+		for _, changed := range []string{"brief.md", "design.png"} {
+			t.Run(string(scope)+"/"+changed, func(t *testing.T) {
+				source, parent, policy := makeResumeFixture(t, domain.RoleArtist)
+				selector, _ := ports.NewLiveSourceSelector(scope, "")
+				commit, _ := ports.ParseGitObjectID(strings.Repeat("c", 40))
+				brief, _ := ports.NewSafeRelativePath("brief.md")
+				design, _ := ports.NewSafeRelativePath("design.png")
+				base, head, kind := ports.GitObjectID{}, commit, "included"
+				if scope == domain.LiveSourceStage {
+					base, head, kind = commit, ports.GitObjectID{}, "added"
+				}
+				target, err := ports.NewLiveSourceTarget(selector, base, head, false, []ports.LiveSourceChange{{Kind: kind, After: brief}, {Kind: kind, After: design}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				source.target, source.files = target, []ports.SafeRelativePath{brief, design}
+				if scope == domain.LiveSourceStage {
+					parent.Source, err = ports.NewStageRecoveryObservation(commit, coreapp.RecoveryDigest([]byte("same index")))
+				} else {
+					parent.Source, err = ports.NewGitRecoveryObservation(target, ports.GitObjectID{})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				source.observation = parent.Source
+				binary := func(red uint8) ports.LiveSourceFile {
+					t.Helper()
+					canvas := image.NewRGBA(image.Rect(0, 0, 1, 1))
+					canvas.SetRGBA(0, 0, color.RGBA{R: red, A: 255})
+					var data bytes.Buffer
+					if err := png.Encode(&data, canvas); err != nil {
+						t.Fatal(err)
+					}
+					file, err := ports.NewLiveSourceFile(design, data.Bytes(), "image/png")
+					if err != nil {
+						t.Fatal(err)
+					}
+					return file
+				}
+				original, _ := ports.NewLiveSourceFile(brief, []byte("admitted brief"), "text/plain")
+				source.bodies = map[string]ports.LiveSourceFile{brief.String(): original, design.String(): binary(0)}
+				inputs, _ := ports.NewArtistReviewInputs("brief.md", []string{"design.png"})
+				artist, err := prepareLiveArtistContext(t.Context(), source, inputs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parent.Inputs.Artist, err = artistRecoveryInputs(inputs, artist)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request, err := NewResumeRequest(ResumeRequestInput{ParentRunID: resumeTestRunID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := admitResumeOnSource(t.Context(), request, parent, policy, source); err != nil {
+					t.Fatalf("initial admission: %v", err)
+				}
+				// Preserve the comparison observation while the caller waits
+				// for fresh coordination. Change only the named artist input.
+				if changed == brief.String() {
+					source.bodies[changed], _ = ports.NewLiveSourceFile(brief, []byte("changed brief"), "text/plain")
+				} else {
+					source.bodies[changed] = binary(255)
+				}
+				if _, err := admitResumeOnSource(t.Context(), request, parent, policy, source); err == nil || !strings.Contains(err.Error(), "resume_artist_inputs_changed") {
+					t.Fatalf("post-queue admission accepted changed %s: %v", changed, err)
+				}
+			})
+		}
+	}
+}
+
+func TestResumeExecutionDispatchesThroughDeferredService(t *testing.T) {
 	request, err := NewResumeRequest(ResumeRequestInput{ParentRunID: resumeTestRunID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	root, _ := ports.NewAnchoredRoot("/project")
 	prepared := false
+	fixture := errors.New("fixture preparation failure")
 	service := NewDeferredRunService(func(context.Context, ports.AnchoredRoot) (RunService, error) {
 		prepared = true
-		return nil, errors.New("unexpected runtime preparation")
+		return nil, fixture
 	})
-	if _, err := StartReviewRun(t.Context(), service, request, root); err == nil || !strings.Contains(err.Error(), "resume_execution_unavailable") {
-		t.Fatalf("unexpected execution outcome: %v", err)
-	}
-	if _, err := service.StartReviewRun(t.Context(), request, root); err == nil || prepared {
-		t.Fatalf("direct path prepared runtime: %v", err)
+	if _, err := StartReviewRun(t.Context(), service, request, root); !errors.Is(err, fixture) || !prepared {
+		t.Fatalf("resume did not reach the deferred execution boundary: %v", err)
 	}
 }
 

@@ -17,6 +17,7 @@ type RunResultInput struct {
 	SelectedRoles        []domain.Role
 	SessionID            domain.SessionID
 	RunID                domain.RunID
+	ResumeParent         domain.RunID
 	RunManifestURI       ports.SafeRelativePath
 	ReviewArtifactURI    ports.SafeRelativePath
 	TerminalExit         domain.OperationalExitDecision
@@ -47,6 +48,7 @@ func (result RunResult) ReviewArtifactURI() string             { return result.i
 func (result RunResult) ProjectBinding() domain.ProjectBinding { return result.input.Binding }
 func (result RunResult) SourceIdentitySHA256() string          { return result.input.SourceIdentitySHA256 }
 func (result RunResult) Guarded() bool                         { return result.input.Guarded }
+func (result RunResult) ResumeParent() domain.RunID            { return result.input.ResumeParent }
 func (result RunResult) TerminalExit() domain.OperationalExitDecision {
 	return result.input.TerminalExit
 }
@@ -154,6 +156,21 @@ func newRunResultFromLive(result Result) (RunResult, error) {
 	failures, err := result.TerminalProviderFailures()
 	if err != nil {
 		return RunResult{}, err
+	}
+	if len(result.compositeRoles) != 0 {
+		manifestURI, err := ports.NewSafeRelativePath(".mulgae/" + manifestPath)
+		if err != nil {
+			return RunResult{}, err
+		}
+		reviewURI, err := ports.NewSafeRelativePath(".mulgae/" + reviewPath)
+		if err != nil {
+			return RunResult{}, err
+		}
+		return NewRunResult(RunResultInput{SelectedRoles: result.compositeRoles, SessionID: result.SessionID(), RunID: result.RunID(),
+			ResumeParent:   result.resumeParent,
+			RunManifestURI: manifestURI, ReviewArtifactURI: reviewURI, TerminalExit: terminalExit, Coverage: result.CoverageStatus(),
+			TerminalFailures: failures, RoleReports: result.RoleReportURIs(), Binding: result.LiveProjectBinding(),
+			SourceIdentitySHA256: result.SourceIdentitySHA256(), Guarded: result.Guarded()}), nil
 	}
 	successful := make(map[string]review.CoordinatorRoleSummary)
 	for _, summary := range result.Coordinator().RoleSummaries() {

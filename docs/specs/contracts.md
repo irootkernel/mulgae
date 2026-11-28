@@ -4,7 +4,7 @@
 
 [Native Haepari review coordination](haepari-review-coordination.md) owns
 EPIC-016's shared review lifecycle and compatibility requirements. The current
-owner and borrower implementation preserves CLI v26/MCP v1 shapes and adds closed
+owner and borrower implementation preserves CLI v27/MCP v1 shapes and adds closed
 owned `haepari_*` terminal causes and coordination summaries. Native identifiers
 and messages stay private. The private intent v2 (owned) and v3 (borrowed) add
 local-drain proof while v1 remains readable with unknown proof. The
@@ -73,8 +73,9 @@ Readers verify the support index, metadata, excerpts, binary signatures, and
 digests without reopening the original source. Publication recovery reconciles
 stored candidates and receipts; it does not replay reviewer execution.
 
-Live inspection uses `mulgae-publication-receipt.v2` with explicit
-`source_identity_sha256`, empty capture identity, and `not_captured`
+Ordinary live inspection uses `mulgae-publication-receipt.v2`. Live composite
+inspection uses `mulgae-publication-receipt.v3`. Both carry
+`source_identity_sha256`, an empty capture identity, and `not_captured`
 availability. Live redacted exports use `mulgae-export-manifest.v2` and carry
 selection metadata and selected raster bytes. Captured receipt/export v1 and
 artifact/manifest v1/v2 meanings remain unchanged. Their readers and exports
@@ -111,7 +112,7 @@ report and counts toward incomplete coverage. If qualification blocked a
 requirement's owner, the requirement is derived as `unverified` with
 `answer_omitted`. A blocked artist contributes no retained image evidence.
 Readers continue to verify historical ordinary pairs with their stored format.
-CLI v26 uses top-level reason codes in review, status and inspect. MCP v1
+CLI v27 uses top-level reason codes in review, status and inspect. MCP v1
 exposes the typed role facts in the existing data envelope.
 
 ### Ordinary parent recovery support
@@ -163,9 +164,9 @@ closed unless both are available. `assets/roles.yaml` prefers ZCode then Grok
 for all core text roles, and ZCode alone for artist. Existing shared policy is
 never re-derived.
 
-Current public contracts are command-result v26, doctor v9, provider-heartbeat
-v6 and review-preflight v13. The v25 command-result schema and its example
-remain frozen for backward reads, along with earlier pairs.
+Current public contracts are command-result v27, doctor v9, provider-heartbeat
+v6 and review-preflight v14. Command-result v26 and earlier schema/example pairs
+remain frozen for backward reads.
 Provider-evidence v4 remains historical.
 
 For ZCode, the local authority records only the canonical app bundle. The
@@ -173,7 +174,7 @@ project authority may independently declare `model` and `reasoning_effort`.
 `model` is a provider-qualified Z.AI Individual Coding Plan selection such as
 `account:zai-individual-coding-plan/GLM-5.3`. For a new project that selects
 ZCode, init writes `account:zai-individual-coding-plan/GLM-5.4` and `max` unless
-the corresponding flag is supplied. Command-result v26 reports each discovery
+the corresponding flag is supplied. Command-result v27 reports each discovery
 source independently. It uses `override` for an explicit selection,
 `mulgae_default` for a value supplied by new-project init, `provider_default`
 when init supplies no setting, and `not_selected` when ZCode is outside the
@@ -258,7 +259,7 @@ review provider invocations one Mulgae process may run at once. It is not a
 provider identity and does not coordinate another process or project.
 Provider qualification probes are not counted against it; each qualification
 batch runs at most one concurrent probe per distinct provider family. Current
-command-result v26 and review-preflight v13 documents describe execution as
+command-result v27 and review-preflight v14 documents describe execution as
 `budget.role_paths[]`; each entry identifies `role`, `provider_instance`,
 `invocation_count`, `transition_count`, `invocation_timeouts`, and `deadline`.
 The array contains at most the seven unique review roles, with at most two
@@ -402,7 +403,7 @@ readiness. These terminal errors use `retryable: false` because a new
 `run_review` would create a distinct run.
 
 When a provider-local qualification or execution failure leaves an accepted peer, an
-incomplete publication returns CLI exit 4 and keeps the v26 `review_started`
+incomplete publication returns CLI exit 4 and keeps the v27 `review_started`
 result with its verified artifact and role-report URIs. Its
 `required_role_incomplete` reason identifies coverage. Each login failure
 contributes a `login_required` readiness reason with the role, provider
@@ -475,7 +476,10 @@ Original role reports use `role`; evidence indices are zero-based. Every
 continuation carries the publication receipt, complete-content digest and
 project binding. Responses contain at most 16 KiB of source bytes; text uses
 UTF-8 without splitting code points, and binary content uses the MCP blob form.
-The complete content has no product size ceiling.
+The complete content has no product size ceiling. For a live composite, supply
+the publication receipt and the raster's `content_sha256` to select among
+observations with the same side and path. Exported binary rows carry
+`observation_sha256` to identify the source observation.
 
 Legacy report URIs containing only an optional offset and evidence URIs
 containing only a target digest and optional offset retain their historical
@@ -867,12 +871,37 @@ the typed unsupported-contract error. Run-status resume and write paths
 require v4. A durable P2 remains readable if deferred diagnostic finalization
 fails.
 
-Current `review` invocations create distinct root runs. Historical child and
+Ordinary `review` invocations create distinct root runs. Historical child and
 composite artifacts retain their immutable lineage, selected-role assignments,
 required flags, coverage, and CI decisions. Query and cleanup preserve those
 stored semantics, including ancestry protection and explicit unavailable
 recovery evidence. No current command creates or replays these historical
 artifacts.
+
+Selective recovery takes an exact run id through `review --resume-run` or
+`resume_run_id` on MCP `preflight_review`, `run_review`, and `start_review`.
+Preflight v14 reports eligibility, comparison basis, accepted and pending roles,
+and the recomputed pending-role budget without invoking providers. A resume
+inherits the original target, roster and requirements bytes. It checks admitted
+artist inputs and runs only pending roles after fresh coordination.
+
+A resume with a newly accepted role publishes a live composite artifact and
+manifest v3 with support index v6 and private recovery metadata v2. An incomplete
+committed result uses CLI exit 4 with `review_started`, committed URIs and
+`coverage_status: incomplete`. MCP includes `terminal_exit_code: 4`. With zero
+newly accepted roles, `provider_login_required` also uses exit 4 when its
+precedence applies. That result carries an allocated diagnostic identity and
+null CLI committed URIs, and MCP returns a typed tool error. Before allocation
+there is no run identity.
+
+Live composite inspection uses receipt v3 and requirements-read v2. A copied
+result stays available from the child, while reused attempts reference their
+original run. An absent origin makes attempt content unavailable. Missing or
+altered copies or a receipt mismatch are integrity failures. Redacted exports
+bind finding and evidence rows to the verified origin receipt and omit private
+support. Cleanup reports a pin-protected parent under the existing `active`
+reason in clean-plan v1. After settlement, ordinary lineage and retention
+policy determine eligibility.
 
 ### Retired provider historical reads and heartbeat namespaces
 
@@ -893,10 +922,11 @@ authorized diagnostic when no review role uses the configured provider.
 ## Output and exits
 
 `mulgae version --json` returns exactly `name` and `version`. Contract-valid
-workflow requests emit command-result v26. Init's rejected-request envelope
+workflow requests emit command-result v27. Init's rejected-request envelope
 remains supported. Retired commands and capture-bound fields fail grammar before
 provider execution with usage exit 2 and human stderr, even when JSON was requested.
-No child selector resolution or compose mutation exists on the current surface.
+Exact parent selection for live selective recovery is available. Captured-era
+child selectors and compose remain retired.
 Frozen command schemas retain their versioned validation dependencies, including
 older preflight shapes, but are not current execution contracts.
 
@@ -1324,20 +1354,20 @@ a failed rerun. Cleanup validates bounded manifest metadata and confirms its
 identity without reading input or report blobs. Historical status reads still
 verify all blobs and captured evidence. Normal findings, report, and export
 readers still require P2.
-These historical records grant no new provider execution. CLI v5 through v25
+These historical records grant no new provider execution. CLI v5 through v26
 schema examples remain available for explicit backward validation; current CLI
-envelopes use v26. MCP retains its v1 common envelope, whose `data` object
+envelopes use v27. MCP retains its v1 common envelope, whose `data` object
 carries the extended status projection.
 
 ## Read-only project context
 
 `mulgae context [--output human|json]` accepts no selectors. MCP `get_context`
-accepts an empty argument object. CLI command-result v26 `result` and MCP v1
+accepts an empty argument object. CLI command-result v27 `result` and MCP v1
 `data` contain identical `project_binding` and `capabilities` objects. The binding
 is the SHA-256 identity defined in [verified review contracts](verified-review-contracts.md#native-project-binding).
 The `live_source`, `source_evidence`, `project_binding`, `inspection`,
-`finding_pages`, `finding_details`, `report_content`, `indexed_evidence`, and
-`composite_evidence` capabilities are `"v1"`. `execution_guard` and
+`finding_pages`, `finding_details`, `report_content`, `indexed_evidence`,
+`composite_evidence`, and `selective_recovery` capabilities are `"v1"`. `execution_guard` and
 `capture_identity` are empty on current execution. A failed CLI lookup returns
 null binding and capabilities with a typed security, cancellation, or internal exit. MCP uses
 its existing error envelope. No private paths or descriptor facts are returned.
@@ -1467,8 +1497,9 @@ no total-content ceiling.
 
 The [frozen EPIC-008 contracts](review-completeness-and-iteration.md#frozen-requirements-assessment-contracts)
 own optional input, assessment accounting, bounded support/read metadata and
-unbounded retained content. Current commands emit command-result v26, preflight
-v13 and live review artifacts/manifests v6 with support index v5. Earlier
+unbounded retained content. Current commands emit command-result v27, preflight
+v14, ordinary live artifacts/manifests v6 with support index v5, and
+live composites v3 with support index v6. Earlier
 substantive schema/example pairs remain unchanged.
 
 ### Input admission and eligibility
@@ -1494,7 +1525,7 @@ untrusted data; it does not authorize tools, source expansion or policy changes.
 
 ### Provider-free preflight
 
-Preflight v13 includes `requirements: null` when input is absent. Otherwise the
+Preflight v14 includes `requirements: null` when input is absent. Otherwise the
 bounded summary contains `input_sha256`, `selected_count`, ordered `items` with
 `requirement_id` and `owner_role`, `evaluation_status: not_run`,
 `extraction_policy`, `source_limit: selected_target_only`, and conditional
@@ -1502,7 +1533,7 @@ bounded summary contains `input_sha256`, `selected_count`, ordered `items` with
 Git binding availability controls the execution capability; preflight invokes no
 providers and creates no run. It cannot predict future shared allowance use.
 
-Command-result v26 embeds preflight v13 and its failure projection together.
+Command-result v27 embeds preflight v14 and its failure projection together.
 Frozen v10 retains `execution_available: false`, and v22 retains its v10 shape.
 MCP keeps its existing start/await/cancel lifecycle and common v1 tool envelope.
 
@@ -1531,7 +1562,9 @@ No-change selection makes no provider calls and derives one
 
 Git context advertises `requirements_assessment: v1`. CLI `inspect`/`findings`
 and MCP `inspect_review`/`list_findings` expose a nested
-`mulgae-requirements-read.v1` result bound to the same publication receipt.
+`mulgae-requirements-read.v1` result for ordinary publications and
+`mulgae-requirements-read.v2` for live composites. Each page binds the
+publication receipt returned by inspection.
 `--requirements-limit`/`requirements_limit` selects 1 through 100 rows (default 100),
 and `--requirements-cursor`/`requirements_cursor` continues their input order.
 This page is independent of finding severity, finding limit and finding cursor.

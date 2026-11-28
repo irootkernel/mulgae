@@ -68,7 +68,16 @@ func composeReviewRuns(
 	if err != nil {
 		return nil, errors.Join(err, graph.cleanupRoots())
 	}
+	var resume *reviewrun.ResumeExecutionDependencies
+	if store, ok := publicationStore.(*filesystem.PublicationStore); ok {
+		admission, err := composeResumeAdmission(store, validator, catalog, projectReader)
+		if err != nil {
+			return nil, errors.Join(err, graph.cleanupRoots())
+		}
+		resume = &reviewrun.ResumeExecutionDependencies{Admission: admission, Pins: resumeParentReader{store, validator}, Publisher: graph.publisher}
+	}
 	service, err := reviewrun.NewLiveService(reviewrun.LiveDependencies{
+		Resume:             resume,
 		Coordination:       coordination,
 		RecoverySettings:   configuredRecoverySettings(graph.policy.config),
 		RequirementsPrompt: requirementsPrompt, PublicationWriter: writer,
@@ -135,10 +144,10 @@ func composeReviewPreflight(ctx context.Context, catalog ports.ContractCatalog, 
 }
 
 func (service *rootCleaningReviewRunService) StartReviewRun(ctx context.Context, request reviewrun.Request, root ports.AnchoredRoot) (result reviewrun.RunResult, err error) {
-	if err := reviewrun.RejectResumeExecution(request); err != nil {
-		return result, err
-	}
 	if service == nil || service.inner == nil || service.graph == nil {
+		if err := reviewrun.RejectResumeExecution(request); err != nil {
+			return result, err
+		}
 		return reviewrun.RunResult{}, fmt.Errorf("review composition: unavailable composed service")
 	}
 	defer func() {
@@ -406,7 +415,20 @@ func (source *configuredProductionCandidateSource) NewLiveQualifiedRunCandidates
 	if _, ok := ctx.Value(reviewLocalityContextKey{}).(reviewLocalityBinding); !ok {
 		return nil, fmt.Errorf("configured provider live locality unavailable")
 	}
-	production, err := source.productionCandidateSource(ctx)
+	selected := *source
+	for _, family := range reviewrun.Families() {
+		roles, _ := configuredQualificationRoles(source.config.Roles, selection.Roles(), family)
+		if len(roles) != 0 {
+			continue
+		}
+		switch family {
+		case reviewrun.FamilyZCode:
+			selected.config.Providers.ZCode = nil
+		case reviewrun.FamilyGrok:
+			selected.config.Providers.Grok = nil
+		}
+	}
+	production, err := selected.productionCandidateSource(ctx)
 	if err != nil {
 		return nil, err
 	}

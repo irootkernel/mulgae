@@ -11,6 +11,9 @@ explain why durable choices were made.
   families, role preferences and historical retirement boundaries.
 - [Composite review recovery](composite-review-recovery.md) records why exact
   same-target reruns are combined into a new immutable authority.
+- [Live selective composite recovery](live-selective-composite-recovery.md)
+  records how live resumes admit pending roles, copy verified results, and
+  recover interrupted publications.
 - [Review await design](review-await.md) records the accepted session-local MCP
   review lifecycle and its rejected alternatives.
 - [ZCode herdr-core terminal transport](zcode-herdr-core-transport.md) records

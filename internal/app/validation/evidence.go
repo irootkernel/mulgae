@@ -1,7 +1,7 @@
 package validation
 
 import (
-	"bytes"
+	"cmp"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -124,34 +124,35 @@ func (claim CurrentEvidenceClaim) WireEvidenceIndex() int { return claim.wireEvi
 // Target identity is a final trusted tie-breaker for callers comparing claims
 // from different validation scopes.
 func CompareCurrentEvidenceClaims(left, right CurrentEvidenceClaim) int {
-	if comparison := strings.Compare(left.path.String(), right.path.String()); comparison != 0 {
+	return cmp.Or(
+		CompareCurrentEvidenceLocations(left.location(), right.location()),
+		strings.Compare(left.targetSHA256, right.targetSHA256),
+		strings.Compare(left.SourceIdentitySHA256(), right.SourceIdentitySHA256()),
+	)
+}
+
+// CurrentEvidenceLocation is the source location used by canonical claim ordering.
+type CurrentEvidenceLocation struct {
+	Path               string
+	LineStart, LineEnd int
+	Side               CurrentEvidenceSide
+	Quote              string
+}
+
+func (claim CurrentEvidenceClaim) location() CurrentEvidenceLocation {
+	return CurrentEvidenceLocation{
+		Path: claim.path.String(), LineStart: claim.lineStart, LineEnd: claim.lineEnd,
+		Side: claim.side, Quote: string(claim.quote),
+	}
+}
+
+// CompareCurrentEvidenceLocations compares locations independent of target identity.
+func CompareCurrentEvidenceLocations(left, right CurrentEvidenceLocation) int {
+	if comparison := cmp.Or(strings.Compare(left.Path, right.Path), cmp.Compare(left.LineStart, right.LineStart),
+		cmp.Compare(left.LineEnd, right.LineEnd), cmp.Compare(left.Side, right.Side)); comparison != 0 {
 		return comparison
 	}
-	if left.lineStart != right.lineStart {
-		if left.lineStart < right.lineStart {
-			return -1
-		}
-		return 1
-	}
-	if left.lineEnd != right.lineEnd {
-		if left.lineEnd < right.lineEnd {
-			return -1
-		}
-		return 1
-	}
-	if comparison := strings.Compare(string(left.side), string(right.side)); comparison != 0 {
-		return comparison
-	}
-	if comparison := strings.Compare(normalizeContent(string(left.quote)), normalizeContent(string(right.quote))); comparison != 0 {
-		return comparison
-	}
-	if comparison := bytes.Compare(left.quote, right.quote); comparison != 0 {
-		return comparison
-	}
-	if comparison := strings.Compare(left.targetSHA256, right.targetSHA256); comparison != 0 {
-		return comparison
-	}
-	return strings.Compare(left.SourceIdentitySHA256(), right.SourceIdentitySHA256())
+	return cmp.Or(strings.Compare(normalizeContent(left.Quote), normalizeContent(right.Quote)), strings.Compare(left.Quote, right.Quote))
 }
 
 func (claim CurrentEvidenceClaim) clone() CurrentEvidenceClaim {

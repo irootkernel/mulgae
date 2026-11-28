@@ -135,6 +135,15 @@ func (context *readContext) committedRetired(ctx context.Context, node *contextR
 	previousWalking := context.walking
 	context.walking = node
 	defer func() { context.walking = previousWalking }()
+	if review.liveComposition != nil {
+		for _, origin := range review.liveComposition.Origins {
+			if retired(origin.ProviderInstance) {
+				node.retired = true
+				return true, nil
+			}
+		}
+		return false, nil
+	}
 	if review.RunType() == domain.RunTypeComposite {
 		var final compositeFinalDTO
 		if err := decodeStrictDTO(review.FinalBytes(), &final); err != nil {

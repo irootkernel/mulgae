@@ -5,6 +5,11 @@ Trusted Mulgae code owns admission, role/provider identity, process policy,
 evidence verification, reduction and atomic publication. Project configuration
 cannot supply executable commands.
 
+Selective recovery requires a verified partial live Git-backed parent. Mulgae
+pins its exact receipt, rechecks the comparison basis after fresh native
+coordination, and runs only pending roles. It checks the pin, parent receipt
+and local termination before adopting an unproven publication epoch.
+
 Providers read the admitted original project and Git objects from a pinned
 neutral `~/.mulgae/home` process/session directory. Mulgae preserves a safe
 regular guide there and injects it once. It does not load project or ancestor

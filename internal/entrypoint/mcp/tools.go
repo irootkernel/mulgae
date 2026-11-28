@@ -57,6 +57,7 @@ type BackendResult struct {
 
 // RunReviewInput selects original source state and optional review guidance.
 type RunReviewInput struct {
+	resume                 *reviewrun.Request
 	RequirementsPath       *string      `json:"requirements_path,omitempty"`
 	ExpectedProjectBinding *string      `json:"expected_project_binding,omitempty"`
 	Target                 ReviewTarget `json:"target"`
@@ -112,32 +113,20 @@ func registerTools(server *mcpsdk.Server, backend Backend, registry *invocationR
 			data, err := backend.GetContext(ctx)
 			return "success", data, err
 		}, newRequestID)
-	addTool(server, toolRunReview, "Run one foreground review of original sources for this server's fixed project root.", json.RawMessage(runReviewInputSchema), outputSchema, false, false,
+	addTool(server, toolRunReview, "Run one foreground review of original sources for this server's fixed project root.", reviewToolInputSchema(runReviewInputSchema), outputSchema, false, false,
 		func(ctx context.Context, requestID string, raw json.RawMessage, startProgress func()) (string, map[string]any, error) {
-			var input RunReviewInput
-			if err := decodeArguments(raw, &input); err != nil {
-				return "", nil, err
-			}
-			if err := validateRunReviewInput(input); err != nil {
-				return "", nil, err
-			}
-			if err := validateReviewGuard(input, false); err != nil {
+			input, err := decodeReviewToolInput(raw, false)
+			if err != nil {
 				return "", nil, err
 			}
 			startProgress()
 			result, err := backend.RunReview(ctx, requestID, input)
 			return result.Outcome, result.Data, err
 		}, newRequestID)
-	addTool(server, toolStartReview, "Start one session-local Mulgae review without waiting for provider completion.", json.RawMessage(runReviewInputSchema), outputSchema, false, false,
+	addTool(server, toolStartReview, "Start one session-local Mulgae review without waiting for provider completion.", reviewToolInputSchema(runReviewInputSchema), outputSchema, false, false,
 		func(_ context.Context, requestID string, raw json.RawMessage, _ func()) (string, map[string]any, error) {
-			var input RunReviewInput
-			if err := decodeArguments(raw, &input); err != nil {
-				return "", nil, err
-			}
-			if err := validateRunReviewInput(input); err != nil {
-				return "", nil, err
-			}
-			if err := validateReviewGuard(input, false); err != nil {
+			input, err := decodeReviewToolInput(raw, false)
+			if err != nil {
 				return "", nil, err
 			}
 			snapshot, err := registry.Start(requestID, input)
@@ -182,16 +171,10 @@ func registerTools(server *mcpsdk.Server, backend Backend, registry *invocationR
 			}
 			return toolOutcomeSuccess, data, err
 		}, newRequestID)
-	addTool(server, toolPreflight, "Admit and summarize an original-source review plan without invoking providers or publishing a run.", json.RawMessage(preflightReviewInputSchema), outputSchema, true, true,
+	addTool(server, toolPreflight, "Admit and summarize an original-source review plan without invoking providers or publishing a run.", reviewToolInputSchema(preflightReviewInputSchema), outputSchema, true, true,
 		func(ctx context.Context, requestID string, raw json.RawMessage, _ func()) (string, map[string]any, error) {
-			var input RunReviewInput
-			if err := decodeArguments(raw, &input); err != nil {
-				return "", nil, err
-			}
-			if err := validateRunReviewInput(input); err != nil {
-				return "", nil, err
-			}
-			if err := validateReviewGuard(input, true); err != nil {
+			input, err := decodeReviewToolInput(raw, true)
+			if err != nil {
 				return "", nil, err
 			}
 			result, err := backend.PreflightReview(ctx, requestID, input)

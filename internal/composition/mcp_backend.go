@@ -69,6 +69,13 @@ func (backend *mcpBackend) PreflightReview(
 	if err := backend.checkReviewProject(ctx, input.ExpectedProjectBinding); err != nil {
 		return mcpentry.BackendResult{}, err
 	}
+	if _, resume := request.ResumeParentRunID(); resume {
+		result, err := reviewrun.ReviewResumePreflight(ctx, backend.reviewRuns, request, backend.projectRoot)
+		if err != nil {
+			return mcpentry.BackendResult{}, err
+		}
+		return mcpentry.BackendResult{Outcome: "success", Data: reviewrun.ProjectResumePreflight(result)}, nil
+	}
 	result, err := reviewrun.PreflightReview(ctx, backend.reviewRuns, request, backend.projectRoot)
 	if err != nil {
 		return mcpentry.BackendResult{}, err
@@ -367,7 +374,8 @@ func (backend *mcpBackend) preflight(ctx context.Context) error {
 
 func projectMCPRunStatus(status runstatus.PublicationStatus, expectedSessionID domain.SessionID, expectedRunID domain.RunID) (map[string]any, error) {
 	projection := mcpentry.RunStatusProjection{
-		SelectedRoles: status.SelectedRoles, RoleFailures: status.RoleFailures,
+		CompositeAttempts: status.CompositeAttempts,
+		SelectedRoles:     status.SelectedRoles, RoleFailures: status.RoleFailures,
 		FailedRunRecovery: status.FailedRunRecovery,
 		SessionID:         status.SessionID, RunID: status.RunID,
 		RunState: status.RunState, HasRunState: status.HasRunState,

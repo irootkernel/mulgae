@@ -15,9 +15,11 @@ must be LF-terminated; an unterminated record at EOF is rejected before parsing
 or dispatch. Client parameters remain untrusted and do not acquire provider,
 publication, configuration, approval, or path authority merely by crossing the
 MCP transport. Tool arguments are strictly decoded and bounded. Current review
-requests admit only `workspace`, `stage`, `head`, `commit` and `diff`. Stdin is
-transport-only. Capture-bound guards and child/replay/compose mutations are
-rejected before provider execution. Query tools expose verified, project-confined
+requests admit `workspace`, `stage`, `head`, `commit`, `diff`, or an exact
+partial live parent via `resume_run_id`. Stdin is transport-only. Capture-bound
+guards and retired replay and compose routes fail before provider execution.
+Resume verifies the project, source and policy, pins the parent receipt, and
+acquires fresh coordination before it launches pending roles. Query tools expose verified, project-confined
 status, artifact identities and bounded finding summaries. Native paths, provider
 transcripts, report bodies and source bytes are absent from tool results.
 
@@ -32,7 +34,9 @@ Failed tool results expose only bounded Mulgae-owned recovery identity. A failed
 `run_review` or terminal `await_review` includes both session and run IDs when
 allocation occurred and is never marked retryable; provider details, runtime
 diagnostics, and native paths remain private. Historical P0/P1 records can still be reconciled without a provider. Their
-verified identities never authorize replay or a new composite publication.
+verified identities authorize only those historical reconciliation steps.
+Live composite reconciliation uses a durable parent pin and verified local
+termination until the publication epoch is durable. It uses no provider calls.
 
 Historical `failed_run_recovery` inspection retains exactly seven fields: `available`,
 nullable `source_kind`, nullable `run_id`, nullable `manifest_sha256`,

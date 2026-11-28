@@ -146,6 +146,14 @@ Remove `--dirty`, `--patch`, `--stdin`, followup, delta, rerun, recovery-provide
 
 Keep existing artifacts unchanged. Read and export ordinary, child, failed, no-change, and composite historical results with their original schema and integrity rules. Retain only the archive readers needed for historical inspection. Do not advertise removed recovery actions. Preserve atomic publication reconciliation without provider replay. Existing cleanup safety and lineage protection remain in force; do not scan or delete arbitrary legacy temporary directories.
 
+Selective recovery accepts an exact partial live Git-backed run. It compares
+workspace candidate counts, stage inventory and HEAD, or resolved Git
+operands, according to the original selector. Workspace counts are advisory
+and permit source changes that keep the count equal. The child keeps verified
+results for accepted roles, executes pending roles under fresh coordination,
+and publishes its own immutable result when at least one role is newly accepted.
+A partial child can serve as the exact parent of another resume.
+
 ## Requirements and acceptance
 
 - [x] LWR-001: all five source scopes have the specified candidate semantics without source snapshots.

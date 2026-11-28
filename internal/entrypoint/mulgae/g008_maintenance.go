@@ -9,6 +9,7 @@ import (
 
 	appexport "github.com/irootkernel/mulgae/internal/app/export"
 	appquery "github.com/irootkernel/mulgae/internal/app/query"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -126,6 +127,19 @@ func (reader p2ExportProjectionReader) ReadCommittedProjection(ctx context.Conte
 		return appexport.VerifiedSourceProjection{}, err
 	}
 	reviewSchema, manifestSchema := finalVersion.SchemaVersion, manifestVersion.SchemaVersion
+	liveComposite := artifactwire.LiveCompositePair(reviewSchema, manifestSchema)
+	var compositeReceipt string
+	var origins map[string]artifactwire.LiveCompositeRoleOrigin
+	if liveComposite {
+		if reader.queries == nil || !reader.run.Valid() {
+			return appexport.VerifiedSourceProjection{}, fmt.Errorf("verified composite reader is unavailable")
+		}
+		receipt, err := reader.queries.LiveCompositeReceipt(ctx, reader.run, committed.FinalSHA256())
+		if err != nil {
+			return appexport.VerifiedSourceProjection{}, err
+		}
+		compositeReceipt, origins = receipt.String(), committed.LiveFindingOrigins()
+	}
 	projection := appexport.VerifiedSourceProjection{
 		SessionID: committed.SessionID().String(), RunID: committed.RunID().String(), ReviewID: committed.ReviewID().String(),
 		RunManifest:     appexport.ImmutableArtifactRef{ArtifactPath: committed.ManifestPath().String(), SHA256: committed.ManifestSHA256()},
@@ -145,29 +159,55 @@ func (reader p2ExportProjectionReader) ReadCommittedProjection(ctx context.Conte
 			if reader.queries == nil || !reader.run.Valid() {
 				return appexport.VerifiedSourceProjection{}, fmt.Errorf("verified source image reader is unavailable")
 			}
-			artifact, err := reader.queries.ReadSourceImageArtifact(ctx, reader.run, committed.FinalSHA256(), live.Identity.SHA256(), image.Side, image.Path)
+			var artifact ports.ImmutablePublicationArtifact
+			var err error
+			if liveComposite {
+				artifact, err = reader.queries.ReadCompositeSourceImageArtifact(ctx, reader.run, committed.FinalSHA256(), live.Identity.SHA256(), image.Side, image.Path, image.ObservationSHA256, image.SHA256)
+			} else {
+				artifact, err = reader.queries.ReadSourceImageArtifact(ctx, reader.run, committed.FinalSHA256(), live.Identity.SHA256(), image.Side, image.Path)
+			}
 			if err != nil {
 				return appexport.VerifiedSourceProjection{}, err
 			}
-			projection.BinaryEvidence = append(projection.BinaryEvidence, appexport.BinaryEvidence{Side: image.Side, Path: image.Path, SHA256: image.SHA256, MediaType: image.MediaType, Bytes: artifact.Bytes()})
+			projection.BinaryEvidence = append(projection.BinaryEvidence, appexport.BinaryEvidence{
+				Side: image.Side, Path: image.Path, SHA256: image.SHA256, MediaType: image.MediaType,
+				ObservationSHA256: image.ObservationSHA256, Bytes: artifact.Bytes(),
+			})
 		}
 	}
 	for _, finding := range findings {
-		projection.Findings = append(projection.Findings, appexport.Finding{ID: finding.ID(), Fingerprint: finding.Fingerprint(), Role: string(finding.Role()), Severity: string(finding.Severity()), Title: finding.Title(), Description: finding.Description(), Recommendation: finding.Recommendation(), Confidence: string(finding.Confidence()), Lifecycle: string(finding.Lifecycle())})
-		// Copied composite support serves verified local reads. The existing
-		// export contract does not admit these additional source receipts or
-		// recovery evidence, which deliberately has no published review ID.
-		if committed.RunType() == domain.RunTypeComposite {
+		row := appexport.Finding{ID: finding.ID(), Fingerprint: finding.Fingerprint(), Role: string(finding.Role()), Severity: string(finding.Severity()), Title: finding.Title(), Description: finding.Description(), Recommendation: finding.Recommendation(), Confidence: string(finding.Confidence()), Lifecycle: string(finding.Lifecycle())}
+		if liveComposite {
+			origin, ok := origins[finding.ID()]
+			if !ok || origin.Role != row.Role || len(origin.FindingBindings) != 1 {
+				return appexport.VerifiedSourceProjection{}, fmt.Errorf("verified composite finding origin is unavailable")
+			}
+			receipt := compositeReceipt
+			if origin.PublicationReceipt != nil {
+				receipt = *origin.PublicationReceipt
+			}
+			row.Origin = &appexport.FindingOrigin{
+				SessionID: origin.SessionID, RunID: origin.RunID, ReviewID: origin.ReviewID,
+				FindingID: origin.FindingBindings[0].OriginFindingID, SourceSHA256: origin.SourceIdentitySHA256, PublicationReceipt: receipt,
+			}
+		}
+		projection.Findings = append(projection.Findings, row)
+		if committed.RunType() == domain.RunTypeComposite && !liveComposite {
 			continue
 		}
 		for _, evidence := range finding.Evidence() {
 			item := appexport.Evidence{FindingID: finding.ID(), SourceSessionID: evidence.SourceSessionID().String(), SourceRunID: evidence.SourceRunID().String(), SourceReviewID: evidence.SourceReviewID().String(), SourceFindingID: evidence.SourceFindingID(), SourceTargetSHA256: evidence.SourceTargetSHA256(), SourceExcerptSHA256: evidence.SourceExcerptSHA256(), TargetSHA256: evidence.TargetSHA256(), CurrentExcerptSHA256: evidence.CurrentExcerptSHA256(), Path: evidence.Path().String(), Side: string(evidence.Side()), LineStart: evidence.LineStart(), LineEnd: evidence.LineEnd(), Verification: string(evidence.Verification())}
 			item.SourceIdentitySHA256 = evidence.SourceIdentitySHA256()
+			if row.Origin != nil {
+				item.SourcePublicationReceipt = row.Origin.PublicationReceipt
+			}
 			projection.Evidence = append(projection.Evidence, item)
 			if projection.SourceIdentity.FindingID == "" {
 				projection.SourceIdentity = appexport.SourceIdentity{SessionID: item.SourceSessionID, RunID: item.SourceRunID, ReviewID: item.SourceReviewID, FindingID: item.SourceFindingID, SourceTargetSHA256: item.SourceTargetSHA256, SourceExcerptSHA256: item.SourceExcerptSHA256}
-				projection.CurrentIdentity = appexport.CurrentIdentity{TargetSHA256: item.TargetSHA256, CurrentExcerptSHA256: item.CurrentExcerptSHA256, Path: item.Path, Side: item.Side, LineStart: item.LineStart, LineEnd: item.LineEnd, Verification: item.Verification}
-				projection.SourceIdentity.SourceIdentitySHA256, projection.CurrentIdentity.SourceIdentitySHA256 = item.SourceIdentitySHA256, item.SourceIdentitySHA256
+				projection.SourceIdentity.SourceIdentitySHA256 = item.SourceIdentitySHA256
+				if !liveComposite {
+					projection.CurrentIdentity = appexport.CurrentIdentity{TargetSHA256: item.TargetSHA256, SourceIdentitySHA256: item.SourceIdentitySHA256, CurrentExcerptSHA256: item.CurrentExcerptSHA256, Path: item.Path, Side: item.Side, LineStart: item.LineStart, LineEnd: item.LineEnd, Verification: item.Verification}
+				}
 			}
 		}
 	}

@@ -17,6 +17,14 @@ import (
 // a corrupt or unsafe publication namespace.
 var ErrPublicationRunNotFound = errors.New("publication run not found")
 
+// ErrExactPublicationRunAbsent is reserved for an absent exact run namespace,
+// including after retention cleanup. Missing members of a present run do not
+// satisfy this condition.
+var ErrExactPublicationRunAbsent = errors.New("exact publication run absent")
+
+// ErrResumePinIntegrity is a protected failure in the active resume namespace.
+var ErrResumePinIntegrity = errors.New("resume pin integrity could not be verified")
+
 // PublicationRun identifies one run beneath an approved artifact root.
 type PublicationRun struct {
 	root      AnchoredRoot
@@ -602,6 +610,7 @@ const (
 	RunSupportArtifactRequirementsContent RunSupportArtifactKind = "requirements_content"
 	RunSupportArtifactRequirements        RunSupportArtifactKind = "requirements"
 	RunSupportArtifactSelectiveRecovery   RunSupportArtifactKind = "selective_recovery"
+	RunSupportArtifactLiveOriginReceipt   RunSupportArtifactKind = "live_origin_receipt"
 	RunSupportArtifactLiveSource          RunSupportArtifactKind = "live_source"
 	RunSupportArtifactSourceImage         RunSupportArtifactKind = "source_image"
 )
@@ -609,7 +618,7 @@ const (
 // Valid reports whether kind is a closed run-support artifact kind.
 func (kind RunSupportArtifactKind) Valid() bool {
 	switch kind {
-	case RunSupportArtifactCompositeMetadata, RunSupportArtifactSourceFinding, RunSupportArtifactSelectiveRecovery, RunSupportArtifactExcerpt, RunSupportArtifactAttemptStatus,
+	case RunSupportArtifactCompositeMetadata, RunSupportArtifactSourceFinding, RunSupportArtifactSelectiveRecovery, RunSupportArtifactLiveOriginReceipt, RunSupportArtifactExcerpt, RunSupportArtifactAttemptStatus,
 		RunSupportArtifactInitialCandidate, RunSupportArtifactRetryCandidate, RunSupportArtifactRepairedCandidate,
 		RunSupportArtifactExtractedCandidate,
 		RunSupportArtifactInvocationStdout, RunSupportArtifactInvocationStderr,
@@ -770,12 +779,20 @@ func (result PersistAuxiliaryArtifactResult) validate() error {
 // reject a different path and must reject a different artifact when a hash is
 // supplied.
 type ReadAuxiliaryArtifactRequest struct {
-	run          PublicationRun
-	path         SafeRelativePath
-	kind         RunSupportArtifactKind
-	sha256       string
-	maxReadBytes int64
+	run             PublicationRun
+	path            SafeRelativePath
+	kind            RunSupportArtifactKind
+	sha256          string
+	maxReadBytes    int64
+	exactInspection bool
 }
+
+func (request ReadAuxiliaryArtifactRequest) ForExactInspection() ReadAuxiliaryArtifactRequest {
+	request.exactInspection = true
+	return request
+}
+
+func (request ReadAuxiliaryArtifactRequest) ExactInspection() bool { return request.exactInspection }
 
 // NewReadAuxiliaryArtifactRequest validates one bounded run-support read. An
 // empty SHA-256 requests a bounded canonical-path read; a non-empty SHA-256
@@ -886,6 +903,12 @@ func classifyCanonicalRunSupportPathValues(sessionID domain.SessionID, runID dom
 	}
 	if relative == artifactwire.SelectiveRecoveryPath {
 		return RunSupportArtifactSelectiveRecovery, nil
+	}
+	if name, ok := strings.CutPrefix(relative, "support/origins/"); ok {
+		if role, hasSuffix := strings.CutSuffix(name, ".json"); hasSuffix && domain.Role(role).Valid() {
+			return RunSupportArtifactLiveOriginReceipt, nil
+		}
+		return "", fmt.Errorf("live origin receipt path is not canonical")
 	}
 	if relative == "source/source.json" {
 		return RunSupportArtifactLiveSource, nil
@@ -1098,9 +1121,17 @@ func (request IssueReviewIDRequest) validate() error {
 
 // ObserveRunRequest bounds one durable publication observation.
 type ObserveRunRequest struct {
-	run          PublicationRun
-	maxReadBytes int64
+	run             PublicationRun
+	maxReadBytes    int64
+	exactInspection bool
 }
+
+func (request ObserveRunRequest) ForExactInspection() ObserveRunRequest {
+	request.exactInspection = true
+	return request
+}
+
+func (request ObserveRunRequest) ExactInspection() bool { return request.exactInspection }
 
 // NewObserveRunRequest validates an observation scope and positive per-file
 // observation limit.
@@ -2752,9 +2783,17 @@ func (result CompositeCommitResult) validate() error {
 // ReadCommittedSnapshotRequest reads only one P2-authoritative committed
 // snapshot, bounded by a positive per-member byte cap.
 type ReadCommittedSnapshotRequest struct {
-	run          PublicationRun
-	maxReadBytes int64
+	run             PublicationRun
+	maxReadBytes    int64
+	exactInspection bool
 }
+
+func (request ReadCommittedSnapshotRequest) ForExactInspection() ReadCommittedSnapshotRequest {
+	request.exactInspection = true
+	return request
+}
+
+func (request ReadCommittedSnapshotRequest) ExactInspection() bool { return request.exactInspection }
 
 // NewReadCommittedSnapshotRequest validates a P2 snapshot read request.
 func NewReadCommittedSnapshotRequest(run PublicationRun, maxReadBytes int64) (ReadCommittedSnapshotRequest, error) {

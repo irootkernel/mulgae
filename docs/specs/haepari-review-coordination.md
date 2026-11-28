@@ -138,11 +138,13 @@ same-user coordination, not a credential or a new security boundary.
 
 ## Partial results and advisory limits
 
-On partial-role failure, preserve accepted reports as historical evidence under
-their original run. Do not rerun roles, compose reports, substitute providers or
-combine coverage across runs. Release an owned grant after native termination
-and before requesting a user decision; an unrelated queued review may then
-proceed while the original result remains incomplete.
+On partial-role failure, preserve accepted reports under their original run.
+An explicit selective recovery starts a fresh FIFO acquisition for the child.
+The child inherits no grant or queue position. After admission, Mulgae checks
+the parent receipt, source comparison and pending artist inputs before
+qualification. It launches only pending roles on their configured providers.
+The parent remains protected through native termination and publication or
+terminal diagnostic settlement.
 
 A new full current-source review requires explicit execution authority and a
 new FIFO acquisition. It inherits no queue position, continuation or lease.
@@ -157,8 +159,8 @@ containment. Coverage, findings/CI, publication and lock disposition stay separa
 
 ## Supported observation
 
-CLI v26 and MCP v1 retain their existing envelopes. Owned `haepari_*` causes and
-`diagnostic_summary` tokens distinguish readiness, queue expiry, cancellation,
+Coordination outcomes use CLI v27 and the MCP v1 envelope. Owned `haepari_*`
+causes and `diagnostic_summary` tokens distinguish readiness, queue expiry, cancellation,
 hold reservation, protection loss, unknown local drain, persistence and final
 disposition. Native free text, paths and identities are not public diagnostics.
 Coordination failures remain non-provider failures with normal failure precedence.

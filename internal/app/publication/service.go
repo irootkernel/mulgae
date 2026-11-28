@@ -198,6 +198,9 @@ func (service *Service) publishNextCandidate(
 		}
 		published, publishErr := service.publishCandidate(commitCtx, artifactRoot, candidate, epoch, observer)
 		if publishErr != nil {
+			if live, ok := candidate.(LiveCompositeCandidate); ok {
+				publishErr = errors.Join(publishErr, service.abortLiveComposite(commitCtx, artifactRoot, live))
+			}
 			return publishErr
 		}
 		result = published
@@ -1229,7 +1232,7 @@ func (service *Service) readManifestBoundSupportArtifacts(
 		if classifyErr != nil {
 			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support path invalid", classifyErr)
 		}
-		if kind == ports.RunSupportArtifactSelectiveRecovery && expectedLiveIndex != artifactwire.SupportIndexV5 {
+		if kind == ports.RunSupportArtifactSelectiveRecovery && expectedLiveIndex != artifactwire.SupportIndexV5 && expectedLiveIndex != artifactwire.SupportIndexV6 {
 			return nil, publicationFailure("publication.support", domain.FailureArtifact, "legacy index declares recovery support", nil)
 		}
 		if (kind == ports.RunSupportArtifactCaptureManifest || kind == ports.RunSupportArtifactCompositeMetadata || kind == ports.RunSupportArtifactSourceFinding) && supportIndex.SchemaVersion != artifactwire.SupportIndexV2 {

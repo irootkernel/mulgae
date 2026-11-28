@@ -52,34 +52,45 @@ type Run struct {
 
 // Finding is the normalized, safe finding representation included in an export.
 type Finding struct {
-	ID             string `json:"id"`
-	Fingerprint    string `json:"fingerprint"`
-	Role           string `json:"role"`
-	Severity       string `json:"severity"`
-	Title          string `json:"title"`
-	Description    string `json:"description"`
-	Recommendation string `json:"recommendation"`
-	Confidence     string `json:"confidence"`
-	Lifecycle      string `json:"lifecycle"`
+	ID             string         `json:"id"`
+	Fingerprint    string         `json:"fingerprint"`
+	Role           string         `json:"role"`
+	Severity       string         `json:"severity"`
+	Title          string         `json:"title"`
+	Description    string         `json:"description"`
+	Recommendation string         `json:"recommendation"`
+	Confidence     string         `json:"confidence"`
+	Lifecycle      string         `json:"lifecycle"`
+	Origin         *FindingOrigin `json:"origin,omitempty"`
+}
+
+type FindingOrigin struct {
+	SessionID          string `json:"session_id"`
+	RunID              string `json:"run_id"`
+	ReviewID           string `json:"review_id"`
+	FindingID          string `json:"finding_id"`
+	SourceSHA256       string `json:"source_identity_sha256"`
+	PublicationReceipt string `json:"publication_receipt"`
 }
 
 // Evidence holds only identity and reducer-owned verification fields.
 type Evidence struct {
-	SourceIdentitySHA256 string `json:"source_identity_sha256,omitempty"`
-	FindingID            string `json:"finding_id"`
-	SourceSessionID      string `json:"source_session_id"`
-	SourceRunID          string `json:"source_run_id"`
-	SourceReviewID       string `json:"source_review_id"`
-	SourceFindingID      string `json:"source_finding_id"`
-	SourceTargetSHA256   string `json:"source_target_sha256,omitempty"`
-	SourceExcerptSHA256  string `json:"source_excerpt_sha256"`
-	TargetSHA256         string `json:"target_sha256,omitempty"`
-	CurrentExcerptSHA256 string `json:"current_excerpt_sha256"`
-	Path                 string `json:"path"`
-	Side                 string `json:"side"`
-	LineStart            int    `json:"line_start"`
-	LineEnd              int    `json:"line_end"`
-	Verification         string `json:"verification"`
+	SourcePublicationReceipt string `json:"source_publication_receipt,omitempty"`
+	SourceIdentitySHA256     string `json:"source_identity_sha256,omitempty"`
+	FindingID                string `json:"finding_id"`
+	SourceSessionID          string `json:"source_session_id"`
+	SourceRunID              string `json:"source_run_id"`
+	SourceReviewID           string `json:"source_review_id"`
+	SourceFindingID          string `json:"source_finding_id"`
+	SourceTargetSHA256       string `json:"source_target_sha256,omitempty"`
+	SourceExcerptSHA256      string `json:"source_excerpt_sha256"`
+	TargetSHA256             string `json:"target_sha256,omitempty"`
+	CurrentExcerptSHA256     string `json:"current_excerpt_sha256"`
+	Path                     string `json:"path"`
+	Side                     string `json:"side"`
+	LineStart                int    `json:"line_start"`
+	LineEnd                  int    `json:"line_end"`
+	Verification             string `json:"verification"`
 }
 
 type RedactionManifest struct {
@@ -110,11 +121,12 @@ type CurrentIdentity struct {
 
 // BinaryEvidence carries only a verified selected raster observation.
 type BinaryEvidence struct {
-	Side      string `json:"side"`
-	Path      string `json:"path"`
-	SHA256    string `json:"sha256"`
-	MediaType string `json:"media_type"`
-	Bytes     []byte `json:"-"`
+	ObservationSHA256 string `json:"observation_sha256,omitempty"`
+	Side              string `json:"side"`
+	Path              string `json:"path"`
+	SHA256            string `json:"sha256"`
+	MediaType         string `json:"media_type"`
+	Bytes             []byte `json:"-"`
 }
 
 // BuildOptions identifies deterministic package construction. The manifest is

@@ -24,6 +24,7 @@ import (
 	runtimeadapter "github.com/irootkernel/mulgae/internal/adapters/runtime"
 	"github.com/irootkernel/mulgae/internal/app/doctor"
 	appinit "github.com/irootkernel/mulgae/internal/app/init"
+	"github.com/irootkernel/mulgae/internal/app/publication"
 	appquery "github.com/irootkernel/mulgae/internal/app/query"
 	appreport "github.com/irootkernel/mulgae/internal/app/report"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
@@ -120,6 +121,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		writeDiagnostic(stderr, "mulgae: publication store is unavailable\n")
 		return 10
 	}
+	publicationStore.SetResumeParentVerifier(resumeParentReader{publicationStore, validator}.readProtectedMaterial)
 	queryService, err := appquery.NewService(publicationStore, validator, ports.PublicationStructuredMemberMaxBytes)
 	if err != nil {
 		writeDiagnostic(stderr, "mulgae: publication query service is unavailable\n")
@@ -151,6 +153,15 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		writeDiagnostic(stderr, "mulgae: cleanup store is unavailable\n")
 		return 10
 	}
+	publicationService, err := publication.NewService(publicationStore, validator, clock, ports.PublicationStructuredMemberMaxBytes)
+	if err != nil {
+		writeDiagnostic(stderr, "mulgae: publication recovery service is unavailable\n")
+		return 10
+	}
+	cleanupStore.SetResumeRecovery(func(ctx context.Context, run ports.PublicationRun) error {
+		_, err := publicationService.Recover(ctx, run)
+		return err
+	})
 	g008Dependencies, err := mulgae.NewG008Dependencies(mulgae.G008Composition{
 		ArtifactRoot:    artifactRoot,
 		Queries:         queryService,

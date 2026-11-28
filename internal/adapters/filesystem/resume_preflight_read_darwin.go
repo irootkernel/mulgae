@@ -23,8 +23,16 @@ type ResumePreflightStore struct {
 }
 
 func (store *PublicationStore) WithResumePreflightStore(ctx context.Context, root ports.AnchoredRoot, read func(ResumePreflightStore) error) error {
+	if ctx == nil || read == nil {
+		return errors.New("read-only publication view: missing context or reader")
+	}
 	if err := store.valid(); err != nil {
 		return err
+	}
+	if _, held := ctx.Value(publicationTransactionContextKey{}).(*publicationTransaction); held {
+		return store.withLockContext(ctx, root, func(context.Context) error {
+			return read(ResumePreflightStore{store, root})
+		})
 	}
 	rootFD, err := openAnchoredRoot(root)
 	if err != nil {
@@ -41,17 +49,23 @@ func (store *PublicationStore) WithResumePreflightStore(ctx context.Context, roo
 	}
 	if lock != nil {
 		readErr := read(ResumePreflightStore{store, root})
-		return errors.Join(readErr, lock.validate(), lock.Release())
+		if err := errors.Join(lock.validate(), lock.Release()); err != nil {
+			return err
+		}
+		return readErr
 	}
 	readErr := read(ResumePreflightStore{store, root})
 	if err := revalidatePrivateDirectory(root, nil, identity, defaultSecureWriterOperations()); err != nil {
-		return errors.Join(readErr, err)
+		return err
 	}
 	appeared, err := openExistingResumeLock(ctx, root)
 	if appeared != nil {
-		return errors.Join(readErr, appeared.Release(), errors.New("publication lock appeared during preflight"))
+		return errors.Join(appeared.Release(), errors.New("publication lock appeared during preflight"))
 	}
-	return errors.Join(readErr, err)
+	if err != nil {
+		return err
+	}
+	return readErr
 }
 
 func openExistingResumeLock(ctx context.Context, root ports.AnchoredRoot) (*publicationStoreLock, error) {
@@ -142,6 +156,9 @@ func (view ResumePreflightStore) ReadCommittedSnapshot(ctx context.Context, req 
 	if err != nil {
 		return ports.CommittedPublicationSnapshot{}, err
 	}
+	if req.ExactInspection() {
+		observe = observe.ForExactInspection()
+	}
 	_, snapshot, err := view.observe(ctx, observe)
 	if err == nil && snapshot != nil {
 		return *snapshot, nil
@@ -157,6 +174,11 @@ func (view ResumePreflightStore) ReadAuxiliaryArtifact(ctx context.Context, req 
 	if _, err := ports.NewReadRunSupportArtifactRequest(req.Run(), req.Path(), digest, req.MaxReadBytes()); err != nil {
 		return ports.ImmutablePublicationArtifact{}, err
 	}
+	if req.ExactInspection() {
+		if err := inspectExactRunNamespace(req.Run()); err != nil {
+			return ports.ImmutablePublicationArtifact{}, err
+		}
+	}
 	return readPublicationAuxiliary(req)
 }
 
@@ -171,6 +193,11 @@ func (view ResumePreflightStore) observe(ctx context.Context, req ports.ObserveR
 	if err := view.check(ctx, req.Run().Root()); err != nil {
 		return ports.PublicationObservation{}, nil, err
 	}
+	if req.ExactInspection() {
+		if err := inspectExactRunNamespace(req.Run()); err != nil {
+			return ports.PublicationObservation{}, nil, err
+		}
+	}
 	observation, snapshot, _, complete, err := view.store.discoverImmutableP2(ctx, req, inspectPublicationForResume)
 	if err != nil {
 		return ports.PublicationObservation{}, nil, err
@@ -181,15 +208,48 @@ func (view ResumePreflightStore) observe(ctx context.Context, req ports.ObserveR
 	return observation, snapshot, nil
 }
 
-func confirmPublicationDurabilityProof(req ports.ObserveRunRequest, immutable publicationJournalFacts, manifest []byte) error {
+func inspectExactRunNamespace(run ports.PublicationRun) error {
+	components := []string{run.SessionID().String(), run.RunID().String()}
+	fd, err := walkPrivateDirectory(run.Root(), components, false)
+	if errors.Is(err, unix.ENOENT) {
+		return ports.ErrExactPublicationRunAbsent
+	}
+	if err != nil {
+		return fmt.Errorf("inspect exact run namespace: %w", err)
+	}
+	defer closeFD(fd)
+	identity, err := privateDirectoryIdentityForFD(fd)
+	if err != nil {
+		return err
+	}
+	return revalidatePrivateDirectory(run.Root(), components, identity, defaultSecureWriterOperations())
+}
+
+func confirmPublicationDurabilityProof(req ports.ObserveRunRequest, immutable publicationJournalFacts, snapshot ports.CommittedPublicationSnapshot, live bool) error {
+	if live {
+		// A visible journal can precede its directory sync. An active pin
+		// leaves proof to settlement under the store transaction.
+		pin, active, err := readActiveResumePin(req.Run())
+		if err != nil {
+			return err
+		}
+		if active && (pin.Outcome != resumePublicationCommitted || !resumeReservationMatchesSnapshot(pin.Reservation, snapshot)) {
+			return errors.New("live publication durability is pending resume settlement")
+		}
+	}
+	_, err := readPublicationDurabilityWitness(req, immutable, snapshot.Manifest().Bytes())
+	return err
+}
+
+func readPublicationDurabilityWitness(req ports.ObserveRunRequest, immutable publicationJournalFacts, manifest []byte) (publicationFile, error) {
 	path := publicationJournalPath(req.Run())
 	file, err := readPublicationFile(req.Run().Root(), path, req.MaxReadBytes())
 	if err != nil {
-		return fmt.Errorf("committed epoch durability proof is unavailable: %w", err)
+		return publicationFile{}, fmt.Errorf("committed epoch durability proof is unavailable: %w", err)
 	}
 	_, witness, err := parsePublicationJournal(req.Run(), path, file.bytes)
 	if err != nil {
-		return err
+		return publicationFile{}, err
 	}
 	var binding struct {
 		RecoveryJournal struct {
@@ -197,7 +257,7 @@ func confirmPublicationDurabilityProof(req ports.ObserveRunRequest, immutable pu
 		} `json:"recovery_journal"`
 	}
 	if err := json.Unmarshal(manifest, &binding); err != nil {
-		return err
+		return publicationFile{}, err
 	}
 	if witness.state != domain.JournalManifestCommitted && witness.state != domain.JournalCompleted ||
 		witness.sessionID != immutable.sessionID || witness.runID != immutable.runID || witness.reviewID != immutable.reviewID ||
@@ -205,7 +265,7 @@ func confirmPublicationDurabilityProof(req ports.ObserveRunRequest, immutable pu
 		witness.manifest != immutable.manifest || witness.lineageEdge != immutable.lineageEdge || witness.epoch != immutable.epoch ||
 		witness.storeEpoch != immutable.storeEpoch || witness.normalExit != immutable.normalExit ||
 		witness.validatedCandidateSHA256 != binding.RecoveryJournal.ValidatedCandidateSHA256 {
-		return errors.New("publication epoch durability is unproven")
+		return publicationFile{}, errors.New("publication epoch durability is unproven")
 	}
-	return nil
+	return file, nil
 }

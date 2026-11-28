@@ -19,32 +19,64 @@ const ErrSourceReplayUnavailable ReadContractError = "source_replay_unavailable"
 // ReadSourceImageArtifact returns the complete retained raster for an offline
 // export bound to an exact final identity. It does not read the original path.
 func (service *Service) ReadSourceImageArtifact(ctx context.Context, run ports.PublicationRun, finalSHA256, sourceSHA256, side, path string) (ports.ImmutablePublicationArtifact, error) {
+	return service.readSourceImageArtifact(ctx, run, finalSHA256, sourceSHA256, side, path, "", "")
+}
+
+// ReadCompositeSourceImageArtifact verifies the source observation
+// and selected raster digest along with the child snapshot.
+func (service *Service) ReadCompositeSourceImageArtifact(ctx context.Context, run ports.PublicationRun, finalSHA256, sourceSHA256, side, path, observation, digest string) (ports.ImmutablePublicationArtifact, error) {
+	if !validSHA256(observation) || !validSHA256(digest) {
+		return ports.ImmutablePublicationArtifact{}, ErrPublicationReceiptMismatch
+	}
+	return service.readSourceImageArtifact(ctx, run, finalSHA256, sourceSHA256, side, path, observation, digest)
+}
+
+func (service *Service) readSourceImageArtifact(ctx context.Context, run ports.PublicationRun, finalSHA256, sourceSHA256, side, path, observation, digest string) (ports.ImmutablePublicationArtifact, error) {
 	context := service.newReadContext()
 	node, err := context.readCommitted(ctx, run, "query.read_source_image")
 	if err != nil {
 		return ports.ImmutablePublicationArtifact{}, err
 	}
 	review := node.review
-	if review.liveSource == nil || review.FinalSHA256() != finalSHA256 || review.SourceIdentitySHA256() != sourceSHA256 {
+	if review.liveSource == nil || review.FinalSHA256() != finalSHA256 {
+		return ports.ImmutablePublicationArtifact{}, ErrPublicationReceiptMismatch
+	}
+	if review.SourceIdentitySHA256() != sourceSHA256 || observation != "" && review.liveComposition == nil {
 		return ports.ImmutablePublicationArtifact{}, ErrPublicationReceiptMismatch
 	}
 	if _, err := context.supportIndex(ctx, node, node.review); err != nil {
 		return ports.ImmutablePublicationArtifact{}, err
 	}
-	for _, image := range review.liveSource.BinaryEvidence {
-		if image.Side == side && image.Path == path {
-			artifactPath, _ := ports.NewSafeRelativePath(image.ArtifactPath)
-			artifact, err := context.indexedArtifact(ctx, node, artifactPath)
-			if err != nil {
-				return ports.ImmutablePublicationArtifact{}, err
-			}
-			if err := context.finish(ctx); err != nil {
-				return ports.ImmutablePublicationArtifact{}, err
-			}
-			return artifact, nil
-		}
+	image, err := selectSourceImage(review.liveSource.BinaryEvidence, side, path, observation, digest)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, err
 	}
-	return ports.ImmutablePublicationArtifact{}, typedFailure("query.read_source_image", domain.FailureArtifact, "source image is unavailable", nil)
+	artifactPath, _ := ports.NewSafeRelativePath(image.ArtifactPath)
+	artifact, err := context.indexedArtifact(ctx, node, artifactPath)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, err
+	}
+	if err := context.finish(ctx); err != nil {
+		return ports.ImmutablePublicationArtifact{}, err
+	}
+	return artifact, nil
+}
+
+func selectSourceImage(images []evidence.LiveBinaryObservation, side, path, observation, digest string) (evidence.LiveBinaryObservation, error) {
+	var selected evidence.LiveBinaryObservation
+	for _, image := range images {
+		if image.Side != side || image.Path != path || observation != "" && image.ObservationSHA256 != observation || digest != "" && image.SHA256 != digest {
+			continue
+		}
+		if selected.SHA256 != "" && selected.SHA256 != image.SHA256 {
+			return evidence.LiveBinaryObservation{}, ErrCursorMismatch
+		}
+		selected = image
+	}
+	if selected.SHA256 == "" {
+		return evidence.LiveBinaryObservation{}, typedFailure("query.read_source_image", domain.FailureArtifact, "source image is unavailable", nil)
+	}
+	return selected, nil
 }
 
 func validateLiveQueryTarget(final finalDTO) (evidence.LiveSourceRead, error) {
@@ -53,7 +85,8 @@ func validateLiveQueryTarget(final finalDTO) (evidence.LiveSourceRead, error) {
 		return evidence.LiveSourceRead{}, err
 	}
 	identity := value.Identity
-	if !artifactwire.LiveReviewFormat(final.SchemaVersion) || final.RunType != string(domain.RunTypeReview) || final.Target.ContentSHA256 != "" || final.Target.ManifestPath != "source/source.json" ||
+	isLiveComposite := final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 && final.RunType == string(domain.RunTypeComposite)
+	if !isLiveComposite && (!artifactwire.LiveReviewFormat(final.SchemaVersion) || final.RunType != string(domain.RunTypeReview)) || final.Target.ContentSHA256 != "" || final.Target.ManifestPath != "source/source.json" ||
 		!optionalObjectIDMatches(final.Target.BaseOID, identity.Target().Base().String()) || !optionalObjectIDMatches(final.Target.HeadOID, identity.Target().Head().String()) || final.Provenance.Production != nil || final.Provenance.LiveProduction == nil || final.FollowupOutcome != nil {
 		return evidence.LiveSourceRead{}, fmt.Errorf("live source final contains mixed authority")
 	}
@@ -76,7 +109,7 @@ func validateLiveQueryTarget(final finalDTO) (evidence.LiveSourceRead, error) {
 }
 
 func validateLivePublicationBinding(final finalDTO, manifest manifestDTO) (evidence.LiveSourceRead, error) {
-	if !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) {
+	if !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) && !(final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 && manifest.SchemaVersion == artifactwire.CompositeRunManifestV3) {
 		return evidence.LiveSourceRead{}, fmt.Errorf("schema version does not match committed contract")
 	}
 	if err := validateRequirementsBinding(final, manifest); err != nil {
@@ -112,13 +145,17 @@ func verifyLiveReadSupport(run ports.PublicationRun, review CommittedReview, art
 	if err != nil {
 		return err
 	}
-	if err := evidence.VerifyLiveSourceArtifacts(final.Target.LiveSource, run.SessionID(), run.RunID(), artifacts); err != nil {
+	verify := evidence.VerifyLiveSourceArtifacts
+	if review.liveComposition != nil {
+		verify = evidence.VerifyCompositeLiveSourceArtifacts
+	}
+	if err := verify(final.Target.LiveSource, run.SessionID(), run.RunID(), artifacts); err != nil {
 		return err
 	}
 	expected := make(map[string]struct{})
-	images := make(map[string]string)
+	images := make(map[string]bool)
 	for _, image := range review.liveSource.BinaryEvidence {
-		images[image.Side+"\x00"+image.Path] = image.SHA256
+		images[image.OrderKey()] = true
 	}
 	for _, finding := range final.Findings {
 		metadataPath := artifactwire.RunPath(run.SessionID().String(), run.RunID().String(), "excerpts/"+artifactwire.FindingName(finding.ID))
@@ -137,8 +174,14 @@ func verifyLiveReadSupport(run ports.PublicationRun, review CommittedReview, art
 			if !ok || !bytes.Equal(artifact.Bytes(), []byte(item.Current.Quote)) {
 				return fmt.Errorf("live source excerpt is absent or rebound")
 			}
-			if item.Visual != nil && images[item.Current.Side+"\x00"+item.Visual.Path] != item.Visual.SHA256 {
-				return fmt.Errorf("live source visual lacks retained binary")
+			if item.Visual != nil {
+				image := evidence.LiveBinaryObservation{Side: item.Current.Side, Path: item.Visual.Path, SHA256: item.Visual.SHA256}
+				if origin, ok := review.LiveRoleOrigin(domain.Role(finding.Role)); ok {
+					image.ObservationSHA256 = origin.ObservationSHA256
+				}
+				if !images[image.OrderKey()] {
+					return fmt.Errorf("live source visual lacks retained binary")
+				}
 			}
 			expected[path.String()] = struct{}{}
 		}

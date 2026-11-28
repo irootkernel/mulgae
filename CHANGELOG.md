@@ -4,6 +4,12 @@ This file records concise shipped outcomes and the planned next stable release.
 
 ## v0.1.29 - Unreleased
 
+### Added
+
+- Resume an exact partial live review from the CLI or MCP. Mulgae keeps verified
+  results for completed roles and runs only pending roles on their configured
+  providers.
+
 ### Changed
 
 - Store source observations and effective review policy in verified ordinary

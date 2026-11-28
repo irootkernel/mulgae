@@ -25,7 +25,7 @@ func (inner *resumeNoRunCall) StartReviewRun(context.Context, reviewrun.Request,
 	return reviewrun.RunResult{}, errors.New("fixture dispatch")
 }
 
-func TestRootCleaningReviewRunServiceRejectsResumeBeforeCleanup(t *testing.T) {
+func TestRootCleaningReviewRunServiceDispatchesResumeAndCleans(t *testing.T) {
 	root, _ := ports.NewAnchoredRoot(canonicalTestTempDir(t))
 	scratch, _ := ports.NewAnchoredRoot(canonicalTestTempDir(t))
 	sentinel := filepath.Join(scratch.String(), "still-here")
@@ -38,15 +38,11 @@ func TestRootCleaningReviewRunServiceRejectsResumeBeforeCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := wrapper.StartReviewRun(t.Context(), resume, root); err == nil || !strings.Contains(err.Error(), "resume_execution_unavailable") || inner.calls != 0 {
+	if _, err := wrapper.StartReviewRun(t.Context(), resume, root); err == nil || !strings.Contains(err.Error(), "fixture dispatch") || inner.calls != 1 {
 		t.Fatalf("wrapper ignored dispatch boundary: %v", err)
 	}
-	if _, err := os.Stat(sentinel); err != nil {
-		t.Fatalf("cleanup ran before rejection: %v", err)
-	}
-	_, _ = wrapper.StartReviewRun(t.Context(), reviewrun.NewRequest(reviewrun.RequestInput{}), root)
-	if _, err := os.Stat(sentinel); !os.IsNotExist(err) || inner.calls != 1 {
-		t.Fatalf("positive control did not clean its root or call the service: %v", err)
+	if _, err := os.Stat(sentinel); !os.IsNotExist(err) {
+		t.Fatalf("resume did not clean the execution root: %v", err)
 	}
 }
 

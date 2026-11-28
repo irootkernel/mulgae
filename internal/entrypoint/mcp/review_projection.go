@@ -10,7 +10,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/domain"
 )
 
-const reviewPreflightSchemaVersion = "mulgae-review-preflight.v13"
+const reviewPreflightSchemaVersion = "mulgae-review-preflight.v14"
 
 type reviewPreflightWire struct {
 	Requirements         *requirementsPreflightWire     `json:"requirements"`
@@ -193,6 +193,10 @@ func ProjectReviewRun(result reviewrun.RunResult) (BackendResult, error) {
 		"guarded": result.Guarded(), "project_binding": result.ProjectBinding().String(), "source_identity_sha256": result.SourceIdentitySHA256(),
 	}
 	projectMCPIncompleteReview(data, result.CoverageStatus(), result.TerminalProviderFailures())
+	if result.ResumeParent().String() != "" {
+		data["parent_run_id"] = result.ResumeParent().String()
+		data["coverage_status"] = string(result.CoverageStatus())
+	}
 	if result.CoverageStatus() == domain.CoverageIncomplete && len(result.SelectedRoles()) != 0 {
 		data["selected_roles"] = result.SelectedRoles()
 	}
