@@ -31,7 +31,7 @@ func (failure ProviderQualificationFailure) DiagnosticCause() domain.RuntimeDiag
 }
 
 func qualificationRejection(candidate QualifiedRunCandidate, cause error, versionReason string) (ProviderQualificationFailure, error) {
-	definition := candidate.Definition
+	instance, family := candidate.instance(), candidate.Profile.Family()
 	var rejection *ports.ProviderQualificationRejection
 	class, reason := domain.FailureClass(""), versionReason
 	if versionReason != "" {
@@ -48,19 +48,19 @@ func qualificationRejection(candidate QualifiedRunCandidate, cause error, versio
 		if configErr != nil {
 			return ProviderQualificationFailure{}, configErr
 		}
-		failure, err = NewProviderQualificationFailure(definition.Instance(), Family(definition.Family()), reason, legacyConfiguration)
+		failure, err = NewProviderQualificationFailure(instance, family, reason, legacyConfiguration)
 	} else {
-		failure, err = newOperationalQualificationFailure(definition, cause)
+		failure, err = newOperationalQualificationFailure(instance, family, cause)
 	}
 	if err != nil || reason == "" {
 		return failure, err
 	}
 	for _, role := range candidate.SupportedRoles {
-		block, err := domain.NewQualificationBlock(role, definition.Instance(), definition.Family(), class, reason)
+		block, err := domain.NewQualificationBlock(role, instance, string(family), class, reason)
 		if err != nil {
 			// Generic qualification callers may use a historical instance
 			// identity. It can retain a readiness error without a live block.
-			if versionReason == "" && definition.Instance() != definition.Family()+"-"+string(role) {
+			if versionReason == "" && instance != string(family)+"-"+string(role) {
 				failure.blocks = nil
 				return failure, nil
 			}
@@ -87,12 +87,37 @@ func qualificationBlocksFromError(err error) []domain.QualificationBlock {
 	return append([]domain.QualificationBlock(nil), outcome.blocks...)
 }
 
-func newOperationalQualificationFailure(definition ports.ProviderRuntimeDefinition, cause error) (ProviderQualificationFailure, error) {
+func reduceSettledQualificationFailure(err error, plan ExecutionPlan, blocks []domain.QualificationBlock, resume bool) error {
+	if !IsAllBlockedQualification(err) {
+		return err
+	}
+	_, unblocked, bindErr := partitionQualifiedPlan(plan, blocks)
+	if bindErr != nil {
+		return protectedQualificationError(bindErr)
+	}
+	facts := qualificationTerminalFailures(blocks)
+	if terminalErr := terminalExecutionFailure("", 0, facts); terminalErr != nil {
+		return terminalErr
+	}
+	// Validated blocks are provider-local. Require the complete pending roster
+	// before replacing a legacy configuration class with resume readiness.
+	// Existing readiness outcomes retain their qualification failure records.
+	if !resume || len(unblocked) != 0 || len(blocks) == 0 || runtimeDiagnosticFailureClass(err) != domain.FailureConfiguration {
+		return err
+	}
+	failure, failureErr := domain.NewFailure("reviewrun.qualification", domain.FailureProviderUnavailable,
+		"resume provider qualification blocked every pending role", newProviderExecutionFailuresError(facts))
+	if failureErr != nil {
+		return failureErr
+	}
+	return withQualificationObservations(failure, qualificationObservationsFromError(err))
+}
+
+func newOperationalQualificationFailure(instance string, family Family, cause error) (ProviderQualificationFailure, error) {
 	var typed *domain.Failure
 	if !errors.As(cause, &typed) || typed == nil {
 		return ProviderQualificationFailure{}, fmt.Errorf("review run: qualification rejection is not typed")
 	}
-	family := Family(definition.Family())
 	reasonCode := string(typed.Class())
 	switch typed.Class() {
 	case domain.FailureProviderUnavailable,
@@ -104,7 +129,7 @@ func newOperationalQualificationFailure(definition ports.ProviderRuntimeDefiniti
 	default:
 		return ProviderQualificationFailure{}, fmt.Errorf("review run: qualification rejection is not operational")
 	}
-	return NewProviderQualificationFailure(definition.Instance(), family, reasonCode, cause)
+	return NewProviderQualificationFailure(instance, family, reasonCode, cause)
 }
 
 // NewProviderQualificationFailure constructs one closed safe candidate fact.

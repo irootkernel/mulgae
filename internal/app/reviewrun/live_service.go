@@ -438,14 +438,8 @@ func (service *LiveService) execute(ctx context.Context, request LiveRequest, re
 			if diagnosticErr := diagnostics.observeRunEvent(ctx, domain.DiagnosticQualificationRejected, "qualification", "admit", ""); diagnosticErr != nil {
 				return Result{}, errors.Join(err, diagnosticErr)
 			}
-			var outcome *qualificationOutcomeError
-			if providerCompletionKnown && errors.As(err, &outcome) && outcome.allBlocked && !qualificationHasIndependentProtection(err) {
-				if _, _, bindErr := partitionQualifiedPlan(plan, blocks); bindErr != nil {
-					return Result{}, protectedQualificationError(bindErr)
-				}
-				if terminalErr := terminalExecutionFailure("", 0, qualificationTerminalFailures(blocks)); terminalErr != nil {
-					return Result{}, terminalErr
-				}
+			if providerCompletionKnown {
+				return Result{}, reduceSettledQualificationFailure(err, plan, blocks, resume != nil)
 			}
 			return Result{}, err
 		}

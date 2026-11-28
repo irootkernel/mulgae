@@ -231,6 +231,17 @@ func TestReadableFileIdentityIsDistinctFromExecutableIdentity(t *testing.T) {
 	}
 }
 
+func TestExplicitExecutableIdentityObservesMissingLeaf(t *testing.T) {
+	root := canonicalBootstrapTempDir(t)
+	inspector := NewInspector()
+	if observed, err := inspector.ObserveExecutableIdentity(t.Context(), filepath.Join(root, "absent")); err != nil || observed.Found() {
+		t.Fatalf("missing leaf should be reported as absent: %#v / %v", observed, err)
+	}
+	if observed, err := inspector.ObserveExecutableIdentity(t.Context(), filepath.Join(root, "absent", "grok")); err == nil || observed.Found() {
+		t.Fatalf("unverified parent should return an observation error: %#v / %v", observed, err)
+	}
+}
+
 func TestIdentityObservationRejectsIntermediateSymlinkAsSecurityFailure(t *testing.T) {
 	root := canonicalBootstrapTempDir(t)
 	realContents := filepath.Join(root, "real-contents")

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1196,6 +1197,62 @@ func TestTerminalProviderStagedPromptParentAndRunnerDigestNegativeCases(t *testi
 				t.Fatalf("projection = (%q, %q), want (security_violation, process_security)", gotStatus, gotDiag)
 			}
 		})
+	}
+}
+
+func TestTerminalProviderUnansweredLaunchEOFFailsClosed(t *testing.T) {
+	fx := newTerminalTestFixture(t)
+	const cause = domain.DiagnosticCauseProcessGroupCleanupFailed
+	launchErr, err := ports.NewProcessExecutionError(cause, cause, nil, nil, io.EOF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainErr := errors.New("unanswered terminal.run has no verified drain")
+	runner := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t), drainErr: drainErr}
+	runner.runFunc = func(context.Context, ports.TerminalExecutionRequest) (ports.TerminalExecutionObservation, error) {
+		return ports.TerminalExecutionObservation{}, launchErr
+	}
+	result, runErr := executeTerminalInvocation(t.Context(), runner, grokTerminalProfile{}, fx.baseRequest(t, terminalPurposeQualification, []byte("prompt")))
+	classified := classifyQualificationProcessError(t.Context(), FamilyGrok, result.Process, runErr)
+	if winner, ok := coreapp.SelectFailure(classified, coreapp.FailureTypedOnly, domain.FailureInternal); !ok || winner.Class != domain.FailureSecurityPolicy {
+		t.Fatalf("unanswered EOF classification = %v", classified)
+	}
+	primary, cleanup := providerRunCauses(runErr)
+	if status, _ := providerFailureProjection(primary); status != ports.ProviderExecutionStatusSecurityViolation || cleanup != cause {
+		t.Fatalf("unanswered EOF review projection = %s / %s", status, cleanup)
+	}
+
+	activeZero := make(chan struct{})
+	close(activeZero)
+	registry := &Registry{terminalRunner: runner, terminalGeneration: "unanswered", activeZero: activeZero, closeMu: make(chan struct{}, 1)}
+	registry.terminalUsed.Store(true)
+	for range 2 {
+		receipt, err := registry.Close(t.Context())
+		if !errors.Is(err, drainErr) || receipt.Valid() || registry.terminalDrained {
+			t.Fatalf("registry accepted an unverified drain: valid=%t err=%v", receipt.Valid(), err)
+		}
+	}
+}
+
+func TestTerminalProviderDrainedLaunchEOFFailsClosed(t *testing.T) {
+	fx := newTerminalTestFixture(t)
+	cause := domain.DiagnosticCauseLifecycleReceiptInvalid
+	launchErr, err := ports.NewProcessExecutionError(cause, "", nil, nil, io.EOF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t)}
+	runner.runFunc = func(context.Context, ports.TerminalExecutionRequest) (ports.TerminalExecutionObservation, error) {
+		return ports.TerminalExecutionObservation{}, launchErr
+	}
+	result, runErr := executeTerminalInvocation(t.Context(), runner, grokTerminalProfile{}, fx.baseRequest(t, terminalPurposeQualification, []byte("prompt")))
+	classified := classifyQualificationProcessError(t.Context(), FamilyGrok, result.Process, runErr)
+	if winner, ok := coreapp.SelectFailure(classified, coreapp.FailureTypedOnly, domain.FailureInternal); !ok || winner.Class != domain.FailureSecurityPolicy {
+		t.Fatalf("drained launch without lifecycle evidence classified as %v", classified)
+	}
+	primary, cleanup := providerRunCauses(runErr)
+	if status, _ := providerFailureProjection(primary); status != ports.ProviderExecutionStatusSecurityViolation || primary != cause || cleanup != "" {
+		t.Fatalf("drained EOF review projection = %s / %s / %s", status, primary, cleanup)
 	}
 }
 

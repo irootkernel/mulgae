@@ -401,6 +401,10 @@
         "qualification": {
           "const": "not_run"
         },
+        "read_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "read_plan": {
           "items": {
             "additionalProperties": false,
@@ -619,12 +623,15 @@
         "status",
         "qualification",
         "warnings",
-        "read_plan",
         "transmissions",
         "budget",
         "requirements"
       ],
-      "type": "object"
+      "type": "object",
+      "oneOf": [
+        { "required": ["read_plan"] },
+        { "required": ["read_count"] }
+      ]
     },
     {
       "type": "object",

@@ -162,6 +162,7 @@ type Session struct {
 	holdersGen          uint64
 	persistedHoldersGen uint64
 	trackedPanes        map[string]trackedPane
+	unansweredRuns      map[string]map[string]string // launch nonce to request labels
 	watchdogCmd         *exec.Cmd
 	watchdogPipe        *os.File
 	watchdogWaitCh      chan error
@@ -243,6 +244,7 @@ func NewSession(opts SessionOptions) (*Session, error) {
 		state:                 sessionIdle,
 		holders:               make(map[int]trackedProcess),
 		trackedPanes:          make(map[string]trackedPane),
+		unansweredRuns:        make(map[string]map[string]string),
 	}, nil
 }
 
@@ -1046,6 +1048,11 @@ func (s *Session) Close(ctx context.Context) error {
 					s.mu.Unlock()
 					break
 				}
+				if len(s.unansweredRuns) != 0 {
+					closeErr = errors.New("herdr session close: unanswered terminal.run has no verified drain")
+					s.mu.Unlock()
+					break
+				}
 				if remainingPanes == 0 && !hasUnstoppedHolders {
 					closeErr = nil
 					s.mu.Unlock()
@@ -1069,13 +1076,16 @@ func (s *Session) Close(ctx context.Context) error {
 			watchdogStopped := false
 			if closeErr == nil {
 				// Serialize against persistTrackingFiles (lock order: persistMu -> mu)
-				// and verify neither late tracked panes nor unstopped holders arrived
 				// before committing to directory removal and stopping the watchdog.
+				// RunTerminal holds an active slot from before RPC dispatch until
+				// teardown returns, including the handoff to unansweredRuns.
 				s.persistMu.Lock()
 				s.mu.Lock()
 				latePanes := len(s.trackedPanes)
 				lateHolders := s.hasUnstoppedHoldersLocked(stoppedHolders, fake)
-				committed := latePanes == 0 && !lateHolders
+				unanswered := len(s.unansweredRuns) != 0
+				activeRuns := s.activeRuns
+				committed := activeRuns == 0 && latePanes == 0 && !lateHolders && !unanswered
 				if committed && sessionDir != "" {
 					s.dirRemovalStarted = true
 				}
@@ -1088,6 +1098,12 @@ func (s *Session) Close(ctx context.Context) error {
 					}
 					if lateHolders {
 						lateErrs = append(lateErrs, fmt.Errorf("herdr session close: unstopped holder(s) arrived before directory removal"))
+					}
+					if unanswered {
+						lateErrs = append(lateErrs, errors.New("herdr session close: unanswered terminal.run has no verified drain"))
+					}
+					if activeRuns != 0 {
+						lateErrs = append(lateErrs, fmt.Errorf("herdr session close: %d terminal run(s) still active", activeRuns))
 					}
 					closeErr = errors.Join(lateErrs...)
 				} else {
@@ -1178,6 +1194,7 @@ func (s *Session) performClose(
 		initialHolders[pid] = proc
 	}
 	prunedHolders := make(map[int]trackedProcess)
+	runNonces := make(map[string]string)
 
 	var errs []error
 	if rpc != nil {
@@ -1236,6 +1253,7 @@ func (s *Session) performClose(
 							}
 						}
 						trackedPanes[paneID] = pane
+						runNonces[paneID] = term.Labels[internalRunNonceLabelKey]
 					}
 				}
 			}
@@ -1311,6 +1329,11 @@ func (s *Session) performClose(
 			continue
 		}
 		verifiedAbsentPanes = append(verifiedAbsentPanes, paneID)
+		if nonce := runNonces[paneID]; nonce != "" {
+			s.mu.Lock()
+			delete(s.unansweredRuns, nonce)
+			s.mu.Unlock()
+		}
 	}
 
 	return closeAttemptResult{

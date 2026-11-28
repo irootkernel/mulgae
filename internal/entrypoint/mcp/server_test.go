@@ -851,30 +851,41 @@ func TestServeQualificationRateLimitUsesStablePublicCode(t *testing.T) {
 		}
 	}
 
-	t.Run(toolRunReview, func(t *testing.T) {
-		backend := &toolBackendFake{runReviewErr: allocated}
-		discover := latestRequest(1, "server/discover", `{}`)
-		call := latestRequest(2, "tools/call", `{"name":"run_review","arguments":{"target":{"kind":"workspace"}}}`)
-		response := decodeResponse(t, serveRequestsWithConfig(t, toolTestConfig(t, backend), discover, call)[1])
-		assertFailure(t, response, "")
-		if backend.runReviewCalls != 1 {
-			t.Fatalf("run_review calls = %d, want 1", backend.runReviewCalls)
-		}
-	})
-
-	t.Run(toolAwaitReview, func(t *testing.T) {
-		const invocationID = "i_019f596a-cf80-7c67-b265-f37053d51ccf"
-		backend := &toolBackendFake{runReviewErr: allocated}
-		config := toolTestConfigWithIDs(t, backend, invocationID)
-		discover := latestRequest(1, "server/discover", `{}`)
-		start := latestRequest(2, "tools/call", `{"name":"start_review","arguments":{"target":{"kind":"workspace"}}}`)
-		await := latestRequest(3, "tools/call", `{"name":"await_review","arguments":{"invocation_id":"`+invocationID+`"}}`)
-		response := decodeResponse(t, serveRequestsWithConfig(t, config, discover, start, await)[2])
-		assertFailure(t, response, invocationID)
-		if backend.runReviewCalls != 1 {
-			t.Fatalf("start_review calls = %d, want 1", backend.runReviewCalls)
-		}
-	})
+	for _, selection := range []struct {
+		name, arguments string
+		resume          bool
+	}{
+		{"ordinary", `{"target":{"kind":"workspace"}}`, false},
+		{"resume", `{"resume_run_id":"` + mcpResumeFixtureID + `"}`, true},
+	} {
+		t.Run(selection.name, func(t *testing.T) {
+			assertSelection := func(t *testing.T, backend *toolBackendFake) {
+				t.Helper()
+				if backend.runReviewCalls != 1 || (backend.runReviewInput.resume != nil) != selection.resume {
+					t.Fatalf("backend calls = %d, resume = %t", backend.runReviewCalls, backend.runReviewInput.resume != nil)
+				}
+			}
+			t.Run(toolRunReview, func(t *testing.T) {
+				backend := &toolBackendFake{runReviewErr: allocated}
+				discover := latestRequest(1, "server/discover", `{}`)
+				call := latestRequest(2, "tools/call", `{"name":"run_review","arguments":`+selection.arguments+`}`)
+				response := decodeResponse(t, serveRequestsWithConfig(t, toolTestConfig(t, backend), discover, call)[1])
+				assertFailure(t, response, "")
+				assertSelection(t, backend)
+			})
+			t.Run(toolAwaitReview, func(t *testing.T) {
+				const invocationID = "i_019f596a-cf80-7c67-b265-f37053d51ccf"
+				backend := &toolBackendFake{runReviewErr: allocated}
+				config := toolTestConfigWithIDs(t, backend, invocationID)
+				discover := latestRequest(1, "server/discover", `{}`)
+				start := latestRequest(2, "tools/call", `{"name":"start_review","arguments":`+selection.arguments+`}`)
+				await := latestRequest(3, "tools/call", `{"name":"await_review","arguments":{"invocation_id":"`+invocationID+`"}}`)
+				response := decodeResponse(t, serveRequestsWithConfig(t, config, discover, start, await)[2])
+				assertFailure(t, response, invocationID)
+				assertSelection(t, backend)
+			})
+		})
+	}
 
 	t.Run("mixed qualification failure", func(t *testing.T) {
 		mixed := readinessError(

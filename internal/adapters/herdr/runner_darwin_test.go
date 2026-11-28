@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -123,6 +124,7 @@ type fakeHerdrServer struct {
 	rmCalls         []string
 	readCalls       []ReadParams
 	runCalls        []RunParams
+	dropRunReply    bool
 
 	onStatus func(s *fakeHerdrServer) (StatusResult, *RPCError)
 	onRun    func(s *fakeHerdrServer, params RunParams) (Terminal, *RPCError)
@@ -239,7 +241,11 @@ func (s *fakeHerdrServer) handleConn(conn net.Conn) {
 		s.mu.Lock()
 		s.runCalls = append(s.runCalls, params)
 		onRun := s.onRun
+		dropRunReply := s.dropRunReply
 		s.mu.Unlock()
+		if dropRunReply {
+			return
+		}
 		if onRun != nil {
 			res, rpcErr := onRun(s, params)
 			if rpcErr != nil {
@@ -1544,15 +1550,21 @@ func TestOfflineLaunchTimeoutDistinguishesUndispatchedAndUnansweredRPC(t *testin
 			req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, nil, true)
 			obs, err := sess.RunTerminal(ctx, req)
 			assertLaunchDirClosed(t, launchDir)
-			if err != nil || !obs.Valid() {
+			if tc.dispatched {
+				var failure *ports.ProcessExecutionError
+				if !errors.As(err, &failure) || failure.PrimaryCause() != domain.DiagnosticCauseProcessGroupCleanupFailed ||
+					!errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("unanswered launch must fail closed: %v", err)
+				}
+			} else if err != nil || !obs.Valid() {
 				t.Fatalf("RunTerminal did not return a valid timeout observation: %v", err)
-			}
-			proc := obs.ProcessObservation()
-			_, lifecycle := proc.LifecycleReceipt()
-			if proc.Termination() != ports.ProcessTerminationTimedOut || obs.PaneID() != "" || lifecycle || proc.ProcessGroupAbsent() ||
-				obs.LaunchNotDispatched() != !tc.dispatched {
-				t.Fatalf("timeout observation: termination=%s pane=%q lifecycle=%t absent=%t undispatched=%t",
-					proc.Termination(), obs.PaneID(), lifecycle, proc.ProcessGroupAbsent(), obs.LaunchNotDispatched())
+			} else {
+				proc := obs.ProcessObservation()
+				_, lifecycle := proc.LifecycleReceipt()
+				if proc.Termination() != ports.ProcessTerminationTimedOut || obs.PaneID() != "" || lifecycle || proc.ProcessGroupAbsent() || !obs.LaunchNotDispatched() {
+					t.Fatalf("timeout observation: termination=%s pane=%q lifecycle=%t absent=%t undispatched=%t",
+						proc.Termination(), obs.PaneID(), lifecycle, proc.ProcessGroupAbsent(), obs.LaunchNotDispatched())
+				}
 			}
 			srv.mu.Lock()
 			dispatched := len(srv.runCalls)
@@ -1565,6 +1577,141 @@ func TestOfflineLaunchTimeoutDistinguishesUndispatchedAndUnansweredRPC(t *testin
 				t.Fatalf("terminal.run calls=%d nonce scan=%t, want %d calls and scan=%t", dispatched, nonceScanned.Load(), wantCalls, tc.dispatched)
 			}
 		})
+	}
+}
+
+func TestOfflineUnansweredTerminalRunEOFRequiresNonceBoundDrain(t *testing.T) {
+	fix := newOfflineFixture(t)
+	srv := startFakeHerdrServer(t)
+	srv.mu.Lock()
+	srv.dropRunReply = true
+	srv.mu.Unlock()
+	sess := fix.newFakeSession(t, srv, newFakeProcessInspector())
+	const key, generation = "mulgae_registry", "gen-eof"
+	req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, map[string]string{key: generation}, true)
+	_, err := sess.RunTerminal(t.Context(), req)
+	assertLaunchDirClosed(t, launchDir)
+	var failure *ports.ProcessExecutionError
+	if !errors.Is(err, io.EOF) || !errors.As(err, &failure) || failure.PrimaryCause() != domain.DiagnosticCauseProcessGroupCleanupFailed {
+		t.Fatalf("unanswered EOF must fail closed: %v", err)
+	}
+	if err := sess.DrainLabeledPanes(t.Context(), key, "gen-other"); err != nil {
+		t.Fatalf("unrelated registry drain: %v", err)
+	}
+	if err := sess.DrainLabeledPanes(t.Context(), key, generation); err == nil {
+		t.Fatal("empty pane list was accepted as drain proof")
+	}
+	// The daemon finally exposes the pane created by the unanswered request.
+	srv.mu.Lock()
+	pid := uint32(59001)
+	srv.terminals["t-late"] = &Terminal{Address: "t-late", State: "finished", PID: &pid, Labels: srv.runCalls[0].Labels}
+	srv.mu.Unlock()
+	if err := sess.DrainLabeledPanes(t.Context(), key, generation); err != nil {
+		t.Fatalf("nonce-bound process absence did not settle the drain: %v", err)
+	}
+}
+
+func TestOfflineDrainedTerminalRunEOFRemainsSecurityFailure(t *testing.T) {
+	fix := newOfflineFixture(t)
+	srv := startFakeHerdrServer(t)
+	srv.mu.Lock()
+	srv.dropRunReply = true
+	srv.onList = func(s *fakeHerdrServer, params ListParams) (ListResult, *RPCError, bool) {
+		if params.Labels[internalRunNonceLabelKey] == "" {
+			return ListResult{Terminals: []Terminal{}}, nil, false
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		pid := uint32(59001)
+		pane := Terminal{Address: "t-drained", State: "finished", PID: &pid, Labels: s.runCalls[0].Labels}
+		s.terminals[pane.Address] = &pane
+		return ListResult{Terminals: []Terminal{pane}}, nil, false
+	}
+	srv.mu.Unlock()
+	sess := fix.newFakeSession(t, srv, newFakeProcessInspector())
+	const key, generation = "mulgae_registry", "gen-drained-eof"
+	req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, map[string]string{key: generation}, true)
+	_, err := sess.RunTerminal(t.Context(), req)
+	assertLaunchDirClosed(t, launchDir)
+	var failure *ports.ProcessExecutionError
+	if !errors.Is(err, io.EOF) || !errors.As(err, &failure) || failure.PrimaryCause() != domain.DiagnosticCauseLifecycleReceiptInvalid {
+		t.Fatalf("drained pane without a launch response must fail closed: %v", err)
+	}
+	srv.mu.Lock()
+	removed := append([]string(nil), srv.rmCalls...)
+	srv.mu.Unlock()
+	if len(removed) != 1 || removed[0] != "t-drained" {
+		t.Fatalf("nonce scan did not tear down the discovered pane: %v", removed)
+	}
+	if err := sess.DrainLabeledPanes(t.Context(), key, generation); err != nil {
+		t.Fatalf("verified process drain was not retained: %v", err)
+	}
+}
+
+func TestOfflineCloseRetainsSessionDuringDispatchedTerminalRun(t *testing.T) {
+	fix := newOfflineFixture(t)
+	srv := startFakeHerdrServer(t)
+	sess := fix.newFakeSession(t, srv, newFakeProcessInspector())
+	// Hold back asynchronous cancellation so Close reaches finalization
+	// while the already-dispatched socket call still waits for its reply.
+	cancelSession := sess.sessionCancel
+	sess.sessionCancel = func() {}
+	defer cancelSession()
+	started, release := make(chan struct{}), make(chan struct{})
+	reply := sync.OnceFunc(func() { close(release) })
+	defer reply()
+	srv.mu.Lock()
+	srv.onRun = func(_ *fakeHerdrServer, _ RunParams) (Terminal, *RPCError) {
+		close(started)
+		<-release
+		return Terminal{}, &RPCError{Code: -32602, Kind: "invalid_params"}
+	}
+	srv.mu.Unlock()
+	if _, err := sess.RuntimeIdentity(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reader, watchdog, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer watchdog.Close()
+	sess.mu.Lock()
+	sess.watchdogPipe = watchdog
+	sess.mu.Unlock()
+	dir := sess.SessionDir()
+	req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 10*time.Second, 15*time.Second, 0, nil, true)
+	finished := make(chan error, 1)
+	go func() {
+		_, err := sess.RunTerminal(t.Context(), req)
+		finished <- err
+	}()
+	select {
+	case <-started:
+	case err := <-finished:
+		t.Fatalf("terminal.run did not dispatch: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("terminal.run did not reach the socket fixture")
+	}
+	if err := sess.Close(t.Context()); err == nil || !strings.Contains(err.Error(), "still active") {
+		t.Fatalf("Close during dispatched terminal.run = %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("Close removed the active session directory: %v", err)
+	}
+	if _, err := watchdog.Stat(); err != nil {
+		t.Fatalf("Close stopped the watchdog for an active launch: %v", err)
+	}
+	reply()
+	if err := <-finished; !IsRPCErrorKind(err, "invalid_params") {
+		t.Fatalf("terminal.run did not receive the explicit rejection: %v", err)
+	}
+	assertLaunchDirClosed(t, launchDir)
+	if err := sess.Close(t.Context()); err != nil {
+		t.Fatalf("Close after RPC settled: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("settled session directory was retained: %v", err)
 	}
 }
 
@@ -2440,8 +2587,8 @@ func TestOfflineTrackedProcessZeroStartTimeFailsClosedAndCloseCapsRunsIdleWait(t
 		start := time.Now()
 		closeErr := sess.Close(closeCtx)
 		elapsed := time.Since(start)
-		if closeErr != nil {
-			t.Fatalf("Close with active run and tight deadline: %v", closeErr)
+		if closeErr == nil || !strings.Contains(closeErr.Error(), "still active") {
+			t.Fatalf("Close with active run and tight deadline = %v, want unfinalized session", closeErr)
 		}
 		// Must wait roughly half of 400ms (~200ms) for runsIdleCh, then still have
 		// budget left to execute server.stop and return well under 400ms+margin!

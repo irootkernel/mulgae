@@ -346,6 +346,10 @@ func discoveredProviderProfile(family Family, observation ports.ExecutableObserv
 	return profile
 }
 
+func (profile DiscoveredProviderProfile) executableAbsent() bool {
+	return profile.Executable() == "" && (profile.Reason() == "executable_not_found" || profile.Reason() == "herdr_zcode_missing")
+}
+
 // WithQualifiedVersion binds a version returned by the isolated exact
 // version invocation for the admitted executable.
 func (profile DiscoveredProviderProfile) WithQualifiedVersion(argv []string, version string) DiscoveredProviderProfile {

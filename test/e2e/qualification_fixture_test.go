@@ -289,6 +289,41 @@ func readReasonMessages(envelope map[string]any) string {
 	return messages.String()
 }
 
+func TestIntegrationMissingConfiguredExecutablePublishesHealthyRole(t *testing.T) {
+	source := repositoryRoot(t)
+	binary := buildMulgaeBinary(t, source)
+	project, env, log := newQualificationIsolationFixture(t, source, binary, "success", "", "", "security")
+	shared, err := os.ReadFile(filepath.Join(project, ".mulgae", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := os.ReadFile(filepath.Join(project, ".mulgae", "local.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := adapterconfig.DecodeSplit(shared, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grok := config.Providers.Grok.Executable
+	if err := os.Rename(grok, grok+".fixture"); err != nil {
+		t.Fatal(err)
+	}
+	partial := loginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security")
+	view := partial["result"].(map[string]any)
+	run, session := view["run_id"].(string), view["session_id"].(string)
+	status := loginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
+	if view["run_manifest_uri"] == nil {
+		t.Fatalf("missing Grok prevented partial publication: review=%#v status=%#v", partial, status)
+	}
+	checkQualificationIsolationReadback(t, project, session, run, true)
+	if !hasFixtureReason(status, "provider_unavailable") || !strings.Contains(readReasonMessages(status), "grok-security") ||
+		!strings.Contains(readReasonMessages(status), "Review attempts 0") || len(fakeZCodeReviewObservations(t, log)) != 1 {
+		t.Fatalf("missing Grok prevented the healthy role or lost its own block: %#v", status)
+	}
+	loginFixtureCLI(t, binary, project, env, 0, "read-report", "--run", run, "--role", "logic")
+}
+
 func checkQualificationIsolationReadback(t *testing.T, project, session, run string, partial bool) {
 	t.Helper()
 	path := filepath.Join(project, ".mulgae", session, run, "manifest.json")

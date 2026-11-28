@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,6 +127,25 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	if err != nil || mcpPreflight["outcome"] != "success" {
 		t.Fatalf("resume MCP preflight: %#v / %v", mcpPreflight, err)
 	}
+	ordinaryPreflight, err := client.tool("preflight_review", map[string]any{
+		"target": map[string]any{"kind": "workspace"}, "roles": []string{"logic", "security"},
+	})
+	if err != nil || ordinaryPreflight["outcome"] != "success" {
+		t.Fatalf("ordinary MCP preflight: %#v / %v", ordinaryPreflight, err)
+	}
+	schema, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-review-preflight.v14.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, response := range []map[string]any{ordinaryPreflight, mcpPreflight} {
+		raw, err := json.Marshal(response["data"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validator.Validate(t.Context(), schema, raw); err != nil {
+			t.Fatalf("MCP preflight response violates v14: %v\n%s", err, raw)
+		}
+	}
 	for _, tool := range []string{"preflight_review", "run_review", "start_review"} {
 		response, err := client.tool(tool, map[string]any{"resume_run_id": "latest"})
 		if err == nil && response["outcome"] == "success" {
@@ -166,6 +186,64 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	}
 
 	_, companion, core := fakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
+	t.Run("version-incompatible pending roles", func(t *testing.T) {
+		versionLog := filepath.Join(canonicalTestTempDir(t), "version-provider.jsonl")
+		buildFakeZCodeWithReport(t, source, companion, core, versionLog, "app-version", "", fakeZCodeReportTemplate)
+		blocked := loginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
+		view := blocked["result"].(map[string]any)
+		blockedID, _ := view["run_id"].(string)
+		if _, err := domain.ParseRunID(blockedID); err != nil || blockedID == runID || view["run_manifest_uri"] != nil {
+			t.Fatalf("version-incompatible resume did not return a diagnostic run: %#v", blocked)
+		}
+		status := loginFixtureCLI(t, binary, project, environment, 0, "status", "--run", blockedID)
+		for _, role := range []string{"security", "testing"} {
+			if !hasFixtureReason(status, "application_version_incompatible") || !strings.Contains(readReasonMessages(status), "zcode-"+role) {
+				t.Fatalf("version-incompatible resume lost its pending role %s: %#v", role, status)
+			}
+		}
+		if count := strings.Count(readReasonMessages(status), "Review attempts 0"); count != 2 {
+			t.Fatalf("version-incompatible resume used attempts: %#v", status)
+		}
+	})
+	t.Run("rate-limited pending roles", func(t *testing.T) {
+		rateLog := filepath.Join(canonicalTestTempDir(t), "rate-limited-provider.jsonl")
+		buildFakeZCodeWithReport(t, source, companion, core, rateLog, "probe-rate_limit", "", fakeZCodeReportTemplate)
+		cli := loginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
+		view := cli["result"].(map[string]any)
+		cliRun, _ := view["run_id"].(string)
+		if _, err := domain.ParseRunID(cliRun); err != nil || cliRun == runID || view["run_manifest_uri"] != nil ||
+			!hasFixtureReason(cli, "provider_qualification_failed") || strings.Count(readReasonMessages(cli), "=rate_limit") != 2 {
+			t.Fatalf("rate-limited CLI resume lost diagnostic identity or qualification attribution: %#v", cli)
+		}
+		args := map[string]any{"resume_run_id": runID}
+		assertRateLimit := func(tool string, arguments map[string]any, invocation any) string {
+			t.Helper()
+			response, err := client.tool(tool, arguments)
+			if err != nil || response["outcome"] != "error" || response["data"] != nil {
+				t.Fatalf("rate-limited %s: %#v / %v", tool, response, err)
+			}
+			failure := response["error"].(map[string]any)
+			child, _ := failure["run_id"].(string)
+			if _, err := domain.ParseRunID(child); err != nil || child == runID || child == cliRun ||
+				failure["class"] != "readiness" || failure["code"] != "provider_rate_limited" ||
+				failure["stage"] != "execution" || failure["retryable"] != false || failure["invocation_id"] != invocation {
+				t.Fatalf("rate-limited %s lost terminal attribution: %#v", tool, failure)
+			}
+			return child
+		}
+		foreground := assertRateLimit("run_review", args, nil)
+		start, err := client.tool("start_review", args)
+		if err != nil || start["outcome"] != "success" {
+			t.Fatalf("start rate-limited resume: %#v / %v", start, err)
+		}
+		invocation := start["data"].(map[string]any)["invocation_id"]
+		if awaited := assertRateLimit("await_review", map[string]any{"invocation_id": invocation}, invocation); awaited == foreground {
+			t.Fatal("foreground and detached resumes shared a diagnostic run ID")
+		}
+	})
+	t.Run("mixed provider-local pending blocks", func(t *testing.T) {
+		assertMixedBlockedResume(t, source, binary)
+	})
 	resumeLog := filepath.Join(canonicalTestTempDir(t), "resume-provider.jsonl")
 	buildFakeZCodeWithReport(t, source, companion, core, resumeLog, "success", "", fakeZCodeReportTemplate)
 	completed := loginFixtureCLI(t, binary, project, environment, 0, "review", "--resume-run", runID)
@@ -330,6 +408,98 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	}
 	loginFixtureCLI(t, binary, project, environment, 0, "read-report", "--run", child.String(), "--role", "logic")
 	loginFixtureCLI(t, binary, project, environment, 0, "export", "--run", child.String(), "--output-path", ".mulgae/exports/after-origin-cleanup.zip")
+}
+
+func assertMixedBlockedResume(t *testing.T, source, binary string) {
+	t.Helper()
+	project, env, _ := newQualificationIsolationFixture(t, source, binary, "exec-login-blocked", "unavailable", "", "logic")
+	sharedPath := filepath.Join(project, ".mulgae", "config.yaml")
+	localPath := filepath.Join(project, ".mulgae", "local.yaml")
+	shared, err := os.ReadFile(sharedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := os.ReadFile(localPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := adapterconfig.DecodeSplit(shared, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Roles.Testing.Enabled, config.Roles.Testing.PrimaryProvider = true, "zcode"
+	config.Resources.RunMaxInvocations = 6
+	shared, local, err = adapterconfig.EncodeSplit(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteTestFile(t, sharedPath, shared)
+	mustWriteTestFile(t, localPath, local)
+	parent := loginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security,testing")
+	parentResult := parent["result"].(map[string]any)
+	parentID, _ := parentResult["run_id"].(string)
+	if parentResult["run_manifest_uri"] == nil {
+		t.Fatalf("mixed fixture failed to publish its partial parent: %#v", parent)
+	}
+
+	_, companion, core := fakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
+	versionLog := filepath.Join(canonicalTestTempDir(t), "version-provider.jsonl")
+	buildFakeZCodeWithReport(t, source, companion, core, versionLog, "app-version", "", fakeZCodeReportTemplate)
+	if err := os.Remove(config.Providers.Grok.Executable); err != nil {
+		t.Fatal(err)
+	}
+	cli := loginFixtureCLI(t, binary, project, env, 4, "review", "--resume-run", parentID)
+	cliResult := cli["result"].(map[string]any)
+	if !hasFixtureReason(cli, "provider_unavailable") || cliResult["run_manifest_uri"] != nil {
+		t.Fatalf("mixed resume lacked readiness or exposed a manifest: %#v", cli)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	client := startCoordinationMCP(t, ctx, binary, project, env)
+	mcp, err := client.tool("run_review", map[string]any{"resume_run_id": parentID})
+	if err != nil || mcp["outcome"] != "error" || mcp["data"] != nil {
+		t.Fatalf("mixed MCP resume = %#v / %v", mcp, err)
+	}
+	mcpError := mcp["error"].(map[string]any)
+	if mcpError["class"] != "readiness" || mcpError["code"] != "review_unavailable" || mcpError["run_id"] == cliResult["run_id"] {
+		t.Fatalf("mixed MCP readiness = %#v", mcpError)
+	}
+	wantReasons := map[string]string{"logic": "provider_unavailable", "security": "application_version_incompatible"}
+	for _, result := range []map[string]any{cliResult, mcpError} {
+		child, _ := result["run_id"].(string)
+		session, _ := result["session_id"].(string)
+		if _, err := domain.ParseRunID(child); err != nil || child == parentID {
+			t.Fatalf("mixed resume lacked a fresh diagnostic run ID: %#v", result)
+		}
+		if _, err := domain.ParseSessionID(session); err != nil {
+			t.Fatalf("mixed resume lacked a session ID: %#v", result)
+		}
+		for _, member := range []string{"attempts", "manifest.json"} {
+			if _, err := os.Stat(filepath.Join(project, ".mulgae", session, child, member)); !os.IsNotExist(err) {
+				t.Fatalf("mixed diagnostic run persisted %s: %v", member, err)
+			}
+		}
+		lookup, err := client.tool("get_run", map[string]any{"run_id": child})
+		if err != nil || lookup["outcome"] != "success" {
+			t.Fatalf("read mixed diagnostic run: %#v / %v", lookup, err)
+		}
+		view := lookup["data"].(map[string]any)
+		rows, _ := view["role_failures"].([]any)
+		if view["kind"] != "diagnostic_status_read" || view["publication_authority"] != false || len(rows) != len(wantReasons) {
+			t.Fatalf("mixed diagnostic status = %#v", view)
+		}
+		gotReasons := make(map[string]string, len(rows))
+		for _, entry := range rows {
+			row := entry.(map[string]any)
+			if row["stage"] != "qualification" || row["attempt_count"] != float64(0) {
+				t.Fatalf("mixed blocked role ran an attempt: %#v", row)
+			}
+			gotReasons[row["role"].(string)] = row["reason_code"].(string)
+		}
+		if !maps.Equal(gotReasons, wantReasons) {
+			t.Fatalf("mixed blocked role reasons = %v, want %v", gotReasons, wantReasons)
+		}
+	}
 }
 
 func TestIntegrationSelectiveRecoveryRetainsOwnedRequirements(t *testing.T) {

@@ -425,10 +425,11 @@ run ID to inspect coverage, content verdict, and CI independently.
 The ten tools are `preflight_review`, `run_review`, `start_review`,
 `await_review`, `cancel_review`, `list_runs`, `get_context`, `get_run`,
 `inspect_review`, and `list_findings`. Review targets are workspace, stage,
-head, commit, or diff. Stdio is reserved for JSON-RPC. Current tools do not
-create child or composite runs. Historical composite and failed-recovery
-artifacts remain available through their retained query, export, integrity,
-reconciliation, and cleanup readers.
+head, commit, or diff. Stdio is reserved for JSON-RPC. `run_review` and
+`start_review` can publish a live composite using `resume_run_id`. Historical
+`compose` and child-run selectors remain retired. Query, export, integrity,
+reconciliation, and cleanup readers still support historical composite and
+failed-recovery artifacts.
 
 Run pages admit a limit from 1 through 100, finding responses admit at most
 1,000 summaries, and no tool result embeds report or source bodies.
@@ -1408,13 +1409,13 @@ without configuration, credentials, provider discovery, capture, or writes.
 
 ## Preflight-bound review admission
 
-Preflight v9 reports project binding, configuration identity, source selection
-identity, candidate count, native read plan, warnings, configured routes and
-bounded execution budgets. It is provider-free and creates no run, diagnostics
-or publication. Ordinary admission lists native source reads; selected artist
-inputs also validate brief and raster content. CLI emits the full native read
-plan; MCP summarizes it with `read_count` and source-selection metadata. No
-source-content ceiling applies.
+Ordinary preflight reports project binding, configuration and source identity,
+candidate count, warnings, configured routes, and execution budgets. It is
+provider-free and creates no run, diagnostics, or publication. Admission also
+validates the brief and raster content when the artist role is selected. CLI
+emits the native `read_plan`. MCP emits `read_count` with source-selection
+metadata. Both projections use `mulgae-review-preflight.v14`. Source content
+has no byte ceiling.
 
 MCP `run_review`, `start_review`, and `preflight_review` accept at most 4,096
 UTF-8 bytes in a decoded objective, including an exact resume objective. JSON

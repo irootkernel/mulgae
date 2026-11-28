@@ -91,7 +91,7 @@ func (source *ProductionQualifiedRunCandidateSource) NewSyntheticQualifiedRunCan
 }
 
 func (source *ProductionQualifiedRunCandidateSource) newQualifiedRunCandidatesForWorkspace(workspace ports.WorkspaceSnapshotIdentity, selection RunSelection) ([]QualifiedRunCandidate, error) {
-	return source.newQualifiedRunCandidatesForIdentity(workspace.ManifestSHA256(), selection)
+	return source.newQualifiedRunCandidatesForIdentity(workspace.ManifestSHA256(), selection, false)
 }
 
 // NewLiveQualifiedRunCandidates binds qualification to source selection metadata
@@ -104,10 +104,10 @@ func (source *ProductionQualifiedRunCandidateSource) NewLiveQualifiedRunCandidat
 	if err != nil {
 		return nil, err
 	}
-	return source.newQualifiedRunCandidatesForIdentity(identity.SHA256(), selection)
+	return source.newQualifiedRunCandidatesForIdentity(identity.SHA256(), selection, true)
 }
 
-func (source *ProductionQualifiedRunCandidateSource) newQualifiedRunCandidatesForIdentity(identity string, selection RunSelection) ([]QualifiedRunCandidate, error) {
+func (source *ProductionQualifiedRunCandidateSource) newQualifiedRunCandidatesForIdentity(identity string, selection RunSelection, retainMissing bool) ([]QualifiedRunCandidate, error) {
 	roles := canonicalSelectedRoles(selection.Roles())
 	if len(roles) == 0 {
 		return nil, fmt.Errorf("review run: invalid production candidate roles")
@@ -115,26 +115,33 @@ func (source *ProductionQualifiedRunCandidateSource) newQualifiedRunCandidatesFo
 	candidates := make([]QualifiedRunCandidate, 0, len(source.templates))
 	for _, template := range source.templates {
 		profile, ok := source.profiles[template.family]
-		if !ok || profileMissingOperationalIdentity(profile) {
+		if !ok {
 			continue
 		}
 		supportedRoles := intersectCanonicalRoles(roles, template.supportedRoles)
 		if len(supportedRoles) == 0 {
 			continue
 		}
-		base := qualificationBaseRole(supportedRoles)
-		definition, err := template.definition(source.builder, profile)
-		if err != nil {
-			return nil, fmt.Errorf("review run: construct %s production candidate: %w", template.family, err)
-		}
-		candidates = append(candidates, QualifiedRunCandidate{
+		candidate := QualifiedRunCandidate{
 			Profile:                 profile,
-			Definition:              definition,
 			ExecutionTargetIdentity: identity,
 			SupportedRoles:          supportedRoles,
-			BaseRole:                base,
+			BaseRole:                qualificationBaseRole(supportedRoles),
 			Limits:                  template.limits,
-		})
+		}
+		if profileMissingOperationalIdentity(profile) {
+			if !retainMissing || !profile.executableAbsent() {
+				continue
+			}
+			candidate.missingExecutableInstance = template.instance
+		} else {
+			definition, err := template.definition(source.builder, profile)
+			if err != nil {
+				return nil, fmt.Errorf("review run: construct %s production candidate: %w", template.family, err)
+			}
+			candidate.Definition = definition
+		}
+		candidates = append(candidates, candidate)
 	}
 	if len(candidates) == 0 {
 		failure, _ := domain.NewFailure("reviewrun.production_candidates", domain.FailureProviderUnavailable, "no startup-discovered provider is operationally available", nil)

@@ -89,12 +89,20 @@ type CurrentRoleReceipt struct {
 // QualifiedRunCandidate binds one identity-only discovered profile to its
 // declared production process profile and role authority.
 type QualifiedRunCandidate struct {
-	Profile                 DiscoveredProviderProfile
-	Definition              ports.ProviderRuntimeDefinition
-	ExecutionTargetIdentity string
-	SupportedRoles          []domain.Role
-	BaseRole                domain.Role
-	Limits                  review.InvocationLimits
+	Profile                   DiscoveredProviderProfile
+	Definition                ports.ProviderRuntimeDefinition
+	ExecutionTargetIdentity   string
+	SupportedRoles            []domain.Role
+	BaseRole                  domain.Role
+	Limits                    review.InvocationLimits
+	missingExecutableInstance string
+}
+
+func (candidate QualifiedRunCandidate) instance() string {
+	if candidate.missingExecutableInstance != "" {
+		return candidate.missingExecutableInstance
+	}
+	return candidate.Definition.Instance()
 }
 
 // QualifiedRunRegistry is the retained production execution authority.
@@ -201,7 +209,25 @@ func (factory *QualifiedRunFactory) newQualifiedRunAttempt(ctx context.Context, 
 	if now.IsZero() {
 		return nil, fmt.Errorf("review run: current qualifier clock returned zero time")
 	}
-	groups, err := groupCandidatesByFamilyRuntimeProfile(candidates)
+	var missing []ProviderQualificationFailure
+	executableCandidates := make([]QualifiedRunCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.missingExecutableInstance == "" {
+			executableCandidates = append(executableCandidates, candidate)
+			continue
+		}
+		cause, err := domain.NewFailure("reviewrun.discovery", domain.FailureProviderUnavailable, "configured provider executable is missing", nil)
+		if err != nil {
+			return nil, err
+		}
+		rejection := &ports.ProviderQualificationRejection{Class: cause.Class(), Reason: "provider_unavailable", Cause: cause}
+		failure, err := qualificationRejection(candidate, rejection, "")
+		if err != nil {
+			return nil, err
+		}
+		missing = append(missing, failure)
+	}
+	groups, err := groupCandidatesByFamilyRuntimeProfile(executableCandidates)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +235,10 @@ func (factory *QualifiedRunFactory) newQualifiedRunAttempt(ctx context.Context, 
 	admission, admitErr := runFamilyQualificationBatches(ctx, batches, func(ctx context.Context, group familyQualificationGroup) (familyGroupAdmission, error) {
 		return factory.admitFamilyQualificationGroup(ctx, group, now)
 	})
+	admission.failures = append(admission.failures, missing...)
+	for _, failure := range missing {
+		admission.observations = append(admission.observations, rejectedQualificationObservation(failure.ProviderInstance(), failure.cause, false))
+	}
 	blocks := make([]domain.QualificationBlock, 0)
 	legacyOnly := false
 	for _, failure := range admission.failures {
@@ -514,13 +544,18 @@ func validateQualifiedRunCandidate(candidate QualifiedRunCandidate, seen map[str
 		return fmt.Errorf("review run: invalid qualified run candidate: %w", err)
 	}
 	definition := candidate.Definition
-	if !candidate.Profile.matchesCompanion(definition) || Family(definition.Family()) != candidate.Profile.Family() || definition.Instance() == "" || definition.Executable() != candidate.Profile.Executable() || definition.ExecutableSHA256() != candidate.Profile.SHA256() || definition.Launcher() != candidate.Profile.Launcher() || definition.LauncherSHA256() != candidate.Profile.LauncherSHA256() || definition.ZCodeProviderConfig() != candidate.Profile.ZCodeProviderConfig() || definition.ZCodeProviderConfigSHA256() != candidate.Profile.ZCodeProviderConfigSHA256() || definition.ApplicationVersion() != candidate.Profile.ApplicationVersion() || definition.ApplicationMetadata() != candidate.Profile.ApplicationMetadata() || definition.ApplicationMetadataSHA256() != candidate.Profile.ApplicationMetadataSHA256() {
+	if candidate.missingExecutableInstance != "" {
+		if !candidate.Profile.executableAbsent() || !nilInterface(definition) {
+			return fmt.Errorf("review run: invalid unavailable candidate")
+		}
+	} else if nilInterface(definition) || !candidate.Profile.matchesCompanion(definition) || Family(definition.Family()) != candidate.Profile.Family() || definition.Instance() == "" || definition.Executable() != candidate.Profile.Executable() || definition.ExecutableSHA256() != candidate.Profile.SHA256() || definition.Launcher() != candidate.Profile.Launcher() || definition.LauncherSHA256() != candidate.Profile.LauncherSHA256() || definition.ZCodeProviderConfig() != candidate.Profile.ZCodeProviderConfig() || definition.ZCodeProviderConfigSHA256() != candidate.Profile.ZCodeProviderConfigSHA256() || definition.ApplicationVersion() != candidate.Profile.ApplicationVersion() || definition.ApplicationMetadata() != candidate.Profile.ApplicationMetadata() || definition.ApplicationMetadataSHA256() != candidate.Profile.ApplicationMetadataSHA256() {
 		return fmt.Errorf("review run: discovered profile does not match production definition")
 	}
-	if _, duplicate := seen[definition.Instance()]; duplicate {
-		return fmt.Errorf("review run: duplicate provider instance %q", definition.Instance())
+	instance := candidate.instance()
+	if _, duplicate := seen[instance]; duplicate {
+		return fmt.Errorf("review run: duplicate provider instance %q", instance)
 	}
-	seen[definition.Instance()] = struct{}{}
+	seen[instance] = struct{}{}
 	return nil
 }
 

@@ -446,7 +446,7 @@ func (source *configuredProductionCandidateSource) NewLiveQualifiedRunCandidates
 func (source *configuredProductionCandidateSource) filterAssignedCandidates(candidates []reviewrun.QualifiedRunCandidate, selection reviewrun.RunSelection) ([]reviewrun.QualifiedRunCandidate, error) {
 	filtered := make([]reviewrun.QualifiedRunCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
-		roles, base := configuredQualificationRoles(source.config.Roles, selection.Roles(), reviewrun.Family(candidate.Definition.Family()))
+		roles, base := configuredQualificationRoles(source.config.Roles, selection.Roles(), candidate.Profile.Family())
 		roles = intersectConfiguredCandidateRoles(roles, candidate.SupportedRoles)
 		if len(roles) == 0 {
 			continue

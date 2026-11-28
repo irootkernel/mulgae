@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/irootkernel/mulgae/internal/app/clean"
 	"github.com/irootkernel/mulgae/internal/app/publication"
@@ -19,6 +20,50 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 	"golang.org/x/sys/unix"
 )
+
+func TestResumePinFIFORejectsPublicationEpoch(t *testing.T) {
+	for _, name := range []string{resumePinState, resumePinLock} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newLiveCompositeStoreFixture(t)
+			run := fixture.child
+			pin, err := fixture.store.PinResume(t.Context(), run, fixture.material.Parent, fixture.binding, func(context.Context, ResumePreflightStore) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := pin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(run.Root().String(), filepath.Join(resumePinPath(run)...), name)
+			if err := os.Rename(path, path+".original"); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Mkfifo(path, privateFileMode); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- fixture.store.WithNextPublicationEpoch(t.Context(), run.Root(), func(context.Context, uint64) error { return nil })
+			}()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+					t.Fatalf("publication failed to reject the FIFO: %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				// A writer unblocks a regressed blocking open so the test can exit.
+				fd, err := unix.Open(path, unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+				if err == nil {
+					defer closeFD(fd)
+					select {
+					case <-done:
+					case <-time.After(time.Second):
+					}
+				}
+				t.Fatal("publication epoch hung opening a resume pin FIFO")
+			}
+		})
+	}
+}
 
 func TestIntegrationLiveCompositeRestartFaults(t *testing.T) {
 	for _, phase := range []string{

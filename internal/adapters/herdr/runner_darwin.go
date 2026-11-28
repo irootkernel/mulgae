@@ -267,23 +267,35 @@ func (s *Session) RunTerminal(ctx context.Context, request ports.TerminalExecuti
 		cancelRunStart()
 		return s.terminalLaunchInterruption(err, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, true)
 	}
-	term, runErr := rpc.TerminalRun(runStartCtx, runParams)
+	var writeAttempted bool
+	term, runErr := rpc.terminalRun(runStartCtx, runParams, &writeAttempted)
 	cancelRunStart()
 	if runErr != nil {
-		// If terminal.run timed out, was cancelled, or hit a transport error,
-		// the daemon may still have spawned the pane. Clean up any matching
-		// run-nonce pane before returning so panes are never orphaned.
-		if cleanupErr := s.cleanupOrphanedRunNonce(rpc, runNonce); cleanupErr != nil {
-			return processExecutionFailure(
-				domain.DiagnosticCauseProviderSpawnFailed,
-				domain.DiagnosticCauseProcessGroupCleanupFailed,
-				nil,
-				errors.Join(fmt.Errorf("herdr runner: terminal.run: %w", runErr), cleanupErr),
-			)
+		var reply *RPCError
+		unanswered := writeAttempted && !errors.As(runErr, &reply)
+		if unanswered {
+			s.mu.Lock()
+			s.unansweredRuns[runNonce] = runLabels
+			s.mu.Unlock()
+		}
+		if writeAttempted {
+			if cleanupErr := s.cleanupOrphanedRunNonce(rpc, runNonce); cleanupErr != nil {
+				return processExecutionFailure(
+					domain.DiagnosticCauseProcessGroupCleanupFailed,
+					domain.DiagnosticCauseProcessGroupCleanupFailed,
+					nil,
+					errors.Join(fmt.Errorf("herdr runner: terminal.run: %w", runErr), cleanupErr),
+				)
+			}
+		}
+		if unanswered {
+			// Draining a nonce-bound pane proves process absence. The lost reply
+			// still prevents verification of its execution and staged output.
+			return processExecutionFailure(domain.DiagnosticCauseLifecycleReceiptInvalid, "", nil,
+				fmt.Errorf("herdr runner: terminal.run: %w", runErr))
 		}
 		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
-			// The nonce scan can race with pane registration. It cannot prove that the launch did not occur.
-			return s.terminalLaunchInterruption(runErr, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, false)
+			return s.terminalLaunchInterruption(runErr, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, !writeAttempted)
 		}
 		return processExecutionFailure(domain.DiagnosticCauseProviderSpawnFailed, "", nil,
 			fmt.Errorf("herdr runner: terminal.run: %w", runErr))
@@ -534,7 +546,7 @@ func (s *Session) DrainLabeledPanes(ctx context.Context, labelKey, labelValue st
 	s.mu.Lock()
 	if s.state == sessionIdle || s.state == sessionClosed || s.rpc == nil {
 		s.mu.Unlock()
-		return nil
+		return s.unansweredRunsError(labelKey, labelValue)
 	}
 	rpc := s.rpc
 	s.mu.Unlock()
@@ -571,6 +583,7 @@ func (s *Session) drainMatchingPanes(ctx context.Context, rpc *RPCClient, labelK
 
 		tracked, isTracked := s.lookupTrackedPane(paneID)
 		termPID := terminalPID(term)
+		absenceVerified := false
 		if term.State != "finished" {
 			pane := mergeTrackedPane(tracked, termPID, 0, 0, 0, term.CreatedMS)
 			if validTargetPID(pane.PID) {
@@ -614,6 +627,7 @@ func (s *Session) drainMatchingPanes(ctx context.Context, rpc *RPCClient, labelK
 				errs = append(errs, fmt.Errorf("herdr runner: drain pane %s (%s): %w", paneID, domain.DiagnosticCauseProcessGroupCleanupFailed, verifyErr))
 				continue
 			}
+			absenceVerified = true
 		} else {
 			// Finished pane: still verify start-time-safe absence whenever
 			// paneID remains tracked (unproven absence from an earlier drain
@@ -643,6 +657,7 @@ func (s *Session) drainMatchingPanes(ctx context.Context, rpc *RPCClient, labelK
 					errs = append(errs, fmt.Errorf("herdr runner: drain pane %s (%s): %w", paneID, domain.DiagnosticCauseProcessGroupCleanupFailed, verifyErr))
 					continue
 				}
+				absenceVerified = true
 			}
 		}
 
@@ -651,8 +666,26 @@ func (s *Session) drainMatchingPanes(ctx context.Context, rpc *RPCClient, labelK
 			continue
 		}
 		s.clearTrackedPane(paneID)
+		if absenceVerified {
+			s.mu.Lock()
+			delete(s.unansweredRuns, term.Labels[internalRunNonceLabelKey])
+			s.mu.Unlock()
+		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, s.unansweredRunsError(labelKey, labelValue))...)
+}
+
+func (s *Session) unansweredRunsError(labelKey, labelValue string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Pane registration can occur after a list returns. Only positive
+	// nonce-bound process absence evidence can settle an unanswered launch.
+	for _, labels := range s.unansweredRuns {
+		if labels[labelKey] == labelValue {
+			return errors.New("herdr runner: unanswered terminal.run has no verified drain")
+		}
+	}
+	return nil
 }
 
 func mergeTrackedPane(base trackedPane, pid, sid int, startSec, startUsec int64, createdMS uint64) trackedPane {

@@ -87,3 +87,76 @@ func TestAttemptedProviderWinsEqualClassQualificationAttribution(t *testing.T) {
 		}
 	}
 }
+
+func TestSettledResumeQualificationReductionRequiresCompleteProviderLocalRoster(t *testing.T) {
+	roles := []domain.Role{domain.RoleLogic, domain.RoleSecurity}
+	plan := reviewRunPlanWithRoutes(t, roles, func(role domain.Role) string {
+		if role == domain.RoleLogic {
+			return "grok-logic"
+		}
+		return "zcode-security"
+	})
+	missing := terminalMatrixFact(t, domain.RoleLogic, "grok", domain.FailureStageQualification, "provider_unavailable", domain.FailureProviderUnavailable).qualification
+	version := terminalMatrixFact(t, domain.RoleSecurity, "zcode", domain.FailureStageQualification, "application_version_incompatible", domain.FailureProviderUnavailable).qualification
+	login := terminalMatrixFact(t, domain.RoleLogic, "grok", domain.FailureStageQualification, "login_required", domain.FailureAuthentication).qualification
+	legacy, _ := domain.NewFailure("qualification", domain.FailureConfiguration, "legacy qualification failure", nil)
+	protected, _ := domain.NewFailure("qualification.cleanup", domain.FailureSecurityPolicy, "unverified cleanup", nil)
+	for _, tc := range []struct {
+		name    string
+		blocks  []domain.QualificationBlock
+		resume  bool
+		cleanup error
+		want    domain.FailureClass
+	}{
+		{"mixed resume", []domain.QualificationBlock{missing, version}, true, nil, domain.FailureProviderUnavailable},
+		{"incomplete roster", []domain.QualificationBlock{version}, true, nil, domain.FailureConfiguration},
+		{"ordinary review", []domain.QualificationBlock{missing, version}, false, nil, domain.FailureConfiguration},
+		{"protected cleanup", []domain.QualificationBlock{missing, version}, true, protected, domain.FailureSecurityPolicy},
+		{"login precedence", []domain.QualificationBlock{login, version}, true, nil, domain.FailureAuthentication},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome := &qualificationOutcomeError{error: legacy, blocks: tc.blocks, allBlocked: true}
+			err := newQualifiedRunConstructionError(errors.Join(outcome, tc.cleanup), ports.NewEmptyProviderRunTerminalReceipt())
+			got := reduceSettledQualificationFailure(err, plan, tc.blocks, tc.resume)
+			if class := runtimeDiagnosticFailureClass(got); class != tc.want {
+				t.Fatalf("terminal class = %q, want %q: %v", class, tc.want, got)
+			}
+			if tc.want == domain.FailureAuthentication {
+				if providers, ok := ProviderLoginRequiredProvidersFromError(got); !ok || !slices.Equal(providers, []string{"grok-logic"}) {
+					t.Fatalf("login attribution = %v, %t", providers, ok)
+				}
+			}
+		})
+	}
+
+	t.Run("all rate limited", func(t *testing.T) {
+		blocks := []domain.QualificationBlock{
+			terminalMatrixFact(t, domain.RoleLogic, "grok", domain.FailureStageQualification, "rate_limit", domain.FailureRateLimit).qualification,
+			terminalMatrixFact(t, domain.RoleSecurity, "zcode", domain.FailureStageQualification, "rate_limit", domain.FailureRateLimit).qualification,
+		}
+		var failures []ProviderQualificationFailure
+		cause, _ := domain.NewFailure("provider.qualify", domain.FailureRateLimit, "provider rate limited qualification", nil)
+		for _, block := range blocks {
+			failure, err := NewProviderQualificationFailure(block.Instance(), Family(block.Family()), block.Reason(), cause)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failures = append(failures, failure)
+		}
+		outcome := &qualificationOutcomeError{error: providerQualificationReadinessError(failures), blocks: blocks, allBlocked: true}
+		err := newQualifiedRunConstructionError(outcome, ports.NewEmptyProviderRunTerminalReceipt())
+		got := reduceSettledQualificationFailure(err, plan, blocks, true)
+		if class := runtimeDiagnosticFailureClass(got); !class.ProviderFault() {
+			t.Fatalf("terminal class = %q, want readiness: %v", class, got)
+		}
+		records, ok := ProviderQualificationFailuresFromError(got)
+		if !ok || len(records) != len(blocks) {
+			t.Fatalf("rate-limited qualification records were lost: %v", got)
+		}
+		for _, record := range records {
+			if record.ReasonCode() != string(domain.FailureRateLimit) || record.DiagnosticCause() != domain.DiagnosticCauseRateLimited {
+				t.Fatalf("rate-limit qualification attribution changed: %+v", record)
+			}
+		}
+	})
+}

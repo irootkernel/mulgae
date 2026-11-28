@@ -137,7 +137,7 @@ func restrictCandidatesToSelectedAssignments(candidates []QualifiedRunCandidate,
 	restricted := make([]QualifiedRunCandidate, 0, len(candidates))
 	coverage := make(map[Family]map[domain.Role]int, len(rolesByFamily))
 	for _, candidate := range candidates {
-		family := Family(candidate.Definition.Family())
+		family := candidate.Profile.Family()
 		assigned := rolesByFamily[family]
 		if len(assigned) == 0 {
 			continue
@@ -193,30 +193,9 @@ func validateAuthorityCandidates(candidates []QualifiedRunCandidate) error {
 	}
 	instances := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
-		definition := candidate.Definition
-		if !candidate.Profile.Family().Valid() || candidate.ExecutionTargetIdentity == "" || !candidate.Limits.Valid() || !candidate.BaseRole.Valid() || len(candidate.SupportedRoles) == 0 ||
-			!candidate.Profile.matchesCompanion(definition) || Family(definition.Family()) != candidate.Profile.Family() || definition.Instance() == "" || definition.Executable() != candidate.Profile.Executable() || definition.ExecutableSHA256() != candidate.Profile.SHA256() || definition.Launcher() != candidate.Profile.Launcher() || definition.LauncherSHA256() != candidate.Profile.LauncherSHA256() || definition.ApplicationVersion() != candidate.Profile.ApplicationVersion() || definition.ApplicationMetadata() != candidate.Profile.ApplicationMetadata() || definition.ApplicationMetadataSHA256() != candidate.Profile.ApplicationMetadataSHA256() {
-			return fmt.Errorf("review run: invalid qualified run candidate")
+		if err := validateQualifiedRunCandidate(candidate, instances); err != nil {
+			return err
 		}
-		roles := make(map[domain.Role]struct{}, len(candidate.SupportedRoles))
-		hasBaseRole := false
-		for _, role := range candidate.SupportedRoles {
-			if !role.Valid() {
-				return fmt.Errorf("review run: invalid supported role %q", role)
-			}
-			if _, duplicate := roles[role]; duplicate {
-				return fmt.Errorf("review run: duplicate supported role %q", role)
-			}
-			roles[role] = struct{}{}
-			hasBaseRole = hasBaseRole || role == candidate.BaseRole
-		}
-		if !hasBaseRole {
-			return fmt.Errorf("review run: base role is not supported")
-		}
-		if _, duplicate := instances[definition.Instance()]; duplicate {
-			return fmt.Errorf("review run: duplicate provider instance %q", definition.Instance())
-		}
-		instances[definition.Instance()] = struct{}{}
 	}
 	return nil
 }

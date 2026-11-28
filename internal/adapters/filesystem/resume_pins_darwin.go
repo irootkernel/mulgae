@@ -184,7 +184,7 @@ func loadResumePinAt(run ports.PublicationRun, parts []string) (resumePinRecord,
 }
 
 func openResumeOwner(directory int, record resumePinRecord, mode int) (int, error) {
-	fd, err := unix.Openat(directory, resumePinLock, mode|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(directory, resumePinLock, mode|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return -1, err
 	}
@@ -987,7 +987,7 @@ func writeResumePinState(run ports.PublicationRun, directory int, record resumeP
 	flags := uint32(unix.RENAME_EXCL)
 	var displaced secureFileIdentity
 	if replace {
-		oldFD, err := unix.Openat(directory, resumePinState, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		oldFD, err := unix.Openat(directory, resumePinState, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 		if err != nil {
 			return err
 		}

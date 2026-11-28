@@ -1,6 +1,8 @@
 package reviewrun
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/domain"
+	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 const (
@@ -28,6 +31,85 @@ func testZCodeCandidateProfile(t *testing.T) DiscoveredProviderProfile {
 		argv: []string{companion.Executable}, sha256: companion.ExecutableSHA256, launcherSHA256: companion.ExecutableSHA256,
 		applicationVersion: companion.AppVersion, applicationVersionClassification: VersionGreen,
 		zcodeCompanion: companion, reason: "unqualified_discovery",
+	}
+}
+
+func TestLiveCandidatesIsolateMissingExecutable(t *testing.T) {
+	ctx := t.Context()
+	selection, err := NewRunSelection([]domain.Role{domain.RoleLogic, domain.RoleSecurity}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := authorityLiveExecution(t)
+	source, err := NewProductionQualifiedRunCandidateSource(providercli.RuntimeBuilder{}, []DiscoveredProviderProfile{
+		testZCodeCandidateProfile(t), discoveredProviderProfile(FamilyGrok, ports.ExecutableObservation{}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := source.NewLiveQualifiedRunCandidates(execution.Target(), selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const healthy = "zcode-logic"
+	var registry *qualifierRegistry
+	for _, candidate := range candidates {
+		if candidate.instance() == healthy {
+			registry = guardRegistry(t, healthy, candidate.Definition.RuntimeSafetyPolicyIdentity())
+		}
+	}
+	if registry == nil {
+		t.Fatal("healthy candidate lost")
+	}
+	observed := errors.New("healthy registry observed an invocation")
+	registries := &sharedZCodeExecutionRegistryFactory{registries: map[string]*sharedZCodeExecutionRegistry{
+		healthy: {qualifierRegistry: registry, observe: func(_ context.Context, invocation ports.ProviderInvocation) (ports.ProviderExecutionObservation, error) {
+			if invocation.Role() != domain.RoleLogic {
+				return ports.ProviderExecutionObservation{}, errors.New("unexpected healthy-provider role")
+			}
+			return ports.ProviderExecutionObservation{}, observed
+		}},
+	}}
+	now := time.Now().UTC()
+	factory, err := NewQualifiedRunFactory(CurrentQualifierFunc(func(_ context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
+		return syntheticFamilyQualificationResult(t, request, now), nil
+	}), registries, qualifierClock{now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := NewRunAuthorityAdapter(factory, authorityCandidateSource{candidates: candidates},
+		plannerTestCanonicalPolicy(t, []Family{FamilyZCode, FamilyGrok}),
+		BuildIdentity{Product: "mulgae", Version: "1.0.0", Module: "github.com/irootkernel/mulgae", VCSRevision: "abc123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, err := adapter.NewQualifiedLiveRun(ctx, execution, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := authority.DrainTerminal(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	blocks := authority.(*runAuthority).QualificationBlocks()
+	want := domain.RoleFailure{Role: domain.RoleSecurity, ProviderInstance: "grok-security", ProviderFamily: "grok",
+		Stage: domain.FailureStageQualification, Class: domain.FailureProviderUnavailable, ReasonCode: "provider_unavailable"}
+	if len(blocks) != 1 || qualificationTerminalFailures(blocks)[0].RoleFailure() != want {
+		t.Fatalf("unexpected qualification blocks: %#v", blocks)
+	}
+	packet, err := ports.NewProviderPacketFromBytes([]byte("review packet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, _ := domain.ParseAttemptID("a_019f596a-cf80-7c67-b265-f37053d51ccf")
+	invocation, err := ports.NewProviderInvocationWithPacket(domain.RoleLogic, healthy, attempt, ports.ProviderInvocationInitial, packet,
+		"i_019f596a-cf80-7c67-b265-f37053d51ccd", "019f596a-cf80-7c67-b265-f37053d51cce")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authority.Provider().Observe(ctx, invocation); !errors.Is(err, observed) {
+		t.Fatalf("healthy role did not dispatch: %v", err)
 	}
 }
 func TestProductionCandidateTemplatesAreCanonicalAndBounded(t *testing.T) {

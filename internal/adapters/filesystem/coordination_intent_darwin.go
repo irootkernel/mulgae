@@ -699,7 +699,7 @@ func parseOptionalTimePtr(raw *string) (*time.Time, error) {
 }
 
 func readPrivateCoordinationIntentFile(directoryFD int, name string, maxBytes int64) ([]byte, error) {
-	fd, err := unix.Openat(directoryFD, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(directoryFD, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open private intent file: %w", err)
 	}

@@ -296,6 +296,11 @@ func NewRPCClient(socketPath string, callTimeout time.Duration) (*RPCClient, err
 // Call invokes one JSON-RPC 2.0 method and decodes the result payload into out
 // (when out != nil).
 func (client *RPCClient) Call(ctx context.Context, method string, params any, out any) error {
+	return client.call(ctx, method, params, out, nil)
+}
+
+// writeAttempted records when the request may have crossed the socket boundary.
+func (client *RPCClient) call(ctx context.Context, method string, params any, out any, writeAttempted *bool) error {
 	if client == nil {
 		return fmt.Errorf("herdr rpc: nil client")
 	}
@@ -347,6 +352,9 @@ func (client *RPCClient) Call(ctx context.Context, method string, params any, ou
 		return fmt.Errorf("herdr rpc %s: marshal request: %w", method, err)
 	}
 	encoded = append(encoded, '\n')
+	if writeAttempted != nil {
+		*writeAttempted = true
+	}
 	if err := writeAll(conn, encoded); err != nil {
 		if normErr := normalizeRPCIOTimeout(ctx, deadline, err); normErr != nil {
 			return normErr
@@ -450,8 +458,12 @@ func (client *RPCClient) ServerStop(ctx context.Context) (StopResult, error) {
 }
 
 func (client *RPCClient) TerminalRun(ctx context.Context, params RunParams) (Terminal, error) {
+	return client.terminalRun(ctx, params, nil)
+}
+
+func (client *RPCClient) terminalRun(ctx context.Context, params RunParams, writeAttempted *bool) (Terminal, error) {
 	var result Terminal
-	if err := client.Call(ctx, "terminal.run", params, &result); err != nil {
+	if err := client.call(ctx, "terminal.run", params, &result, writeAttempted); err != nil {
 		return Terminal{}, err
 	}
 	return result, nil

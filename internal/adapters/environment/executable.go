@@ -35,6 +35,7 @@ var (
 	executableSemanticVersionPattern = regexp.MustCompile(`[vV]?[0-9]+\.[0-9]+\.[0-9]+`)
 	errUnsafeDirectoryComponent      = errors.New("unsafe directory component")
 	errNonRegularExecutable          = errors.New("executable target is not a regular file")
+	errExecutableLeafAbsent          = fmt.Errorf("executable leaf missing: %w", unix.ENOENT)
 )
 
 func identityUnavailable(text string) error {
@@ -312,13 +313,24 @@ func openCanonicalExecutableWith(path string, openLeaf executableLeafOpener, all
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
 		return nil, errors.New("not a canonical absolute executable path")
 	}
-	parentFD, err := openCanonicalDirectory(filepath.Dir(path))
+	parentPath := filepath.Dir(path)
+	parentFD, err := openCanonicalDirectory(parentPath)
 	if err != nil {
 		return nil, err
 	}
 	name := filepath.Base(path)
 	expected, err := executableSnapshotAt(parentFD, name)
 	if err != nil {
+		if allowUnavailable && errors.Is(err, unix.ENOENT) {
+			parent, statErr := directoryFDSnapshot(parentFD)
+			if statErr != nil {
+				err = identitySecurity("executable parent directory is unsafe")
+			} else if verifyErr := verifyExecutableParent(parentPath, parent); verifyErr != nil {
+				err = verifyErr
+			} else {
+				err = errExecutableLeafAbsent
+			}
+		}
 		_ = unix.Close(parentFD)
 		return nil, err
 	}
@@ -492,6 +504,9 @@ func (inspector *Inspector) ObserveExecutableIdentity(ctx context.Context, name 
 
 	file, err := inspector.executable(resolved)
 	if err != nil || file == nil {
+		if errors.Is(err, errExecutableLeafAbsent) {
+			return absent, nil
+		}
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
 			return ports.ExecutableObservation{}, identityUnavailable("executable is unavailable")
 		}

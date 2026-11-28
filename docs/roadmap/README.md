@@ -39,7 +39,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-017](#epic-017-herdr-core-terminal-runtime-and-grok-migration) | Completed | Build a reusable isolated `herdr-core` terminal runtime with shared outer macOS Seatbelt and scratch-file delivery, and migrate Grok CLI (`FamilyGrok`) onto it first. |
 | [EPIC-018](#epic-018-live-review-reliability-extraction-fidelity-and-zcode-efficiency) | Completed | Eliminate live-review timeout/requirements run-loss crashes, align extraction prompts and lossless read-plan compaction, enable same-profile ZCode qualification sharing and Git-scope tool hygiene, harden readiness probe wording, and remove the coordinator wave barrier. |
 | [EPIC-019](#epic-019-zcode-herdr-core-terminal-runtime-migration-via-herdr-zcode) | Completed | Migrate ZCode (`FamilyZcode`) onto Mulgae's shared isolated `herdr-core` terminal runtime via `herdr-zcode`'s `core` runtime, retiring Go-side ZCode Desktop coupling while defaulting new projects to `GLM-5.4` / `max` and preserving ZCode's current model when omitted. |
-| [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | Planned | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
+| [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | In Progress | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
 
 ## Adopted execution order
 

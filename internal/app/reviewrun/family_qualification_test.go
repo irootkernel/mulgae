@@ -325,7 +325,9 @@ func (authority fakeFamilyAuthority) GrokControlAuthorityID() (string, bool) { r
 func syntheticFamilyQualificationResult(t *testing.T, request CurrentQualificationRequest, now time.Time) CurrentQualificationResult {
 	t.Helper()
 	version := request.Definition.Version()
-	if version == "" {
+	if companion := request.Profile.ZCodeCompanion(); companion.Valid() {
+		version = companion.Version
+	} else if version == "" {
 		version = "1.0.34"
 	}
 	identity := request.Identity
@@ -349,7 +351,6 @@ func syntheticFamilyQualificationResult(t *testing.T, request CurrentQualificati
 	}
 	argv := append(request.Profile.Argv(), "--version")
 	if companion := request.Profile.ZCodeCompanion(); companion.Valid() {
-		version = companion.Version
 		argv = append(argv, "--json")
 		if companion.BundleOverride != "" {
 			argv = append(argv, "--app-bundle", companion.BundleOverride)
