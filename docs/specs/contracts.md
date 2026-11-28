@@ -548,9 +548,11 @@ may change only explicitly allowed provider-owned paths.
 
 ## Artifact layout
 
-Current live roots use artifact/manifest v6, support-index v5, receipt/export v2,
-`source/source.json`, verified excerpts and selected raster observations. They
-retain complete role reports and attempts without creating captured source
+Ordinary live roots use artifact/manifest v6, support-index v5 and receipt v2.
+[Live selective recovery](../architecture-decision-records/live-selective-composite-recovery.md)
+writes composite v3 with support-index v6 and receipt v3. Both use export v2.
+These roots include `source/source.json`, verified excerpts and selected raster
+observations. They retain complete role reports and attempts without creating captured source
 manifests, copied execution trees or full-source replay archives. Source identity
 binds selection metadata; mutable workspace/index content has no atomic digest.
 Source closure and provider drain precede the existing P0/P1/P2 commit.

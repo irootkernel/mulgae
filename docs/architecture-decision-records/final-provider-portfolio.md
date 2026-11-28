@@ -37,10 +37,11 @@ mandatory non-live gates.
 
 ## Consequences
 
-Doctor v9, heartbeat v6, preflight v13, and command-result v25 (extended by
-current command-result v26 per [contracts](../specs/contracts.md)) reflect
-the two-family portfolio (`zcode`, `grok`) and reject `kimi`, `cursor`, `codex`,
-and `agy`. Codex-only credential profile mechanics (`default_credential_profile`,
+The portfolio decision landed with doctor v9, heartbeat v6, preflight v13, and
+command-result v25. Command-result v26 extended that contract. The current
+[contracts](../specs/contracts.md) use preflight v14 and command-result v27.
+The two-family portfolio (`zcode`, `grok`) rejects `kimi`, `cursor`, `codex`, and
+`agy`. Codex-only credential profile mechanics (`default_credential_profile`,
 `credential_homes`, `roles.*.credential_profile`, and `heartbeat --credential-profile`)
 are removed from the current contract. Older contract assets retain their
 original bytes and meanings. Provider-evidence v4 remains a frozen historical

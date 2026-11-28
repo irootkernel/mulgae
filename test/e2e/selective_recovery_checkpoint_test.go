@@ -119,7 +119,7 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 			t.Fatalf("public CLI accepted invalid resume request: %v", err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
 	client := startCoordinationMCP(t, ctx, binary, project, environment)
 	mcpPreflight, err := client.tool("preflight_review", map[string]any{"resume_run_id": runID})

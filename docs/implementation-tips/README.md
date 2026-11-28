@@ -141,6 +141,12 @@ before providers, and integrity failures after a process restart.
 `make test-release` includes this fixture. It uses a fake provider and does not
 replace mandatory live gates.
 
+`TestIntegrationSelectiveRecoveryRequirements` uses the same isolated binary to
+publish an incomplete staged review with six requirements, then resume only the
+two failed roles through CLI and attached MCP. It checks provider-free preflight,
+the exact inherited input, attempt lineage, and matching public requirement
+content. Scripted provider failures exercise recovery without live accounts.
+
 `make test-herdr` runs the live isolated `herdr-core` terminal runtime
 verification suite (`-tags=live_herdr ./internal/adapters/herdr`) against a
 temporary Mulgae-owned `herdr-core` session without ever contacting the
@@ -867,8 +873,10 @@ retained DTO and historical live v3 wire bytes, including live omission/order,
 lifecycle journal/status variants, corruption diagnostics and composite DTO
 serialization. At the TASK-029 cutover, legacy version-bound records round-trip
 through their retained DTO encoders while unchanged support bytes remain exact.
-Current Build checks require v5 final/manifest, v4 support index, explicit empty qualification blocks without a block, and explicit-null requirements support without input
-and index v4; no legacy production emitter is retained.
+Current Build checks require ordinary v6 final and manifest records, a v5
+support index, explicit empty qualification blocks when every route qualifies,
+and explicit null requirements support when the input is absent.
+Historical formats remain reader-only.
 Historical captured/followup/composite creation rows remain fixed and explicitly
 classified; actual reader/recovery tests carry their retained properties.
 `TestCompositeRecoveryReencodesFrozenCanonicalManifest` invokes the real canonical

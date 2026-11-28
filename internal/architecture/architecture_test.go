@@ -948,12 +948,31 @@ func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
 			t.Fatalf("fixture build must receive one isolated native-home assignment: %q", fixtureFlags)
 		}
 
-		selector := "^(TestIntegrationIsolatedReleaseFixtureLiveSelectors|TestIntegrationIsolatedReleaseFixtureCancelsLiveReviewWithoutReplay|" +
-			"TestIntegrationIsolatedReleaseFixtureProjectContext|TestIntegrationIsolatedReleaseFixtureGuardedAdmission|" +
-			"TestIntegrationIsolatedReleaseFixtureVerifiedContent|TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow|" +
-			"TestIntegrationIsolatedReleaseFixtureRequirements|TestIntegrationSelectiveRecoveryCheckpoint)$"
-		if !slices.Equal(fixture.argv, []string{"test", "-count=1", "-run", selector, "./test/e2e"}) {
+		if fixture.argv[0] != "test" || !slices.Contains(fixture.argv, "-count=1") || !slices.Contains(fixture.argv, "-v") ||
+			fixture.argv[len(fixture.argv)-1] != "./test/e2e" {
 			t.Fatalf("unexpected release fixture test arguments: %q", fixture.argv)
+		}
+		selector, err := regexp.Compile(fixture.argument("-run"))
+		if err != nil {
+			t.Fatalf("invalid release fixture selector: %v", err)
+		}
+		for _, name := range []string{
+			"TestIntegrationIsolatedReleaseFixtureLiveSelectors",
+			"TestIntegrationIsolatedReleaseFixtureCancelsLiveReviewWithoutReplay",
+			"TestIntegrationIsolatedReleaseFixtureProjectContext",
+			"TestIntegrationIsolatedReleaseFixtureGuardedAdmission",
+			"TestIntegrationIsolatedReleaseFixtureVerifiedContent",
+			"TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow",
+			"TestIntegrationIsolatedReleaseFixtureRequirements",
+			"TestIntegrationSelectiveRecoveryCheckpoint",
+			"TestIntegrationSelectiveRecoveryRequirements",
+		} {
+			if !selector.MatchString(name) {
+				t.Errorf("release fixture selector %q omits %s", selector, name)
+			}
+		}
+		if selector.MatchString("TestIntegrationSelectiveRecoveryRetainsOwnedRequirements") {
+			t.Errorf("release fixture selector is too broad: %q", selector)
 		}
 		if _, err := os.Stat(releaseRoot); !os.IsNotExist(err) {
 			t.Fatalf("test-release left its temporary root: %v", err)

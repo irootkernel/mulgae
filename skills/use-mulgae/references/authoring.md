@@ -35,7 +35,7 @@ mulgae init --providers grok --roles logic,security \
 
 New projects that select ZCode write `account:zai-individual-coding-plan/GLM-5.4`
 and `max` unless `--zcode-model` or `--zcode-reasoning-effort` overrides the
-corresponding setting. The v26 JSON result reports `mulgae_default` or
+corresponding setting. The `mulgae-command-result.v27` JSON result reports `mulgae_default` or
 `override` for each field independently. An omitted field in existing Config
 v5 keeps the corresponding ZCode session setting. Local refresh rejects both
 ZCode policy flags.

@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -1199,7 +1200,7 @@ func TestTerminalProviderStagedPromptParentAndRunnerDigestNegativeCases(t *testi
 }
 
 func TestTerminalProviderPreStartOutcomesAndStartedPaneResidualSecurity(t *testing.T) {
-	buildNoLifecycleObs := func(t *testing.T, runner *fakeTerminalSessionRunner, req ports.TerminalExecutionRequest, paneID string, term ports.ProcessTermination) ports.TerminalExecutionObservation {
+	buildNoLifecycleObs := func(t *testing.T, runner *fakeTerminalSessionRunner, req ports.TerminalExecutionRequest, paneID string, term ports.ProcessTermination, launchNotDispatched bool) ports.TerminalExecutionObservation {
 		t.Helper()
 		binding, ok := req.Process().ProviderPacketBinding()
 		if !ok {
@@ -1242,15 +1243,58 @@ func TestTerminalProviderPreStartOutcomesAndStartedPaneResidualSecurity(t *testi
 		}
 		return func() ports.TerminalExecutionObservation {
 			obs, obsErr := ports.NewTerminalExecutionObservation(ports.TerminalExecutionObservationInput{
-				Process:         procObs,
-				RuntimeIdentity: runner.identity,
-				PaneID:          paneID,
+				Process:             procObs,
+				RuntimeIdentity:     runner.identity,
+				PaneID:              paneID,
+				LaunchNotDispatched: launchNotDispatched,
 			})
 			if obsErr != nil {
 				t.Fatal(obsErr)
 			}
 			return obs
 		}()
+	}
+
+	for _, tc := range []struct {
+		name                string
+		paneID              string
+		term                ports.ProcessTermination
+		launchNotDispatched bool
+		class               domain.FailureClass
+	}{
+		{"qualification pre-RPC timeout", "", ports.ProcessTerminationTimedOut, true, domain.FailureTimeout},
+		{"qualification pre-RPC cancellation", "", ports.ProcessTerminationCancelled, true, domain.FailureCancelled},
+		{"qualification unanswered RPC timeout", "", ports.ProcessTerminationTimedOut, false, domain.FailureSecurityPolicy},
+		{"qualification unanswered RPC cancellation", "", ports.ProcessTerminationCancelled, false, domain.FailureSecurityPolicy},
+		{"qualification started timeout without teardown proof", "pane-started", ports.ProcessTerminationTimedOut, false, domain.FailureSecurityPolicy},
+		{"qualification started cancellation without teardown proof", "pane-started", ports.ProcessTerminationCancelled, false, domain.FailureSecurityPolicy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newTerminalTestFixture(t)
+			runner := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t)}
+			runner.runFunc = func(_ context.Context, req ports.TerminalExecutionRequest) (ports.TerminalExecutionObservation, error) {
+				return buildNoLifecycleObs(t, runner, req, tc.paneID, tc.term, tc.launchNotDispatched), nil
+			}
+			res, err := executeTerminalInvocation(t.Context(), runner, grokTerminalProfile{}, fx.baseRequest(t, terminalPurposeQualification, []byte("prompt")))
+			if tc.class == domain.FailureSecurityPolicy {
+				var failure *terminalDriverFailure
+				if !errors.As(err, &failure) || failure.Status() != ports.ProviderExecutionStatusSecurityViolation ||
+					failure.CleanupCause() != domain.DiagnosticCauseProcessGroupCleanupFailed {
+					t.Fatalf("terminal launch with unverified teardown must fail closed: %v", err)
+				}
+			}
+			classified := classifyQualificationProcessError(t.Context(), FamilyGrok, res.Process, err)
+			winner, ok := coreapp.SelectFailure(classified, coreapp.FailureTypedOnly, domain.FailureInternal)
+			if !ok || winner.Class != tc.class {
+				t.Fatalf("qualification failure class = %q, want %q: %v", winner.Class, tc.class, classified)
+			}
+			if tc.class == domain.FailureTimeout {
+				var rejection *ports.ProviderQualificationRejection
+				if !errors.As(classified, &rejection) || rejection.Reason != "provider_timeout" || errors.Is(classified, context.DeadlineExceeded) {
+					t.Fatalf("expected a provider-local timeout rejection: %v", classified)
+				}
+			}
+		})
 	}
 
 	preStartCases := []struct {
@@ -1272,7 +1316,8 @@ func TestTerminalProviderPreStartOutcomesAndStartedPaneResidualSecurity(t *testi
 			fx := newTerminalTestFixture(t)
 			runner := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t)}
 			runner.runFunc = func(_ context.Context, req ports.TerminalExecutionRequest) (ports.TerminalExecutionObservation, error) {
-				return buildNoLifecycleObs(t, runner, req, "", tc.term), nil
+				interrupted := tc.term == ports.ProcessTerminationTimedOut || tc.term == ports.ProcessTerminationCancelled
+				return buildNoLifecycleObs(t, runner, req, "", tc.term, interrupted), nil
 			}
 			_, err := executeTerminalInvocation(context.Background(), runner, grokTerminalProfile{}, fx.baseRequest(t, terminalPurposeReview, []byte("prompt")))
 			var df *terminalDriverFailure
@@ -1297,7 +1342,7 @@ func TestTerminalProviderPreStartOutcomesAndStartedPaneResidualSecurity(t *testi
 			fx := newTerminalTestFixture(t)
 			runner := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t)}
 			runner.runFunc = func(_ context.Context, req ports.TerminalExecutionRequest) (ports.TerminalExecutionObservation, error) {
-				return buildNoLifecycleObs(t, runner, req, "pane-started-no-esrch", term), nil
+				return buildNoLifecycleObs(t, runner, req, "pane-started-no-esrch", term, false), nil
 			}
 			_, err := executeTerminalInvocation(context.Background(), runner, grokTerminalProfile{}, fx.baseRequest(t, terminalPurposeReview, []byte("prompt")))
 			var df *terminalDriverFailure

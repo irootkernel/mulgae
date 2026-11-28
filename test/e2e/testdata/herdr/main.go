@@ -53,6 +53,11 @@ type request struct {
 var observerSocket, observePaneLifecycle string
 
 func main() {
+	if observePaneLifecycle == "journal" {
+		if err := recordInvocation("core-start", ""); err != nil {
+			panic(err)
+		}
+	}
 	if len(os.Args) != 2 || os.Args[1] != "serve" {
 		os.Exit(2)
 	}
@@ -77,7 +82,11 @@ func (d *daemon) handle(connection net.Conn) {
 	if json.NewDecoder(connection).Decode(&req) != nil {
 		return
 	}
-	result, err := d.call(req)
+	var result any
+	err := d.recordRequest(req)
+	if err == nil {
+		result, err = d.call(req)
+	}
 	wire := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 	if err != nil {
 		wire["error"] = map[string]any{"code": -32000, "message": err.Error(), "data": map[string]string{"kind": err.Error()}}
@@ -88,6 +97,46 @@ func (d *daemon) handle(connection net.Conn) {
 	if req.Method == "server.stop" {
 		_ = d.listener.Close()
 	}
+}
+
+func (d *daemon) recordRequest(req request) error {
+	if observePaneLifecycle != "journal" {
+		return nil
+	}
+	var namespace string
+	if strings.HasPrefix(req.Method, "terminal.") && len(req.Params) != 0 {
+		var target struct {
+			Argv     []string `json:"argv"`
+			Terminal string   `json:"terminal"`
+		}
+		if err := json.Unmarshal(req.Params, &target); err != nil {
+			return err
+		}
+		if target.Terminal != "" {
+			d.mu.Lock()
+			if p := d.panes[target.Terminal]; p != nil {
+				target.Argv = p.terminal.Argv
+			}
+			d.mu.Unlock()
+		}
+		if len(target.Argv) != 0 {
+			namespace = paneNamespace(target.Argv)
+			if namespace == "" {
+				return fmt.Errorf("unattributed fixture core request %s", req.Method)
+			}
+		}
+	}
+	return recordInvocation("core:"+req.Method, namespace)
+}
+
+func recordInvocation(purpose, namespace string) error {
+	payload, err := json.Marshal(map[string]any{
+		"observation": map[string]string{"purpose": purpose, "namespace": namespace},
+	})
+	if err != nil {
+		return err
+	}
+	return relayObservation(payload)
 }
 
 func (d *daemon) call(req request) (any, error) {
@@ -340,19 +389,22 @@ func (d *daemon) ingest(p *pane, line string) {
 }
 
 func recordPaneLifecycle(event string, argv []string) {
-	if observePaneLifecycle == "" {
+	if observePaneLifecycle == "" || observePaneLifecycle == "journal" {
 		return
 	}
-	for index, arg := range argv[:len(argv)-1] {
-		if arg == "--auth-file" {
-			namespace := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(argv[index+1]))))
-			payload, err := json.Marshal(map[string]string{"pane_event": event, "namespace": namespace})
-			if err == nil {
-				_ = relayObservation(payload) // The test checks the resulting pane journal.
-			}
-			return
+	if namespace := paneNamespace(argv); namespace != "" {
+		payload, err := json.Marshal(map[string]string{"pane_event": event, "namespace": namespace})
+		if err == nil {
+			_ = relayObservation(payload) // The test checks the resulting pane journal.
 		}
 	}
+}
+
+func paneNamespace(argv []string) string {
+	if auth := fixtureArgValue(argv, "--auth-file"); auth != "" {
+		return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(auth))))
+	}
+	return ""
 }
 
 // relayObservation connects two test-owned processes outside the pane guard.

@@ -199,10 +199,10 @@ func (s *Session) RunTerminal(ctx context.Context, request ports.TerminalExecuti
 	}
 
 	if err := runCtx.Err(); err != nil {
-		return s.preStartContextFailure(err, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid)
+		return s.terminalLaunchInterruption(err, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, true)
 	}
 	if !time.Now().Before(totalDeadline) {
-		return s.preStartContextFailure(context.DeadlineExceeded, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid)
+		return s.terminalLaunchInterruption(context.DeadlineExceeded, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, true)
 	}
 
 	paneDir, err := s.createPerPaneControlDir(panesDir, euid)
@@ -232,7 +232,7 @@ func (s *Session) RunTerminal(ctx context.Context, request ports.TerminalExecuti
 	closeLaunchDir()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return s.preStartContextFailure(err, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid)
+			return s.terminalLaunchInterruption(err, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, true)
 		}
 		return processExecutionFailure(domain.DiagnosticCauseProviderSpawnFailed, "", nil,
 			fmt.Errorf("herdr runner: build pane launch spec: %w", err))
@@ -263,6 +263,10 @@ func (s *Session) RunTerminal(ctx context.Context, request ports.TerminalExecuti
 	}
 
 	runStartCtx, cancelRunStart := context.WithDeadline(runCtx, startupDeadline)
+	if err := runStartCtx.Err(); err != nil {
+		cancelRunStart()
+		return s.terminalLaunchInterruption(err, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, true)
+	}
 	term, runErr := rpc.TerminalRun(runStartCtx, runParams)
 	cancelRunStart()
 	if runErr != nil {
@@ -277,8 +281,9 @@ func (s *Session) RunTerminal(ctx context.Context, request ports.TerminalExecuti
 				errors.Join(fmt.Errorf("herdr runner: terminal.run: %w", runErr), cleanupErr),
 			)
 		}
-		if errors.Is(runErr, context.Canceled) || (errors.Is(runErr, context.DeadlineExceeded) && (runCtx.Err() != nil || !time.Now().Before(startupDeadline))) {
-			return s.preStartContextFailure(runErr, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid)
+		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+			// The nonce scan can race with pane registration. It cannot prove that the launch did not occur.
+			return s.terminalLaunchInterruption(runErr, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, false)
 		}
 		return processExecutionFailure(domain.DiagnosticCauseProviderSpawnFailed, "", nil,
 			fmt.Errorf("herdr runner: terminal.run: %w", runErr))
@@ -1629,7 +1634,7 @@ func (s *Session) overlayControlPlane(procReq ports.ProcessRequest, sessionDir, 
 	return ports.WithProcessRequestControlPlane(procReq, cpRoots, cpLiterals)
 }
 
-func (s *Session) preStartContextFailure(
+func (s *Session) terminalLaunchInterruption(
 	err error,
 	startedAt time.Time,
 	emptyStdin ports.StdinWriteReceipt,
@@ -1638,6 +1643,7 @@ func (s *Session) preStartContextFailure(
 	packetIdentity ports.ProviderPacketIdentity,
 	preStartFP promptFileFingerprint,
 	euid uint32,
+	launchNotDispatched bool,
 ) (ports.TerminalExecutionObservation, error) {
 	postEndFP, promptErr := hashPromptFileIdentity(promptPath, packetIdentity, euid)
 	if promptErr != nil || postEndFP != preStartFP {
@@ -1648,7 +1654,7 @@ func (s *Session) preStartContextFailure(
 			domain.DiagnosticCausePromptFilePostEndFailed,
 			"",
 			nil,
-			fmt.Errorf("herdr runner: verify prompt file on pre-start failure: %w", promptErr),
+			fmt.Errorf("herdr runner: verify prompt file after interrupted launch: %w", promptErr),
 		)
 	}
 	transportReceipt, receiptErr := ports.NewTerminalProviderPacketTransportReceipt(
@@ -1679,8 +1685,9 @@ func (s *Session) preStartContextFailure(
 		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", nil, obsErr)
 	}
 	return ports.NewTerminalExecutionObservation(ports.TerminalExecutionObservationInput{
-		Process:         procObs,
-		RuntimeIdentity: identity,
+		Process:             procObs,
+		RuntimeIdentity:     identity,
+		LaunchNotDispatched: launchNotDispatched,
 	})
 }
 

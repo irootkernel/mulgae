@@ -906,11 +906,14 @@ func TestOfflineRunnerCancellationAndTeardownFailClosed(t *testing.T) {
 		}
 
 		req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, nil, true)
-		_, err := sess.RunTerminal(context.Background(), req)
+		obs, err := sess.RunTerminal(context.Background(), req)
 		assertLaunchDirClosed(t, launchDir)
 		var procErr *ports.ProcessExecutionError
 		if !errors.As(err, &procErr) || procErr.PrimaryCause() != domain.DiagnosticCauseProcessGroupCleanupFailed {
 			t.Fatalf("teardown survivor err = %v, want ProcessExecutionError(%s)", err, domain.DiagnosticCauseProcessGroupCleanupFailed)
+		}
+		if obs.LaunchNotDispatched() || obs.ProcessObservation().ProcessGroupAbsent() {
+			t.Fatal("started pane with a survivor must not prove an undispatched launch or teardown")
 		}
 		srv.mu.Lock()
 		defer srv.mu.Unlock()
@@ -1458,8 +1461,9 @@ func TestOfflinePreStartContextFailureValidatesProviderExecutionObservation(t *t
 	if err != nil {
 		t.Fatalf("RunTerminal(cancelled pre-start): %v", err)
 	}
-	if obs.ProcessObservation().Termination() != ports.ProcessTerminationCancelled {
-		t.Fatalf("Termination = %q, want cancelled", obs.ProcessObservation().Termination())
+	if !obs.Valid() || !obs.LaunchNotDispatched() || obs.ProcessObservation().Termination() != ports.ProcessTerminationCancelled {
+		t.Fatalf("expected cancellation with undispatched launch evidence, got termination=%q proof=%t",
+			obs.ProcessObservation().Termination(), obs.LaunchNotDispatched())
 	}
 
 	// Verify the returned ProcessObservation passes ProviderExecutionObservation.Validate().
@@ -1495,7 +1499,72 @@ func TestOfflinePreStartContextFailureValidatesProviderExecutionObservation(t *t
 		t.Fatalf("NewFailedProviderExecutionObservationWithCause failed: %v", err)
 	}
 	if err := failedObs.Validate(); err != nil {
-		t.Fatalf("ProviderExecutionObservation.Validate() failed on preStartContextFailure: %v", err)
+		t.Fatalf("ProviderExecutionObservation.Validate() failed on pre-RPC cancellation: %v", err)
+	}
+}
+
+func TestOfflineLaunchTimeoutDistinguishesUndispatchedAndUnansweredRPC(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		dispatched bool
+	}{
+		{"deadline before RPC", false},
+		{"RPC sent but no reply or listed pane", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fix := newOfflineFixture(t)
+			srv := startFakeHerdrServer(t)
+			sess := fix.newFakeSession(t, srv, newFakeProcessInspector())
+			if _, err := sess.RuntimeIdentity(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			releaseReply := make(chan struct{})
+			defer close(releaseReply)
+			var nonceScanned atomic.Bool
+			srv.mu.Lock()
+			srv.onRun = func(_ *fakeHerdrServer, _ RunParams) (Terminal, *RPCError) {
+				<-releaseReply
+				return Terminal{}, nil
+			}
+			srv.onList = func(_ *fakeHerdrServer, params ListParams) (ListResult, *RPCError, bool) {
+				if params.Labels[internalRunNonceLabelKey] != "" {
+					nonceScanned.Store(true)
+				}
+				return ListResult{Terminals: []Terminal{}}, nil, false
+			}
+			srv.mu.Unlock()
+
+			ctx := t.Context()
+			if !tc.dispatched {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+			}
+			req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, nil, true)
+			obs, err := sess.RunTerminal(ctx, req)
+			assertLaunchDirClosed(t, launchDir)
+			if err != nil || !obs.Valid() {
+				t.Fatalf("RunTerminal did not return a valid timeout observation: %v", err)
+			}
+			proc := obs.ProcessObservation()
+			_, lifecycle := proc.LifecycleReceipt()
+			if proc.Termination() != ports.ProcessTerminationTimedOut || obs.PaneID() != "" || lifecycle || proc.ProcessGroupAbsent() ||
+				obs.LaunchNotDispatched() != !tc.dispatched {
+				t.Fatalf("timeout observation: termination=%s pane=%q lifecycle=%t absent=%t undispatched=%t",
+					proc.Termination(), obs.PaneID(), lifecycle, proc.ProcessGroupAbsent(), obs.LaunchNotDispatched())
+			}
+			srv.mu.Lock()
+			dispatched := len(srv.runCalls)
+			srv.mu.Unlock()
+			wantCalls := 0
+			if tc.dispatched {
+				wantCalls = 1
+			}
+			if dispatched != wantCalls || nonceScanned.Load() != tc.dispatched {
+				t.Fatalf("terminal.run calls=%d nonce scan=%t, want %d calls and scan=%t", dispatched, nonceScanned.Load(), wantCalls, tc.dispatched)
+			}
+		})
 	}
 }
 

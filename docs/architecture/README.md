@@ -240,7 +240,7 @@ an alias of the application-owned safe publication view.
 Qualification produces a configured block roster and a separately validated
 executable plan. Provider adapters own native failure identity and cleanup
 proof. Review execution contributes attempt-backed facts to the same terminal
-decision. Ordinary v5 publication binds both admitted and blocked roles, and
+decision. Ordinary v6 publication binds both admitted and blocked roles, and
 status projects bounded role facts from verified P2 or a terminal diagnostic.
 
 The shared publication query adapter forwards verified reads to `query` and
@@ -299,7 +299,7 @@ undrained namespace children before closing reviewer-home or workspace ownership
    responsibility; committed operands stay fixed.
 9. Every provider drains before source closure. Failed drain retains exact cleanup
    ownership for a bounded retry and cannot create publication authority.
-10. Source closure precedes atomic P0/P1/P2 publication of v6 reviews and manifests
+10. Source closure precedes atomic P0/P1/P2 publication of ordinary v6 reviews and manifests
     with the v5 support index.
     Query verifies retained evidence without reading today's source.
 
@@ -313,7 +313,8 @@ interface.
 Live resume pins the exact parent receipt under the publication store lock,
 then acquires fresh native coordination for the pending roster. Publication
 binds the child's local attempts, copies of accepted result support, and
-references to retained attempts. Each child uses the same P2 journal and epoch
+references to retained attempts in a v3 composite review and manifest with a v6
+support index. Each child uses the same P2 journal and epoch
 mechanism as ordinary review. Recovery checks the durable pin, local
 termination proof and parent receipt before adopting an unproven epoch.
 Once an epoch is durable, verified result reads use the child's immutable
@@ -404,7 +405,7 @@ raster bytes to source selection metadata. It cannot be used as a captured-targe
 proof. `evidence` owns the common source metadata and support checks used by
 publication and query; neither application package imports the other.
 
-`publication` writes v6 live review artifacts and manifests with the v5 support
+`publication` writes ordinary v6 live review artifacts and manifests with the v5 support
 index through the P0/P1/P2 engine. Earlier v3 live roots remain readable. Publication
 retains selection metadata, required excerpts, normalized findings, complete role
 reports, and selected PNG/JPEG/WebP bytes. Source closure is recorded separately
@@ -483,7 +484,7 @@ to the process-scoped `Serve` context. SIGINT, SIGTERM, or transport shutdown
 therefore cancels and drains provider and publication work instead of leaving a
 late child execution.
 
-Preflight v13 returns source selection identity, candidate counts, transmission
+Preflight v14 returns source selection identity, candidate counts, transmission
 routes, warnings and execution budget. MCP returns a read count in place of the
 native read plan. Preflight is provider-free and reports selection metadata.
 Execution separately compares the observed project binding before

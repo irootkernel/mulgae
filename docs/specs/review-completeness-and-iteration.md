@@ -94,7 +94,7 @@ requirement prose, source observations, prompts or role reports.
 
 ### Current admission summary
 
-Preflight v13 exposes bounded metadata under `requirements`: the exact input
+Preflight v14 exposes bounded metadata under `requirements`: the exact input
 SHA-256, selected count, ordered IDs and owners, `evaluation_status: not_run`,
 known extraction policy, `source_limit: selected_target_only`, and
 conditional `execution_available` matching actual Git binding availability. No text, criteria, assessment rows or verdicts
@@ -354,7 +354,7 @@ The original criteria remain governing; implementation is not final acceptance.
 | Provider assessment section | `mulgae-provider-requirements.v1`: `schema_version`, `assessments`; each answer has `requirement_id`, `verdict`, `rationale`, `evidence`, `examined_scope`, `limitations`, `reason` | `validation`; providers supply only assigned content |
 | Publication metadata | `mulgae-requirements-support.v1`: exact input path/digest/byte length, availability, selected/evaluated counts and normalized item metadata | `publication` |
 | Per-item content | `mulgae-requirement-content.v1`: requirement ID, rationale, evidence, examined scope and limitations | `validation` checks content; `publication` retains exact bytes |
-| Verified metadata read | `mulgae-requirements-read.v1`: publication receipt, availability, input digest, nullable counts, item metadata and continuation cursor | `query`; CLI/MCP project the same result |
+| Verified metadata read | `mulgae-requirements-read.v1` for ordinary publications and `mulgae-requirements-read.v2` for live composites: publication receipt, availability, input digest, nullable counts, item metadata and continuation cursor | `query`; CLI/MCP project the same result |
 
 A supplied input contains 1 through 100 requirements, each with 1 through 32
 criteria. Text must be nonblank UTF-8 without NUL. IDs retain their exact ASCII
@@ -415,9 +415,10 @@ contain at most 100 rows and use cursors of at most 4096 bytes. A result's count
 refer to the complete selected set, independently of page size or finding filters.
 The read path never reconstructs missing content from current source.
 Historical `unavailable` reads retain their original publication receipt v1 for
-captured ordinary/child/composite results or v2 for live results. Other availability
-states require the live v2 receipt. Never manufacture live identity for a v1
-historical publication.
+captured ordinary/child/composite results. For every availability state,
+ordinary live reviews use publication receipt v2 and live composite reviews use
+publication receipt v3. Never manufacture live identity for a v1 historical
+publication.
 
 ### Section validation and invocation policy
 
@@ -552,11 +553,12 @@ optional admission summary, including the preflight-failure version projection.
 Command-result v21 retains its embedded preflight v9 contract. TASK-028 supplies
 the internal requirements-bearing provider wire v2 and normalized provider
 output v3, plus review artifact v4, run manifest v4 and support index v4. Public
-objective-only execution used v3 until the TASK-029 cutover. New
-ordinary/no-change producers now use v5 with verified v4 and v5 readers.
+objective-only execution used v3 until the TASK-029 cutover. Ordinary producers
+later used v5. The current ordinary and no-change producers write v6 with a v5
+support index. Verified readers retain the earlier v4 and v5 formats.
 
-At TASK-029 activation, every new ordinary/no-change artifact and manifest uses v4
-and contains `requirements_support`: null for a request without requirements, or
+At TASK-029 activation, every new ordinary/no-change artifact and manifest used v4
+and contained `requirements_support`: null for a request without requirements, or
 an object with `path=requirements/support.json` and the support file `sha256`.
 Final and manifest bindings must agree and the v4 support index must cover the
 metadata, exact input and every content body. Explicit null establishes
@@ -575,8 +577,9 @@ requirements execution or verified-read capability.
 
 ### Verified public read projection
 
-CLI `inspect`/`findings` and MCP `inspect_review`/`list_findings` return the frozen
-requirements-read v1 metadata under `requirements`, plus a sibling
+CLI `inspect`/`findings` and MCP `inspect_review`/`list_findings` return
+requirements-read v1 for ordinary publications and v2 for live composites under
+`requirements`, plus a sibling
 `requirement_content_uris` map keyed by each returned ID. Requirement pagination
 uses its own limit (1 through 100, default 100) and sealed receipt/binding/run/limit/offset
 cursor. Finding severity and finding cursors do not change requirement selection.

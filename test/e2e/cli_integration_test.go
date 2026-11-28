@@ -1244,6 +1244,8 @@ type fakeZCodeObservation struct {
 	Prompt        string   `json:"prompt"`
 	Destination   string   `json:"destination"`
 	ToolAllowlist []string `json:"tool_allowlist"`
+	Purpose       string   `json:"purpose,omitempty"`
+	Namespace     string   `json:"namespace,omitempty"`
 }
 
 func initializeReviewGitRepository(t *testing.T, directory string) {
@@ -1281,13 +1283,25 @@ func buildFakeZCodeWithBarrier(t *testing.T, root, binary, launcher, logPath, ba
 
 func buildFakeZCodeWithReport(t *testing.T, root, binary, launcher, logPath, mode, barrier, reportBody string) {
 	t.Helper()
+	buildFakeZCodeFixture(t, root, binary, launcher, logPath, mode, barrier, reportBody, false)
+}
+
+func buildFakeZCodeFixture(t *testing.T, root, binary, launcher, logPath, mode, barrier, reportBody string, journal bool) {
+	t.Helper()
 	startFakeZCodeObserver(t, logPath, barrier)
+	installFakeZCodeFixture(t, root, binary, launcher, logPath, mode, barrier, reportBody, journal)
+}
+
+func installFakeZCodeFixture(t *testing.T, root, binary, launcher, logPath, mode, barrier, reportBody string, journal bool) {
+	t.Helper()
 	bundle, expected, err := zcodefixture.Create(filepath.Dir(filepath.Dir(binary)))
 	if err != nil || expected != binary {
 		t.Fatalf("create companion fixture: %v", err)
 	}
 	paneObservation := ""
 	switch {
+	case journal:
+		paneObservation = "journal"
 	case mode == "probe-login-blocked-drain":
 		paneObservation = "drain"
 	case strings.HasPrefix(mode, "exec-login-") || strings.HasPrefix(mode, "probe-login-"):
@@ -1301,6 +1315,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"regexp"
 	"crypto/sha256"
@@ -1315,11 +1330,15 @@ type observation struct {
 	Prompt        string   ` + "`json:\"prompt\"`" + `
 	Destination   string   ` + "`json:\"destination,omitempty\"`" + `
 	ToolAllowlist []string ` + "`json:\"tool_allowlist\"`" + `
+	Purpose       string   ` + "`json:\"purpose,omitempty\"`" + `
+	Namespace     string   ` + "`json:\"namespace,omitempty\"`" + `
 }
 
 const barrierDirectory = __FAKE_ZCODE_BARRIER__
 const appBundle = __FAKE_ZCODE_BUNDLE__
 const mode = "__FAKE_ZCODE_MODE__"
+const journal = __FAKE_ZCODE_JOURNAL__
+const observerSocket = __FAKE_ZCODE_OBSERVER_SOCKET__
 
 var roleGuide = regexp.MustCompile("Mulgae ROOT REVIEW ROLE GUIDE/[0-9]+: ([A-Z]+)")
 
@@ -1327,9 +1346,11 @@ func main() {
 	argv := os.Args[1:]
 	switch argv[0] {
 	case "--version":
+		observeHost("version", "")
 		fmt.Println("{\"name\":\"herdr-zcode\",\"version\":\"0.2.0\",\"runtimes\":[\"core\"],\"osc7501\":true,\"capabilities\":[\"core\",\"osc7501\",\"catalogFile\",\"prepareIsolated\",\"checkDesktop\"]}")
 		return
 	case "--check-desktop":
+		observeHost("check-desktop", "")
 		if value(argv, "--app-bundle") != appBundle { panic("wrong fake app bundle") }
 		if mode == "app-version" {
 			emit(map[string]any{"compatible":false,"reason":"app_version_below_minimum","appVersion":"3.18.1","appBundle":appBundle,"minZcodeAppVersion":"3.18.2"})
@@ -1341,6 +1362,7 @@ func main() {
 		if value(argv, "--app-bundle") != appBundle { panic("wrong preparation app bundle") }
 		dir := value(argv, "--out-dir")
 		namespace := filepath.Base(filepath.Dir(filepath.Dir(dir)))
+		observeHost("prepare-isolated", namespace)
 		if mode == "probe-login-account" || mode == "exec-login-account" && strings.HasPrefix(namespace, "provider-zcode-security-") {
 			fmt.Println("{\"reason\":\"desktop_account_unavailable\",\"message\":\"fixture\"}")
 			os.Exit(1)
@@ -1368,7 +1390,10 @@ func main() {
 		value(argv, "--app-bundle") != appBundle || value(argv, "--catalog-file") == "" {
 		panic("non-canonical companion pane arguments")
 	}
-	must(os.Remove(value(argv, "--auth-file")))
+	auth := value(argv, "--auth-file")
+	namespace := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(auth))))
+	if journal { observe(observation{Purpose:"pane-start", Namespace:namespace}, false) }
+	must(os.Remove(auth))
 	fmt.Println("MULGAE_FIXTURE_IDLE")
 	input, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	must(err)
@@ -1383,7 +1408,23 @@ func main() {
 	cwd, err := os.Getwd()
 	must(err)
 	allow := strings.Split(value(argv, "--tool-allowlist"), ",")
-	observe(observation{Argv:argv,CWD:cwd,Prompt:prompt,Destination:destination[1],ToolAllowlist:allow}, false)
+	observed := observation{Argv:argv,CWD:cwd,Prompt:prompt,Destination:destination[1],ToolAllowlist:allow}
+	if journal {
+		observed.Namespace = namespace
+		switch {
+		case strings.Contains(prompt, "Prove readiness by returning exactly one JSON object and nothing else."):
+			observed.Purpose = "qualification"
+		case strings.Contains(prompt, "Mulgae admitted extraction target metadata"):
+			observed.Purpose = "extraction"
+		case strings.Contains(prompt, "Mulgae ROOT REVIEW REPAIR PLAN/1"):
+			observed.Purpose = "repair"
+		case roleGuide.MatchString(prompt):
+			observed.Purpose = "initial-review"
+		default:
+			panic("unclassified fixture prompt")
+		}
+	}
+	observe(observed, false)
 	fmt.Println("MULGAE_FIXTURE_WORKING")
 	var output string
 	switch {
@@ -1510,6 +1551,20 @@ func observe(value observation, barrier bool) {
 	must(err)
 	if strings.TrimSpace(reply) != "acknowledged" { panic("fixture observation failed") }
 }
+
+func observeHost(purpose, namespace string) {
+	if !journal { return }
+	connection, err := net.DialTimeout("unix", observerSocket, time.Second)
+	must(err)
+	defer connection.Close()
+	must(connection.SetDeadline(time.Now().Add(2*time.Second)))
+	must(json.NewEncoder(connection).Encode(map[string]observation{
+		"observation": {Purpose:purpose, Namespace:namespace},
+	}))
+	var acknowledged bool
+	must(json.NewDecoder(connection).Decode(&acknowledged))
+	if !acknowledged { panic("fixture host observation refused") }
+}
 func waitForPeer() {
 	if barrierDirectory != "" { observe(observation{}, true) }
 }
@@ -1548,6 +1603,8 @@ func report(prompt string) string {
 	program = strings.ReplaceAll(program, "__FAKE_ZCODE_REPORT_BODY__", strconv.Quote(reportBody))
 	program = strings.ReplaceAll(program, "__FAKE_ZCODE_LOG__", logPath)
 	program = strings.ReplaceAll(program, "__FAKE_ZCODE_MODE__", mode)
+	program = strings.ReplaceAll(program, "__FAKE_ZCODE_JOURNAL__", strconv.FormatBool(journal))
+	program = strings.ReplaceAll(program, "__FAKE_ZCODE_OBSERVER_SOCKET__", strconv.Quote(fakeZCodeObserverSocket(logPath)))
 	mustWriteTestFile(t, source, []byte(program))
 	build := exec.Command("go", "build", "-o", binary, source)
 	build.Dir = root
@@ -2030,8 +2087,13 @@ func isolatedMulgaeEnv(t *testing.T) []string {
 }
 func isolatedMulgaeEnvWith(t *testing.T, home, providerDirectory string) []string {
 	t.Helper()
+	return isolatedMulgaeEnvWithController(t, home, providerDirectory, haeparifixture.New(t).Home)
+}
+
+func isolatedMulgaeEnvWithController(t *testing.T, home, providerDirectory, controllerHome string) []string {
+	t.Helper()
 	return []string{
-		"HAEPARI_HOME=" + haeparifixture.New(t).Home,
+		"HAEPARI_HOME=" + controllerHome,
 		"HOME=" + home,
 		"TMPDIR=" + canonicalTestTempDir(t),
 		"XDG_CACHE_HOME=" + canonicalTestTempDir(t),

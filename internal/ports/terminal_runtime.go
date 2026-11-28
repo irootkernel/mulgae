@@ -419,30 +419,33 @@ func (request TerminalExecutionRequest) Valid() bool {
 // TerminalExecutionObservationInput holds construction fields for one terminal
 // pane execution observation.
 type TerminalExecutionObservationInput struct {
-	Process            ProcessObservation
-	RuntimeIdentity    TerminalRuntimeIdentity
-	ProgramStatus      TerminalProgramStatus
-	BlockedKind        TerminalBlockedKind
-	Reported           bool
-	ExitedBeforeReport bool
-	TurnCount          int
-	ScreenCapture      []byte
-	PaneID             string
+	Process         ProcessObservation
+	RuntimeIdentity TerminalRuntimeIdentity
+	// LaunchNotDispatched requires positive runner evidence that the launch RPC was never sent.
+	LaunchNotDispatched bool
+	ProgramStatus       TerminalProgramStatus
+	BlockedKind         TerminalBlockedKind
+	Reported            bool
+	ExitedBeforeReport  bool
+	TurnCount           int
+	ScreenCapture       []byte
+	PaneID              string
 }
 
 // TerminalExecutionObservation is the immutable neutral execution record from
 // one managed terminal pane. ScreenCapture is bounded post-kill diagnostic
 // context only and never authorizes skipping staged-output validation.
 type TerminalExecutionObservation struct {
-	process            ProcessObservation
-	runtimeIdentity    TerminalRuntimeIdentity
-	programStatus      TerminalProgramStatus
-	blockedKind        TerminalBlockedKind
-	reported           bool
-	exitedBeforeReport bool
-	turnCount          int
-	screenCapture      []byte
-	paneID             string
+	process             ProcessObservation
+	runtimeIdentity     TerminalRuntimeIdentity
+	launchNotDispatched bool
+	programStatus       TerminalProgramStatus
+	blockedKind         TerminalBlockedKind
+	reported            bool
+	exitedBeforeReport  bool
+	turnCount           int
+	screenCapture       []byte
+	paneID              string
 }
 
 // NewTerminalExecutionObservation validates an immutable terminal pane
@@ -489,16 +492,25 @@ func NewTerminalExecutionObservation(input TerminalExecutionObservationInput) (T
 	if input.PaneID != "" && !ValidTerminalPaneID(input.PaneID) {
 		return TerminalExecutionObservation{}, fmt.Errorf("terminal execution observation: invalid pane ID")
 	}
+	if input.LaunchNotDispatched {
+		_, hasLifecycle := canonicalProcess.LifecycleReceipt()
+		termination := canonicalProcess.Termination()
+		if input.PaneID != "" || hasLifecycle || input.Reported || input.ExitedBeforeReport ||
+			(termination != ProcessTerminationTimedOut && termination != ProcessTerminationCancelled) {
+			return TerminalExecutionObservation{}, fmt.Errorf("terminal execution observation: invalid undispatched launch evidence")
+		}
+	}
 	return TerminalExecutionObservation{
-		process:            canonicalProcess,
-		runtimeIdentity:    input.RuntimeIdentity,
-		programStatus:      input.ProgramStatus,
-		blockedKind:        input.BlockedKind,
-		reported:           input.Reported,
-		exitedBeforeReport: input.ExitedBeforeReport,
-		turnCount:          input.TurnCount,
-		screenCapture:      cloneBytes(input.ScreenCapture),
-		paneID:             input.PaneID,
+		process:             canonicalProcess,
+		runtimeIdentity:     input.RuntimeIdentity,
+		launchNotDispatched: input.LaunchNotDispatched,
+		programStatus:       input.ProgramStatus,
+		blockedKind:         input.BlockedKind,
+		reported:            input.Reported,
+		exitedBeforeReport:  input.ExitedBeforeReport,
+		turnCount:           input.TurnCount,
+		screenCapture:       cloneBytes(input.ScreenCapture),
+		paneID:              input.PaneID,
 	}, nil
 }
 
@@ -523,17 +535,21 @@ func (observation TerminalExecutionObservation) ScreenCapture() []byte {
 	return cloneBytes(observation.screenCapture)
 }
 func (observation TerminalExecutionObservation) PaneID() string { return observation.paneID }
+func (observation TerminalExecutionObservation) LaunchNotDispatched() bool {
+	return observation.launchNotDispatched
+}
 func (observation TerminalExecutionObservation) Valid() bool {
 	_, err := NewTerminalExecutionObservation(TerminalExecutionObservationInput{
-		Process:            observation.process,
-		RuntimeIdentity:    observation.runtimeIdentity,
-		ProgramStatus:      observation.programStatus,
-		BlockedKind:        observation.blockedKind,
-		Reported:           observation.reported,
-		ExitedBeforeReport: observation.exitedBeforeReport,
-		TurnCount:          observation.turnCount,
-		ScreenCapture:      observation.screenCapture,
-		PaneID:             observation.paneID,
+		Process:             observation.process,
+		RuntimeIdentity:     observation.runtimeIdentity,
+		LaunchNotDispatched: observation.launchNotDispatched,
+		ProgramStatus:       observation.programStatus,
+		BlockedKind:         observation.blockedKind,
+		Reported:            observation.reported,
+		ExitedBeforeReport:  observation.exitedBeforeReport,
+		TurnCount:           observation.turnCount,
+		ScreenCapture:       observation.screenCapture,
+		PaneID:              observation.paneID,
 	})
 	return err == nil
 }

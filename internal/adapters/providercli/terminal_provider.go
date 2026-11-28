@@ -155,6 +155,7 @@ type terminalDriverResult struct {
 type terminalDriverFailure struct {
 	nativeRefusal         bool
 	provedStagedRejection bool
+	launchNotDispatched   bool
 	status                ports.ProviderExecutionStatus
 	diagnostic            string
 	cause                 domain.RuntimeDiagnosticCause
@@ -806,9 +807,8 @@ func executeTerminalInvocation(
 	// Evaluate residual process group first as fail-closed security, then
 	// strictly pre-start failures, then cancellation/timeout (allowing
 	// non-security Cancelled/TimedOut only when ProcessGroupAbsent() is true
-	// or no pane ever started).
-	_, hasLifecycle := procObs.LifecycleReceipt()
-	paneNeverStarted := termObs.PaneID() == "" && !hasLifecycle
+	// or the runner proves it never dispatched the launch RPC).
+	launchNotDispatched := termObs.LaunchNotDispatched()
 	verifyRefusalStaging := func(requireNonce bool) error {
 		var stageErr error
 		if boundary.BashGate() {
@@ -877,42 +877,46 @@ func executeTerminalInvocation(
 			fmt.Errorf("terminal pane failed to start"),
 		)
 	case ports.ProcessTerminationCancelled:
-		if !procObs.ProcessGroupAbsent() && !paneNeverStarted {
+		if !procObs.ProcessGroupAbsent() && !launchNotDispatched {
 			return baseResult, newTerminalDriverFailure(
 				ports.ProviderExecutionStatusSecurityViolation,
 				"process_security",
 				domain.DiagnosticCauseProcessGroupCleanupFailed,
 				domain.DiagnosticCauseProcessGroupCleanupFailed,
-				fmt.Errorf("cancelled terminal pane process group still present after teardown"),
+				fmt.Errorf("cancelled terminal launch did not prove process-group absence"),
 			)
 		}
-		return baseResult, newTerminalDriverFailure(
+		failure := newTerminalDriverFailure(
 			ports.ProviderExecutionStatusCancelled,
 			"process_cancelled",
 			domain.DiagnosticCauseProviderExecutionFailed,
 			"",
 			context.Canceled,
 		)
+		failure.launchNotDispatched = launchNotDispatched
+		return baseResult, failure
 	case ports.ProcessTerminationTimedOut:
-		if !procObs.ProcessGroupAbsent() && !paneNeverStarted {
+		if !procObs.ProcessGroupAbsent() && !launchNotDispatched {
 			return baseResult, newTerminalDriverFailure(
 				ports.ProviderExecutionStatusSecurityViolation,
 				"process_security",
 				domain.DiagnosticCauseProcessGroupCleanupFailed,
 				domain.DiagnosticCauseProcessGroupCleanupFailed,
-				fmt.Errorf("timed-out terminal pane process group still present after teardown"),
+				fmt.Errorf("timed-out terminal launch did not prove process-group absence"),
 			)
 		}
 		if stageErr := verifyRefusalStaging(false); stageErr != nil {
 			return baseResult, stageErr
 		}
-		return baseResult, newTerminalDriverFailure(
+		failure := newTerminalDriverFailure(
 			ports.ProviderExecutionStatusTimedOut,
 			"process_timeout",
 			domain.DiagnosticCauseTimedOut,
 			"",
 			fmt.Errorf("terminal provider timed out"),
 		)
+		failure.launchNotDispatched = launchNotDispatched
+		return baseResult, failure
 	}
 
 	// Never classify OSC/non-OSC outcomes or inspect staged output unless

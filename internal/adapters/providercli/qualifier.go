@@ -849,12 +849,17 @@ func qualificationInterruptionFailure(observation ports.ProcessObservation, err 
 	if protectedProbeFailure(err) != "" || errors.As(err, &typed) {
 		return nil
 	}
-	switch observation.Termination() {
-	case ports.ProcessTerminationCancelled:
-		return errors.Join(context.Canceled, err)
-	case ports.ProcessTerminationTimedOut:
-		if !observation.ProcessGroupAbsent() {
-			return securityProbeFailure("process", "timed-out provider process teardown could not be verified", err)
+	termination := observation.Termination()
+	switch termination {
+	case ports.ProcessTerminationCancelled, ports.ProcessTerminationTimedOut:
+		var terminalFailure *terminalDriverFailure
+		terminal := errors.As(err, &terminalFailure)
+		launchNotDispatched := terminal && terminalFailure.launchNotDispatched
+		if (terminal || termination == ports.ProcessTerminationTimedOut) && !observation.ProcessGroupAbsent() && !launchNotDispatched {
+			return securityProbeFailure("process", "interrupted provider process teardown could not be verified", err)
+		}
+		if termination == ports.ProcessTerminationCancelled {
+			return errors.Join(context.Canceled, err)
 		}
 		// A process-local timeout is retryable while the enclosing qualification
 		// context still has budget. Do not make it indistinguishable from exhaustion
