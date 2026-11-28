@@ -58,6 +58,7 @@ type BackendResult struct {
 // RunReviewInput selects original source state and optional review guidance.
 type RunReviewInput struct {
 	resume                 *reviewrun.Request
+	ordinary               *reviewrun.RequestInput
 	RequirementsPath       *string      `json:"requirements_path,omitempty"`
 	ExpectedProjectBinding *string      `json:"expected_project_binding,omitempty"`
 	Target                 ReviewTarget `json:"target"`
@@ -113,7 +114,7 @@ func registerTools(server *mcpsdk.Server, backend Backend, registry *invocationR
 			data, err := backend.GetContext(ctx)
 			return "success", data, err
 		}, newRequestID)
-	addTool(server, toolRunReview, "Run one foreground review of original sources for this server's fixed project root.", reviewToolInputSchema(runReviewInputSchema), outputSchema, false, false,
+	addTool(server, toolRunReview, "Run one foreground review of original sources for this server's fixed project root. "+reviewObjectiveDescription, reviewToolInputSchema(runReviewInputSchema), outputSchema, false, false,
 		func(ctx context.Context, requestID string, raw json.RawMessage, startProgress func()) (string, map[string]any, error) {
 			input, err := decodeReviewToolInput(raw, false)
 			if err != nil {
@@ -123,7 +124,7 @@ func registerTools(server *mcpsdk.Server, backend Backend, registry *invocationR
 			result, err := backend.RunReview(ctx, requestID, input)
 			return result.Outcome, result.Data, err
 		}, newRequestID)
-	addTool(server, toolStartReview, "Start one session-local Mulgae review without waiting for provider completion.", reviewToolInputSchema(runReviewInputSchema), outputSchema, false, false,
+	addTool(server, toolStartReview, "Start one session-local Mulgae review without waiting for provider completion. "+reviewObjectiveDescription, reviewToolInputSchema(runReviewInputSchema), outputSchema, false, false,
 		func(_ context.Context, requestID string, raw json.RawMessage, _ func()) (string, map[string]any, error) {
 			input, err := decodeReviewToolInput(raw, false)
 			if err != nil {
@@ -171,7 +172,7 @@ func registerTools(server *mcpsdk.Server, backend Backend, registry *invocationR
 			}
 			return toolOutcomeSuccess, data, err
 		}, newRequestID)
-	addTool(server, toolPreflight, "Admit and summarize an original-source review plan without invoking providers or publishing a run.", reviewToolInputSchema(preflightReviewInputSchema), outputSchema, true, true,
+	addTool(server, toolPreflight, "Admit and summarize an original-source review plan without invoking providers or publishing a run. "+reviewObjectiveDescription, reviewToolInputSchema(preflightReviewInputSchema), outputSchema, true, true,
 		func(ctx context.Context, requestID string, raw json.RawMessage, _ func()) (string, map[string]any, error) {
 			input, err := decodeReviewToolInput(raw, true)
 			if err != nil {
@@ -339,34 +340,6 @@ func consumeEOF(decoder *json.Decoder) error {
 			return fmt.Errorf("trailing JSON value")
 		}
 		return err
-	}
-	return nil
-}
-
-func validateRunReviewInput(input RunReviewInput) error {
-	if _, err := ports.NewLiveSourceSelector(domain.LiveSourceScope(input.Target.Kind), input.Target.Value); err != nil {
-		return errInvalidToolArguments
-	}
-	if input.RequirementsPath != nil {
-		if _, err := ports.NewSafeRelativePath(*input.RequirementsPath); err != nil || strings.HasPrefix(*input.RequirementsPath, "--") {
-			return errInvalidToolArguments
-		}
-	}
-	if len(input.Objective) > 4096 {
-		return errInvalidToolArguments
-	}
-	if len(input.Roles) > 7 {
-		return errInvalidToolArguments
-	}
-	seen := make(map[string]struct{}, len(input.Roles))
-	for _, role := range input.Roles {
-		if !oneOf(role, "logic", "security", "maintainability", "product", "documentation", "testing", "artist") {
-			return errInvalidToolArguments
-		}
-		if _, duplicate := seen[role]; duplicate {
-			return errInvalidToolArguments
-		}
-		seen[role] = struct{}{}
 	}
 	return nil
 }
@@ -552,11 +525,15 @@ const (
 	runIDPattern     = `^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
 	runCursorPattern = `^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
 
-	runReviewInputSchema    = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{"target":{"oneOf":[{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"enum":["workspace","stage","head"]}}},{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"enum":["commit","diff"]},"value":{"type":"string","minLength":1,"maxLength":4096}}}]},"requirements_path":{"type":"string","minLength":1,"maxLength":4096,"description":"Project-relative requirements JSON file. Execution requires supported verified project binding."},"objective":{"type":"string","maxLength":4096},"roles":{"type":"array","maxItems":7,"uniqueItems":true,"items":{"enum":["logic","security","maintainability","product","documentation","testing","artist"]}},"expected_project_binding":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"}}}`
 	invocationInputSchema   = `{"type":"object","additionalProperties":false,"required":["invocation_id"],"properties":{"invocation_id":{"type":"string","pattern":"^i_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}}}`
 	listRunsInputSchema     = `{"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":1,"maximum":100,"default":20},"cursor":{"type":"string","pattern":"^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}}}`
 	getRunInputSchema       = `{"type":"object","additionalProperties":false,"required":["run_id"],"properties":{"run_id":{"type":"string","pattern":"^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}}}`
 	listFindingsInputSchema = `{"type":"object","additionalProperties":false,"required":["run_id"],"properties":{"run_id":{"type":"string","pattern":"^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"minimum_severity":{"enum":["low","medium","high","critical","blocker"],"default":"low"},"limit":{"type":"integer","minimum":1,"maximum":1000},"cursor":{"type":"string","maxLength":4096},"expected_project_binding":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"expected_publication_receipt":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"requirements_limit":{"type":"integer","minimum":1,"maximum":100},"requirements_cursor":{"type":"string","maxLength":4096}}}`
 )
 
-const preflightReviewInputSchema = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{"target":{"oneOf":[{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"enum":["workspace","stage","head"]}}},{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"enum":["commit","diff"]},"value":{"type":"string","minLength":1,"maxLength":4096}}}]},"requirements_path":{"type":"string","minLength":1,"maxLength":4096,"description":"Project-relative requirements JSON file. Execution requires supported verified project binding."},"objective":{"type":"string","maxLength":4096},"roles":{"type":"array","maxItems":7,"uniqueItems":true,"items":{"enum":["logic","security","maintainability","product","documentation","testing","artist"]}},"expected_project_binding":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"}}}`
+var (
+	reviewObjectiveDescription = fmt.Sprintf("Optional single-line objective. The server allows at most %d,%03d UTF-8 bytes of decoded text.", maxMCPObjectiveBytes/1000, maxMCPObjectiveBytes%1000)
+	reviewObjectiveInputSchema = fmt.Sprintf(`{"type":"string","maxLength":%d,"description":%q}`, maxMCPObjectiveBytes, reviewObjectiveDescription)
+	runReviewInputSchema       = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{"target":{"oneOf":[{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"enum":["workspace","stage","head"]}}},{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"enum":["commit","diff"]},"value":{"type":"string","minLength":1,"maxLength":4096}}}]},"requirements_path":{"type":"string","minLength":1,"maxLength":4096,"description":"Project-relative requirements JSON file. Execution requires supported verified project binding."},"objective":` + reviewObjectiveInputSchema + `,"roles":{"type":"array","maxItems":7,"uniqueItems":true,"items":{"enum":["logic","security","maintainability","product","documentation","testing","artist"]}},"expected_project_binding":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"}}}`
+	preflightReviewInputSchema = runReviewInputSchema
+)

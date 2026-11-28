@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
@@ -15,8 +14,8 @@ const mcpResumeFixtureID = "r_019f596a-cfe4-7c9c-b82e-7149158243ba"
 
 func TestResumeReviewMappingFixture(t *testing.T) {
 	id := "i_019f596a-cf80-7c67-b265-f37053d51ccf"
-	preflightfixture.CheckResumeMappings(t, func(input reviewrun.ResumeRequestInput) (reviewrun.Request, error) {
-		wire := map[string]string{"resume_run_id": input.ParentRunID}
+	preflightfixture.CheckResumeMappings(t, "--focus ", func(input reviewrun.ResumeRequestInput) (reviewrun.Request, error) {
+		wire := map[string]string{"resume_run_id": input.ParentRunID, "expected_project_binding": input.ExpectedProjectBinding.String()}
 		if input.Objective != nil {
 			wire["objective"] = *input.Objective
 		}
@@ -24,7 +23,11 @@ func TestResumeReviewMappingFixture(t *testing.T) {
 		if err != nil {
 			return reviewrun.Request{}, err
 		}
-		return mapResumeReview(raw, preflightfixture.ResumeRoot, id, true)
+		decoded, err := decodeReviewToolInput(raw, true)
+		if err != nil {
+			return reviewrun.Request{}, err
+		}
+		return NewReviewRequest(decoded, preflightfixture.ResumeRoot, id, true)
 	})
 	objective, brief, mode := "keep exact bytes ", "brief.md", "automatic"
 	want, err := reviewrun.NewResumeRequest(reviewrun.ResumeRequestInput{
@@ -57,32 +60,24 @@ func TestResumeReviewMappingFixture(t *testing.T) {
 }
 
 func TestPublicResumeSyntax(t *testing.T) {
+	const id = "i_019f596a-cf80-7c67-b265-f37053d51ccf"
 	backend := &toolBackendFake{}
-	requests := []string{latestRequest(1, "server/discover", `{}`), latestRequest(2, "tools/list", `{}`)}
 	for _, name := range []string{toolPreflight, toolRunReview, toolStartReview} {
-		for _, invalid := range []string{
-			`{"resume_run_id":"latest"}`,
-			`{"resume_run_id":"` + mcpResumeFixtureID + `","target":null}`,
-			`{"resume_run_id":"` + mcpResumeFixtureID + `","roles":[]}`,
+		for _, test := range []struct{ args, code string }{
+			{`{"resume_run_id":null}`, "invalid_arguments"},
+			{`{"resume_run_id":1}`, "invalid_arguments"},
+			{`{"resume_run_id":"latest"}`, "configuration_rejected"},
+			{`{"resume_run_id":"--latest"}`, "configuration_rejected"},
+			{`{"resume_run_id":"` + mcpResumeFixtureID + `","target":null}`, "configuration_rejected"},
+			{`{"resume_run_id":"` + mcpResumeFixtureID + `","roles":[]}`, "configuration_rejected"},
+			{`{"resume_run_id":"` + mcpResumeFixtureID + `","requirements_path":"requirements.json"}`, "configuration_rejected"},
 		} {
-			body := fmt.Sprintf(`{"name":%q,"arguments":%s}`, name, invalid)
-			requests = append(requests, latestRequest(len(requests)+1, "tools/call", body))
+			body := fmt.Sprintf(`{"name":%q,"arguments":%s}`, name, test.args)
+			replies := serveRequestsWithConfig(t, toolTestConfig(t, backend), latestRequest(1, "tools/call", body))
+			assertReviewWireRefusal(t, name, id, test.code, reviewWireResult(t, replies[0]))
 		}
 	}
-	replies := serveRequestsWithConfig(t, toolTestConfig(t, backend), requests...)
-	if !strings.Contains(string(replies[1]), "resume_run_id") {
-		t.Fatal("public MCP does not list the resume selector")
-	}
-	for _, reply := range replies[2:] {
-		wire := decodeResponse(t, reply)
-		if wire["error"] == nil {
-			result, _ := wire["result"].(map[string]any)
-			if result["isError"] != true {
-				t.Fatalf("invalid resume tool input accepted: %s", reply)
-			}
-		}
-		if strings.Contains(string(reply), "invocation_id") {
-			t.Fatalf("invalid resume tool input allocated an invocation: %s", reply)
-		}
+	if backend.runReviewCalls+backend.preflightCalls != 0 {
+		t.Fatal("rejected resume input reached the backend")
 	}
 }

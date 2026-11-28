@@ -869,7 +869,7 @@ func TestMCPBackendNonGitStartupRootRemainsBound(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			}
-			err = backend.checkReviewProject(ctx, nil)
+			err = backend.checkReviewProject(ctx, "")
 			if change == "same" || change == "new-file" {
 				if err != nil {
 					t.Fatalf("valid non-Git root rejected: %v", err)

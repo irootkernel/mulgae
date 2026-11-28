@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -260,9 +261,21 @@ func TestServeRegistersBoundedToolSurfaceAndReturnsCommonEnvelope(t *testing.T) 
 
 		switch tool["name"] {
 		case "preflight_review", toolRunReview, toolStartReview:
-			input, err := json.Marshal(tool["inputSchema"])
-			if err != nil || !strings.Contains(string(input), "resume_run_id") {
-				t.Fatalf("missing selective recovery input in %s: %s", tool["name"], input)
+			if !strings.Contains(tool["description"].(string), "4,096 UTF-8 bytes") {
+				t.Fatalf("tool description = %v", tool["description"])
+			}
+			branches := tool["inputSchema"].(map[string]any)["oneOf"].([]any)
+			if len(branches) != 2 {
+				t.Fatalf("review input branches = %v", branches)
+			}
+			for i, key := range []string{"target", "resume_run_id"} {
+				entry := branches[i].(map[string]any)
+				required := entry["required"].([]any)
+				objective := entry["properties"].(map[string]any)["objective"].(map[string]any)
+				if !reflect.DeepEqual(required, []any{key}) || objective["type"] != "string" || objective["maxLength"] != float64(4096) ||
+					!strings.Contains(objective["description"].(string), "4,096 UTF-8 bytes") {
+					t.Fatalf("%s %s review schema = %v", tool["name"], key, entry)
+				}
 			}
 		}
 	}
@@ -1196,8 +1209,12 @@ func TestToolAdmissionRejectsAmbiguousOrUnboundedArguments(t *testing.T) {
 		{Target: ReviewTarget{Kind: "stage"}, Objective: strings.Repeat("x", 4097)},
 	}
 	for _, input := range tests {
-		if err := validateRunReviewInput(input); !errors.Is(err, errInvalidToolArguments) {
-			t.Fatalf("validateRunReviewInput(%#v) = %v", input, err)
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeReviewToolInput(raw, false); !errors.Is(err, errInvalidToolArguments) {
+			t.Fatalf("decodeReviewToolInput(%s) = %v", raw, err)
 		}
 	}
 	var decoded GetRunInput
@@ -1411,6 +1428,7 @@ type toolBackendFake struct {
 	runReviewCancelled chan error
 	runReviewFinished  chan struct{}
 	preflightCalls     int
+	preflightInput     RunReviewInput
 	getRunData         map[string]any
 	getRunErr          error
 	getRunCalls        int
@@ -1451,8 +1469,9 @@ func (fake *toolBackendFake) RunReview(ctx context.Context, _ string, input RunR
 	return BackendResult{Outcome: outcome, Data: map[string]any{"run_id": "r_019f596a-cf80-7c67-b265-f37053d51ccf"}}, nil
 }
 
-func (fake *toolBackendFake) PreflightReview(context.Context, string, RunReviewInput) (BackendResult, error) {
+func (fake *toolBackendFake) PreflightReview(_ context.Context, _ string, input RunReviewInput) (BackendResult, error) {
 	fake.preflightCalls++
+	fake.preflightInput = input
 	return BackendResult{Outcome: toolOutcomeSuccess, Data: map[string]any{"status": "eligible"}}, nil
 }
 

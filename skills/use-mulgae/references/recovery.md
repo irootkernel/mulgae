@@ -108,8 +108,10 @@ Use selective recovery only with explicit authority and an eligible exact
 partial live Git-backed parent. Use CLI `review --resume-run <run_id> --preflight`
 or MCP `preflight_review` with `resume_run_id` and capability
 `selective_recovery: v1`. Inspect the comparison basis and pending roster.
-The execution uses the same parent and objective. The parent supplies the
-target, roster and requirements, and any artist selectors must match.
+The execution uses the same parent and exact objective bytes. For objectives
+above the 4,096-byte MCP limit, use the CLI if its 12,000-byte limit and flag
+grammar accept the exact value. The parent supplies the target, roster and
+requirements, and any artist selectors must match.
 Observe the new run through its own identity. Exit 4 with committed URIs means
 a partial publication. Exit 4 with
 `provider_login_required` and null committed URIs means a diagnostic-only run.

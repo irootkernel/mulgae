@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,8 +49,8 @@ func reviewRejectionCases() []reviewRejectionCase {
 		{name: "NUL objective", target: workspace, objective: "focus\x00", bound: true},
 		{name: "CR objective", target: workspace, objective: "focus\r", bound: true},
 		{name: "LF objective", target: workspace, objective: "focus\n"},
-		{name: "flaglike objective", target: workspace, objective: "--focus"},
-		{name: "objective over mapping bound", target: workspace, objective: strings.Repeat("x", 12001)},
+		{phase: "admitted", name: "flaglike objective", target: workspace, objective: "--focus "},
+		{name: "objective over mapping bound", target: workspace, objective: strings.Repeat("x", 4097)},
 		{name: "duplicate roles", target: workspace, roles: []string{"logic", "logic"}},
 		{name: "unsupported role", target: workspace, roles: []string{"unknown"}},
 		{name: "malformed request ID", target: workspace, id: "i_bad"},
@@ -166,7 +167,7 @@ func callReviewRejectionTool(t *testing.T, backend mcpentry.Backend, preflight b
 
 type reviewToolCall func(string, any) json.RawMessage
 
-func withReviewToolClient(t *testing.T, backend mcpentry.Backend, use func(reviewToolCall)) {
+func withReviewToolClient(t *testing.T, backend mcpentry.Backend, use func(reviewToolCall), requestIDs ...string) {
 	t.Helper()
 	schema, err := os.ReadFile(filepath.Join("..", "builtin", "assets", "schemas", "mulgae-mcp-tool-result.v1.schema.json"))
 	if err != nil {
@@ -178,10 +179,24 @@ func withReviewToolClient(t *testing.T, backend mcpentry.Backend, use func(revie
 	defer cancel()
 	defer output.Close()
 	done := make(chan error, 1)
+	var mu sync.Mutex
+	next := 0
+	newRequestID := func() (string, error) {
+		if len(requestIDs) == 0 {
+			return rejectionRequestID, nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if next == len(requestIDs) {
+			return "", errors.New("review fixture ran out of request IDs")
+		}
+		next++
+		return requestIDs[next-1], nil
+	}
 	go func() {
 		defer serverOutput.Close()
 		defer serverInput.Close()
-		done <- mcpentry.Serve(ctx, serverInput, serverOutput, mcpentry.Config{Name: "mulgae", Version: "test", ProjectRoot: "/fixture", Backend: backend, NewRequestID: func() (string, error) { return rejectionRequestID, nil }, ToolResultSchema: schema})
+		done <- mcpentry.Serve(ctx, serverInput, serverOutput, mcpentry.Config{Name: "mulgae", Version: "test", ProjectRoot: "/fixture", Backend: backend, NewRequestID: newRequestID, ToolResultSchema: schema})
 	}()
 	defer func() {
 		_ = input.Close()
@@ -207,15 +222,21 @@ func withReviewToolClient(t *testing.T, backend mcpentry.Backend, use func(revie
 			Result struct {
 				StructuredContent json.RawMessage
 				IsError           bool
+				Content           []struct{ Text string }
 			}
 		}
 		if err := decoder.Decode(&response); err != nil {
 			t.Fatal(err)
 		}
 		var projected mcpentry.ToolResult
+		expectedID := rejectionRequestID
+		if id <= len(requestIDs) {
+			expectedID = requestIDs[id-1]
+		}
 		if len(response.Error) != 0 || json.Unmarshal(response.Result.StructuredContent, &projected) != nil ||
 			response.Result.IsError != (projected.Outcome == "error") || projected.SchemaVersion != "mulgae-mcp-tool-result.v1" ||
-			projected.Tool != tool || projected.RequestID != rejectionRequestID {
+			projected.Tool != tool || projected.RequestID != expectedID || len(response.Result.Content) != 1 ||
+			!reflect.DeepEqual(reviewWireObject(t, []byte(response.Result.Content[0].Text)), reviewWireObject(t, response.Result.StructuredContent)) {
 			t.Fatalf("SDK envelope: error=%s content=%s", response.Error, response.Result.StructuredContent)
 		}
 		return response.Result.StructuredContent
@@ -299,5 +320,49 @@ func TestMCPPublicReviewPreservesFlaglikeSelectorRejection(t *testing.T) {
 				t.Fatalf("public rejection=%+v execution calls=%d", result, capture.calls)
 			}
 		}
+	}
+}
+
+func TestMCPPreflightReportsUnresolvableGitRevisions(t *testing.T) {
+	root, reader := requirementsProject(t, true)
+	catalog, _ := mustSharedCompositionTestAssets(t)
+	service, err := composeReviewPreflight(t.Context(), catalog, root, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCalls := 0
+	runs := reviewrun.NewDeferredRunServiceWithPreflight(
+		func(context.Context, ports.AnchoredRoot) (reviewrun.RunService, error) {
+			runCalls++
+			return nil, errors.New("preflight acquired provider preparation")
+		},
+		func(context.Context, ports.AnchoredRoot) (reviewrun.PreflightService, error) { return service, nil },
+	)
+	artifact := mustMCPRoot(t, filepath.Join(root.String(), ".mulgae"))
+	backend, err := newMCPBoundTestBackend(root, artifact, runs, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, selector := range []struct{ kind, known, missing string }{
+		{"commit", "HEAD", "refs/heads/task106-missing"},
+		{"diff", "HEAD..HEAD", "HEAD..refs/heads/task106-missing"},
+	} {
+		t.Run(selector.kind, func(t *testing.T) {
+			withReviewToolClient(t, backend, func(call reviewToolCall) {
+				input := mcpentry.RunReviewInput{Target: mcpentry.ReviewTarget{Kind: selector.kind, Value: selector.known}, Roles: []string{"logic"}}
+				if raw := call("preflight_review", input); reviewWireObject(t, raw)["outcome"] != "success" {
+					t.Fatalf("known revision control failed: %s", raw)
+				}
+				input.Target.Value = selector.missing
+				assertMCPReviewWire(t, call("preflight_review", input), "preflight_review", "error", nil, map[string]any{
+					"class": "usage", "code": "revision_unavailable", "stage": "admission", "retryable": false,
+					"message":    "Review source admission failed; run mulgae help workflows for source requirements.",
+					"session_id": nil, "run_id": nil,
+				})
+			})
+		})
+	}
+	if runCalls != 0 {
+		t.Fatalf("Git preflight prepared execution %d times", runCalls)
 	}
 }

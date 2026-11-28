@@ -298,13 +298,19 @@ its optional wrapper is unavailable.
 ## Review request compatibility controls
 
 The request characterization tests keep literal expectations for CLI and MCP
-behavior. They cover objective byte boundaries (12000 for CLI, 4096 for public
-MCP), multibyte input, omitted and explicit roles, and competing invalid inputs.
-Malformed binding combined with newline or leading-`--` objectives exercises
-the different validation order at the public MCP handler and backend mapping.
-Call counts distinguish entrypoint rejection from a dispatched backend request
-that fails before review execution. Keep those boundaries when changing a
-transport; moving every rejection to the first validator changes behavior.
+behavior. They cover the 12,000-byte CLI and 4,096-byte MCP objective limits,
+multibyte input, omitted and explicit roles, and competing invalid inputs.
+Ordinary MCP admission checks the selector, requirements path, objective
+encoding and byte count, and roles before parsing the binding. The backend
+then checks ordinary objective controls and selector operands. Resume
+admission checks objective encoding, byte count and controls before parsing
+the binding. Raw UTF-8 validation applies to the objective field, so malformed
+binding strings still produce `guard_invalid`.
+
+Call counts distinguish tool admission failures from backend mapping errors.
+Check asynchronous binding failures at `await_review` after the
+`start_review` acknowledgement. Startup lease revalidation must precede
+comparison with the caller's binding for both ordinary and resume requests.
 
 `reviewrun.TestReviewRequestAdmissionCompatibility` checks configured selection,
 artist defaults and overrides, repeated automatic selection, and ownership of

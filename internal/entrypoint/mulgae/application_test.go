@@ -498,8 +498,9 @@ func TestApplicationHelpAndUsageOutput(t *testing.T) {
 	}
 
 	discovery := fixture.application.Run(ctx, []string{"help", "workflows"}, root)
-	if discovery.ExitCode() != app.ExitCodeSuccess || !bytes.Contains(discovery.Stdout(), []byte("--resume-run")) {
-		t.Fatalf("workflow help omitted selective recovery: %s", discovery.Stdout())
+	if discovery.ExitCode() != app.ExitCodeSuccess || !bytes.Contains(discovery.Stdout(), []byte("--resume-run")) ||
+		!bytes.Contains(discovery.Stdout(), []byte("4,096 UTF-8 bytes for ordinary and resume requests")) {
+		t.Fatalf("workflow help omitted selective recovery or the MCP objective limit: %s", discovery.Stdout())
 	}
 	machine := fixture.application.Run(ctx, []string{"help", "security", "--output", "json"}, root)
 	assertFoundationEnvelope(t, fixture, machine, app.ExitCodeSuccess)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
+	"github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -25,8 +26,8 @@ import (
 )
 
 type requestCaptureService struct {
-	calls, preflightCalls int
-	request               reviewrun.Request
+	calls, preflightCalls, resumePreflightCalls int
+	request                                     reviewrun.Request
 }
 
 func (service *requestCaptureService) capture(request reviewrun.Request) error {
@@ -41,6 +42,11 @@ func (service *requestCaptureService) StartReviewRun(_ context.Context, request 
 func (service *requestCaptureService) PreflightReview(_ context.Context, request reviewrun.Request, _ ports.AnchoredRoot) (reviewrun.PreflightResult, error) {
 	service.preflightCalls++
 	return reviewrun.PreflightResult{}, service.capture(request)
+}
+
+func (service *requestCaptureService) PreflightResume(_ context.Context, request reviewrun.Request, _ ports.AnchoredRoot) (reviewrun.ResumePreflightResult, error) {
+	service.resumePreflightCalls++
+	return reviewrun.ResumePreflightResult{}, service.capture(request)
 }
 
 func TestMCPReviewRequestMappingCompatibility(t *testing.T) {
@@ -79,12 +85,12 @@ func TestMCPReviewRequestMappingCompatibility(t *testing.T) {
 	for _, preflight := range []bool{false, true} {
 		for _, test := range []struct {
 			name, objective, binding, id string
-			wantStage                    string
+			guard                        bool
 		}{
-			{"newline before binding", "\n", "bad", "i_019f596a-cf80-7c67-b265-f37053d51ccf", "mcp.admission"},
-			{"flag before binding", "--focus", "bad", "i_019f596a-cf80-7c67-b265-f37053d51ccf", "mcp.admission"},
-			{"malformed id", "focus", "", "i_bad", "mcp.admission"},
-			{"binding", "focus", "bad", "i_019f596a-cf80-7c67-b265-f37053d51ccf", "mcp.admission"},
+			{"newline before binding", "\n", "bad", rejectionRequestID, false},
+			{"leading flag reaches binding check", "--focus", "bad", rejectionRequestID, true},
+			{"malformed id", "focus", "", "i_bad", false},
+			{"binding", "focus", "bad", rejectionRequestID, true},
 		} {
 			root := mustMCPRoot(t, canonicalTestTempDir(t))
 			artifact := mustMCPRoot(t, filepath.Join(root.String(), ".mulgae"))
@@ -103,11 +109,11 @@ func TestMCPReviewRequestMappingCompatibility(t *testing.T) {
 			}
 			_, err = execute(context.Background(), test.id, input)
 			var failure *domain.Failure
-			if !errors.As(err, &failure) || failure.Class() != domain.FailureConfiguration || failure.Stage() != test.wantStage || capture.calls+capture.preflightCalls != 0 {
+			if !errors.As(err, &failure) || failure.Class() != domain.FailureConfiguration || failure.Stage() != "mcp.admission" || capture.calls+capture.preflightCalls != 0 {
 				t.Fatalf("%s: err=%v calls=%d/%d", test.name, err, capture.calls, capture.preflightCalls)
 			}
-			if test.objective != "focus" && errors.Is(err, reviewrun.ErrGuardInvalid) {
-				t.Fatalf("binding masked objective syntax: %v", err)
+			if errors.Is(err, reviewrun.ErrGuardInvalid) != test.guard {
+				t.Fatalf("binding precedence: %v, want guard error %t", err, test.guard)
 			}
 		}
 	}
@@ -115,6 +121,8 @@ func TestMCPReviewRequestMappingCompatibility(t *testing.T) {
 
 func TestTypedReviewWorkflowCLIAndMCP(t *testing.T) {
 	t.Run("startup admission", testTypedWorkflowStartupAdmission)
+	t.Run("request parity", testTypedWorkflowRequestParity)
+	t.Run("MCP objective mapping", testTypedWorkflowMCPObjectiveMapping)
 	t.Run("execution wire", testTypedWorkflowExecutionWire)
 	t.Run("preflight wire", testTypedWorkflowPreflightWire)
 }
@@ -257,11 +265,170 @@ func testTypedWorkflowStartupAdmission(t *testing.T) {
 			if test.replace && !test.malformed && pinned.calls != 2 {
 				t.Fatalf("want two startup checks, got %d", pinned.calls)
 			}
+			if test.git && !test.malformed {
+				for _, resume := range []bool{false, true} {
+					pinned.calls = 0
+					assertAsyncReviewBinding(t, backend, expected, resume, test.replace)
+					if pinned.calls != 1 || runCalls != 0 || preflightCalls != 0 || capture.calls != 0 {
+						t.Fatalf("async admission effects: lease=%d, run factory=%d, preflight factory=%d, run=%d",
+							pinned.calls, runCalls, preflightCalls, capture.calls)
+					}
+					if _, err := os.Stat(artifact.String()); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("async binding refusal created run state: %v", err)
+					}
+				}
+			}
 			if !test.git {
 				input.ExpectedProjectBinding = nil
 				_, err = backend.RunReview(ctx, rejectionRequestID, input)
 				if runCalls != 1 || capture.calls != 1 || err == startupErr {
 					t.Fatalf("intact unbound workspace control: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func assertAsyncReviewBinding(t *testing.T, backend *mcpBackend, binding string, resume, replaced bool) {
+	t.Helper()
+	input := map[string]any{"target": map[string]string{"kind": "workspace"}, "expected_project_binding": binding}
+	if resume {
+		delete(input, "target")
+		input["resume_run_id"] = preflightfixture.ResumeRunID
+	}
+	const awaitID = "i_019f596a-cf81-7c67-b265-f37053d51ccf"
+	withReviewToolClient(t, backend, func(call reviewToolCall) {
+		start := call("start_review", input)
+		assertMCPReviewWire(t, start, "start_review", "success",
+			map[string]any{"invocation_id": rejectionRequestID, "state": "running", "cancellation_requested": false}, nil)
+		invocation := reviewWireObject(t, start)["data"].(map[string]any)["invocation_id"]
+		raw := call("await_review", map[string]any{"invocation_id": invocation})
+		got := reviewWireObject(t, raw)
+		class, code, message := "usage", "project_binding_mismatch", "Review admission rejected the request."
+		if replaced {
+			class, code, message = "security", "security_rejected", "Mulgae rejected the request at a security boundary."
+		}
+		want := map[string]any{"schema_version": "mulgae-mcp-tool-result.v1", "tool": "await_review", "request_id": awaitID,
+			"outcome": "error", "data": nil, "error": map[string]any{"class": class, "code": code, "stage": "admission",
+				"message": message, "retryable": false, "run_id": nil, "session_id": nil, "invocation_id": invocation}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("resume=%t replaced=%t: await = %#v, want %#v", resume, replaced, got, want)
+		}
+	}, rejectionRequestID, awaitID)
+}
+
+func testTypedWorkflowRequestParity(t *testing.T) {
+	for _, branch := range []string{"ordinary", "resume"} {
+		for _, tool := range []string{"run_review", "preflight_review"} {
+			t.Run(branch+"/"+tool, func(t *testing.T) {
+				capture := &requestCaptureService{}
+				root := mustMCPRoot(t, canonicalTestTempDir(t))
+				artifact := mustMCPRoot(t, filepath.Join(root.String(), ".mulgae"))
+				queries := &mcpQueryFake{}
+				application := newMCPTestApplicationWithReviewRuns(t, queries, capture)
+				backend, err := newMCPBoundTestBackend(root, artifact, capture, queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+				if err != nil {
+					t.Fatal(err)
+				}
+				project, err := backend.GetContext(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding := project["project_binding"].(string)
+				const objective = "Review the change. "
+				argv := []string{"review", "--objective", objective, "--expected-project-binding", binding, "--output", "json"}
+				input := map[string]any{"objective": objective, "expected_project_binding": binding}
+				if branch == "resume" {
+					argv = append(argv, "--resume-run", preflightfixture.ResumeRunID)
+					input["resume_run_id"] = preflightfixture.ResumeRunID
+				} else {
+					argv = append(argv, "--diff", "main...HEAD", "--roles", "testing,logic", "--requirements", "requirements.json")
+					input["target"] = map[string]any{"kind": "diff", "value": "main...HEAD"}
+					input["roles"] = []string{"testing", "logic"}
+					input["requirements_path"] = "requirements.json"
+				}
+				if tool == "preflight_review" {
+					argv = append(argv, "--preflight")
+				}
+				cli := application.Run(t.Context(), argv, root.String())
+				cliRequest := capture.request
+				if cli.ExitCode() != app.ExitCodeArtifact || reviewWireObject(t, cli.Stdout())["schema_version"] != "mulgae-command-result.v27" {
+					t.Fatalf("CLI capture exit %d: %s / %s", cli.ExitCode(), cli.Stdout(), cli.Stderr())
+				}
+				withReviewToolClient(t, backend, func(call reviewToolCall) {
+					raw := call(tool, input)
+					failure := reviewWireObject(t, raw)["error"].(map[string]any)
+					if failure["class"] != "artifact" || failure["code"] != "artifact_unavailable" {
+						t.Fatalf("MCP capture error: %s", raw)
+					}
+				})
+				var want [3]int
+				switch {
+				case tool == "run_review":
+					want = [3]int{2, 0, 0}
+				case branch == "ordinary":
+					want = [3]int{0, 2, 0}
+				default:
+					want = [3]int{0, 0, 2}
+				}
+				if got := [3]int{capture.calls, capture.preflightCalls, capture.resumePreflightCalls}; got != want {
+					t.Fatalf("execution, ordinary preflight and resume preflight calls = %v, want %v", got, want)
+				}
+				if !reflect.DeepEqual(cliRequest, capture.request) {
+					t.Fatalf("CLI request differs from MCP\nCLI: %+v\nMCP: %+v", cliRequest, capture.request)
+				}
+			})
+		}
+	}
+}
+
+func testTypedWorkflowMCPObjectiveMapping(t *testing.T) {
+	for _, test := range []struct {
+		objective, code, message string
+		calls                    int
+	}{
+		{"--focus ", "artifact_unavailable", "The requested verified artifact is unavailable.", 3},
+		{"focus\x00", "configuration_rejected", "The project configuration or request is invalid.", 0},
+		{"focus\r", "configuration_rejected", "The project configuration or request is invalid.", 0},
+		{"focus\n", "configuration_rejected", "The project configuration or request is invalid.", 0},
+	} {
+		t.Run(test.objective, func(t *testing.T) {
+			fixture := &typedWorkflowFixture{}
+			failure, _ := domain.NewFailure("test.capture", domain.FailureArtifact, "captured review request", nil)
+			fixture.runErr, fixture.preflightErr = failure, failure
+			_, backend, prepares, preflights := typedWorkflowTransports(t, fixture, nil)
+			input := mcpentry.RunReviewInput{Target: mcpentry.ReviewTarget{Kind: "workspace"}, Objective: test.objective}
+			withReviewToolClient(t, backend, func(call reviewToolCall) {
+				for _, tool := range []string{"run_review", "preflight_review", "start_review"} {
+					raw := call(tool, input)
+					resultTool := tool
+					if tool == "start_review" {
+						assertMCPReviewWire(t, raw, tool, "success",
+							map[string]any{"invocation_id": rejectionRequestID, "state": "running", "cancellation_requested": false}, nil)
+						resultTool = "await_review"
+						raw = call(resultTool, map[string]any{"invocation_id": rejectionRequestID})
+					}
+					class, stage := "usage", "admission"
+					if test.calls != 0 {
+						class, stage = "artifact", "execution"
+						if tool == "preflight_review" {
+							stage = "query"
+						}
+					}
+					want := map[string]any{"class": class, "code": test.code, "message": test.message, "stage": stage,
+						"retryable": false, "session_id": nil, "run_id": nil}
+					if resultTool == "await_review" {
+						want["invocation_id"] = rejectionRequestID
+					}
+					assertMCPReviewWire(t, raw, resultTool, "error", nil, want)
+				}
+			})
+			if len(fixture.requests) != test.calls || *prepares+*preflights != test.calls {
+				t.Fatalf("objective dispatch count = %d/%d, want %d", len(fixture.requests), *prepares+*preflights, test.calls)
+			}
+			for _, request := range fixture.requests {
+				if objective, present := request.Objective(); !present || objective != test.objective {
+					t.Fatalf("objective at application boundary = %q/%t", objective, present)
 				}
 			}
 		})

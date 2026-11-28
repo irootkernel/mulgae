@@ -10,9 +10,162 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
+
+func TestReviewObjectiveWire(t *testing.T) {
+	ascii := strings.Repeat("x", 4096)
+	hangul := strings.Repeat("가", 1365)
+	escapedHangul := strings.Repeat(`\uac00`, 1365) + "x"
+	if len(ascii) != 4096 || len(hangul) != 4095 || utf8.RuneCountInString(hangul) != 1365 {
+		t.Fatal("invalid boundary fixtures")
+	}
+	// Both strings fit the advertised schema's character limit.
+	for i, objective := range []string{hangul + "xx", hangul + "가"} {
+		if len(objective) != 4097+i || utf8.RuneCountInString(objective) > 4096 {
+			t.Fatal("invalid multibyte overflow fixture")
+		}
+	}
+	if len(hangul+"x") != 4096 {
+		t.Fatal("invalid boundary fixtures")
+	}
+	badUTF8 := "\"" + string([]byte{0xff}) + "\""
+	const startID = "i_019f596a-cf80-7c67-b265-f37053d51ccf"
+	const awaitID = "i_019f596a-cf81-7c67-b265-f37053d51ccf"
+	for _, branch := range []struct {
+		name, selector string
+	}{
+		{"ordinary", `"target":{"kind":"workspace"}`},
+		{"resume", `"resume_run_id":"` + mcpResumeFixtureID + `"`},
+	} {
+		resume := branch.name == "resume"
+		type objectiveCase struct {
+			name, fields, objective, code string
+		}
+		tests := []objectiveCase{
+			{"omitted", "", "", ""},
+			{"ASCII at", `,"objective":"` + ascii + `"`, ascii, ""},
+			{"ASCII over", `,"objective":"` + ascii + `x"`, "", "invalid_arguments"},
+			{"Hangul below", `,"objective":"` + hangul + `"`, hangul, ""},
+			{"Hangul at", `,"objective":"` + hangul + `x"`, hangul + "x", ""},
+			{"Hangul one byte over", `,"objective":"` + hangul + `xx"`, "", "invalid_arguments"},
+			{"Hangul three-byte rune over", `,"objective":"` + hangul + `가"`, "", "invalid_arguments"},
+			{"escaped Hangul at", `,"objective":"` + escapedHangul + `"`, hangul + "x", ""},
+			{"leading flag", `,"objective":"--focus "`, "--focus ", ""},
+			{"unpaired surrogate escape", `,"objective":"\ud800"`, "�", ""},
+			{"literal replacement character", `,"objective":"�"`, "�", ""},
+			{"invalid UTF-8 objective", `,"objective":` + badUTF8, "", "invalid_arguments"},
+			{"invalid UTF-8 folded key", `,"Objective":` + badUTF8, "", "invalid_arguments"},
+			{"invalid UTF-8 last duplicate", `,"objective":"focus","objective":` + badUTF8, "", "invalid_arguments"},
+			{"invalid UTF-8 last folded duplicate", `,"objective":"focus","Objective":` + badUTF8, "", "invalid_arguments"},
+			{"valid last duplicate", `,"objective":` + badUTF8 + `,"objective":"focus"`, "focus", ""},
+			{"invalid UTF-8 binding", `,"expected_project_binding":` + badUTF8, "", "guard_invalid"},
+			{"flag-like binding", `,"expected_project_binding":"--bad"`, "", "guard_invalid"},
+		}
+		if resume {
+			tests = append(tests,
+				objectiveCase{"empty", `,"objective":""`, "", "configuration_rejected"},
+				objectiveCase{"NUL", `,"objective":"focus\u0000"`, "", "invalid_arguments"},
+				objectiveCase{"CR", `,"objective":"focus\r"`, "", "invalid_arguments"},
+				objectiveCase{"LF", `,"objective":"focus\n"`, "", "invalid_arguments"},
+				objectiveCase{"controls before binding", `,"objective":"focus\n","expected_project_binding":"bad"`, "", "invalid_arguments"},
+			)
+		} else {
+			tests = append(tests,
+				objectiveCase{"empty", `,"objective":""`, "", ""},
+				objectiveCase{"null retains prior string", `,"objective":"focus","objective":null`, "focus", ""},
+				objectiveCase{"null retains prior invalid UTF-8", `,"objective":` + badUTF8 + `,"objective":null`, "", "invalid_arguments"},
+			)
+		}
+		for _, tool := range []string{toolRunReview, toolPreflight, toolStartReview} {
+			for _, test := range tests {
+				t.Run(branch.name+"/"+tool+"/"+test.name, func(t *testing.T) {
+					backend := &toolBackendFake{}
+					params := fmt.Sprintf(`{"name":%q,"arguments":{%s%s}}`, tool, branch.selector, test.fields)
+					requests := []string{latestRequest(1, "tools/call", params)}
+					if tool == toolRunReview && test.code != "" {
+						requests[0] = latestRequestWithProgress(1, "tools/call", params, "review")
+					}
+					if tool == toolStartReview && test.code == "" {
+						requests = append(requests, latestRequest(2, "tools/call", fmt.Sprintf(`{"name":"await_review","arguments":{"invocation_id":%q}}`, startID)))
+					}
+					replies := serveRequestsWithConfig(t, toolTestConfigWithIDs(t, backend, startID, awaitID), requests...)
+					result := reviewWireResult(t, replies[0])
+					if test.code != "" {
+						assertReviewWireRefusal(t, tool, startID, test.code, result)
+						if backend.runReviewCalls+backend.preflightCalls != 0 {
+							t.Fatal("invalid tool input reached the backend")
+						}
+						return
+					}
+					if result["outcome"] != toolOutcomeSuccess || result["error"] != nil {
+						t.Fatalf("admission = %#v", result)
+					}
+					if tool == toolStartReview {
+						ack := result["data"].(map[string]any)
+						if ack["state"] != "running" || ack["invocation_id"] != startID {
+							t.Fatalf("start acknowledgement = %#v", ack)
+						}
+						if terminal := reviewWireResult(t, replies[1]); terminal["outcome"] != toolOutcomeSuccess {
+							t.Fatalf("terminal result = %#v", terminal)
+						}
+					}
+					if backend.runReviewCalls+backend.preflightCalls != 1 {
+						t.Fatal("admitted request did not reach the backend exactly once")
+					}
+					input := backend.runReviewInput
+					if tool == toolPreflight {
+						input = backend.preflightInput
+					}
+					request, err := NewReviewRequest(input, "/fixture", startID, tool == toolPreflight)
+					if err != nil {
+						t.Fatalf("mapping admitted input: %v", err)
+					}
+					objective, present := request.Objective()
+					parent, isResume := request.ResumeParentRunID()
+					if objective != test.objective || present != (test.objective != "") || isResume != resume ||
+						(resume && parent.String() != mcpResumeFixtureID) || request.Preflight() != (tool == toolPreflight) {
+						t.Fatalf("mapped objective = %q/%t, resume parent = %s/%t, preflight = %t", objective, present, parent, isResume, request.Preflight())
+					}
+				})
+			}
+		}
+	}
+}
+
+func reviewWireResult(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	reply := decodeResponse(t, raw)
+	result, ok := reply["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected a tool result, got %s", raw)
+	}
+	structured := result["structuredContent"].(map[string]any)
+	content := result["content"].([]any)
+	if len(content) != 1 || !reflect.DeepEqual(decodeResponse(t, []byte(content[0].(map[string]any)["text"].(string))), structured) {
+		t.Fatalf("structured and text results differ: %#v", result)
+	}
+	if (result["isError"] == true) != (structured["outcome"] == toolOutcomeError) {
+		t.Fatalf("isError disagrees with outcome: %#v", result)
+	}
+	return structured
+}
+
+func assertReviewWireRefusal(t *testing.T, tool, id, code string, result map[string]any) {
+	t.Helper()
+	messages := map[string]string{
+		"invalid_arguments":      "The tool arguments are invalid.",
+		"guard_invalid":          "Review admission rejected the request.",
+		"configuration_rejected": "The project configuration or request is invalid.",
+	}
+	want := map[string]any{"schema_version": "mulgae-mcp-tool-result.v1", "tool": tool, "request_id": id, "outcome": "error",
+		"data": nil, "error": map[string]any{"class": "usage", "stage": "admission", "code": code, "message": messages[code], "retryable": false, "session_id": nil, "run_id": nil}}
+	if !reflect.DeepEqual(result, want) {
+		t.Fatalf("tool refusal = %#v, want %#v", result, want)
+	}
+}
 
 func TestReviewToolTransportCharacterization(t *testing.T) {
 	for _, tool := range []string{toolRunReview, toolPreflight, toolStartReview} {

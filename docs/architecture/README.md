@@ -167,24 +167,24 @@ roles and resolving artist defaults and request overrides. It retains whether
 the caller selected roles explicitly, including automatic artist intent after
 repeated resolution. This selection grants no source or execution authority.
 
-CLI parsing retains its flag grammar, validation order, 12000-byte objective
+CLI parsing retains its flag grammar, validation order, 12,000-byte objective
 bound and request JSON projection. Its `ReviewRequest` aliases the application
 value. The temporary syntax draft exists only while parsing flags.
-MCP validates its public JSON grammar and 4096-byte objective bound, then maps
-fields directly through `mcpentry.NewReviewRequest`. Both transports invoke
-`reviewrun.PreflightReview` or `reviewrun.StartReviewRun` with the typed
-request and the anchored root. The application prepares the per-request
-service and validates its typed result. Each transport projects its own
-response.
+MCP shares JSON admission across foreground execution, asynchronous start and
+preflight. It checks the raw UTF-8 encoding of the objective field and limits
+the decoded objective to 4,096 bytes for ordinary and resume requests.
+Objectives may begin with `--`. MCP validates role arrays directly and orders
+explicit roles canonically. An empty ordinary objective is treated as absent,
+and an empty role array uses default role selection.
 
-MCP preserves empty objective and empty role-list normalization, canonical role
-ordering, and rejection of control characters and objectives beginning with
-`--`. Public guard validation still precedes backend mapping; mapping checks
-identity, objective syntax, roles and binding in their existing order. Direct
-backend callers retain the former mapping's 12000-byte objective guard and CSV
-role normalization; the public tool handler remains bounded at 4096 bytes.
-MCP revalidates its startup lease before dispatch. Composition injects
-separate preflight and execution factories into the application. The
+`mcpentry.NewReviewRequest` consumes the admitted fields and checks backend
+identity and ordinary operand syntax. Direct MCP backend calls use the same
+selector, role, binding and objective limit validators. Resume input goes
+through `reviewrun.NewResumeRequest`, with the target and role roster resolved
+from the verified parent. Composition revalidates the startup lease before
+comparing the parsed binding and dispatching. Each transport invokes the
+application workflow with the typed request and anchored root, then projects
+its result. Composition injects separate preflight and execution factories. The
 preflight factory supplies sources and configured policy. Execution constructs
 its live authority when requested, then admits the original source before
 provider qualification and publication.

@@ -4,15 +4,19 @@ package composition
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	adapterruntime "github.com/irootkernel/mulgae/internal/adapters/runtime"
+	"github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/testsupport/preflightfixture"
@@ -47,7 +51,8 @@ func TestRootCleaningReviewRunServiceDispatchesResumeAndCleans(t *testing.T) {
 }
 
 func TestResumeReviewPreflightParity(t *testing.T) {
-	preflightfixture.CheckResumeMappings(t, reviewrun.NewResumeRequest)
+	preflightfixture.CheckResumeMappings(t, "keep exact bytes ", reviewrun.NewResumeRequest)
+	t.Run("inherited requirements across CLI and MCP", testResumeRequirementsTransportParity)
 	root, _ := ports.NewAnchoredRoot(canonicalTestTempDir(t))
 	catalog, validator := mustSharedCompositionTestAssets(t)
 	store, err := filesystem.NewPublicationStore(validator, mcpTestClock{}, adapterruntime.NewUUIDv7Generator(), filesystem.NewSecureWriter())
@@ -72,4 +77,63 @@ func TestResumeReviewPreflightParity(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root.String(), ".mulgae")); !os.IsNotExist(err) {
 		t.Fatalf("preflight materialized store on a missing parent: %v", err)
 	}
+}
+
+func testResumeRequirementsTransportParity(t *testing.T) {
+	root := mustMCPRoot(t, canonicalTestTempDir(t))
+	artifact := mustMCPRoot(t, filepath.Join(root.String(), ".mulgae"))
+	admission, persisted := preflightfixture.ResumeWithRequirements(t, inspectionContextLease{root}.Observation())
+	unexpectedCalls := 0
+	runs := reviewrun.NewDeferredRunServiceWithPreflight(
+		func(context.Context, ports.AnchoredRoot) (reviewrun.RunService, error) {
+			unexpectedCalls++
+			return nil, errors.New("resume preflight acquired provider preparation")
+		},
+		func(context.Context, ports.AnchoredRoot) (reviewrun.PreflightService, error) {
+			unexpectedCalls++
+			return nil, errors.New("resume reached ordinary preflight")
+		},
+		admission,
+	)
+	queries := &mcpQueryFake{}
+	application := newMCPTestApplicationWithReviewRuns(t, queries, runs)
+	backend, err := newMCPBoundTestBackend(root, artifact, runs, queries, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := backend.GetContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := project["project_binding"].(string)
+	want := map[string]any{"selected_count": float64(1), "input_sha256": fmt.Sprintf("sha256:%x", sha256.Sum256(persisted))}
+	assertProviderFree := func() {
+		t.Helper()
+		if unexpectedCalls != 0 {
+			t.Fatalf("resume preflight reached %d unexpected factories", unexpectedCalls)
+		}
+		if _, err := os.Stat(artifact.String()); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("resume preflight materialized run state: %v", err)
+		}
+	}
+	cli := application.Run(t.Context(), []string{"review", "--resume-run", preflightfixture.ResumeRunID,
+		"--expected-project-binding", binding, "--preflight", "--output", "json"}, root.String())
+	if cli.ExitCode() != app.ExitCodeSuccess || len(cli.Stderr()) != 0 {
+		t.Fatalf("CLI resume preflight exit %d: %s / %s", cli.ExitCode(), cli.Stdout(), cli.Stderr())
+	}
+	result := reviewWireObject(t, cli.Stdout())["result"].(map[string]any)
+	preview := result["preflight"].(map[string]any)
+	if result["kind"] != "review_preflight" || preview["parent_run_id"] != preflightfixture.ResumeRunID ||
+		preview["qualification"] != "not_run" || !reflect.DeepEqual(preview["requirements"], want) {
+		t.Fatalf("CLI inherited requirements = %#v, want %#v", preview, want)
+	}
+	assertProviderFree()
+
+	withReviewToolClient(t, backend, func(call reviewToolCall) {
+		raw := call("preflight_review", map[string]any{
+			"resume_run_id": preflightfixture.ResumeRunID, "expected_project_binding": binding,
+		})
+		assertMCPReviewWire(t, raw, "preflight_review", "success", preview, nil)
+	})
+	assertProviderFree()
 }

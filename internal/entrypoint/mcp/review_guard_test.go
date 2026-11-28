@@ -1,6 +1,7 @@
 package mcpentry
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -86,7 +87,12 @@ func TestReviewGuardValidationAndPublicFailure(t *testing.T) {
 		{"invalid", RunReviewInput{ExpectedProjectBinding: &bad}, false, reviewrun.ErrGuardInvalid},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := validateReviewGuard(test.input, test.preflight)
+			test.input.Target = ReviewTarget{Kind: "workspace"}
+			raw, err := json.Marshal(test.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = decodeReviewToolInput(raw, test.preflight)
 			if !errors.Is(err, test.want) {
 				t.Fatalf("error=%v want=%v", err, test.want)
 			}

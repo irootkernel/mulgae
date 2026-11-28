@@ -66,7 +66,7 @@ func (backend *mcpBackend) PreflightReview(
 		}
 		return mcpentry.BackendResult{}, newMCPFailure("mcp.admission", domain.FailureConfiguration, reason, err)
 	}
-	if err := backend.checkReviewProject(ctx, input.ExpectedProjectBinding); err != nil {
+	if err := backend.checkReviewProject(ctx, request.ExpectedProjectBinding()); err != nil {
 		return mcpentry.BackendResult{}, err
 	}
 	if _, resume := request.ResumeParentRunID(); resume {
@@ -99,7 +99,7 @@ func (backend *mcpBackend) RunReview(
 		}
 		return mcpentry.BackendResult{}, newMCPFailure("mcp.admission", domain.FailureConfiguration, reason, err)
 	}
-	if err := backend.checkReviewProject(ctx, input.ExpectedProjectBinding); err != nil {
+	if err := backend.checkReviewProject(ctx, request.ExpectedProjectBinding()); err != nil {
 		return mcpentry.BackendResult{}, err
 	}
 	result, err := reviewrun.StartReviewRun(ctx, backend.reviewRuns, request, backend.projectRoot)
@@ -418,8 +418,8 @@ func (backend *mcpBackend) GetContext(ctx context.Context) (map[string]any, erro
 }
 
 // checkReviewProject keeps review admission bound to the server startup lease.
-func (backend *mcpBackend) checkReviewProject(ctx context.Context, expected *string) error {
-	if backend.contextLease == nil && expected == nil && backend.workspaceLease != nil {
+func (backend *mcpBackend) checkReviewProject(ctx context.Context, expected string) error {
+	if backend.contextLease == nil && expected == "" && backend.workspaceLease != nil {
 		if err := backend.workspaceLease.Revalidate(ctx); err != nil {
 			class := domain.FailureSecurityPolicy
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -433,7 +433,7 @@ func (backend *mcpBackend) checkReviewProject(ctx context.Context, expected *str
 	if err != nil {
 		return err
 	}
-	if expected != nil && observed["project_binding"] != *expected {
+	if expected != "" && observed["project_binding"] != expected {
 		return newMCPFailure("mcp.admission", domain.FailureConfiguration, "project_binding_mismatch", reviewrun.ErrProjectBindingMismatch)
 	}
 	return nil

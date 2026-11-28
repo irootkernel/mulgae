@@ -122,8 +122,15 @@ zero extracted findings do not prove a clean report.
 
 Attached MCP exposes `get_context`, `preflight_review`, `run_review`,
 `start_review`, `await_review`, `cancel_review`, `list_runs`, `get_run`,
-`inspect_review`, and `list_findings`. Prefer one start and one pending await
-on its exact returned invocation. An interrupted await ends only the observer.
+`inspect_review`, and `list_findings`.
+
+The three review tools accept an optional single-line objective of at most
+4,096 UTF-8 bytes for ordinary and resume requests. Omit NUL, CR and LF.
+An MCP objective can begin with `--`. CLI `--objective` accepts up to 12,000
+UTF-8 bytes, and its flag parser rejects a value that starts with `--`.
+
+Prefer one start and one pending await on its exact returned invocation.
+An interrupted await ends only the observer.
 Explicit cancellation still requires awaiting terminal completion; a lost start
 response never authorizes another start.
 
@@ -138,6 +145,7 @@ For a verified partial live Git-backed result, preflight the exact run with
 `run_review`, or `start_review` when `selective_recovery: v1` is advertised.
 Use an exact ID. Target, role and requirements overrides are refused, and any
 artist selectors must match the parent.
-The original objective bytes must match when the parent used an objective.
+Supply the exact original objective when the parent used one. The MCP
+objective limit above also applies when resuming a review started from CLI.
 Each resume acquires a fresh coordination grant. Retained roles make no
 provider calls or qualification probes.

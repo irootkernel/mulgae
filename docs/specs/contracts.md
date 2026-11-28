@@ -884,6 +884,8 @@ Preflight v14 reports eligibility, comparison basis, accepted and pending roles,
 and the recomputed pending-role budget without invoking providers. A resume
 inherits the original target, roster and requirements bytes. It checks admitted
 artist inputs and runs only pending roles after fresh coordination.
+Supply the original objective byte for byte if the parent used one. The
+[review input limits](#preflight-bound-review-admission) also apply to resume.
 
 A resume with a newly accepted role publishes a live composite artifact and
 manifest v3 with support index v6 and private recovery metadata v2. An incomplete
@@ -1412,11 +1414,25 @@ inputs also validate brief and raster content. CLI emits the full native read
 plan; MCP summarizes it with `read_count` and source-selection metadata. No
 source-content ceiling applies.
 
+MCP `run_review`, `start_review`, and `preflight_review` accept at most 4,096
+UTF-8 bytes in a decoded objective, including an exact resume objective. JSON
+Schema's `maxLength` counts characters. The tool handler checks decoded bytes.
+The objective is single-line and may begin with `--`. The CLI accepts up to
+12,000 UTF-8 bytes and treats a `--`-prefixed next argument as a flag.
+MCP accepts roles as an array of exact role IDs and rejects duplicates.
+
+MCP wire admission returns `invalid_arguments` for an overlong objective or
+invalid UTF-8 bytes in its JSON string. It uses the same code for NUL, CR, or LF
+in a resume objective. For ordinary requests those controls are rejected during
+backend mapping as `configuration_rejected`. These failures use class `usage`
+at stage `admission`.
+
 CLI `--expected-project-binding` and MCP `expected_project_binding` are optional
 independent worktree guards. Compare the expectation before allocation or
-provider construction. Malformed bindings use `guard_invalid`, foreign/replaced
-roots use `project_binding_mismatch`, and unsupported roots use
-`contract_unsupported`. Attached MCP also revalidates its startup lease.
+provider construction. Malformed binding strings use `guard_invalid`,
+mismatched bindings use `project_binding_mismatch`, and unsupported roots use
+`contract_unsupported`. Attached MCP revalidates its startup lease before
+comparing the binding. A replaced startup root fails with `security_rejected`.
 An unguarded non-Git `workspace` remains supported through a descriptor-pinned
 startup root. Replacing that root or adding Git metadata makes review admission
 unavailable for the existing server; restart it to observe the new root. Its

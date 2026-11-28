@@ -167,10 +167,11 @@ use the CLI from its canonical root without an expected Git binding; preflight
 reports the empty binding and capability. Do not treat that route as guarded.
 
 Build the complete review objective as one line, with explicit section separators
-and no remaining NUL, CR or LF. Count UTF-8 bytes: MCP accepts at most 4096;
-CLI accepts at most 12000. Select CLI before starting when the complete objective
-fits only its limit. If neither limit fits, stop without truncating or splitting
-the review. Preserve roles, provider routing and source-transmission scope.
+and no remaining NUL, CR or LF. Count UTF-8 bytes. The MCP limit is 4,096 bytes
+for ordinary and resume requests. The CLI accepts up to 12,000 bytes and its
+flag grammar rejects objectives beginning with `--`. If neither transport can
+carry the complete objective unchanged, stop without truncating it or
+splitting the review. Preserve roles, provider routing and source scope.
 
 Run preflight on the selected execution path with the independently obtained
 expected project binding. Inspect source selection metadata, read plan, routes,
@@ -317,8 +318,9 @@ retained source evidence and current code before changing anything.
 ## Fallbacks
 
 Choose the execution path before starting a new review. State the concrete tool
-or host limitation once. An unproven MCP root or an objective above 4096 bytes
-that still fits the CLI limit requires the CLI path. Slowness, a pending handle,
+or host limitation once. When the MCP root is unproven or the objective exceeds
+4,096 bytes, use the CLI only if it can carry the exact objective (up to 12,000
+UTF-8 bytes with no leading `--`). Slowness, a pending handle,
 or an unknown host timeout alone does not justify abandoning the async
 lifecycle. Never switch an already-started invocation to `run_review` or CLI
 execution.
@@ -328,7 +330,8 @@ execution.
 If any of the three lifecycle tools is unavailable, use one foreground
 `run_review` with the same admitted inputs and independent project binding. The host's hard tool-call timeout must be verified to exceed
 preflight's `budget.run_deadline`, allowing transport overhead. If that timeout
-is insufficient or cannot be verified, choose the CLI before starting instead.
+is insufficient or cannot be verified, choose the CLI before starting when its
+argv grammar and byte limit accept the exact objective.
 Cancelling a foreground MCP request cancels the review, unlike cancelling an
 `await_review` observer; a host timeout can therefore cancel
 execution or leave its outcome unknown. For an admitted foreground call, use the
@@ -342,13 +345,13 @@ reconcile the outcome as described in [recovery.md](references/recovery.md).
 
 ### CLI execution and host waiting
 
-Use the CLI when Mulgae MCP tools are unavailable, when the attached server's root cannot be bound to the requested root,
-when the complete objective exceeds the MCP limit, or for CLI-only commands
-such as report/export writes. A host that cannot read MCP resources
+Use the CLI for review execution when MCP is unavailable, the server root
+cannot be bound, or the objective exceeds the MCP limit, provided the CLI
+accepts the complete objective unchanged. Use the CLI for commands such as
+report/export writes. A host that cannot read MCP resources
 can use receipt-bound CLI content reads from the same independently bound root.
 Do not start a second MCP server from a shell when an attached server is already
-available. The CLI is also a fallback when no usable MCP execution path can be selected before
-starting.
+available.
 
 Run the command once and await completion through the host's process-wait
 facility. Preserve any returned process handle and wait on that same handle,

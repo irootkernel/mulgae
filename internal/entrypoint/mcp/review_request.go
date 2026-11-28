@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
-	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -17,11 +17,10 @@ import (
 // ErrReviewTargetInvalid marks selector rejection before request-field mapping.
 var ErrReviewTargetInvalid = errors.New("MCP review target is invalid")
 
-// NewReviewRequest maps decoded MCP fields without constructing a CLI invocation.
-// Public handlers enforce their JSON grammar and 4096-byte objective bound first.
-// Mapping preserves supported/public-admitted behavior, plus the former direct
-// byte guard and role normalization. It does not recreate every private CLI
-// parsing cause for arbitrary malformed direct calls.
+const maxMCPObjectiveBytes = 4096
+
+// NewReviewRequest finishes MCP request mapping at the backend boundary.
+// For direct calls it also admits the fields normally checked by the tool handler.
 func NewReviewRequest(input RunReviewInput, root, requestID string, preflight bool) (reviewrun.Request, error) {
 	if input.resume != nil {
 		if err := validateReviewIdentity(root, requestID); err != nil {
@@ -32,65 +31,104 @@ func NewReviewRequest(input RunReviewInput, root, requestID string, preflight bo
 		}
 		return *input.resume, nil
 	}
-	target, err := ports.NewLiveSourceSelector(domain.LiveSourceScope(input.Target.Kind), input.Target.Value)
-	if err != nil {
-		return reviewrun.Request{}, ErrReviewTargetInvalid
+	var fields reviewrun.RequestInput
+	direct := input.ordinary == nil
+	if direct {
+		var err error
+		fields, err = ordinaryReviewFields(input)
+		if err != nil {
+			return reviewrun.Request{}, err
+		}
+	} else {
+		fields = *input.ordinary
 	}
 	if err := validateReviewIdentity(root, requestID); err != nil {
 		return reviewrun.Request{}, err
 	}
-	// The former parser rejected flag-like operands before semantic field checks.
-	if strings.HasPrefix(input.Target.Value, "--") {
-		return reviewrun.Request{}, fmt.Errorf("MCP review target operand is malformed")
+	if strings.HasPrefix(fields.Target.Value(), "--") {
+		return reviewrun.Request{}, errors.New("MCP review target operand is malformed")
 	}
-	if err := validateReviewBindingOperand(input.ExpectedProjectBinding); err != nil {
-		return reviewrun.Request{}, err
+	// The direct-call compatibility fixture retains this operand rejection.
+	if direct && input.ExpectedProjectBinding != nil && strings.HasPrefix(*input.ExpectedProjectBinding, "--") {
+		return reviewrun.Request{}, errors.New("MCP review binding operand is malformed")
 	}
-	if err := validateReviewObjective(input.Objective); err != nil {
-		return reviewrun.Request{}, err
+	if !singleLineReviewObjective(fields.Objective) ||
+		direct && (reviewObjectiveExceedsLimit(fields.Objective) || !utf8.ValidString(fields.Objective)) {
+		return reviewrun.Request{}, errors.New("MCP review objective is malformed")
 	}
-	roles := make([]string, 0, len(domain.FixedRoleOrder()))
-	if len(input.Roles) == 0 {
-		for _, role := range domain.CoreRoleOrder() {
-			roles = append(roles, string(role))
+	if direct {
+		var err error
+		fields.Roles, err = mapReviewRoles(input.Roles)
+		if err != nil {
+			return reviewrun.Request{}, err
 		}
-	} else {
-		// Preserve the old mapping's CSV normalization for direct backend callers;
-		// the public tool grammar already admits only individual fixed role IDs.
-		requested := strings.Split(strings.Join(input.Roles, ","), ",")
-		if len(requested) > len(domain.FixedRoleOrder()) {
-			return reviewrun.Request{}, fmt.Errorf("MCP review roles are invalid")
+		fields.ExpectedProjectBinding, err = mapReviewBinding(input.ExpectedProjectBinding)
+		if err != nil {
+			return reviewrun.Request{}, err
 		}
-		seen := make(map[domain.Role]bool, len(requested))
-		for _, value := range requested {
-			role := domain.Role(value)
-			if !role.Valid() || seen[role] {
-				return reviewrun.Request{}, fmt.Errorf("MCP review roles are invalid")
-			}
-			seen[role] = true
-		}
-		for _, role := range domain.FixedRoleOrder() {
-			if seen[role] {
-				roles = append(roles, string(role))
-			}
+		fields.RequirementsPath, err = mapReviewRequirementsPath(input.RequirementsPath)
+		if err != nil {
+			return reviewrun.Request{}, err
 		}
 	}
-	binding, err := mapReviewBinding(input.ExpectedProjectBinding)
+	fields.Preflight = preflight
+	return reviewrun.NewRequest(fields), nil
+}
+
+func ordinaryReviewFields(input RunReviewInput) (reviewrun.RequestInput, error) {
+	target, err := ports.NewLiveSourceSelector(domain.LiveSourceScope(input.Target.Kind), input.Target.Value)
 	if err != nil {
-		return reviewrun.Request{}, err
+		return reviewrun.RequestInput{}, ErrReviewTargetInvalid
 	}
-	var requirementsPath string
-	if input.RequirementsPath != nil {
-		requirementsPath = *input.RequirementsPath
-		if _, err := ports.NewSafeRelativePath(requirementsPath); err != nil || strings.HasPrefix(requirementsPath, "--") {
-			return reviewrun.Request{}, fmt.Errorf("MCP requirements path is invalid")
+	return reviewrun.RequestInput{
+		Target: target, Objective: input.Objective, HasObjective: input.Objective != "",
+		RolesExplicit: len(input.Roles) != 0, HasRequirements: input.RequirementsPath != nil,
+	}, nil
+}
+
+func mapReviewRequirementsPath(path *string) (string, error) {
+	if path == nil {
+		return "", nil
+	}
+	value := *path
+	if _, err := ports.NewSafeRelativePath(value); err != nil || strings.HasPrefix(value, "--") {
+		return "", errors.New("MCP requirements path is invalid")
+	}
+	return value, nil
+}
+
+func mapReviewRoles(requested []string) ([]string, error) {
+	order := domain.FixedRoleOrder()
+	automatic := len(requested) == 0
+	if automatic {
+		order = domain.CoreRoleOrder()
+	}
+	if len(requested) > len(order) {
+		return nil, errors.New("MCP review roles are invalid")
+	}
+	seen := make(map[domain.Role]bool, len(requested))
+	for _, value := range requested {
+		role := domain.Role(value)
+		if !role.Valid() || seen[role] {
+			return nil, errors.New("MCP review roles are invalid")
+		}
+		seen[role] = true
+	}
+	names := make([]string, 0, len(order))
+	for _, role := range order {
+		if automatic || seen[role] {
+			names = append(names, string(role))
 		}
 	}
-	return reviewrun.NewRequest(reviewrun.RequestInput{
-		RequirementsPath: requirementsPath, HasRequirements: input.RequirementsPath != nil,
-		Target: target, Objective: input.Objective, HasObjective: input.Objective != "",
-		Roles: roles, RolesExplicit: len(input.Roles) != 0, Preflight: preflight, ExpectedProjectBinding: binding,
-	}), nil
+	return names, nil
+}
+
+func reviewObjectiveExceedsLimit(objective string) bool {
+	return len(objective) > maxMCPObjectiveBytes
+}
+
+func singleLineReviewObjective(objective string) bool {
+	return !strings.ContainsAny(objective, "\x00\r\n")
 }
 
 func validateReviewIdentity(root, requestID string) error {
@@ -100,29 +138,23 @@ func validateReviewIdentity(root, requestID string) error {
 	return nil
 }
 
-func validateReviewBindingOperand(value *string) error {
-	if value != nil && strings.HasPrefix(*value, "--") {
-		return fmt.Errorf("MCP review binding operand is malformed")
-	}
-	return nil
+// ordinaryObjectiveWire lets encoding/json resolve the field name and assignment
+// order. Like its string field, null leaves the previous value in place.
+type ordinaryObjectiveWire struct {
+	value       string
+	invalidUTF8 bool
 }
 
-func validateReviewObjective(value string) error {
-	if value != "" && (len(value) > prompt.MaxObjectiveBytes || strings.ContainsAny(value, "\x00\r\n") || strings.HasPrefix(value, "--")) {
-		return fmt.Errorf("MCP review objective is malformed")
+func (objective *ordinaryObjectiveWire) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(raw, []byte("null")) {
+		return nil
 	}
-	return nil
-}
-
-func mapReviewBinding(value *string) (domain.ProjectBinding, error) {
-	if value == nil {
-		return domain.ProjectBinding{}, nil
+	objective.invalidUTF8 = raw[0] == '"' && !utf8.Valid(raw)
+	if objective.invalidUTF8 {
+		// A subsequent string assignment can replace this one.
+		return nil
 	}
-	binding, err := domain.ParseProjectBinding(*value)
-	if err != nil {
-		return domain.ProjectBinding{}, reviewrun.ErrGuardInvalid
-	}
-	return binding, nil
+	return json.Unmarshal(raw, &objective.value)
 }
 
 type resumeReviewWire struct {
@@ -153,6 +185,9 @@ func decodeResumeReview(raw json.RawMessage, preflight bool) (reviewrun.Request,
 	if err := decodeResumeField(input.Parent, &mapped.ParentRunID); err != nil {
 		return reviewrun.Request{}, err
 	}
+	if !utf8.Valid(input.Objective) {
+		return reviewrun.Request{}, errInvalidToolArguments
+	}
 	var binding *string
 	for _, field := range []struct {
 		raw   json.RawMessage
@@ -165,13 +200,8 @@ func decodeResumeReview(raw json.RawMessage, preflight bool) (reviewrun.Request,
 			return reviewrun.Request{}, err
 		}
 	}
-	if err := validateReviewBindingOperand(binding); err != nil {
-		return reviewrun.Request{}, err
-	}
-	if mapped.Objective != nil {
-		if err := validateReviewObjective(*mapped.Objective); err != nil {
-			return reviewrun.Request{}, err
-		}
+	if mapped.Objective != nil && (reviewObjectiveExceedsLimit(*mapped.Objective) || !singleLineReviewObjective(*mapped.Objective)) {
+		return reviewrun.Request{}, errInvalidToolArguments
 	}
 	var err error
 	mapped.ExpectedProjectBinding, err = mapReviewBinding(binding)
@@ -192,11 +222,11 @@ func decodeResumeField(raw json.RawMessage, target any) error {
 }
 
 func decodeReviewToolInput(raw json.RawMessage, preflight bool) (RunReviewInput, error) {
-	var fields map[string]json.RawMessage
-	if err := decodeArguments(raw, &fields); err != nil {
+	var keys map[string]json.RawMessage
+	if err := decodeArguments(raw, &keys); err != nil {
 		return RunReviewInput{}, err
 	}
-	_, resume := fields["resume_run_id"]
+	_, resume := keys["resume_run_id"]
 	if resume {
 		request, err := decodeResumeReview(raw, preflight)
 		if err != nil {
@@ -208,17 +238,36 @@ func decodeReviewToolInput(raw json.RawMessage, preflight bool) (RunReviewInput,
 		}
 		return input, nil
 	}
-	var input RunReviewInput
-	if err := decodeArguments(raw, &input); err != nil {
+	var wire struct {
+		RunReviewInput
+		Objective ordinaryObjectiveWire `json:"objective"`
+	}
+	if err := decodeArguments(raw, &wire); err != nil {
 		return RunReviewInput{}, err
 	}
-	if err := validateRunReviewInput(input); err != nil {
+	input := wire.RunReviewInput
+	input.Objective = wire.Objective.value
+	fields, err := ordinaryReviewFields(input)
+	if err != nil {
+		return RunReviewInput{}, errInvalidToolArguments
+	}
+	fields.RequirementsPath, err = mapReviewRequirementsPath(input.RequirementsPath)
+	if err != nil || wire.Objective.invalidUTF8 || reviewObjectiveExceedsLimit(fields.Objective) {
+		return RunReviewInput{}, errInvalidToolArguments
+	}
+	fields.Roles, err = mapReviewRoles(input.Roles)
+	if err != nil {
+		return RunReviewInput{}, errInvalidToolArguments
+	}
+	fields.ExpectedProjectBinding, err = mapReviewBinding(input.ExpectedProjectBinding)
+	if err != nil {
 		return RunReviewInput{}, err
 	}
-	return input, validateReviewGuard(input, preflight)
+	input.ordinary = &fields
+	return input, nil
 }
 
-const resumeReviewInputSchema = `{"type":"object","additionalProperties":false,"required":["resume_run_id"],"properties":{"resume_run_id":{"type":"string","pattern":"^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"objective":{"type":"string"},"expected_project_binding":{"type":"string"},"artist_brief_path":{"type":"string"},"artist_design_specs":{"type":"array","maxItems":16,"minItems":1,"items":{"type":"string"},"uniqueItems":true},"artist_input_mode":{"enum":["explicit","automatic"]}}}`
+var resumeReviewInputSchema = `{"type":"object","additionalProperties":false,"required":["resume_run_id"],"properties":{"resume_run_id":{"type":"string","pattern":"^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"objective":` + reviewObjectiveInputSchema + `,"expected_project_binding":{"type":"string"},"artist_brief_path":{"type":"string"},"artist_design_specs":{"type":"array","maxItems":16,"minItems":1,"items":{"type":"string"},"uniqueItems":true},"artist_input_mode":{"enum":["explicit","automatic"]}}}`
 
 func reviewToolInputSchema(ordinary string) json.RawMessage {
 	return json.RawMessage(`{"type":"object","oneOf":[` + ordinary + "," + resumeReviewInputSchema + "]}")

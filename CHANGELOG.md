@@ -38,6 +38,8 @@ This file records concise shipped outcomes and the planned next stable release.
 - Skip stale startup PATH entries and keep the first occurrence of each
   physical search directory. Project traversal and identity failures still
   stop provider discovery.
+- Accept MCP objectives beginning with `--` and document the 4,096 UTF-8 byte
+  limit, which now also applies to MCP resume requests.
 
 ## v0.1.28 - 2026-11-27
 

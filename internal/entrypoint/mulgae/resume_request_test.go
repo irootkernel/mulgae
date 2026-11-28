@@ -3,6 +3,7 @@ package mulgae
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
@@ -12,8 +13,8 @@ import (
 const cliResumeFixtureID = "r_019f596a-cfe4-7c9c-b82e-7149158243ba"
 
 func TestResumeReviewMappingFixture(t *testing.T) {
-	preflightfixture.CheckResumeMappings(t, func(input reviewrun.ResumeRequestInput) (reviewrun.Request, error) {
-		args := []string{"--resume-run", input.ParentRunID, "--preflight"}
+	preflightfixture.CheckResumeMappings(t, "keep exact bytes ", func(input reviewrun.ResumeRequestInput) (reviewrun.Request, error) {
+		args := []string{"--resume-run", input.ParentRunID, "--preflight", "--expected-project-binding", input.ExpectedProjectBinding.String()}
 		if input.Objective != nil {
 			args = append(args, "--objective", *input.Objective)
 		}
@@ -60,6 +61,23 @@ func TestPublicResumeSyntax(t *testing.T) {
 		parent, resume := request.ResumeParentRunID()
 		if err != nil || !ok || !resume || parent.String() != cliResumeFixtureID || request.Preflight() != (len(options) != 0) {
 			t.Fatalf("public grammar did not map %v: %v", syntax, err)
+		}
+		for _, size := range []int{4097, 12000} {
+			objective := strings.Repeat("x", size)
+			parsed, err := Parse(append(syntax, "--objective", objective), "/project", requestID)
+			mapped, ok := parsed.Review()
+			if got, present := mapped.Objective(); err != nil || !ok || !present || got != objective {
+				t.Fatalf("%d-byte CLI resume objective was not preserved: %v", size, err)
+			}
+		}
+		for _, refusal := range []struct{ objective, message string }{
+			{"--focus", "flag value is missing"},
+			{strings.Repeat("x", 12001), "review objective is malformed"},
+		} {
+			_, err := Parse(append(syntax, "--objective", refusal.objective), "/project", requestID)
+			if !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), refusal.message) {
+				t.Fatalf("CLI resume usage = %v, want %q", err, refusal.message)
+			}
 		}
 	}
 	for _, args := range [][]string{

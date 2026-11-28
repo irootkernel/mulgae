@@ -565,8 +565,11 @@ Copy this minimal project-wide template into the reviewed project's
   mismatch or unavailable binding support, choose the CLI from the requested
   root before starting; do not retarget by starting another MCP server.
 - Keep the complete Review Brief on one objective line with explicit separators.
-  Reject NUL, CR, or LF and count UTF-8 bytes. MCP admits at most 4096 bytes;
-  use the CLI for 4097 through 12000 bytes, and stop above 12000 without truncating.
+  Reject NUL, CR, or LF and count UTF-8 bytes. MCP admits at most 4,096 bytes
+  for ordinary and resume requests. Use the CLI for 4,097 through 12,000 bytes
+  only when the objective does not start with `--`. If neither transport can
+  carry the complete objective unchanged, stop without truncating it or
+  splitting the review.
 - Preflight the selected target, objective and roles with the independently
   obtained `expected_project_binding`; use that same binding and selected
   arguments on start. Keep workspace/index state unchanged until completion.
@@ -595,9 +598,10 @@ Copy this minimal project-wide template into the reviewed project's
 - Choose fallback before starting: if any lifecycle tool is absent, use one
   foreground `run_review` only when the host timeout is verified to exceed
   preflight's `budget.run_deadline`, allowing transport overhead. If the timeout
-  is insufficient or unverifiable, choose the CLI before starting: cancelling a
-  foreground request cancels the review itself. Also use the CLI when MCP
-  execution is unavailable or the complete objective exceeds its input limit. Await
+  is insufficient or unverifiable, choose the CLI before starting when it can
+  carry the complete objective unchanged. Cancelling a foreground request
+  cancels the review itself. The same CLI input rule applies when MCP execution
+  is unavailable or the objective exceeds 4,096 bytes. Await
   the same host process handle; use nonblocking handle checks only when host
   completion waiting is unavailable, with 50 seconds between checks. If timed
   waiting is unavailable, stop automated polling and report the limitation.

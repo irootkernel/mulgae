@@ -5,11 +5,13 @@ import (
 	"github.com/irootkernel/mulgae/internal/domain"
 )
 
-func validateReviewGuard(input RunReviewInput, preflight bool) error {
-	if input.ExpectedProjectBinding != nil {
-		if _, err := domain.ParseProjectBinding(*input.ExpectedProjectBinding); err != nil {
-			return reviewrun.ErrGuardInvalid
-		}
+func mapReviewBinding(value *string) (domain.ProjectBinding, error) {
+	if value == nil {
+		return domain.ProjectBinding{}, nil
 	}
-	return nil
+	binding, err := domain.ParseProjectBinding(*value)
+	if err != nil {
+		return domain.ProjectBinding{}, reviewrun.ErrGuardInvalid
+	}
+	return binding, nil
 }
