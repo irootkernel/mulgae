@@ -39,8 +39,6 @@ type liveCapabilityConfig struct {
 	appBundleEnv   string
 	executableEnv  string
 	dataHomeEnv    string
-	transportIndex int
-	transport      ports.ProviderPacketChannel
 	minimumVersion [3]int
 	protectedPaths func(string, string) []string
 }
@@ -48,7 +46,7 @@ type liveCapabilityConfig struct {
 func TestLiveZCodeCapability(t *testing.T) {
 	config := liveCapabilityConfig{
 		family: providercli.FamilyZcode, credential: providercli.CredentialSourceZCode, instance: "zcode-security", role: domain.RoleSecurity,
-		appBundleEnv: "MULGAE_LIVE_ZCODE_APP_BUNDLE", transport: ports.ProviderPacketChannelTerminal, transportIndex: -1,
+		appBundleEnv:   "MULGAE_LIVE_ZCODE_APP_BUNDLE",
 		minimumVersion: [3]int{0, 2, 0},
 		protectedPaths: func(home, _ string) []string {
 			return []string{filepath.Join(home, ".zcode", "v2", "setting.json"), filepath.Join(home, ".zcode", "v2", "credentials.json")}
@@ -62,7 +60,7 @@ func TestLiveZCodeCapability(t *testing.T) {
 func TestLiveGrokCapability(t *testing.T) {
 	config := liveCapabilityConfig{
 		family: providercli.FamilyGrok, credential: providercli.CredentialSourceGrok, instance: "grok-logic", role: domain.RoleLogic,
-		executableEnv: "MULGAE_LIVE_GROK_BIN", transport: ports.ProviderPacketChannelTerminal, transportIndex: -1,
+		executableEnv:  "MULGAE_LIVE_GROK_BIN",
 		minimumVersion: [3]int{1, 0, 89},
 		protectedPaths: func(home, _ string) []string {
 			return []string{filepath.Join(home, ".grok", "auth.json")}
@@ -246,8 +244,7 @@ func certifyLiveCapability(t *testing.T, config liveCapabilityConfig) error {
 		Launcher: executable, LauncherSHA256: executableSHA, ProfileID: config.instance,
 		ZCodeCompanion: companion, ApplicationVersion: companion.AppVersion,
 		ProfileGeneration: "live-family-capability-v1", RuntimeSafetyPolicyIdentity: policy.Identity(),
-		BaseArgv: []string{executable}, TransportChannel: config.transport, TransportArgvIndex: config.transportIndex,
-		WorkingDirectory: "/private/var/empty", Timeout: 3 * time.Minute,
+		Timeout: 3 * time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("%s production runtime definition: %v", config.family, err)

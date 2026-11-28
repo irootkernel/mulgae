@@ -72,6 +72,7 @@ func makeAuthorityTestZCodePackage(root string) (herdr.ZCodePackage, error) {
 	script := fmt.Sprintf(`#!/bin/sh
 set -eu
 [ "$1" = prepare-isolated ] && [ "$2" = --out-dir ]
+/bin/rm -f "$3/auth.json" "$3/catalog.json"
 printf '%%s' '%s' > "$3/auth.json"
 printf '%%s' '%s' > "$3/catalog.json"
 chmod 600 "$3/auth.json"

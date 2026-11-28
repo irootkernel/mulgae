@@ -2,13 +2,9 @@ package reviewrun
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
@@ -16,7 +12,10 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-type familyRuntimeProfileKey string
+type familyRuntimeProfileKey struct {
+	family  Family
+	profile string
+}
 
 type familyQualificationGroup struct {
 	key            familyRuntimeProfileKey
@@ -27,71 +26,16 @@ type familyQualificationGroup struct {
 	representative int
 }
 
-// familyRuntimeProfileKeyFor binds every capability-relevant runtime field that
-// must match before same-command family qualification may be shared. Instance,
-// timeout, profile id, and configured version are excluded so sibling role
-// routes can share one probe; transport, argv, environment, working directory,
-// output bounds, lifecycle, model, reasoning effort, digests, and safety
-// identity remain part of the share key. Equivalent ZCode instances share one
-// probe, with sibling direct-execution authority minted via
-// DeriveEquivalentRouteDirectExecutionAuthority.
-func familyRuntimeProfileKeyFor(definition ports.ProviderRuntimeDefinition) familyRuntimeProfileKey {
-	environment := definition.Environment()
-	environmentValues := make([]string, len(environment))
-	for index, variable := range environment {
-		environmentValues[index] = variable.Name() + "=" + variable.Value()
-	}
-	sort.Strings(environmentValues)
-	lifecycle, hasLifecycle := definition.PostOutputLifecycle()
-	lifecycleFraming := ""
-	var lifecycleStability, lifecycleTermination int64
-	if hasLifecycle {
-		lifecycleFraming = string(lifecycle.Framing())
-		lifecycleStability = lifecycle.StabilityGrace().Nanoseconds()
-		lifecycleTermination = lifecycle.TerminationGrace().Nanoseconds()
-	}
-	parts := []string{
-		definition.Family(),
-		definition.Executable(),
-		definition.ExecutableSHA256(),
-		definition.Launcher(),
-		definition.LauncherSHA256(),
-		definition.ZCodeProviderConfig(),
-		definition.ZCodeProviderConfigSHA256(),
-		definition.ApplicationVersion(),
-		definition.ApplicationMetadata(),
-		definition.ApplicationMetadataSHA256(),
-		definition.ProfileGeneration(),
-		definition.RuntimeSafetyPolicyIdentity(),
-		definition.ZCodeModel(),
-		definition.ZCodeReasoningEffort(),
-		definition.GrokSettingsIdentity(),
-		strings.Join(definition.BaseArgv(), "\x1e"),
-		string(definition.TransportChannel()),
-		definition.TransportReference(),
-		strconv.Itoa(definition.TransportArgvIndex()),
-		strings.Join(environmentValues, "\x1e"),
-		definition.WorkingDirectory(),
-		strconv.FormatBool(hasLifecycle),
-		lifecycleFraming,
-		strconv.FormatInt(lifecycleStability, 10),
-		strconv.FormatInt(lifecycleTermination, 10),
-	}
-	if native, ok := definition.(ports.ProviderZCodeCompanionDefinition); ok && definition.Family() == string(FamilyZCode) {
-		companion := native.ZCodeCompanion()
-		parts = append(parts, companion.Executable, companion.ExecutableSHA256, companion.PackageSHA256,
-			companion.Version, companion.AppVersion, companion.AppBundle, companion.BundleOverride, companion.MinimumAppVersion, strconv.FormatBool(companion.DesktopBelowMinimum))
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return familyRuntimeProfileKey("sha256:" + hex.EncodeToString(sum[:]))
-}
-
 func groupCandidatesByFamilyRuntimeProfile(candidates []QualifiedRunCandidate) ([]familyQualificationGroup, error) {
 	groups := make([]familyQualificationGroup, 0, len(candidates))
 	indexByKey := make(map[familyRuntimeProfileKey]int, len(candidates))
 	for _, candidate := range candidates {
 		definition := candidate.Definition
-		key := familyRuntimeProfileKeyFor(definition)
+		profile := definition.FamilyQualificationKey()
+		if profile == "" {
+			return nil, fmt.Errorf("review run: missing family qualification key")
+		}
+		key := familyRuntimeProfileKey{family: Family(definition.Family()), profile: profile}
 		index, ok := indexByKey[key]
 		if !ok {
 			index = len(groups)
@@ -120,7 +64,7 @@ func groupCandidatesByFamilyRuntimeProfile(candidates []QualifiedRunCandidate) (
 		if groups[left].family != groups[right].family {
 			return groups[left].family < groups[right].family
 		}
-		return groups[left].key < groups[right].key
+		return groups[left].key.profile < groups[right].key.profile
 	})
 	return groups, nil
 }

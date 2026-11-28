@@ -251,8 +251,7 @@ func liveReportRegistry(t *testing.T, family, instance string, fixture liveSourc
 		Family: family, Instance: instance, Executable: executable, ExecutableSHA256: executableSHA,
 		Launcher: executable, LauncherSHA256: executableSHA, ProfileID: instance, ProfileGeneration: "live-report",
 		RuntimeSafetyPolicyIdentity: policy.Identity(), ZCodeCompanion: companion, ApplicationVersion: companion.AppVersion,
-		BaseArgv: []string{executable}, TransportChannel: ports.ProviderPacketChannelTerminal, TransportArgvIndex: -1,
-		WorkingDirectory: fixture.neutral, Timeout: 3 * time.Minute,
+		Timeout: 3 * time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)

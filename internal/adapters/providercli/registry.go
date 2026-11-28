@@ -300,7 +300,7 @@ func (d RuntimeDefinition) validate() error {
 	if !validProviderInstanceID(d.instance) {
 		return fmt.Errorf("invalid identity")
 	}
-	if !validCanonicalAbsolute(d.executable) {
+	if _, err := ports.NewAnchoredRoot(d.executable); err != nil {
 		return fmt.Errorf("invalid executable")
 	}
 	if !validCanonicalAbsolute(d.workingDirectory) {
@@ -323,13 +323,19 @@ func (d RuntimeDefinition) validate() error {
 	if err := validateRuntimeTransportShape(d.family, d.transport); err != nil {
 		return err
 	}
+	seen := make(map[string]struct{}, len(d.environment))
 	for _, variable := range d.environment {
 		if !variable.Valid() {
 			return fmt.Errorf("invalid environment")
 		}
-	}
-	if _, err := ports.NewProcessRequest(d.executable, d.baseArgv, d.environment, d.workingDirectory, nil, d.timeout); err != nil {
-		return fmt.Errorf("invalid process profile: %w", err)
+		name := variable.Name()
+		if name == "PWD" && variable.Value() != d.workingDirectory {
+			return fmt.Errorf("invalid process profile: environment: PWD must exactly equal working directory")
+		}
+		if _, duplicate := seen[name]; duplicate {
+			return fmt.Errorf("invalid process profile: environment entries must have unique names")
+		}
+		seen[name] = struct{}{}
 	}
 	if d.requiresSpawnVerification {
 		if d.executableSHA256 == "" || !validCanonicalAbsolute(d.launcher) || d.launcherSHA256 == "" || d.profileGeneration == "" {
@@ -789,7 +795,7 @@ func newRegistryWithNamespaces(
 			}
 			return nil, registryConstructionError(acquireErr, rollbackErr, registry)
 		}
-		registry.definitions[definition.instance] = cloneDefinition(definition)
+		registry.definitions[definition.instance] = definition
 		registry.namespaces[definition.instance] = namespace
 		registry.namespaceGenerations[definition.instance] = ownerKey.generation
 	}
@@ -2069,11 +2075,6 @@ func providerNativeTimeout(output []byte) bool {
 	return bytes.Contains(bytes.ToLower(output), []byte("timeout waiting for response"))
 }
 
-func cloneDefinition(definition definition) definition {
-	definition.baseArgv = append([]string(nil), definition.baseArgv...)
-	definition.environment = append([]ports.EnvironmentVariable(nil), definition.environment...)
-	return definition
-}
 func defaultRuntimeTransport(family string) (RuntimeTransport, error) {
 	authority, err := adapterAuthorityForFamily(family)
 	if err != nil {

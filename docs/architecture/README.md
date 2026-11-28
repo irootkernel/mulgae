@@ -102,7 +102,7 @@ composition remain supported. These guards preserve existing product contracts.
 | `internal/entrypoint/mcp` | Attached stdio MCP grammar, protocol admission, and tool projection |
 | `internal/app/runstatus` | Publication-first status acquisition, missing-only fallback, session-bound diagnostic merging |
 | `internal/app` | Shared operational error-tree selection and canonical precedence |
-| `internal/app/reviewrun` | Typed review requests, role/artist selection, live source admission, planning, qualification, prompts, orchestration |
+| `internal/app/reviewrun` | Typed review requests, role/artist selection, live source admission, planning and limits, qualification grouping and admission, prompts, orchestration |
 | `internal/app/review` | Assignments, coordination, aggregation, results |
 | `internal/app/validation` | Wire parsing, trusted-field injection, checks, repair |
 | `internal/app/recovery` | Historical failed-run support validation and inspection |
@@ -113,7 +113,7 @@ composition remain supported. These guards preserve existing product contracts.
 | `internal/ports` | Interfaces and safe values crossing application boundaries |
 | `internal/artifactwire` | Shared persisted DTOs, format/schema identifiers, path spelling and lexical helpers |
 | `internal/strictjson` | Shared strict-object mechanics for query/report, without destination or semantic policy |
-| `internal/adapters/providercli` | Provider profiles, qualification, credentials, invocation, neutral reviewer home |
+| `internal/adapters/providercli` | Provider runtime construction and grouping keys, qualification probes, credentials, invocation, neutral reviewer home |
 | `internal/adapters/process` | Bounded Darwin process runner, Seatbelt launch boundaries, and `__mulgae_paneexec_v1` trampoline |
 | `internal/adapters/herdr` | Isolated per-run `herdr-core` terminal runtime lifecycle, RPC client, watchdog, and `TerminalSessionRunner` |
 | `internal/adapters/workspace` | Qualification fixtures and descriptor-bound roots |
@@ -532,14 +532,27 @@ two-invocation ceiling. There is no user-global capacity authority: provider-sid
 concurrency or rate limits remain provider outcomes, and operators choose the
 number of Mulgae processes they run.
 
-Provider qualification groups equivalent shareable runtime profiles—including
-same-profile ZCode and Grok role routes, whose sibling direct-execution
-authorities are minted by the adapter through
-`DeriveEquivalentRouteDirectExecutionAuthority` while retaining independent
-per-instance namespaces—and keeps distinct-profile routes in separate groups. Qualification runs in original-order batches that hold at most
-one group per family, so only distinct families overlap and same-family groups
-wait for a later batch. The batch runner merges route, evidence, failure and
-observation contributions in original group order through the first failed
+The application selects role routes and passes their identity, settings, safety
+policy and timeout to the provider runtime builder. `providercli` constructs
+argv, terminal transport and the definition's default working directory. The
+descriptor-bound neutral reviewer home remains the actual probe and review cwd.
+
+`reviewrun` groups ZCode and Grok routes by family and the adapter's
+`FamilyQualificationKey`. Model or reasoning-effort changes and ZCode companion
+package changes partition these groups. Equivalent routes share a probe and
+retain independent namespaces. The adapter verifies sibling equivalence and
+mints exact per-route authority through
+`DeriveEquivalentRouteDirectExecutionAuthority`.
+
+ZCode's qualified Desktop account and catalog bind the retained namespace and
+terminal policy. The next preparation must match them before starting the
+pane. Catalog drift rejects execution of the qualified route even when its
+family qualification key still matches.
+
+Qualification runs in original-order batches with at most one group per family.
+Distinct families can overlap. Same-family groups wait for a later batch. The
+batch runner merges routes, evidence, failures and observations in original
+group order through the first failed
 group, while cleanup ownership merges from every started group, including
 groups after that failure. A panic inside group admission becomes a
 payload-free typed internal failure, and the group's recorded acquisitions

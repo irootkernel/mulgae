@@ -77,8 +77,7 @@ done
 				Launcher: companion.Executable, LauncherSHA256: companion.ExecutableSHA256,
 				ZCodeCompanion: companion, ApplicationVersion: companion.AppVersion,
 				ProfileID: instance, ProfileGeneration: "fixture", RuntimeSafetyPolicyIdentity: policy.Identity(),
-				BaseArgv: []string{companion.Executable}, TransportChannel: ports.ProviderPacketChannelTerminal, TransportArgvIndex: -1,
-				WorkingDirectory: f.neutralCWD.String(), Timeout: time.Minute,
+				Timeout: time.Minute,
 			})
 			if err != nil {
 				t.Fatal(err)

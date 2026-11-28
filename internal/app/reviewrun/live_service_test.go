@@ -564,18 +564,23 @@ func TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity(t *testing.T) {
 	}
 }
 
+type livePublicationBoundaryCase struct {
+	name              string
+	accepted          bool
+	cancelAtClose     bool
+	cancelDuringDrain bool
+	drainFailure      bool
+	protectedRole     bool
+	wantClass         domain.FailureClass
+	loginProtection   domain.RuntimeDiagnosticCause
+	paneStarted       bool
+	protectedFamily   Family
+	peerFamily        Family
+	peerLogin         bool
+}
+
 func TestLiveServiceLoginPublicationBoundary(t *testing.T) {
-	for _, tc := range []struct {
-		name              string
-		accepted          bool
-		cancelAtClose     bool
-		cancelDuringDrain bool
-		drainFailure      bool
-		protectedRole     bool
-		wantClass         domain.FailureClass
-		loginProtection   domain.RuntimeDiagnosticCause
-		paneStarted       bool
-	}{
+	testLiveServicePublicationBoundary(t, []livePublicationBoundaryCase{
 		{name: "worker close with zero accepted", cancelAtClose: true, wantClass: domain.FailureCancelled},
 		{name: "worker close with accepted peer", accepted: true, cancelAtClose: true, wantClass: domain.FailureCancelled},
 		{name: "drain with zero accepted", cancelDuringDrain: true, wantClass: domain.FailureCancelled},
@@ -586,7 +591,36 @@ func TestLiveServiceLoginPublicationBoundary(t *testing.T) {
 		{name: "accepted peer and pre-pane auth with failed staging cleanup", accepted: true, loginProtection: domain.DiagnosticCauseProviderOutputStagingCleanupFailed, wantClass: domain.FailureArtifact},
 		{name: "accepted peer and unverified drain", accepted: true, drainFailure: true, wantClass: domain.FailureArtifact},
 		{name: "accepted peer and unverified drain with caller cancellation", accepted: true, drainFailure: true, cancelDuringDrain: true, wantClass: domain.FailureArtifact},
-	} {
+	})
+}
+
+func TestProtectedProviderFailureBlocksPublication(t *testing.T) {
+	var cases []livePublicationBoundaryCase
+	for _, families := range [][2]Family{{FamilyZCode, FamilyGrok}, {FamilyGrok, FamilyZCode}} {
+		for _, peerLogin := range []bool{false, true} {
+			peerOutcome := "accepted"
+			if peerLogin {
+				peerOutcome = "login"
+			}
+			cases = append(cases, livePublicationBoundaryCase{
+				name:     string(families[0]) + " with " + string(families[1]) + " peer " + peerOutcome,
+				accepted: !peerLogin, peerLogin: peerLogin, protectedFamily: families[0], peerFamily: families[1],
+				loginProtection: domain.DiagnosticCauseProviderOutputStagingViolation, paneStarted: true,
+				wantClass: domain.FailureSecurityPolicy,
+			})
+		}
+		cases = append(cases, livePublicationBoundaryCase{
+			name:            string(families[0]) + " unverified drain with " + string(families[1]) + " accepted peer",
+			protectedFamily: families[0], peerFamily: families[1],
+			accepted: true, drainFailure: true, wantClass: domain.FailureArtifact,
+		})
+	}
+	testLiveServicePublicationBoundary(t, cases)
+}
+
+func testLiveServicePublicationBoundary(t *testing.T, cases []livePublicationBoundaryCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -608,7 +642,17 @@ func TestLiveServiceLoginPublicationBoundary(t *testing.T) {
 			if tc.protectedRole {
 				roles = append(roles, domain.RoleTesting)
 			}
-			plan := reviewRunPlan(t, roles)
+			instance := func(role domain.Role) string { return "provider." + string(role) }
+			if tc.protectedFamily.Valid() {
+				instance = func(role domain.Role) string {
+					family := tc.peerFamily
+					if role == domain.RoleSecurity {
+						family = tc.protectedFamily
+					}
+					return string(family) + "-" + string(role)
+				}
+			}
+			plan := reviewRunPlanWithRoutes(t, roles, instance)
 			plan.Ceilings = review.DefaultHarnessCeilings()
 			calls := []string{}
 			authority := &serviceAuthority{calls: &calls, terminal: serviceQualifiedTerminal(t), plan: &plan}
@@ -650,6 +694,9 @@ func TestLiveServiceLoginPublicationBoundary(t *testing.T) {
 				case domain.RoleTesting:
 					return ports.NewPartialFailedProviderExecutionObservation(ports.ProviderExecutionStatusConfigurationViolation, invocation, nil, nil, "zcode_model_selection", domain.DiagnosticCauseObservationInvalid, "")
 				case domain.RoleLogic:
+					if tc.peerLogin {
+						return ports.NewPartialFailedProviderExecutionObservation(ports.ProviderExecutionStatusAuthentication, invocation, nil, nil, "login_required", domain.DiagnosticCauseLoginRequired, "")
+					}
 					if !tc.accepted {
 						return ports.NewPartialFailedProviderExecutionObservation(ports.ProviderExecutionStatusQuota, invocation, nil, nil, "provider_quota", domain.DiagnosticCauseQuotaExceeded, "")
 					}
@@ -735,12 +782,24 @@ func TestLiveServiceLoginPublicationBoundary(t *testing.T) {
 			}
 			for _, input := range diagnostics.inputs {
 				if input.Event == domain.DiagnosticRoleExhausted && input.Role == domain.RoleSecurity &&
-					input.Provider == "provider.security" && input.Failure == wantReason && (!wantCause.Valid() || input.Cause == wantCause) {
+					input.Provider == instance(domain.RoleSecurity) && input.Failure == wantReason && (!wantCause.Valid() || input.Cause == wantCause) {
 					hasTerminalRoleFact = true
 				}
 			}
 			if !hasTerminalRoleFact {
 				t.Fatalf("protected outcome lost role diagnostic %q with cause %q", wantReason, wantCause)
+			}
+			if tc.peerLogin {
+				found := false
+				for _, input := range diagnostics.inputs {
+					if input.Event == domain.DiagnosticRoleExhausted && input.Role == domain.RoleLogic &&
+						input.Provider == instance(domain.RoleLogic) && input.Cause == domain.DiagnosticCauseLoginRequired {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("protected outcome did not exercise the peer login failure")
+				}
 			}
 			_, retained := LiveCleanupFromError(err)
 			if retained != tc.drainFailure || source.closed == tc.drainFailure {

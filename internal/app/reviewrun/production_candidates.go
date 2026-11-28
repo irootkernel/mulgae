@@ -3,7 +3,6 @@ package reviewrun
 import (
 	"crypto/sha256"
 	"fmt"
-	"reflect"
 	"time"
 
 	"github.com/irootkernel/mulgae/internal/app/evidence"
@@ -15,7 +14,6 @@ import (
 const (
 	productionProfileGeneration      = "reviewrun-production-candidates-v1"
 	zcodeProductionProfileGeneration = "reviewrun-production-candidates-zcode-v2"
-	productionWorkingDirectory       = "/private/var/empty"
 	productionDefaultProviderTimeout = 60 * time.Minute
 	productionMinimumProviderTimeout = time.Minute
 	productionMaximumProviderTimeout = 60 * time.Minute
@@ -26,13 +24,7 @@ type productionCandidateTemplate struct {
 	instance                    string
 	profileID                   string
 	runtimeSafetyPolicyIdentity string
-	baseArgv                    []string
-	environment                 []ports.EnvironmentVariable
-	transportChannel            ports.ProviderPacketChannel
-	transportArgvIndex          int
-	transportReference          string
 	limits                      review.InvocationLimits
-	lifecycle                   *ports.BoundedPostOutputLifecycle
 	zcodeModel                  string
 	zcodeReasoningEffort        string
 	grokModel                   string
@@ -44,12 +36,9 @@ type productionCandidateTemplate struct {
 // discovery to the fixed production runtime templates. It has no process,
 // credential, environment, or configuration authority.
 type ProductionQualifiedRunCandidateSource struct {
-	profiles               []DiscoveredProviderProfile
-	frozenProfiles         []DiscoveredProviderProfile
-	policyIdentities       map[Family]string
-	frozenPolicyIdentities map[Family]string
-	templates              []productionCandidateTemplate
-	builder                ports.ProviderRuntimeBuilder
+	profiles  map[Family]DiscoveredProviderProfile
+	templates []productionCandidateTemplate
+	builder   ports.ProviderRuntimeBuilder
 }
 
 // NewProductionQualifiedRunCandidateSource constructs the production candidate
@@ -76,23 +65,19 @@ func NewProductionQualifiedRunCandidateSourceWithPolicyIdentitiesAndProviderSett
 	if nilInterface(builder) {
 		return nil, fmt.Errorf("review run: provider runtime builder is required")
 	}
-	if err := validateProductionPolicyIdentities(identities); err != nil {
-		return nil, fmt.Errorf("review run: invalid production policy identities: %w", err)
-	}
 	templates, err := productionCandidateTemplatesWithProviderSettingsAndTimeouts(identities, zcodeModel, zcodeReasoningEffort, grokModel, grokReasoningEffort, providerTimeouts)
 	if err != nil {
 		return nil, fmt.Errorf("review run: construct production candidate templates: %w", err)
 	}
-	cloned := cloneDiscoveredProviderProfiles(profiles)
-	if err := validateStartupProfiles(cloned); err != nil {
+	if err := validateStartupProfiles(profiles); err != nil {
 		return nil, err
 	}
-	clonedIdentities := cloneProductionPolicyIdentities(identities)
-	return &ProductionQualifiedRunCandidateSource{
-		profiles: cloned, frozenProfiles: cloneDiscoveredProviderProfiles(cloned),
-		policyIdentities: clonedIdentities, frozenPolicyIdentities: cloneProductionPolicyIdentities(clonedIdentities),
-		templates: templates, builder: builder,
-	}, nil
+	ownedProfiles := make(map[Family]DiscoveredProviderProfile, len(profiles))
+	for _, profile := range profiles {
+		profile.argv = append([]string(nil), profile.argv...)
+		ownedProfiles[profile.Family()] = profile
+	}
+	return &ProductionQualifiedRunCandidateSource{profiles: ownedProfiles, templates: templates, builder: builder}, nil
 }
 
 // NewSyntheticQualifiedRunCandidates creates candidates bound only to a
@@ -123,29 +108,13 @@ func (source *ProductionQualifiedRunCandidateSource) NewLiveQualifiedRunCandidat
 }
 
 func (source *ProductionQualifiedRunCandidateSource) newQualifiedRunCandidatesForIdentity(identity string, selection RunSelection) ([]QualifiedRunCandidate, error) {
-	if !reflect.DeepEqual(source.profiles, source.frozenProfiles) {
-		return nil, fmt.Errorf("review run: startup provider profile drift")
-	}
-	if err := validateStartupProfiles(source.profiles); err != nil {
-		return nil, err
-	}
-	if !reflect.DeepEqual(source.policyIdentities, source.frozenPolicyIdentities) {
-		return nil, fmt.Errorf("review run: startup provider policy identity drift")
-	}
-	if err := validateProductionCandidateTemplatesWithPolicyIdentities(source.templates, source.policyIdentities); err != nil {
-		return nil, fmt.Errorf("review run: invalid production candidate templates: %w", err)
-	}
 	roles := canonicalSelectedRoles(selection.Roles())
 	if len(roles) == 0 {
 		return nil, fmt.Errorf("review run: invalid production candidate roles")
 	}
-	profiles := make(map[Family]DiscoveredProviderProfile, len(source.profiles))
-	for _, profile := range source.profiles {
-		profiles[profile.Family()] = profile
-	}
 	candidates := make([]QualifiedRunCandidate, 0, len(source.templates))
 	for _, template := range source.templates {
-		profile, ok := profiles[template.family]
+		profile, ok := source.profiles[template.family]
 		if !ok || profileMissingOperationalIdentity(profile) {
 			continue
 		}
@@ -159,7 +128,7 @@ func (source *ProductionQualifiedRunCandidateSource) newQualifiedRunCandidatesFo
 			return nil, fmt.Errorf("review run: construct %s production candidate: %w", template.family, err)
 		}
 		candidates = append(candidates, QualifiedRunCandidate{
-			Profile:                 cloneDiscoveredProviderProfile(profile),
+			Profile:                 profile,
 			Definition:              definition,
 			ExecutionTargetIdentity: identity,
 			SupportedRoles:          supportedRoles,
@@ -175,15 +144,6 @@ func (source *ProductionQualifiedRunCandidateSource) newQualifiedRunCandidatesFo
 }
 
 func (template productionCandidateTemplate) definition(builder ports.ProviderRuntimeBuilder, profile DiscoveredProviderProfile) (ports.ProviderRuntimeDefinition, error) {
-	baseArgv := append([]string{profile.Executable()}, template.baseArgv...)
-	if nilInterface(builder) {
-		return nil, fmt.Errorf("provider runtime builder is required")
-	}
-	var lifecycle ports.BoundedPostOutputLifecycle
-	hasLifecycle := template.lifecycle != nil
-	if hasLifecycle {
-		lifecycle = *template.lifecycle
-	}
 	profileGeneration := productionProfileGeneration
 	if template.family == FamilyZCode {
 		digest := sha256.Sum256([]byte(zcodeProductionProfileGeneration + "\x00" + profile.zcodeCompanion.PackageSHA256 + "\x00" + profile.zcodeCompanion.AppBundle + "\x00" + profile.zcodeCompanion.BundleOverride + "\x00" + profile.zcodeCompanion.AppVersion + "\x00" + profile.zcodeCompanion.Version))
@@ -197,11 +157,7 @@ func (template productionCandidateTemplate) definition(builder ports.ProviderRun
 		ProfileID: template.profileID, ProfileGeneration: profileGeneration, RuntimeSafetyPolicyIdentity: template.runtimeSafetyPolicyIdentity,
 		ZCodeModel: template.zcodeModel, ZCodeReasoningEffort: template.zcodeReasoningEffort,
 		GrokModel: template.grokModel, GrokReasoningEffort: template.grokReasoningEffort,
-		BaseArgv: baseArgv, TransportChannel: template.transportChannel,
-		TransportArgvIndex: template.transportArgvIndex, TransportReference: template.transportReference,
-		Environment: append([]ports.EnvironmentVariable(nil), template.environment...), WorkingDirectory: productionWorkingDirectory,
-		Timeout:             template.limits.Timeout(),
-		PostOutputLifecycle: lifecycle, HasPostOutputLifecycle: hasLifecycle,
+		Timeout: template.limits.Timeout(),
 	})
 }
 
@@ -250,19 +206,20 @@ func productionCandidateTemplatesWithProviderSettingsAndTimeouts(identities map[
 			instance = route.ProviderInstance()
 			template := productionCandidateTemplate{
 				family: family, instance: instance, profileID: instance,
-				runtimeSafetyPolicyIdentity: identities[family], transportChannel: ports.ProviderPacketChannelArgvLiteral,
-				limits: limits, supportedRoles: []domain.Role{role},
+				runtimeSafetyPolicyIdentity: identities[family],
+				limits:                      limits, supportedRoles: []domain.Role{role},
 			}
 			switch family {
 			case FamilyZCode:
 				template.zcodeModel, template.zcodeReasoningEffort = zcodeModel, zcodeReasoningEffort
-				template.transportChannel, template.transportArgvIndex = ports.ProviderPacketChannelTerminal, -1
 			case FamilyGrok:
 				template.grokModel, template.grokReasoningEffort = grokModel, grokReasoningEffort
-				template.transportChannel, template.transportArgvIndex = ports.ProviderPacketChannelTerminal, -1
 			}
 			templates = append(templates, template)
 		}
+	}
+	if err := validateProductionCandidateTemplates(templates); err != nil {
+		return nil, err
 	}
 	return templates, nil
 }
@@ -331,9 +288,8 @@ func validateProductionCandidateTemplates(templates []productionCandidateTemplat
 		if !template.limits.Valid() || template.limits.Timeout() < productionMinimumProviderTimeout || template.limits.Timeout() > productionMaximumProviderTimeout {
 			return fmt.Errorf("invalid template timeout")
 		}
-		validTransport := template.transportChannel == ports.ProviderPacketChannelTerminal && template.transportArgvIndex == -1
-		if !template.family.Valid() || template.runtimeSafetyPolicyIdentity == "" || !validTransport || template.transportReference != "" ||
-			!validIdentity || len(template.supportedRoles) == 0 {
+		if !template.family.Valid() || template.runtimeSafetyPolicyIdentity == "" ||
+			!validIdentity {
 			return fmt.Errorf("invalid template policy identity")
 		}
 		if _, duplicate := seenInstances[template.instance]; duplicate {
@@ -348,9 +304,6 @@ func validateProductionCandidateTemplates(templates []productionCandidateTemplat
 				return fmt.Errorf("invalid template role")
 			}
 			roleCoverage[template.family][role]++
-		}
-		if template.lifecycle != nil {
-			return fmt.Errorf("unexpected lifecycle")
 		}
 	}
 	for _, family := range Families() {
@@ -435,29 +388,6 @@ func validateProductionPolicyIdentities(identities map[Family]string) error {
 	}
 	return nil
 }
-func validateProductionCandidateTemplatesWithPolicyIdentities(templates []productionCandidateTemplate, identities map[Family]string) error {
-	if err := validateProductionPolicyIdentities(identities); err != nil {
-		return err
-	}
-	if err := validateProductionCandidateTemplates(templates); err != nil {
-		return err
-	}
-	for _, template := range templates {
-		if template.runtimeSafetyPolicyIdentity != identities[template.family] {
-			return fmt.Errorf("template policy identity drift")
-		}
-	}
-	return nil
-}
-
-func cloneProductionPolicyIdentities(identities map[Family]string) map[Family]string {
-	cloned := make(map[Family]string, len(identities))
-	for family, identity := range identities {
-		cloned[family] = identity
-	}
-	return cloned
-}
-
 func validateStartupProfiles(profiles []DiscoveredProviderProfile) error {
 	seen := make(map[Family]struct{}, len(profiles))
 	for _, profile := range profiles {
@@ -475,7 +405,7 @@ func validateStartupProfiles(profiles []DiscoveredProviderProfile) error {
 			if profile.zcodeCompanion.Valid() {
 				if profile.Executable() != profile.zcodeCompanion.Executable || profile.SHA256() != profile.zcodeCompanion.ExecutableSHA256 ||
 					profile.Launcher() != profile.Executable() || profile.LauncherSHA256() != profile.SHA256() ||
-					!reflect.DeepEqual(profile.Argv(), []string{profile.Executable()}) {
+					(len(profile.argv) != 1 || profile.argv[0] != profile.Executable()) {
 					return fmt.Errorf("review run: unsafe companion provenance")
 				}
 			} else if profile.Executable() != "" || (profile.Reason() != "herdr_zcode_missing" && profile.Reason() != "herdr_zcode_observation_failed") {
@@ -485,7 +415,7 @@ func validateStartupProfiles(profiles []DiscoveredProviderProfile) error {
 		}
 		if profileMissingOperationalIdentity(profile) {
 			if profile.Executable() != "" || profile.Launcher() != "" || profile.SHA256() != "" ||
-				profile.LauncherSHA256() != "" || len(profile.Argv()) != 0 ||
+				profile.LauncherSHA256() != "" || len(profile.argv) != 0 ||
 				(profile.Reason() != "executable_not_found" && profile.Reason() != "executable_not_executable" && profile.Reason() != "executable_observation_failed") {
 				return fmt.Errorf("review run: malformed unavailable startup profile")
 			}
@@ -493,7 +423,7 @@ func validateStartupProfiles(profiles []DiscoveredProviderProfile) error {
 		}
 		if profile.Reason() != "unqualified_discovery" || !canonicalAbsolute(profile.Executable()) ||
 			profile.Launcher() != profile.Executable() || profile.SHA256() == "" || profile.LauncherSHA256() != profile.SHA256() ||
-			!reflect.DeepEqual(profile.Argv(), []string{profile.Executable()}) {
+			(len(profile.argv) != 1 || profile.argv[0] != profile.Executable()) {
 			return fmt.Errorf("review run: unsafe startup provider provenance")
 		}
 	}
@@ -517,17 +447,4 @@ func canonicalSelectedRoles(selected []domain.Role) []domain.Role {
 		}
 	}
 	return roles
-}
-
-func cloneDiscoveredProviderProfile(profile DiscoveredProviderProfile) DiscoveredProviderProfile {
-	profile.argv = append([]string(nil), profile.argv...)
-	return profile
-}
-
-func cloneDiscoveredProviderProfiles(profiles []DiscoveredProviderProfile) []DiscoveredProviderProfile {
-	cloned := make([]DiscoveredProviderProfile, len(profiles))
-	for index := range profiles {
-		cloned[index] = cloneDiscoveredProviderProfile(profiles[index])
-	}
-	return cloned
 }

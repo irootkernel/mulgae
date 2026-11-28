@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -271,6 +272,59 @@ func sameRoleSet(left, right []domain.Role) bool {
 	return true
 }
 
+// FamilyQualificationKey identifies profiles eligible to share a current
+// family probe. Exact route authority is checked separately at derivation.
+func (definition RuntimeDefinition) FamilyQualificationKey() string {
+	environment := definition.environment
+	environmentValues := make([]string, len(environment))
+	for index, variable := range environment {
+		environmentValues[index] = variable.Name() + "=" + variable.Value()
+	}
+	sort.Strings(environmentValues)
+	lifecycle, hasLifecycle := definition.PostOutputLifecycle()
+	lifecycleFraming := ""
+	var lifecycleStability, lifecycleTermination int64
+	if hasLifecycle {
+		lifecycleFraming = string(lifecycle.Framing())
+		lifecycleStability = lifecycle.StabilityGrace().Nanoseconds()
+		lifecycleTermination = lifecycle.TerminationGrace().Nanoseconds()
+	}
+	parts := []string{
+		definition.Family(),
+		definition.Executable(),
+		definition.ExecutableSHA256(),
+		definition.Launcher(),
+		definition.LauncherSHA256(),
+		definition.ZCodeProviderConfig(),
+		definition.ZCodeProviderConfigSHA256(),
+		definition.ApplicationVersion(),
+		definition.ApplicationMetadata(),
+		definition.ApplicationMetadataSHA256(),
+		definition.ProfileGeneration(),
+		definition.RuntimeSafetyPolicyIdentity(),
+		definition.ZCodeModel(),
+		definition.ZCodeReasoningEffort(),
+		definition.GrokSettingsIdentity(),
+		strings.Join(definition.baseArgv, "\x1e"),
+		string(definition.TransportChannel()),
+		definition.TransportReference(),
+		strconv.Itoa(definition.TransportArgvIndex()),
+		strings.Join(environmentValues, "\x1e"),
+		definition.WorkingDirectory(),
+		strconv.FormatBool(hasLifecycle),
+		lifecycleFraming,
+		strconv.FormatInt(lifecycleStability, 10),
+		strconv.FormatInt(lifecycleTermination, 10),
+	}
+	if definition.family == FamilyZcode {
+		companion := definition.zcodeCompanion
+		parts = append(parts, companion.Executable, companion.ExecutableSHA256, companion.PackageSHA256,
+			companion.Version, companion.AppVersion, companion.AppBundle, companion.BundleOverride, companion.MinimumAppVersion, strconv.FormatBool(companion.DesktopBelowMinimum))
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
 func equivalentFamilyRuntimeProfiles(left, right RuntimeDefinition) bool {
 	if left.Family() != right.Family() ||
 		left.Executable() != right.Executable() ||
@@ -296,11 +350,11 @@ func equivalentFamilyRuntimeProfiles(left, right RuntimeDefinition) bool {
 	if left.grokModel != right.grokModel || left.grokReasoningEffort != right.grokReasoningEffort || left.grokSettingsIdentity != right.grokSettingsIdentity {
 		return false
 	}
-	if !reflect.DeepEqual(left.BaseArgv(), right.BaseArgv()) {
+	if !reflect.DeepEqual(left.baseArgv, right.baseArgv) {
 		return false
 	}
-	leftEnv := environmentIdentityValues(left.Environment())
-	rightEnv := environmentIdentityValues(right.Environment())
+	leftEnv := environmentIdentityValues(left.environment)
+	rightEnv := environmentIdentityValues(right.environment)
 	if leftEnv == nil || rightEnv == nil || !reflect.DeepEqual(leftEnv, rightEnv) {
 		return false
 	}
@@ -376,7 +430,7 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 		}
 	}()
 	namespaceEnvironment := namespace.Environment()
-	environment, err := isolatedProcessEnvironment(definition.Family(), definition.Environment(), namespaceEnvironment)
+	environment, err := isolatedProcessEnvironment(definition.Family(), definition.environment, namespaceEnvironment)
 	if err != nil {
 		return CurrentProbeResult{}, securityProbeFailure("environment", "isolated environment rejected", err)
 	}
@@ -578,8 +632,8 @@ func (probe *CurrentProbe) runBound(ctx context.Context, definition RuntimeDefin
 			if err := probe.verifier.VerifyProviderSpawn(ctx, definition); err != nil {
 				return observation, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("spawn", "spawn verification failed", err)
 			}
-			extraEnv := make([]ports.EnvironmentVariable, 0, len(definition.Environment()))
-			for _, variable := range definition.Environment() {
+			extraEnv := make([]ports.EnvironmentVariable, 0, len(definition.environment))
+			for _, variable := range definition.environment {
 				if unsafeNamespaceEnvironmentName(variable.Name()) || variable.Name() == ports.TerminalPaneIDEnvName || variable.Name() == "PWD" {
 					continue
 				}
@@ -944,7 +998,7 @@ func currentProbeEvidenceID(kind, runtimeDefinitionIdentity string, values any) 
 // currentProbeRuntimeDefinitionIdentity canonically binds every RuntimeDefinition
 // field. RuntimeDefinition has no non-authoritative metadata, so none is excluded.
 func currentProbeRuntimeDefinitionIdentity(definition RuntimeDefinition) (string, error) {
-	environment := definition.Environment()
+	environment := definition.environment
 	environmentValues := make([]string, len(environment))
 	for index, variable := range environment {
 		if !variable.Valid() {
@@ -984,7 +1038,7 @@ func currentProbeRuntimeDefinitionIdentity(definition RuntimeDefinition) (string
 		ProfileID: definition.profileID,
 		GrokModel: definition.grokModel, GrokReasoningEffort: definition.grokReasoningEffort,
 		GrokSettingsIdentity: definition.grokSettingsIdentity,
-		BaseArgv:             append([]string(nil), definition.baseArgv...), Environment: environmentValues,
+		BaseArgv:             definition.baseArgv, Environment: environmentValues,
 		TransportChannel: string(definition.transport.channel), TransportReference: definition.transport.reference,
 		TransportArgvIndex: definition.transport.argvIndex, WorkingDirectory: definition.workingDirectory,
 		TimeoutNanoseconds: definition.timeout.Nanoseconds(), HasPostOutputLifecycle: hasLifecycle,
@@ -1151,10 +1205,10 @@ func boundProbeProviderRequest(def RuntimeDefinition, packet ports.ProviderPacke
 }
 
 func safeProbeDefinition(definition RuntimeDefinition) error {
-	if !validFamily(definition.Family()) || definition.Instance() == "" || definition.Executable() == "" || len(definition.BaseArgv()) == 0 {
+	if !validFamily(definition.Family()) || definition.Instance() == "" || definition.Executable() == "" || len(definition.baseArgv) == 0 {
 		return fmt.Errorf("unsupported definition")
 	}
-	for _, arg := range definition.BaseArgv()[1:] {
+	for _, arg := range definition.baseArgv[1:] {
 		lower := strings.ToLower(arg)
 		if strings.HasPrefix(lower, "--danger") || strings.Contains(lower, "permission") || strings.Contains(lower, "approve") || strings.Contains(lower, "yolo") || strings.Contains(lower, "shell") || strings.Contains(lower, "write") {
 			return fmt.Errorf("unsafe provider permission")

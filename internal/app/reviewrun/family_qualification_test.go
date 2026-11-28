@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/validation"
 	"github.com/irootkernel/mulgae/internal/builtin"
@@ -58,61 +58,13 @@ func TestGroupCandidatesByFamilyRuntimeProfileSharesEquivalentZCodeProfiles(t *t
 		t.Fatalf("grok roles = %v", grokRoles)
 	}
 
-	zcodeMutated := mutateFamilyCandidateDefinition(t, zcodeSecurity, func(d *testRuntimeMutation) {
-		d.zcodeModel = "account:zai-individual-coding-plan/GLM-5.3-Flash"
-	})
+	zcodeMutated := withFamilyTestSettings(t, zcodeSecurity, "account:zai-individual-coding-plan/GLM-5.3-Flash")
 	splitGroups, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{zcodeLogic, zcodeMutated})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(splitGroups) != 2 {
 		t.Fatalf("capability-mutated ZCode groups = %d, want 2 distinct groups", len(splitGroups))
-	}
-}
-
-func TestFamilyRuntimeProfileKeyRejectsCapabilityRelevantMutations(t *testing.T) {
-	base := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
-	baseKey := familyRuntimeProfileKeyFor(base.Definition)
-	sibling := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity)
-	if familyRuntimeProfileKeyFor(sibling.Definition) != baseKey {
-		t.Fatal("equivalent ZCode siblings did not share the family profile key")
-	}
-
-	for name, mutate := range map[string]func(*testRuntimeMutation){
-		"companion-package-digest":    func(d *testRuntimeMutation) { d.companion.PackageSHA256 = strings.Repeat("d", 64) },
-		"companion-bundle":            func(d *testRuntimeMutation) { d.companion.AppBundle = "/private/Other.app" },
-		"transport-index":             func(d *testRuntimeMutation) { d.transportArgvIndex++ },
-		"base-argv":                   func(d *testRuntimeMutation) { d.baseArgv = append(append([]string(nil), d.baseArgv...), "--other") },
-		"transport-ref":               func(d *testRuntimeMutation) { d.transportReference = "@other.md" },
-		"working-dir":                 func(d *testRuntimeMutation) { d.workingDirectory = "/private/other" },
-		"executable":                  func(d *testRuntimeMutation) { d.executable = "/private/bin/other-node" },
-		"launcher":                    func(d *testRuntimeMutation) { d.launcher = "/private/bin/other-launcher" },
-		"zcode-model":                 func(d *testRuntimeMutation) { d.zcodeModel = "account:zai-individual-coding-plan/GLM-5.3-Flash" },
-		"zcode-reasoning-effort":      func(d *testRuntimeMutation) { d.zcodeReasoningEffort = "high" },
-		"zcode-provider-config":       func(d *testRuntimeMutation) { d.zcodeProviderConfig = "/private/other/zcode-builtin.json" },
-		"zcode-provider-config-sha":   func(d *testRuntimeMutation) { d.zcodeProviderConfigSHA256 = "sha256:" + strings.Repeat("d", 64) },
-		"application-version":         func(d *testRuntimeMutation) { d.applicationVersion = "3.19.0" },
-		"application-metadata":        func(d *testRuntimeMutation) { d.applicationMetadata = "/private/other/Info.plist" },
-		"application-metadata-sha256": func(d *testRuntimeMutation) { d.applicationMetadataSHA256 = "sha256:" + strings.Repeat("e", 64) },
-		"safety-policy":               func(d *testRuntimeMutation) { d.runtimeSafetyPolicyIdentity = "other-policy" },
-		"lifecycle": func(d *testRuntimeMutation) {
-			lifecycle, err := ports.NewBoundedPostOutputLifecycle(ports.ProcessOutputFramingTerminalJSONObject, time.Second, 2*time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			d.lifecycle = lifecycle
-			d.hasLifecycle = true
-		},
-		"environment": func(d *testRuntimeMutation) {
-			d.environment = append(append([]ports.EnvironmentVariable(nil), d.environment...), mustEnvVar(t, "MULGAE_TEST", "1"))
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			mutated := mutateFamilyCandidateDefinition(t, base, mutate)
-			if familyRuntimeProfileKeyFor(mutated.Definition) == baseKey {
-				t.Fatalf("family profile key ignored %s mutation", name)
-			}
-		})
 	}
 }
 
@@ -129,7 +81,7 @@ func TestFamilyQualificationSharesEquivalentZCodeProfile(t *testing.T) {
 			},
 			derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
 				derives.Add(1)
-				if familyRuntimeProfileKeyFor(request.SourceDefinition) != familyRuntimeProfileKeyFor(request.Destination.Definition) {
+				if request.SourceDefinition.FamilyQualificationKey() != request.Destination.Definition.FamilyQualificationKey() {
 					t.Fatal("derivation invoked across unequal family profiles")
 				}
 				return syntheticDerivedFamilyRoute(t, request, now), nil
@@ -184,9 +136,7 @@ func TestFamilyQualificationSharesEquivalentZCodeProfile(t *testing.T) {
 
 	t.Run("distinct-profile ZCode probes independently", func(t *testing.T) {
 		logic := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
-		security := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), func(d *testRuntimeMutation) {
-			d.zcodeModel = "account:zai-individual-coding-plan/GLM-5.3-Flash"
-		})
+		security := withFamilyTestSettings(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), "account:zai-individual-coding-plan/GLM-5.3-Flash")
 		run, calls, derives := runQualification(t, []QualifiedRunCandidate{logic, security})
 		if calls != 2 || derives != 0 || len(run.Routes()) != 2 {
 			t.Fatalf("distinct ZCode calls=%d derives=%d routes=%d, want 2/0/2", calls, derives, len(run.Routes()))
@@ -282,39 +232,9 @@ func TestRemapCurrentQualificationResultRejectsAuthorityBleedAcrossInstances(t *
 	}
 }
 
-func TestTransportMutatedSiblingIsNotShareableFamilyProfile(t *testing.T) {
-	logic := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
-	security := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), func(d *testRuntimeMutation) {
-		d.transportArgvIndex++
-	})
-	groups, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{logic, security})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(groups) != 2 {
-		t.Fatalf("transport-mutated sibling collapsed into %d family group(s)", len(groups))
-	}
-}
-
-func TestZCodeProviderConfigMutatedSiblingIsNotShareableFamilyProfile(t *testing.T) {
-	logic := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
-	security := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), func(d *testRuntimeMutation) {
-		d.zcodeProviderConfigSHA256 = "sha256:" + strings.Repeat("b", 64)
-	})
-	groups, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{logic, security})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(groups) != 2 {
-		t.Fatalf("ZCode provider-config identities shared qualification: %#v", groups)
-	}
-}
-
 func TestScheduleFamilyQualificationGroupsDoesNotDropNonEquivalentGroups(t *testing.T) {
 	zcodeA := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
-	zcodeB := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), func(d *testRuntimeMutation) {
-		d.transportArgvIndex++
-	})
+	zcodeB := withFamilyQualificationKey(authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), "distinct-profile")
 	grokA := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleLogic)
 	grokB := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleSecurity)
 	groups, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{zcodeA, zcodeB, grokA, grokB})
@@ -337,17 +257,15 @@ func TestScheduleFamilyQualificationGroupsDoesNotDropNonEquivalentGroups(t *test
 func TestGrokInstancesShareEquivalentFamilyProfileKey(t *testing.T) {
 	grokLogic := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleLogic)
 	grokSecurity := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleSecurity)
-	if familyRuntimeProfileKeyFor(grokLogic.Definition) != familyRuntimeProfileKeyFor(grokSecurity.Definition) {
+	if grokLogic.Definition.FamilyQualificationKey() != grokSecurity.Definition.FamilyQualificationKey() {
 		t.Fatal("equivalent Grok instances did not share one family profile key")
 	}
 }
 
 func TestGrokSettingsPartitionFamilyQualification(t *testing.T) {
 	providerDefault := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleLogic)
-	configured := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleSecurity), func(d *testRuntimeMutation) {
-		d.grokSettingsIdentity = "sha256:" + strings.Repeat("c", 64)
-	})
-	if familyRuntimeProfileKeyFor(providerDefault.Definition) == familyRuntimeProfileKeyFor(configured.Definition) {
+	configured := withFamilyTestSettings(t, authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleSecurity), "grok-4.5")
+	if providerDefault.Definition.FamilyQualificationKey() == configured.Definition.FamilyQualificationKey() {
 		t.Fatal("different Grok settings shared qualification key")
 	}
 }
@@ -361,7 +279,7 @@ func authorityCandidateForFamilyRole(t *testing.T, family Family, role domain.Ro
 	if familyGuidance, ok := Guidance(family); ok {
 		version = familyGuidance.VerifiedLatest
 	}
-	definition, _ := authorityProbeDefinition(t, family, instance, version, "/private/work/"+string(family))
+	definition, _ := authorityProbeDefinition(t, family, instance, version)
 	limits, err := review.NewInvocationLimits(time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -374,111 +292,6 @@ func authorityCandidateForFamilyRole(t *testing.T, family Family, role domain.Ro
 		BaseRole:                role,
 		Limits:                  limits,
 	}
-}
-
-type testRuntimeMutation struct {
-	companion                   ports.ZCodeCompanionObservation
-	family                      string
-	instance                    string
-	version                     string
-	executable                  string
-	executableSHA256            string
-	launcher                    string
-	launcherSHA256              string
-	zcodeProviderConfig         string
-	zcodeProviderConfigSHA256   string
-	applicationVersion          string
-	applicationMetadata         string
-	applicationMetadataSHA256   string
-	profileGeneration           string
-	profileID                   string
-	runtimeSafetyPolicyIdentity string
-	zcodeModel                  string
-	zcodeReasoningEffort        string
-	grokSettingsIdentity        string
-	baseArgv                    []string
-	transportChannel            ports.ProviderPacketChannel
-	transportArgvIndex          int
-	transportReference          string
-	environment                 []ports.EnvironmentVariable
-	workingDirectory            string
-	hasLifecycle                bool
-	lifecycle                   ports.BoundedPostOutputLifecycle
-}
-
-func (d testRuntimeMutation) Family() string                                  { return d.family }
-func (d testRuntimeMutation) Instance() string                                { return d.instance }
-func (d testRuntimeMutation) Version() string                                 { return d.version }
-func (d testRuntimeMutation) Executable() string                              { return d.executable }
-func (d testRuntimeMutation) ExecutableSHA256() string                        { return d.executableSHA256 }
-func (d testRuntimeMutation) Launcher() string                                { return d.launcher }
-func (d testRuntimeMutation) LauncherSHA256() string                          { return d.launcherSHA256 }
-func (d testRuntimeMutation) ZCodeProviderConfig() string                     { return d.zcodeProviderConfig }
-func (d testRuntimeMutation) ZCodeProviderConfigSHA256() string               { return d.zcodeProviderConfigSHA256 }
-func (d testRuntimeMutation) ApplicationVersion() string                      { return d.applicationVersion }
-func (d testRuntimeMutation) ApplicationMetadata() string                     { return d.applicationMetadata }
-func (d testRuntimeMutation) ApplicationMetadataSHA256() string               { return d.applicationMetadataSHA256 }
-func (d testRuntimeMutation) ZCodeCompanion() ports.ZCodeCompanionObservation { return d.companion }
-func (d testRuntimeMutation) ProfileGeneration() string                       { return d.profileGeneration }
-func (d testRuntimeMutation) RuntimeSafetyPolicyIdentity() string {
-	return d.runtimeSafetyPolicyIdentity
-}
-func (d testRuntimeMutation) ZCodeModel() string           { return d.zcodeModel }
-func (d testRuntimeMutation) ZCodeReasoningEffort() string { return d.zcodeReasoningEffort }
-func (d testRuntimeMutation) GrokSettingsIdentity() string { return d.grokSettingsIdentity }
-func (d testRuntimeMutation) ProfileID() string {
-	if d.profileID != "" {
-		return d.profileID
-	}
-	return d.instance
-}
-func (d testRuntimeMutation) BaseArgv() []string { return append([]string(nil), d.baseArgv...) }
-func (d testRuntimeMutation) Environment() []ports.EnvironmentVariable {
-	return append([]ports.EnvironmentVariable(nil), d.environment...)
-}
-func (d testRuntimeMutation) WorkingDirectory() string { return d.workingDirectory }
-func (d testRuntimeMutation) Timeout() time.Duration   { return time.Minute }
-func (d testRuntimeMutation) PostOutputLifecycle() (ports.BoundedPostOutputLifecycle, bool) {
-	return d.lifecycle, d.hasLifecycle
-}
-func (d testRuntimeMutation) TransportChannel() ports.ProviderPacketChannel {
-	return d.transportChannel
-}
-func (d testRuntimeMutation) TransportArgvIndex() int    { return d.transportArgvIndex }
-func (d testRuntimeMutation) TransportReference() string { return d.transportReference }
-
-func mutateFamilyCandidateDefinition(t *testing.T, candidate QualifiedRunCandidate, mutate func(*testRuntimeMutation)) QualifiedRunCandidate {
-	t.Helper()
-	definition := candidate.Definition
-	lifecycle, hasLifecycle := definition.PostOutputLifecycle()
-	mutated := testRuntimeMutation{
-		companion: candidate.Profile.ZCodeCompanion(),
-		family:    definition.Family(), instance: definition.Instance(), version: definition.Version(),
-		executable: definition.Executable(), executableSHA256: definition.ExecutableSHA256(),
-		launcher: definition.Launcher(), launcherSHA256: definition.LauncherSHA256(),
-		zcodeProviderConfig: definition.ZCodeProviderConfig(), zcodeProviderConfigSHA256: definition.ZCodeProviderConfigSHA256(),
-		applicationVersion: definition.ApplicationVersion(), applicationMetadata: definition.ApplicationMetadata(), applicationMetadataSHA256: definition.ApplicationMetadataSHA256(),
-		profileGeneration: definition.ProfileGeneration(), profileID: definition.ProfileID(), runtimeSafetyPolicyIdentity: definition.RuntimeSafetyPolicyIdentity(),
-		zcodeModel:           definition.ZCodeModel(),
-		zcodeReasoningEffort: definition.ZCodeReasoningEffort(),
-		grokSettingsIdentity: definition.GrokSettingsIdentity(),
-		baseArgv:             append([]string(nil), definition.BaseArgv()...),
-		transportChannel:     definition.TransportChannel(), transportArgvIndex: definition.TransportArgvIndex(),
-		transportReference: definition.TransportReference(), environment: append([]ports.EnvironmentVariable(nil), definition.Environment()...),
-		workingDirectory: definition.WorkingDirectory(), hasLifecycle: hasLifecycle, lifecycle: lifecycle,
-	}
-	mutate(&mutated)
-	candidate.Definition = mutated
-	return candidate
-}
-
-func mustEnvVar(t *testing.T, name, value string) ports.EnvironmentVariable {
-	t.Helper()
-	variable, err := ports.NewEnvironmentVariable(name, value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return variable
 }
 
 type familyDerivingQualifier struct {
@@ -915,4 +728,44 @@ func TestDerivedZCodeSiblingExecutionConfigurationFailureBlocksPublication(t *te
 			}
 		})
 	}
+}
+
+type keyedTestRuntime struct {
+	ports.ProviderRuntimeDefinition
+	companion ports.ZCodeCompanionObservation
+	key       string
+}
+
+func (runtime keyedTestRuntime) FamilyQualificationKey() string { return runtime.key }
+
+func (runtime keyedTestRuntime) ZCodeCompanion() ports.ZCodeCompanionObservation {
+	return runtime.companion
+}
+
+func withFamilyQualificationKey(candidate QualifiedRunCandidate, key string) QualifiedRunCandidate {
+	candidate.Definition = keyedTestRuntime{candidate.Definition, candidate.Profile.ZCodeCompanion(), key}
+	return candidate
+}
+
+func withFamilyTestSettings(t *testing.T, candidate QualifiedRunCandidate, model string) QualifiedRunCandidate {
+	t.Helper()
+	d := candidate.Definition
+	spec := ports.ProviderRuntimeSpec{
+		Family: d.Family(), Instance: d.Instance(), Version: d.Version(),
+		Executable: d.Executable(), ExecutableSHA256: d.ExecutableSHA256(), Launcher: d.Launcher(), LauncherSHA256: d.LauncherSHA256(),
+		ZCodeCompanion: candidate.Profile.ZCodeCompanion(), ApplicationVersion: d.ApplicationVersion(),
+		ProfileID: d.ProfileID(), ProfileGeneration: d.ProfileGeneration(),
+		RuntimeSafetyPolicyIdentity: d.RuntimeSafetyPolicyIdentity(), Timeout: d.Timeout(),
+	}
+	if candidate.Profile.Family() == FamilyZCode {
+		spec.ZCodeModel = model
+	} else {
+		spec.GrokModel = model
+	}
+	definition, err := (providercli.RuntimeBuilder{}).BuildProductionRuntime(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate.Definition = definition
+	return candidate
 }

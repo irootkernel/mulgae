@@ -25,18 +25,10 @@ type ProviderRuntimeDefinition interface {
 	ApplicationMetadataSHA256() string
 	ProfileGeneration() string
 	RuntimeSafetyPolicyIdentity() string
-	ZCodeModel() string
-	ZCodeReasoningEffort() string
-	GrokSettingsIdentity() string
 	ProfileID() string
-	BaseArgv() []string
-	Environment() []EnvironmentVariable
-	WorkingDirectory() string
 	Timeout() time.Duration
-	PostOutputLifecycle() (BoundedPostOutputLifecycle, bool)
-	TransportChannel() ProviderPacketChannel
-	TransportArgvIndex() int
-	TransportReference() string
+	// FamilyQualificationKey identifies profiles that may share a current probe.
+	FamilyQualificationKey() string
 }
 
 // ProviderRuntimeSpec is the neutral construction request passed from the
@@ -63,15 +55,7 @@ type ProviderRuntimeSpec struct {
 	ZCodeCompanion              ZCodeCompanionObservation
 	GrokModel                   string
 	GrokReasoningEffort         string
-	BaseArgv                    []string
-	TransportChannel            ProviderPacketChannel
-	TransportArgvIndex          int
-	TransportReference          string
-	Environment                 []EnvironmentVariable
-	WorkingDirectory            string
 	Timeout                     time.Duration
-	PostOutputLifecycle         BoundedPostOutputLifecycle
-	HasPostOutputLifecycle      bool
 }
 
 // ProviderQualificationBinder admits observation-dependent configuration to

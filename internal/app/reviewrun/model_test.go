@@ -195,6 +195,11 @@ func reviewRunPatchTarget(t *testing.T) ports.CapturedReviewTarget {
 
 func reviewRunPlan(t *testing.T, roles []domain.Role) ExecutionPlan {
 	t.Helper()
+	return reviewRunPlanWithRoutes(t, roles, func(role domain.Role) string { return "provider." + string(role) })
+}
+
+func reviewRunPlanWithRoutes(t *testing.T, roles []domain.Role, instance func(domain.Role) string) ExecutionPlan {
+	t.Helper()
 	limits, err := review.NewInvocationLimits(time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +207,7 @@ func reviewRunPlan(t *testing.T, roles []domain.Role) ExecutionPlan {
 	assignments := make([]review.Assignment, 0, len(roles))
 	budgets := make([]review.RoleBudget, 0, len(roles))
 	for _, role := range roles {
-		route, err := ports.NewProviderRoute("provider." + string(role))
+		route, err := ports.NewProviderRoute(instance(role))
 		if err != nil {
 			t.Fatal(err)
 		}

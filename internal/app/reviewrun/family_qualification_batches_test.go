@@ -34,13 +34,9 @@ func matrixCause(class domain.FailureClass) error {
 // cut original-order batches that stop at the first repeated family.
 func TestScheduleFamilyQualificationGroupsBatchesByFamily(t *testing.T) {
 	grokPrimary := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleLogic)
-	grokMutated := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleSecurity), func(d *testRuntimeMutation) {
-		d.transportArgvIndex++
-	})
+	grokMutated := withFamilyQualificationKey(authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleSecurity), "distinct-profile")
 	zcodeLogic := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
-	zcodeSecurity := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), func(d *testRuntimeMutation) {
-		d.zcodeModel = "account:zai-individual-coding-plan/GLM-5.3-Flash"
-	})
+	zcodeSecurity := withFamilyTestSettings(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), "account:zai-individual-coding-plan/GLM-5.3-Flash")
 	groups, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{zcodeLogic, zcodeSecurity, grokPrimary, grokMutated})
 	if err != nil {
 		t.Fatal(err)
@@ -153,9 +149,7 @@ func TestScheduledFamilyQualificationOverlapsDistinctFamilies(t *testing.T) {
 // batch has finished, whatever the arrival timing.
 func TestScheduledFamilyQualificationExcludesSameFamily(t *testing.T) {
 	zcodeLogic := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
-	zcodeSecurity := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), func(d *testRuntimeMutation) {
-		d.zcodeModel = "account:zai-individual-coding-plan/GLM-5.3-Flash"
-	})
+	zcodeSecurity := withFamilyTestSettings(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), "account:zai-individual-coding-plan/GLM-5.3-Flash")
 	grok := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleLogic)
 	groups, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{zcodeLogic, zcodeSecurity, grok})
 	if err != nil {
@@ -625,9 +619,7 @@ func TestBatchRetainsLaterAcquisitionsForCleanup(t *testing.T) {
 func TestBatchFatalStopsLaterBatches(t *testing.T) {
 	grok := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleLogic)
 	zcodePrimary := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
-	zcodeLater := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), func(d *testRuntimeMutation) {
-		d.zcodeModel = "account:zai-individual-coding-plan/GLM-5.3-Flash"
-	})
+	zcodeLater := withFamilyTestSettings(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), "account:zai-individual-coding-plan/GLM-5.3-Flash")
 	groups, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{grok, zcodePrimary, zcodeLater})
 	if err != nil {
 		t.Fatal(err)
@@ -966,12 +958,8 @@ func factoryGuardRegistries(factory *QualifiedRunFactory, candidates ...Qualifie
 // independently probed, and derivation never crosses a family profile.
 func TestConcurrentBatchesPreserveInstanceAndProfileAuthority(t *testing.T) {
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	zcodeDistinctModel := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleDocumentation), func(d *testRuntimeMutation) {
-		d.zcodeModel = "account:zai-individual-coding-plan/GLM-5.3-Flash"
-	})
-	grokDistinctSettings := mutateFamilyCandidateDefinition(t, authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleDocumentation), func(d *testRuntimeMutation) {
-		d.grokSettingsIdentity = "sha256:" + strings.Repeat("d", 64)
-	})
+	zcodeDistinctModel := withFamilyTestSettings(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleDocumentation), "account:zai-individual-coding-plan/GLM-5.3-Flash")
+	grokDistinctSettings := withFamilyTestSettings(t, authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleDocumentation), "grok-4.5")
 	candidates := []QualifiedRunCandidate{
 		authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic),
 		authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity),
@@ -991,7 +979,7 @@ func TestConcurrentBatchesPreserveInstanceAndProfileAuthority(t *testing.T) {
 			return syntheticFamilyQualificationResult(t, request, now), nil
 		},
 		derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-			if familyRuntimeProfileKeyFor(request.SourceDefinition) != familyRuntimeProfileKeyFor(request.Destination.Definition) {
+			if request.SourceDefinition.FamilyQualificationKey() != request.Destination.Definition.FamilyQualificationKey() {
 				t.Error("derivation invoked across unequal family profiles")
 			}
 			mu.Lock()

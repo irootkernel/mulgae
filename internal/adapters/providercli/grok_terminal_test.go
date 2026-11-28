@@ -370,10 +370,6 @@ func TestGrokRegistryLiveReviewExtractionAndLabelScopedDrain(t *testing.T) {
 				ProfileID:                   "grok_live",
 				ProfileGeneration:           "live-test-gen",
 				RuntimeSafetyPolicyIdentity: policy.Identity(),
-				BaseArgv:                    []string{"/bin/echo"},
-				TransportChannel:            ports.ProviderPacketChannelTerminal,
-				TransportArgvIndex:          -1,
-				WorkingDirectory:            reviewerHome.Root().String(),
 				Timeout:                     2 * time.Minute,
 			})
 			if err != nil {
@@ -506,10 +502,6 @@ func TestGrokQualificationVersionZeroHerdrAndProofBindsStagedAndRuntimeIdentity(
 		ProfileID:                   "grok_qual",
 		ProfileGeneration:           "qual-gen",
 		RuntimeSafetyPolicyIdentity: policy.Identity(),
-		BaseArgv:                    []string{executable},
-		TransportChannel:            ports.ProviderPacketChannelTerminal,
-		TransportArgvIndex:          -1,
-		WorkingDirectory:            "/private/var/empty",
 		Timeout:                     2 * time.Minute,
 	})
 	if err != nil {
@@ -905,10 +897,6 @@ func TestGrokQualificationVersionBelowMinimumNeverStartsTerminalRunner(t *testin
 		Launcher:         executable, LauncherSHA256: "sha256:" + strings.Repeat("1", 64),
 		ProfileID: "grok_old", ProfileGeneration: "old-gen",
 		RuntimeSafetyPolicyIdentity: policy.Identity(),
-		BaseArgv:                    []string{executable},
-		TransportChannel:            ports.ProviderPacketChannelTerminal,
-		TransportArgvIndex:          -1,
-		WorkingDirectory:            "/private/var/empty",
 		Timeout:                     2 * time.Minute,
 	})
 	if err != nil {
@@ -1087,10 +1075,6 @@ func TestUnsafeHerdrCoreBinaryFailsClosedSecurityInQualificationAndLiveExecution
 		Launcher:         executable, LauncherSHA256: "sha256:" + strings.Repeat("1", 64),
 		ProfileID: "grok_unsafe", ProfileGeneration: "unsafe-gen",
 		RuntimeSafetyPolicyIdentity: policy.Identity(),
-		BaseArgv:                    []string{executable},
-		TransportChannel:            ports.ProviderPacketChannelTerminal,
-		TransportArgvIndex:          -1,
-		WorkingDirectory:            "/private/var/empty",
 		Timeout:                     2 * time.Minute,
 	})
 	if err != nil {
@@ -1543,10 +1527,6 @@ func TestRegistryObserveSpawnFailedProjectsToUnavailableProviderSpawnFailed(t *t
 		Launcher:         executable, LauncherSHA256: "sha256:" + strings.Repeat("1", 64),
 		ProfileID: "grok_spawn", ProfileGeneration: "spawn-gen",
 		RuntimeSafetyPolicyIdentity: policy.Identity(),
-		BaseArgv:                    []string{executable},
-		TransportChannel:            ports.ProviderPacketChannelTerminal,
-		TransportArgvIndex:          -1,
-		WorkingDirectory:            "/private/var/empty",
 		Timeout:                     2 * time.Minute,
 	})
 	if err != nil {

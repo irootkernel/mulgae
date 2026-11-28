@@ -17,6 +17,8 @@ var _ ports.ProviderQualificationFixtureFactory = (*QualificationFixtureFactoryA
 var _ ports.ProviderQualificationRegistry = (*Registry)(nil)
 var _ ports.ProviderQualificationRegistryFactory = (*QualificationRegistryFactory)(nil)
 
+const productionRuntimeWorkingDirectory = "/private/var/empty"
+
 // RuntimeBuilder translates neutral application specs into providercli-owned
 // production runtime definitions.
 type RuntimeBuilder struct{}
@@ -34,14 +36,13 @@ func (RuntimeBuilder) RuntimeSafetyPolicyIdentity(family string) (string, error)
 }
 
 func (RuntimeBuilder) BuildProductionRuntime(spec ports.ProviderRuntimeSpec) (ports.ProviderRuntimeDefinition, error) {
-	transport, err := NewRuntimeTransport(spec.TransportChannel, spec.TransportArgvIndex, spec.TransportReference)
+	transport, err := defaultRuntimeTransport(spec.Family)
 	if err != nil {
 		return nil, err
 	}
-	if spec.HasPostOutputLifecycle || spec.PostOutputLifecycle.Valid() {
-		return nil, fmt.Errorf("provider runtime builder: post-output lifecycle is unsupported")
+	if spec.RuntimeSafetyPolicyIdentity == "" {
+		return nil, fmt.Errorf("provider runtime builder: runtime safety policy identity is required")
 	}
-	environment := append([]ports.EnvironmentVariable(nil), spec.Environment...)
 	if spec.Family == FamilyZcode {
 		if !spec.ZCodeCompanion.Valid() || spec.ZCodeCompanion.Executable != spec.Executable ||
 			spec.ZCodeCompanion.ExecutableSHA256 != spec.ExecutableSHA256 || spec.ZCodeCompanion.AppVersion != spec.ApplicationVersion {
@@ -50,19 +51,19 @@ func (RuntimeBuilder) BuildProductionRuntime(spec ports.ProviderRuntimeSpec) (po
 	} else if spec.ZCodeCompanion != (ports.ZCodeCompanionObservation{}) {
 		return nil, fmt.Errorf("provider runtime builder: companion is bound to another family")
 	}
-	definition, err := NewProductionRuntimeDefinitionWithTransportAndSafetyPolicy(
-		spec.Family, spec.Instance, spec.Version, spec.Executable, spec.ExecutableSHA256, spec.Launcher, spec.LauncherSHA256,
-		spec.ZCodeProviderConfig, spec.ZCodeProviderConfigSHA256,
-		spec.ProfileID, spec.ProfileGeneration, spec.RuntimeSafetyPolicyIdentity,
-		append([]string(nil), spec.BaseArgv...), transport, environment,
-		spec.WorkingDirectory, spec.Timeout,
-	)
-	if err != nil {
-		return nil, err
+	definition := RuntimeDefinition{
+		family: spec.Family, instance: spec.Instance, version: spec.Version,
+		executable: spec.Executable, executableSHA256: spec.ExecutableSHA256,
+		launcher: spec.Launcher, launcherSHA256: spec.LauncherSHA256,
+		zcodeProviderConfig: spec.ZCodeProviderConfig, zcodeProviderConfigSHA256: spec.ZCodeProviderConfigSHA256,
+		applicationVersion: spec.ApplicationVersion, applicationMetadata: spec.ApplicationMetadata,
+		applicationMetadataSHA256: spec.ApplicationMetadataSHA256,
+		profileID:                 spec.ProfileID, profileGeneration: spec.ProfileGeneration,
+		runtimeSafetyPolicyIdentity: spec.RuntimeSafetyPolicyIdentity,
+		baseArgv:                    []string{spec.Executable}, transport: transport,
+		workingDirectory: productionRuntimeWorkingDirectory, timeout: spec.Timeout,
+		requiresWorkspaceAuthority: true, requiresSpawnVerification: true, productionExplicitTransport: true,
 	}
-	definition.applicationVersion = spec.ApplicationVersion
-	definition.applicationMetadata = spec.ApplicationMetadata
-	definition.applicationMetadataSHA256 = spec.ApplicationMetadataSHA256
 	if spec.Family == FamilyZcode {
 		definition.zcodeCompanion = spec.ZCodeCompanion
 		definition.zcodeModel = spec.ZCodeModel

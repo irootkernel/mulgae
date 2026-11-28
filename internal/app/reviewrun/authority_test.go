@@ -188,7 +188,7 @@ func TestQualificationCandidatesAreRestrictedToSelectedAssignments(t *testing.T)
 
 func authorityCandidate(t *testing.T) QualifiedRunCandidate {
 	t.Helper()
-	definition, _ := authorityProbeDefinition(t, FamilyGrok, "grok-main", "1.0.89", t.TempDir())
+	definition, _ := authorityProbeDefinition(t, FamilyGrok, "grok-main", "1.0.89")
 	limits, err := review.NewInvocationLimits(time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func authorityCandidate(t *testing.T) QualifiedRunCandidate {
 
 func authorityCandidateForRoles(t *testing.T, family Family, instance string, roles []domain.Role) QualifiedRunCandidate {
 	t.Helper()
-	definition, _ := authorityProbeDefinition(t, family, instance, "1.0.89", t.TempDir())
+	definition, _ := authorityProbeDefinition(t, family, instance, "1.0.89")
 	limits, err := review.NewInvocationLimits(time.Second)
 	if err != nil {
 		t.Fatal(err)

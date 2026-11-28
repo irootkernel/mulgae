@@ -159,7 +159,9 @@ func (qualifier *ProviderCurrentQualifier) DeriveEquivalentFamilyRoute(
 		request.DestinationNamespace == nil || request.Source.Version == "" || len(request.Source.familyProvedRoles) == 0 {
 		return CurrentQualificationResult{}, fmt.Errorf("review run: incomplete family route derivation request")
 	}
-	if familyRuntimeProfileKeyFor(request.SourceDefinition) != familyRuntimeProfileKeyFor(request.Destination.Definition) {
+	sourceKey := request.SourceDefinition.FamilyQualificationKey()
+	if request.SourceDefinition.Family() != request.Destination.Definition.Family() ||
+		sourceKey == "" || sourceKey != request.Destination.Definition.FamilyQualificationKey() {
 		return CurrentQualificationResult{}, fmt.Errorf("review run: destination runtime is outside the shareable family profile")
 	}
 	destinationGeneration := request.DestinationNamespace.Generation()

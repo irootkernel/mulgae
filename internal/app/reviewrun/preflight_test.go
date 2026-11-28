@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	"github.com/irootkernel/mulgae/internal/domain"
 )
 
@@ -39,6 +40,44 @@ func TestPreflightConfiguredPlanUsesProductionRoutesAndConfiguredTimeouts(t *tes
 	// One route per role, each carrying its own family's configured timeout.
 	assertPreflightRoute(0, "zcode-logic", 30*time.Minute)
 	assertPreflightRoute(1, "grok-documentation", 25*time.Minute)
+	roles := []domain.Role{domain.RoleLogic, domain.RoleDocumentation}
+	selection, err := NewRunSelection(roles, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := []DiscoveredProviderProfile{
+		testZCodeCandidateProfile(t),
+		{family: FamilyGrok, executable: "/private/bin/grok", launcher: "/private/bin/grok",
+			sha256: qualifierTestSHA, launcherSHA256: qualifierTestSHA,
+			argv: []string{"/private/bin/grok"}, reason: "unqualified_discovery"},
+	}
+	builder := providercli.RuntimeBuilder{}
+	policies, err := defaultProductionPolicyIdentities(builder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := NewProductionQualifiedRunCandidateSourceWithPolicyIdentitiesAndProviderSettingsAndTimeouts(
+		builder, profiles, policies, "", "", "", "", timeouts,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := source.NewLiveQualifiedRunCandidates(authorityLiveExecution(t).Target(), selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assigned, err := restrictCandidatesToSelectedAssignments(candidates, selection, policy)
+	if err != nil || len(assigned) != len(roles) {
+		t.Fatalf("assigned candidates = %v, %v", assigned, err)
+	}
+	for i, candidate := range assigned {
+		budget := plan.Budgets[i].Primary()
+		if candidate.BaseRole != roles[i] || candidate.Definition.Instance() != budget.Route().ProviderInstance() ||
+			candidate.Definition.Timeout() != budget.Limits().Timeout() || candidate.Limits.Timeout() != budget.Limits().Timeout() {
+			t.Fatalf("candidate for %s disagrees with preflight: %+v", roles[i], candidate)
+		}
+	}
+
 	if receipt.TotalInvocations() != 4 {
 		t.Fatalf("budget total invocations = %d", receipt.TotalInvocations())
 	}

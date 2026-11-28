@@ -19,6 +19,7 @@ import (
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
 	"github.com/irootkernel/mulgae/internal/adapters/environment"
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
+	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	"github.com/irootkernel/mulgae/internal/adapters/workspace"
 	appheartbeat "github.com/irootkernel/mulgae/internal/app/heartbeat"
@@ -413,6 +414,7 @@ func newRealGrokHeartbeatTestGraph(
 	t *testing.T,
 	terminalRunner *heartbeatProbeTerminalRunner,
 	wrapQualifier func(reviewrun.CurrentQualifier) reviewrun.CurrentQualifier,
+	registryVerifier ...providercli.SpawnVerifier,
 ) (*productionRuntimeGraph, string) {
 	t.Helper()
 	executable, err := filepath.EvalSymlinks("/bin/echo")
@@ -525,7 +527,10 @@ func newRealGrokHeartbeatTestGraph(
 	if wrapQualifier != nil {
 		current = wrapQualifier(current)
 	}
-	registries, err := providercli.NewQualificationRegistryFactoryWithTerminalRunner(procRunner, terminalRunner, projected, nil, func(context.Context) (providercli.SpawnVerifier, error) {
+	registries, err := providercli.NewQualificationRegistryFactoryWithTerminalRunner(procRunner, terminalRunner, projected, nil, func(ctx context.Context) (providercli.SpawnVerifier, error) {
+		if len(registryVerifier) != 0 {
+			return boundLocalitySpawnVerifier(ctx, registryVerifier[0])
+		}
 		return heartbeatSpawnVerifierStub{}, nil
 	})
 	if err != nil {
@@ -800,5 +805,120 @@ func TestHeartbeatStagedCapabilityPromptUsesQualificationFixtureV4(t *testing.T)
 	}
 	if entries, readErr := os.ReadDir(namespaceRoot); readErr != nil || len(entries) != 0 {
 		t.Fatalf("namespaceRoot %q not empty after heartbeat drain: entries=%d err=%v", namespaceRoot, len(entries), readErr)
+	}
+}
+
+func TestGrokRegistryBlocksSpawnAfterProjectConfigDrift(t *testing.T) {
+	terminal := &heartbeatProbeTerminalRunner{t: t, nonces: &heartbeatSeqNonceGenerator{}}
+	inner := &recordingReviewSpawnVerifier{}
+	graph, _ := newRealGrokHeartbeatTestGraph(t, terminal, nil, inner)
+	candidates := graph.candidates
+	const configuredTimeout = 25 * time.Minute
+	candidates.providerTimeouts[reviewrun.FamilyGrok] = configuredTimeout
+	attestor := adapterconfig.NewFilesystemLocalityAttestor()
+	expected, err := attestor.Attest(t.Context(), candidates.staticRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates.attestor, candidates.staticContext = attestor, expected
+	ctx, err := candidates.bindSyntheticQualifiedRunContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := graph.fixtures.Acquire(ctx, domain.RoleLogic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if receipt, err := fixture.DrainTerminal(context.Background()); err != nil || !receipt.Valid() {
+			t.Errorf("drain qualification fixture: %v", err)
+		}
+	})
+	candidate, err := candidates.newHeartbeatCandidate(ctx, fixture.WorkspaceSnapshotIdentity(), reviewrun.FamilyGrok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate.Limits.Timeout() != time.Minute || candidate.Definition.Timeout() != time.Minute ||
+		candidates.providerTimeouts[reviewrun.FamilyGrok] != configuredTimeout {
+		t.Fatal("heartbeat timeout cap changed the configured review timeout")
+	}
+	run, err := graph.qualified.NewQualifiedRun(ctx, []reviewrun.QualifiedRunCandidate{candidate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if receipt, err := run.DrainTerminal(context.Background()); err != nil || !receipt.Drained() {
+			t.Errorf("drain qualified registry: %v", err)
+		}
+	})
+	if terminal.projectedAuthPath == "" {
+		t.Fatal("Grok did not qualify")
+	}
+	terminal.onRunTerminal = func(string) error {
+		t.Fatal("project configuration drift reached a review pane")
+		return nil
+	}
+
+	nativeHome, err := ports.NewAnchoredRoot(candidates.config.NativeUser.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, err := providercli.OpenReviewerHome(nativeHome, []byte("fixture guide"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reviewer.Close() })
+	credentialRoot, err := ports.NewAnchoredRoot(filepath.Join(nativeHome.String(), ".grok"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	protected := []ports.AnchoredRoot{credentialRoot}
+	adapter, err := gittarget.NewLiveSourceAdapter(gittarget.NewExecRunner(), protected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selector, err := ports.NewLiveSourceSelector(domain.LiveSourceWorkspace, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := candidates.staticRequest.Root()
+	source, err := adapter.OpenLiveSource(ctx, root, selector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	execution, err := ports.NewLiveReviewExecution(ctx, source, reviewer, protected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := domain.ParseAttemptID("a_019f596a-cf80-7c67-b265-f37053d51ccf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet, err := ports.NewProviderPacketFromBytes([]byte("fixture review"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation, err := ports.NewProviderInvocationWithPacket(domain.RoleLogic, candidate.Definition.Instance(), attempt, ports.ProviderInvocationInitial,
+		packet, "i_019f596a-cf80-7c67-b265-f37053d51ccd", "019f596a-cf80-7c67-b265-f37053d51cce")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation, err = ports.NewProviderInvocationInLiveSource(invocation, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root.String(), ".mulgae", "config.yaml"), []byte(compositionProjectConfig+"\n# fixture drift\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = run.Registry().Observe(ctx, invocation)
+	var failure *ports.ProviderRuntimeError
+	cause := err
+	for cause != nil && !strings.Contains(cause.Error(), "provider spawn locality drift") {
+		cause = errors.Unwrap(cause)
+	}
+	if !errors.As(err, &failure) || failure.Cause() != domain.DiagnosticCauseProviderExecutionFailed ||
+		cause == nil || inner.called {
+		t.Fatalf("config drift lost production spawn classification: %v (inner called: %t)", err, inner.called)
 	}
 }

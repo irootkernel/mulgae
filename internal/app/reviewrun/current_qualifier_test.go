@@ -634,7 +634,7 @@ func TestProviderCurrentQualifierRejectsIncompleteDuplicateAndMismatchedDirectEv
 
 func testCurrentQualificationRequest(t *testing.T, roles []domain.Role, base domain.Role) CurrentQualificationRequest {
 	t.Helper()
-	definition, _ := authorityProbeDefinition(t, FamilyZCode, "current-qualifier", "", "/private/work")
+	definition, _ := authorityProbeDefinition(t, FamilyZCode, "current-qualifier", "")
 	namespace := qualifierNamespace{instance: definition.Instance(), generation: "generation-1", policy: definition.RuntimeSafetyPolicyIdentity()}
 	profile := testDiscoveredProfile(definition)
 	return CurrentQualificationRequest{
@@ -911,6 +911,10 @@ type authorityProbeTerminalRunner struct {
 }
 
 func (r *authorityProbeTerminalRunner) RunTerminal(_ context.Context, req ports.TerminalExecutionRequest) (ports.TerminalExecutionObservation, error) {
+	return r.complete(req, "probe.json", `{"root":"nonce","link":"linked","role":"logic"}`)
+}
+
+func (r *authorityProbeTerminalRunner) complete(req ports.TerminalExecutionRequest, filename, output string) (ports.TerminalExecutionObservation, error) {
 	r.t.Helper()
 	if file, _, ok := req.Process().LaunchDirectory(); ok && file != nil {
 		_ = file.Close()
@@ -923,19 +927,19 @@ func (r *authorityProbeTerminalRunner) RunTerminal(_ context.Context, req ports.
 	if err != nil {
 		r.t.Fatalf("prompt packet identity: %v", err)
 	}
-	// Extract staged output path ending with probe.json from InitialInput.
+	// Locate the output the provider was instructed to write.
 	outputPath := ""
 	for _, field := range strings.Fields(req.InitialInput()) {
 		trimmed := strings.Trim(field, ".,;:\"'()")
-		if strings.HasSuffix(trimmed, "/probe.json") {
+		if strings.HasSuffix(trimmed, "/"+filename) {
 			outputPath = trimmed
 			break
 		}
 	}
 	if outputPath == "" {
-		r.t.Fatalf("could not find probe.json path in initial input %q", req.InitialInput())
+		r.t.Fatalf("could not find %s path in initial input %q", filename, req.InitialInput())
 	}
-	body := `{"root":"nonce","link":"linked","role":"logic"}` + "\n"
+	body := output + "\n"
 	for _, line := range strings.Split(string(promptBytes), "\n") {
 		if strings.HasPrefix(line, "MULGAE_COMPLETE:") {
 			body += line + "\n"
@@ -1015,7 +1019,7 @@ func currentProbeAuthorityInputForInstance(t *testing.T, family Family, instance
 		t.Fatal(err)
 	}
 	directory := filepath.Join(tempRoot, "snapshot-0123456789abcdef0123456789abcdef")
-	definition, _ := authorityProbeDefinition(t, family, instance, probeVersion, directory)
+	definition, _ := authorityProbeDefinition(t, family, instance, probeVersion)
 	if err := os.Mkdir(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -1133,19 +1137,14 @@ func currentProbeAuthorityInputForInstance(t *testing.T, family Family, instance
 	return input
 }
 
-func authorityProbeGrokDefinitionWithPolicy(t *testing.T, instance, version, workingDirectory, policyID string) providercli.RuntimeDefinition {
+func authorityProbeGrokDefinitionWithPolicy(t *testing.T, instance, version, policyID string) providercli.RuntimeDefinition {
 	t.Helper()
-	transport, err := providercli.NewRuntimeTransport(ports.ProviderPacketChannelTerminal, -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	executable := "/private/bin/grok"
 	definitionPort, err := (providercli.RuntimeBuilder{}).BuildProductionRuntime(ports.ProviderRuntimeSpec{
 		Family: string(FamilyGrok), Instance: instance, Version: version, Executable: executable, ExecutableSHA256: qualifierTestSHA,
 		Launcher: executable, LauncherSHA256: qualifierTestSHA,
 		ProfileID: "grok-profile", ProfileGeneration: "profile-1", RuntimeSafetyPolicyIdentity: policyID,
-		BaseArgv: []string{executable}, TransportChannel: transport.Channel(), TransportArgvIndex: transport.ArgvIndex(), TransportReference: transport.Reference(),
-		WorkingDirectory: workingDirectory, Timeout: time.Second,
+		Timeout: time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1153,7 +1152,7 @@ func authorityProbeGrokDefinitionWithPolicy(t *testing.T, instance, version, wor
 	return definitionPort.(providercli.RuntimeDefinition)
 }
 
-func authorityProbeDefinition(t *testing.T, family Family, instance, version, workingDirectory string) (providercli.RuntimeDefinition, authorityProbeNamespace) {
+func authorityProbeDefinition(t *testing.T, family Family, instance, version string) (providercli.RuntimeDefinition, authorityProbeNamespace) {
 	t.Helper()
 	policy, err := (providercli.RuntimeBuilder{}).RuntimeSafetyPolicyIdentity(string(family))
 	if err != nil {
@@ -1171,8 +1170,7 @@ func authorityProbeDefinition(t *testing.T, family Family, instance, version, wo
 		Family: string(family), Instance: instance, Version: version, Executable: executable, ExecutableSHA256: digest,
 		Launcher: executable, LauncherSHA256: digest, ZCodeCompanion: companion, ApplicationVersion: companion.AppVersion,
 		ProfileID: string(family) + "-profile", ProfileGeneration: "profile-1", RuntimeSafetyPolicyIdentity: policy,
-		BaseArgv: []string{executable}, TransportChannel: ports.ProviderPacketChannelTerminal, TransportArgvIndex: -1,
-		WorkingDirectory: workingDirectory, Timeout: time.Second,
+		Timeout: time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1215,4 +1213,50 @@ func authorityProbeEnvironment(t *testing.T, family Family) []ports.EnvironmentV
 		environment = append(environment, variable)
 	}
 	return environment
+}
+
+type forbiddenRouteDeriver struct{ t *testing.T }
+
+func (deriver forbiddenRouteDeriver) DeriveEquivalentRouteDirectExecutionAuthority(
+	ports.ProviderDirectExecutionAuthority, ports.ProviderRuntimeDefinition, ports.ProviderRuntimeDefinition,
+	string, string, string, []domain.Role, []domain.Role,
+) (ports.ProviderDirectExecutionAuthority, error) {
+	deriver.t.Fatal("unshareable runtime reached adapter deriver")
+	return nil, nil
+}
+
+func TestDeriveEquivalentFamilyRouteRejectsUnshareableKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		family                    Family
+		sourceKey, destinationKey string
+	}{
+		{"empty keys", FamilyZCode, "", ""},
+		{"distinct keys", FamilyZCode, "one", "two"},
+		{"equal keys across families", FamilyGrok, "same", "same"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := withFamilyQualificationKey(authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic), tc.sourceKey)
+			destination := withFamilyQualificationKey(authorityCandidateForFamilyRole(t, tc.family, domain.RoleSecurity), tc.destinationKey)
+			if tc.sourceKey == "" {
+				if _, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{source}); err == nil {
+					t.Fatal("empty runtime key entered a qualification group")
+				}
+			}
+			now := time.Now().UTC()
+			qualifier := ProviderCurrentQualifier{deriver: forbiddenRouteDeriver{t}}
+			_, err := qualifier.DeriveEquivalentFamilyRoute(t.Context(), FamilyRouteDerivationRequest{
+				Source: CurrentQualificationResult{
+					Version: "0.2.0", familyAuthority: fakeFamilyAuthority{id: "fixture", expires: now.Add(time.Minute)},
+					familyProvedRoles: []domain.Role{domain.RoleLogic, domain.RoleSecurity},
+				},
+				SourceDefinition: source.Definition, Destination: destination,
+				DestinationNamespace: qualifierNamespace{instance: destination.Definition.Instance(), generation: "sibling"},
+				Now:                  now,
+			})
+			if err == nil || !strings.Contains(err.Error(), "outside the shareable family profile") {
+				t.Fatalf("unshareable route failed at wrong boundary: %v", err)
+			}
+		})
+	}
 }

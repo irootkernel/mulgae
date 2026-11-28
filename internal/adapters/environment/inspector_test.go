@@ -125,7 +125,6 @@ func TestSpawnVerifierRejectsZCodeCompanionExecutableDrift(t *testing.T) {
 
 func testZCodeSpawnDefinition(t *testing.T, executable string, contents []byte) providercli.RuntimeDefinition {
 	t.Helper()
-	directory := filepath.Dir(executable)
 	digest := testDigest(contents)
 	companion := ports.ZCodeCompanionObservation{
 		Executable: executable, ExecutableSHA256: digest, PackageSHA256: strings.Repeat("a", 64),
@@ -133,8 +132,7 @@ func testZCodeSpawnDefinition(t *testing.T, executable string, contents []byte) 
 	}
 	runtime, err := (providercli.RuntimeBuilder{}).BuildProductionRuntime(ports.ProviderRuntimeSpec{
 		Family: providercli.FamilyZcode, Instance: "zcode-logic", Executable: executable, ExecutableSHA256: digest, Launcher: executable, LauncherSHA256: digest,
-		ZCodeCompanion: companion, ApplicationVersion: companion.AppVersion, ProfileID: "zcode-default", ProfileGeneration: "test-v1", RuntimeSafetyPolicyIdentity: "policy",
-		BaseArgv: []string{executable}, TransportChannel: ports.ProviderPacketChannelTerminal, TransportArgvIndex: -1, WorkingDirectory: directory, Timeout: time.Second,
+		ZCodeCompanion: companion, ApplicationVersion: companion.AppVersion, ProfileID: "zcode-default", ProfileGeneration: "test-v1", RuntimeSafetyPolicyIdentity: "policy", Timeout: time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -9,7 +9,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/domain"
-	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 const (
@@ -48,14 +47,8 @@ func TestProductionCandidateTemplatesAreCanonicalAndBounded(t *testing.T) {
 			if template.family != family || template.instance != wantInstance || template.profileID != wantInstance || !reflect.DeepEqual(template.supportedRoles, []domain.Role{role}) {
 				t.Fatalf("template %s/%s = %#v", family, role, template)
 			}
-			if family == FamilyZCode && (template.transportChannel != ports.ProviderPacketChannelTerminal || template.transportArgvIndex != -1) {
-				t.Fatalf("ZCode template %s = %#v", role, template)
-			}
 			if template.limits.Timeout() != productionDefaultProviderTimeout {
 				t.Fatalf("%s template timeout = %s, want %s", family, template.limits.Timeout(), productionDefaultProviderTimeout)
-			}
-			if template.lifecycle != nil {
-				t.Fatalf("%s template %s has unexpected lifecycle", family, role)
 			}
 		}
 	}
@@ -245,13 +238,43 @@ func TestValidateStartupProfilesRejectsMalformedAndCopiesArgv(t *testing.T) {
 	if err := validateStartupProfiles([]DiscoveredProviderProfile{profile}); err != nil {
 		t.Fatal(err)
 	}
-	source, err := NewProductionQualifiedRunCandidateSource(providercli.RuntimeBuilder{}, []DiscoveredProviderProfile{profile})
+	profiles := []DiscoveredProviderProfile{profile}
+	identities := map[Family]string{FamilyZCode: "zcode-policy", FamilyGrok: "grok-policy"}
+	timeouts := map[Family]time.Duration{FamilyZCode: time.Minute, FamilyGrok: 25 * time.Minute}
+	source, err := NewProductionQualifiedRunCandidateSourceWithPolicyIdentitiesAndProviderSettingsAndTimeouts(
+		providercli.RuntimeBuilder{}, profiles, identities, "", "", "", "", timeouts,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	profile.argv[0] = "tampered"
-	if got := source.profiles[0].Argv(); !reflect.DeepEqual(got, []string{"/private/bin/grok"}) {
-		t.Fatalf("source retained caller argv: %v", got)
+	profiles[0] = DiscoveredProviderProfile{}
+	identities[FamilyGrok] = "mutated"
+	timeouts[FamilyGrok] = time.Minute
+	selection, err := NewRunSelection([]domain.Role{domain.RoleLogic}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := authorityLiveExecution(t).Target()
+	for range 2 {
+		candidates, err := source.NewLiveQualifiedRunCandidates(target, selection)
+		if err != nil || len(candidates) != 1 {
+			t.Fatalf("construct candidate from owned inputs: %v, %v", candidates, err)
+		}
+		candidate := candidates[0]
+		if candidate.Definition.Executable() != "/private/bin/grok" ||
+			candidate.Definition.RuntimeSafetyPolicyIdentity() != "grok-policy" ||
+			candidate.Definition.Timeout() != 25*time.Minute || candidate.Limits.Timeout() != 25*time.Minute {
+			t.Fatalf("candidate lost owned identity or limits: %+v", candidate)
+		}
+		argv := candidate.Profile.Argv()
+		if !reflect.DeepEqual(argv, []string{"/private/bin/grok"}) {
+			t.Fatalf("candidate retained caller argv: %v", argv)
+		}
+		argv[0] = "mutated return"
+		if candidate.Profile.Argv()[0] != "/private/bin/grok" {
+			t.Fatal("candidate exposed its private argv")
+		}
 	}
 	profile.reason = "tampered"
 	if err := validateStartupProfiles([]DiscoveredProviderProfile{profile}); err == nil {
@@ -310,29 +333,14 @@ func TestProductionCandidatesBindCurrentProfilesAndLiveSource(t *testing.T) {
 		if !reflect.DeepEqual(candidate.SupportedRoles, want) || candidate.BaseRole != want[0] {
 			t.Fatalf("candidate roles/base = %v/%q", candidate.SupportedRoles, candidate.BaseRole)
 		}
-		environment := candidate.Definition.Environment()
 		if Family(candidate.Definition.Family()) == FamilyZCode {
 			if candidate.Definition.ProfileGeneration() == productionProfileGeneration || !strings.HasPrefix(candidate.Definition.ProfileGeneration(), zcodeProductionProfileGeneration+":") {
 				t.Fatalf("ZCode profile generation did not bind companion package: %q", candidate.Definition.ProfileGeneration())
-			}
-			if len(environment) != 0 {
-				t.Fatalf("ZCode environment = %v", environment)
 			}
 		} else {
 			if candidate.Definition.ProfileGeneration() != productionProfileGeneration {
 				t.Fatalf("%s profile generation = %q, want unchanged %q", candidate.Definition.Family(), candidate.Definition.ProfileGeneration(), productionProfileGeneration)
 			}
-			if len(environment) != 0 {
-				t.Fatalf("%s environment = %v, want none", candidate.Definition.Family(), environment)
-			}
-		}
-	}
-	for _, candidate := range candidates {
-		if Family(candidate.Definition.Family()) == FamilyZCode {
-			if got := candidate.Definition.BaseArgv(); !reflect.DeepEqual(got, []string{profiles[0].Executable()}) {
-				t.Fatalf("ZCode argv = %v", got)
-			}
-			break
 		}
 	}
 }

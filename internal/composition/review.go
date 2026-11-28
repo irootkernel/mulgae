@@ -481,7 +481,7 @@ func (source *configuredProductionCandidateSource) productionCandidateSource(ctx
 		providercli.RuntimeBuilder{}, profiles, source.policyIdentities,
 		zcodeModel, zcodeReasoningEffort,
 		grokModel, grokReasoningEffort,
-		cloneProviderTimeouts(source.providerTimeouts),
+		source.providerTimeouts,
 	)
 }
 

@@ -32,23 +32,9 @@ func (qualificationRuntimeDefinitionStub) ApplicationMetadata() string         {
 func (qualificationRuntimeDefinitionStub) ApplicationMetadataSHA256() string   { return "" }
 func (qualificationRuntimeDefinitionStub) ProfileGeneration() string           { return "generation" }
 func (qualificationRuntimeDefinitionStub) RuntimeSafetyPolicyIdentity() string { return "policy" }
-func (qualificationRuntimeDefinitionStub) ZCodeModel() string                  { return "" }
-func (qualificationRuntimeDefinitionStub) ZCodeReasoningEffort() string        { return "" }
-func (qualificationRuntimeDefinitionStub) GrokSettingsIdentity() string        { return "grok-policy" }
 func (qualificationRuntimeDefinitionStub) ProfileID() string                   { return "profile" }
-func (qualificationRuntimeDefinitionStub) KimiModel() string                   { return "" }
-func (qualificationRuntimeDefinitionStub) BaseArgv() []string                  { return nil }
-func (qualificationRuntimeDefinitionStub) Environment() []EnvironmentVariable  { return nil }
-func (qualificationRuntimeDefinitionStub) WorkingDirectory() string            { return "/test" }
 func (qualificationRuntimeDefinitionStub) Timeout() time.Duration              { return time.Second }
-func (qualificationRuntimeDefinitionStub) PostOutputLifecycle() (BoundedPostOutputLifecycle, bool) {
-	return BoundedPostOutputLifecycle{}, false
-}
-func (qualificationRuntimeDefinitionStub) TransportChannel() ProviderPacketChannel {
-	return ProviderPacketChannelStdin
-}
-func (qualificationRuntimeDefinitionStub) TransportArgvIndex() int    { return -1 }
-func (qualificationRuntimeDefinitionStub) TransportReference() string { return "" }
+func (qualificationRuntimeDefinitionStub) FamilyQualificationKey() string      { return "family-profile" }
 
 type qualificationNamespaceStub struct{}
 
