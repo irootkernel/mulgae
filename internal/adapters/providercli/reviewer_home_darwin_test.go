@@ -59,6 +59,28 @@ func TestReviewerHomeCreatesPreservesAndRevalidatesGuide(t *testing.T) {
 	}
 }
 
+func TestObserveReviewerGuideDoesNotCreateMissingPaths(t *testing.T) {
+	root := reviewerHomeTestRoot(t)
+	defaultGuide := []byte("default fixture guide")
+	for _, relative := range []string{".mulgae", ".mulgae/home", ".mulgae/home/AGENTS.md"} {
+		path := filepath.Join(root.String(), relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		guide, err := ObserveReviewerGuide(t.Context(), root, defaultGuide)
+		if err != nil || string(guide) != string(defaultGuide) {
+			t.Fatalf("default guide: %q / %v", guide, err)
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("read-only observation materialized %s: %v", relative, err)
+		}
+		entries, err := os.ReadDir(filepath.Dir(path))
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("guide observation created unexpected files: %v / %v", entries, err)
+		}
+	}
+}
+
 func TestReviewerHomeRejectsOperatorPermissionDrift(t *testing.T) {
 	root := reviewerHomeTestRoot(t)
 	home, err := OpenReviewerHome(root, []byte("default guide"))

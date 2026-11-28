@@ -3,6 +3,7 @@
 package providercli
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -36,6 +37,27 @@ var _ ports.ReviewerHome = (*reviewerHome)(nil)
 // OpenReviewerHome uses an explicitly admitted operator home. New files belong
 // only to its neutral .mulgae/home directory; existing guide bytes are preserved.
 func OpenReviewerHome(operatorHome ports.AnchoredRoot, defaultGuide []byte) (ports.ReviewerHome, error) {
+	home, err := openReviewerHome(operatorHome, defaultGuide, true)
+	if err != nil {
+		return nil, err
+	}
+	return home, nil
+}
+
+// ObserveReviewerGuide reads the same admitted guide without materializing a
+// neutral directory or default guide.
+func ObserveReviewerGuide(ctx context.Context, operatorHome ports.AnchoredRoot, defaultGuide []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	home, err := openReviewerHome(operatorHome, defaultGuide, false)
+	if err != nil {
+		return nil, err
+	}
+	return home.Guide(), errors.Join(ctx.Err(), home.Close())
+}
+
+func openReviewerHome(operatorHome ports.AnchoredRoot, defaultGuide []byte, create bool) (*reviewerHome, error) {
 	if !operatorHome.Valid() || operatorHome.String() == "/" || !utf8.Valid(defaultGuide) || strings.IndexByte(string(defaultGuide), 0) >= 0 {
 		return nil, fmt.Errorf("reviewer home: invalid home or default guide")
 	}
@@ -56,10 +78,16 @@ func OpenReviewerHome(operatorHome ports.AnchoredRoot, defaultGuide []byte) (por
 		return nil, fmt.Errorf("reviewer home: unsafe operator directory")
 	}
 	for _, component := range []string{".mulgae", "home"} {
-		if err := unix.Mkdirat(int(parent.Fd()), component, 0700); err != nil && !errors.Is(err, unix.EEXIST) {
-			return nil, fmt.Errorf("reviewer home: create directory: %w", err)
+		if create {
+			if err := unix.Mkdirat(int(parent.Fd()), component, 0700); err != nil && !errors.Is(err, unix.EEXIST) {
+				return nil, fmt.Errorf("reviewer home: create directory: %w", err)
+			}
 		}
 		directory, err := openDirectoryAt(parent, component)
+		if !create && errors.Is(err, unix.ENOENT) {
+			failed = false
+			return observeMissingReviewerGuide(home, parent, component, defaultGuide)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("reviewer home: open directory: %w", err)
 		}
@@ -68,15 +96,23 @@ func OpenReviewerHome(operatorHome ports.AnchoredRoot, defaultGuide []byte) (por
 		if err := unix.Fstat(int(directory.Fd()), &stat); err != nil || stat.Uid != uint32(os.Geteuid()) || stat.Mode&0022 != 0 {
 			return nil, fmt.Errorf("reviewer home: unsafe directory ownership or permissions")
 		}
-		if err := parent.Sync(); err != nil {
-			return nil, fmt.Errorf("reviewer home: sync parent: %w", err)
+		if create {
+			if err := parent.Sync(); err != nil {
+				return nil, fmt.Errorf("reviewer home: sync parent: %w", err)
+			}
 		}
 		parent = directory
 	}
-	if err := createReviewerGuide(parent, defaultGuide); err != nil {
-		return nil, err
+	if create {
+		if err := createReviewerGuide(parent, defaultGuide); err != nil {
+			return nil, err
+		}
 	}
 	fd, err := unix.Openat(int(parent.Fd()), "AGENTS.md", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if !create && errors.Is(err, unix.ENOENT) {
+		failed = false
+		return observeMissingReviewerGuide(home, parent, "AGENTS.md", defaultGuide)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("reviewer home: open guide: %w", err)
 	}
@@ -109,6 +145,27 @@ func OpenReviewerHome(operatorHome ports.AnchoredRoot, defaultGuide []byte) (por
 	}
 	failed = false
 	return home, nil
+}
+
+func observeMissingReviewerGuide(home *reviewerHome, parent *os.File, missing string, defaultGuide []byte) (result *reviewerHome, err error) {
+	defer func() { err = errors.Join(err, home.Close()) }()
+	for _, directory := range home.directories {
+		path, err := reviewerDescriptorPath(directory)
+		if err != nil {
+			return nil, err
+		}
+		var retained, observed unix.Stat_t
+		if unix.Fstat(int(directory.Fd()), &retained) != nil || unix.Lstat(path, &observed) != nil ||
+			!sameReviewerIdentity(retained, observed) || observed.Mode&unix.S_IFMT != unix.S_IFDIR ||
+			observed.Mode&0022 != 0 || observed.Uid != uint32(os.Geteuid()) {
+			return nil, fmt.Errorf("reviewer home: replaced directory")
+		}
+	}
+	var entry unix.Stat_t
+	if err := unix.Fstatat(int(parent.Fd()), missing, &entry, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, unix.ENOENT) {
+		return nil, fmt.Errorf("reviewer home: changed guide namespace")
+	}
+	return &reviewerHome{guide: append([]byte(nil), defaultGuide...)}, nil
 }
 
 // Publish a fully written file with renameatx_np's no-overwrite semantics. Concurrent

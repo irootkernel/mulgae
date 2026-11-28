@@ -440,7 +440,7 @@ func parsePublicationEpoch(document []byte) (publicationEpochWire, error) {
 }
 
 func validatePublicationQualificationBindings(version string, final, manifest []byte) error {
-	if version != artifactwire.ReviewArtifactV5 {
+	if !artifactwire.ReviewHasQualificationBlocks(version) {
 		return nil
 	}
 	var review struct {

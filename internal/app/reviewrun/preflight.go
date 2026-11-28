@@ -18,15 +18,27 @@ func PreflightConfiguredPlan(
 	providerTimeouts map[Family]time.Duration,
 	selectedRoles []domain.Role,
 ) (ExecutionPlan, review.RunBudgetReceipt, error) {
-	policy, err := normalizePlannerPolicy(policy)
+	plan, err := buildConfiguredPlan(policy, providerTimeouts, selectedRoles)
 	if err != nil {
 		return ExecutionPlan{}, review.RunBudgetReceipt{}, err
 	}
+	receipt, err := validatePlan(plan, selectedRoles)
+	if err != nil {
+		return ExecutionPlan{}, receipt, err
+	}
+	return plan.clone(), receipt, nil
+}
+
+func buildConfiguredPlan(policy PlannerPolicy, providerTimeouts map[Family]time.Duration, selectedRoles []domain.Role) (ExecutionPlan, error) {
+	policy, err := normalizePlannerPolicy(policy)
+	if err != nil {
+		return ExecutionPlan{}, err
+	}
 	if err := validateProductionProviderTimeouts(providerTimeouts); err != nil {
-		return ExecutionPlan{}, review.RunBudgetReceipt{}, err
+		return ExecutionPlan{}, err
 	}
 	if _, err := NewRunSelection(selectedRoles, nil); err != nil {
-		return ExecutionPlan{}, review.RunBudgetReceipt{}, err
+		return ExecutionPlan{}, err
 	}
 
 	assignments := make([]review.Assignment, 0, len(selectedRoles))
@@ -34,11 +46,11 @@ func PreflightConfiguredPlan(
 	for _, role := range selectedRoles {
 		configured, ok := configuredAssignmentForRole(policy.Assignments, role)
 		if !ok {
-			return ExecutionPlan{}, review.RunBudgetReceipt{}, fmt.Errorf("review run: no configured provider assignment for role %q", role)
+			return ExecutionPlan{}, fmt.Errorf("review run: no configured provider assignment for role %q", role)
 		}
 		primaryRoute, primaryBudget, err := configuredPreflightRoute(role, configured, providerTimeouts)
 		if err != nil {
-			return ExecutionPlan{}, review.RunBudgetReceipt{}, err
+			return ExecutionPlan{}, err
 		}
 		required := role.RequiredFloor()
 		for _, configuredRequired := range policy.RequiredRoles {
@@ -46,11 +58,11 @@ func PreflightConfiguredPlan(
 		}
 		assignment, err := review.NewScheduledAssignment(role, required, primaryRoute)
 		if err != nil {
-			return ExecutionPlan{}, review.RunBudgetReceipt{}, err
+			return ExecutionPlan{}, err
 		}
 		budget, err := review.NewRoleBudget(role, primaryBudget)
 		if err != nil {
-			return ExecutionPlan{}, review.RunBudgetReceipt{}, err
+			return ExecutionPlan{}, err
 		}
 		assignments = append(assignments, assignment)
 		budgets = append(budgets, budget)
@@ -64,11 +76,7 @@ func PreflightConfiguredPlan(
 		MaxWorkers:  policy.MaxWorkers,
 		Extraction:  policy.Extraction,
 	}
-	receipt, err := validatePlan(plan, selectedRoles)
-	if err != nil {
-		return ExecutionPlan{}, receipt, err
-	}
-	return plan.clone(), receipt, nil
+	return plan, nil
 }
 
 func configuredAssignmentForRole(assignments []RoleProviderAssignment, role domain.Role) (RoleProviderAssignment, bool) {

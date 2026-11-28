@@ -201,6 +201,8 @@ func manifestArtifactVersion(final finalReviewWire) string {
 		switch final.SchemaVersion {
 		case artifactwire.ReviewArtifactV4:
 			return artifactwire.RunManifestV4
+		case artifactwire.ReviewArtifactV6:
+			return artifactwire.RunManifestV6
 		case artifactwire.ReviewArtifactV5:
 			return artifactwire.RunManifestV5
 		}

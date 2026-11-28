@@ -752,6 +752,7 @@ func (status RunStatus) RoleReportURIs() []RoleReportURI {
 }
 
 type finalDTO struct {
+	RecoverySupport            json.RawMessage      `json:"recovery_support,omitempty"`
 	RequirementsSupport        json.RawMessage      `json:"requirements_support,omitempty"`
 	SchemaVersion              string               `json:"schema_version"`
 	SessionID                  string               `json:"session_id"`
@@ -848,11 +849,12 @@ type currentEvidenceDTO struct {
 }
 
 type provenanceDTO struct {
-	LiveProduction      *liveProductionProvenanceDTO `json:"live_production,omitempty"`
-	AggregationPath     string                       `json:"aggregation_path"`
-	FinalValidationPath string                       `json:"final_validation_path"`
-	ManifestPath        string                       `json:"manifest_path"`
-	Production          *productionProvenanceDTO     `json:"production,omitempty"`
+	RecoverySourceComparison json.RawMessage              `json:"recovery_source_comparison,omitempty"`
+	LiveProduction           *liveProductionProvenanceDTO `json:"live_production,omitempty"`
+	AggregationPath          string                       `json:"aggregation_path"`
+	FinalValidationPath      string                       `json:"final_validation_path"`
+	ManifestPath             string                       `json:"manifest_path"`
+	Production               *productionProvenanceDTO     `json:"production,omitempty"`
 }
 
 type liveProductionProvenanceDTO = artifactwire.LiveProductionProvenance
@@ -862,6 +864,7 @@ type productionProvenanceDTO = artifactwire.ProductionProvenance
 type productionProviderDTO = artifactwire.ProductionProvider
 
 type manifestDTO struct {
+	RecoverySupport            json.RawMessage                    `json:"recovery_support,omitempty"`
 	QualificationBlocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks,omitempty"`
 	RequirementsSupport        json.RawMessage                    `json:"requirements_support,omitempty"`
 	SchemaVersion              string                             `json:"schema_version"`

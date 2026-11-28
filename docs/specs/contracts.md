@@ -56,9 +56,9 @@ The stable composition failure reasons are `composite_target_mismatch`,
 `composite_selection_ambiguous`, `composite_validation_failed`, and
 `composite_publication_incomplete`.
 
-Current live-source roots use `mulgae-review-artifact.v5`,
-`mulgae-run-manifest.v5`, and `mulgae-run-support-index.v4`. The v3 live-root
-formats remain historical. The `source_identity_sha256` binds the
+Current live-source roots use `mulgae-review-artifact.v6`,
+`mulgae-run-manifest.v6`, and `mulgae-run-support-index.v5`. The earlier
+ordinary formats remain readable with their original support bindings. The `source_identity_sha256` binds the
 canonical selector and resolved Git operands, never mutable file contents or a
 candidate inventory. They omit captured `content_sha256`, snapshot provenance,
 and replay support. Workspace and index consistency is `caller_maintained`;
@@ -103,8 +103,8 @@ authority, every collaborator on a project must run a Mulgae at least as new as
 the release that last wrote that file. Earlier config versions are rejected
 rather than migrated automatically.
 
-Ordinary live producers now write matching `mulgae-review-artifact.v5` and
-`mulgae-run-manifest.v5` documents. The manifest's `qualification_blocks`
+Ordinary live producers write matching `mulgae-review-artifact.v6` and
+`mulgae-run-manifest.v6` documents. The manifest's `qualification_blocks`
 matches the final's `qualification_blocked` outcomes. Each block identifies
 the configured role/provider and typed failure. It carries no attempt or
 report and counts toward incomplete coverage. If qualification blocked a
@@ -113,6 +113,25 @@ requirement's owner, the requirement is derived as `unverified` with
 Readers continue to verify historical ordinary pairs with their stored format.
 CLI v26 uses top-level reason codes in review, status and inspect. MCP v1
 exposes the typed role facts in the existing data envelope.
+
+### Ordinary parent recovery support
+
+Executed v6 runs bind `support/selective-recovery.json` through
+`recovery_support` in both final and manifest and through the v5 support index.
+Provider-free no-change runs declare null. Recovery support v1 records the
+project binding, the effective policy for the original ordered roster, input
+digests and the source comparison basis. Each execution records its admitted
+limits and the effective model and effort when the adapter can verify them.
+The policy records requested settings even when a role fails qualification
+before its first attempt. Objective and artist contents stay outside recovery
+metadata. The requirements identity points to the existing verified input
+bytes. Redacted exports omit private recovery support.
+
+The manifest and final carry bound ordinary review results while the recovery
+descriptor remains a private input to eligibility. Publication verifies
+the support both before installing the epoch and before adopting a
+fully visible tuple after an interruption. Read-only eligibility requires
+matching post-sync journal evidence for that tuple.
 
 ## Configuration
 
@@ -525,7 +544,7 @@ may change only explicitly allowed provider-owned paths.
 
 ## Artifact layout
 
-Current live roots use artifact/manifest v5, support-index v4, receipt/export v2,
+Current live roots use artifact/manifest v6, support-index v5, receipt/export v2,
 `source/source.json`, verified excerpts and selected raster observations. They
 retain complete role reports and attempts without creating captured source
 manifests, copied execution trees or full-source replay archives. Source identity
@@ -1449,7 +1468,7 @@ no total-content ceiling.
 The [frozen EPIC-008 contracts](review-completeness-and-iteration.md#frozen-requirements-assessment-contracts)
 own optional input, assessment accounting, bounded support/read metadata and
 unbounded retained content. Current commands emit command-result v26, preflight
-v13 and live review artifacts/manifests v5 with support index v4. Earlier
+v13 and live review artifacts/manifests v6 with support index v5. Earlier
 substantive schema/example pairs remain unchanged.
 
 ### Input admission and eligibility
@@ -1489,9 +1508,9 @@ MCP keeps its existing start/await/cancel lifecycle and common v1 tool envelope.
 
 ### Publication and independent assessment
 
-Every newly produced ordinary/no-change final and manifest uses v5 and declares
+Every newly produced ordinary/no-change final and manifest uses v6 and declares
 `requirements_support`: explicit null without input, or matching metadata path
-and SHA-256 with input. The v4 support index binds exact input, bounded metadata
+and SHA-256 with input. The v5 support index binds exact input, bounded metadata
 and every ordinal item content body. The atomic publication owner preserves
 at most one final across interruption/restart. Missing or damaged declared
 support fails closed; an intact old artifact without support remains unavailable.

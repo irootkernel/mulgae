@@ -6,6 +6,9 @@ This file records concise shipped outcomes and the planned next stable release.
 
 ### Changed
 
+- Store source observations and effective review policy in verified ordinary
+  review artifacts. Existing historical artifacts keep their original formats.
+
 - Classify ZCode `blocked(auth)`, `desktop_account_unavailable`, and
   `desktop_keychain_unavailable` as shared login failures in review and
   qualification. When login controls the result, the CLI now returns

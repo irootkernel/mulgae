@@ -32,6 +32,22 @@ does not follow source symlinks or silently skip them.
 
 Workspace and index remain live. The caller keeps them unchanged during review. Mulgae adds no full-tree fingerprint, lock, or drift monitor and does not claim atomic source consistency. Missing required content or failed source reads remain failures. Fixed Git objects supply committed evidence while available.
 
+### Source observations for ordinary publications
+
+Git workspaces record the count of distinct tracked worktree changes and
+eligible untracked files after coordination admission and before qualification.
+Staged-only changes, ignored untracked files and protected paths are excluded.
+Equal counts can describe different paths or bytes. A Git-free workspace still
+publishes ordinary results and lacks a Git comparison observation.
+
+Stage publications record resolved or confirmed unborn HEAD and a digest of
+the stage-zero index inventory. The digest covers paths, modes and object IDs.
+It lives outside `source_identity_sha256` and provides no atomic index
+guarantee. Commit scopes derive first-parent identity from the raw commit
+header. For a true root commit the verified tree supplies the additions.
+Diff publications retain the original range operator and resolved operands,
+including the effective merge base for a three-dot range.
+
 ## Reviewer execution
 
 Both provider process cwd and native session cwd are `~/.mulgae/home/`; the canonical project root is a separate typed input. Preserve independently established project binding and reject wrong-root admission before any provider call. Credential HOME, CODEX_HOME, GROK_HOME, sessions, caches, and temporary output remain isolated per invocation.

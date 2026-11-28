@@ -184,87 +184,92 @@ func (store *PublicationStore) ResolveRun(ctx context.Context, request ports.Res
 
 	var resolved ports.PublicationRun
 	err := store.withLock(ctx, request.Root(), func() error {
-		sessionNames, err := listPublicationRoot(request.Root())
-		if err != nil {
-			return fmt.Errorf("resolve publication run: scan root: %w", err)
-		}
-		var matches []ports.PublicationRun
-		for _, sessionName := range sessionNames {
-			if !strings.HasPrefix(sessionName, "s_") {
-				continue
-			}
-			sessionID, err := domain.ParseSessionID(sessionName)
-			if err != nil {
-				continue
-			}
-			runNames, present, err := listPublicationDirectory(request.Root(), mustPublicationSafePath(sessionName))
-			if err != nil || !present {
-				return fmt.Errorf("resolve publication run: session namespace %q: %w", sessionName, err)
-			}
-			for _, runName := range runNames {
-				if runName != request.RunID().String() {
-					continue
-				}
-				run, err := ports.NewPublicationRun(request.Root(), sessionID, request.RunID())
-				if err != nil {
-					return fmt.Errorf("resolve publication run: scope: %w", err)
-				}
-				manifest, err := readPublicationFile(request.Root(), publicationManifestPath(run), request.MaxReadBytes())
-				if errors.Is(err, errPublicationAbsent) {
-					path := mustPublicationSafePath(artifactwire.RunPath(sessionName, runName, artifactwire.RecoveryManifestPath))
-					recovery, recoveryErr := readPublicationFile(request.Root(), path, request.MaxReadBytes())
-					if errors.Is(recoveryErr, errPublicationAbsent) {
-						continue
-					}
-					if recoveryErr != nil {
-						return fmt.Errorf("resolve recovery run: manifest: %w", recoveryErr)
-					}
-					schema, schemaErr := ports.ParseAssetID(artifactwire.RunRecoveryV1Schema)
-					if schemaErr != nil {
-						return schemaErr
-					}
-					if schemaErr := store.validatePublicationSchema(ctx, schema, recovery.bytes); schemaErr != nil {
-						return fmt.Errorf("resolve recovery run: manifest schema: %w", schemaErr)
-					}
-					var identity struct {
-						SessionID string `json:"session_id"`
-						RunID     string `json:"run_id"`
-					}
-					if json.Unmarshal(recovery.bytes, &identity) != nil || identity.SessionID != sessionName || identity.RunID != runName {
-						return errors.New("resolve recovery run: manifest identity mismatch")
-					}
-					matches = append(matches, run)
-					continue
-				}
-				if err != nil {
-					return fmt.Errorf("resolve publication run: manifest: %w", err)
-				}
-				if err := store.validatePublicationSchema(ctx, store.manifestSchema, manifest.bytes); err != nil {
-					return fmt.Errorf("resolve publication run: manifest schema: %w", err)
-				}
-				facts, err := parsePublicationManifestFacts(manifest.bytes)
-				if err != nil {
-					return fmt.Errorf("resolve publication run: manifest wire: %w", err)
-				}
-				if facts.sessionID != sessionID.String() || facts.runID != request.RunID().String() {
-					return errors.New("resolve publication run: manifest identity mismatch")
-				}
-				matches = append(matches, run)
-			}
-		}
-		if len(matches) == 0 {
-			return fmt.Errorf("resolve publication run: %w", ports.ErrPublicationRunNotFound)
-		}
-		if len(matches) != 1 {
-			return errors.New("resolve publication run: multiple matching runs")
-		}
-		resolved = matches[0]
-		return nil
+		var err error
+		resolved, err = store.resolveRunLocked(ctx, request)
+		return err
 	})
 	if err != nil {
 		return ports.PublicationRun{}, err
 	}
 	return resolved, nil
+}
+
+func (store *PublicationStore) resolveRunLocked(ctx context.Context, request ports.ResolvePublicationRunRequest) (ports.PublicationRun, error) {
+	sessionNames, err := listPublicationRoot(request.Root())
+	if err != nil {
+		return ports.PublicationRun{}, fmt.Errorf("resolve publication run: scan root: %w", err)
+	}
+	var matches []ports.PublicationRun
+	for _, sessionName := range sessionNames {
+		if !strings.HasPrefix(sessionName, "s_") {
+			continue
+		}
+		sessionID, err := domain.ParseSessionID(sessionName)
+		if err != nil {
+			continue
+		}
+		runNames, present, err := listPublicationDirectory(request.Root(), mustPublicationSafePath(sessionName))
+		if err != nil || !present {
+			return ports.PublicationRun{}, fmt.Errorf("resolve publication run: session namespace %q: %w", sessionName, err)
+		}
+		for _, runName := range runNames {
+			if runName != request.RunID().String() {
+				continue
+			}
+			run, err := ports.NewPublicationRun(request.Root(), sessionID, request.RunID())
+			if err != nil {
+				return ports.PublicationRun{}, fmt.Errorf("resolve publication run: scope: %w", err)
+			}
+			manifest, err := readPublicationFile(request.Root(), publicationManifestPath(run), request.MaxReadBytes())
+			if errors.Is(err, errPublicationAbsent) {
+				path := mustPublicationSafePath(artifactwire.RunPath(sessionName, runName, artifactwire.RecoveryManifestPath))
+				recovery, recoveryErr := readPublicationFile(request.Root(), path, request.MaxReadBytes())
+				if errors.Is(recoveryErr, errPublicationAbsent) {
+					continue
+				}
+				if recoveryErr != nil {
+					return ports.PublicationRun{}, fmt.Errorf("resolve recovery run: manifest: %w", recoveryErr)
+				}
+				schema, schemaErr := ports.ParseAssetID(artifactwire.RunRecoveryV1Schema)
+				if schemaErr != nil {
+					return ports.PublicationRun{}, schemaErr
+				}
+				if schemaErr := store.validatePublicationSchema(ctx, schema, recovery.bytes); schemaErr != nil {
+					return ports.PublicationRun{}, fmt.Errorf("resolve recovery run: manifest schema: %w", schemaErr)
+				}
+				var identity struct {
+					SessionID string `json:"session_id"`
+					RunID     string `json:"run_id"`
+				}
+				if json.Unmarshal(recovery.bytes, &identity) != nil || identity.SessionID != sessionName || identity.RunID != runName {
+					return ports.PublicationRun{}, errors.New("resolve recovery run: manifest identity mismatch")
+				}
+				matches = append(matches, run)
+				continue
+			}
+			if err != nil {
+				return ports.PublicationRun{}, fmt.Errorf("resolve publication run: manifest: %w", err)
+			}
+			if err := store.validatePublicationSchema(ctx, store.manifestSchema, manifest.bytes); err != nil {
+				return ports.PublicationRun{}, fmt.Errorf("resolve publication run: manifest schema: %w", err)
+			}
+			facts, err := parsePublicationManifestFacts(manifest.bytes)
+			if err != nil {
+				return ports.PublicationRun{}, fmt.Errorf("resolve publication run: manifest wire: %w", err)
+			}
+			if facts.sessionID != sessionID.String() || facts.runID != request.RunID().String() {
+				return ports.PublicationRun{}, errors.New("resolve publication run: manifest identity mismatch")
+			}
+			matches = append(matches, run)
+		}
+	}
+	if len(matches) == 0 {
+		return ports.PublicationRun{}, fmt.Errorf("resolve publication run: %w", ports.ErrPublicationRunNotFound)
+	}
+	if len(matches) != 1 {
+		return ports.PublicationRun{}, errors.New("resolve publication run: multiple matching runs")
+	}
+	return matches[0], nil
 }
 
 func (store *PublicationStore) ObserveRun(ctx context.Context, request ports.ObserveRunRequest) (ports.PublicationObservation, error) {
@@ -496,34 +501,35 @@ func (store *PublicationStore) ReadAuxiliaryArtifact(ctx context.Context, reques
 	if err := store.valid(); err != nil {
 		return ports.ImmutablePublicationArtifact{}, err
 	}
-	expectedSHA256, hasExpectedSHA256 := request.ExpectedSHA256()
+	expectedSHA256, _ := request.ExpectedSHA256()
 	if _, err := ports.NewReadRunSupportArtifactRequest(request.Run(), request.Path(), expectedSHA256, request.MaxReadBytes()); err != nil {
 		return ports.ImmutablePublicationArtifact{}, fmt.Errorf("read auxiliary artifact: invalid request")
 	}
 
 	var result ports.ImmutablePublicationArtifact
 	err := store.withLock(ctx, request.Run().Root(), func() error {
-		file, err := readPublicationFile(request.Run().Root(), request.Path(), request.MaxReadBytes())
-		if err != nil {
-			if errors.Is(err, errPublicationAbsent) {
-				return fmt.Errorf("read auxiliary artifact: file: %w", fs.ErrNotExist)
-			}
-			return fmt.Errorf("read auxiliary artifact: file: %w", err)
-		}
-		if hasExpectedSHA256 && file.sha256 != expectedSHA256 {
-			return errors.New("read auxiliary artifact: hash mismatch")
-		}
-		artifact, err := ports.NewImmutablePublicationArtifact(request.Path(), file.sha256, file.bytes)
-		if err != nil {
-			return fmt.Errorf("read auxiliary artifact: result: %w", err)
-		}
-		result = artifact
-		return nil
+		var err error
+		result, err = readPublicationAuxiliary(request)
+		return err
 	})
 	if err != nil {
 		return ports.ImmutablePublicationArtifact{}, err
 	}
 	return result, nil
+}
+
+func readPublicationAuxiliary(request ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error) {
+	file, err := readPublicationFile(request.Run().Root(), request.Path(), request.MaxReadBytes())
+	if errors.Is(err, errPublicationAbsent) {
+		return ports.ImmutablePublicationArtifact{}, fmt.Errorf("read auxiliary artifact: file: %w", fs.ErrNotExist)
+	}
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, fmt.Errorf("read auxiliary artifact: file: %w", err)
+	}
+	if digest, present := request.ExpectedSHA256(); present && file.sha256 != digest {
+		return ports.ImmutablePublicationArtifact{}, errors.New("read auxiliary artifact: hash mismatch")
+	}
+	return ports.NewImmutablePublicationArtifact(request.Path(), file.sha256, file.bytes)
 }
 
 func (store *PublicationStore) PrepareComposite(ctx context.Context, request ports.PrepareCompositeRequest) (ports.PreparedComposite, error) {
@@ -547,7 +553,7 @@ func (store *PublicationStore) PrepareComposite(ctx context.Context, request por
 		if err != nil {
 			return fmt.Errorf("prepare composite: immutable observation request: %w", err)
 		}
-		_, _, _, p2Present, p2Err := store.discoverImmutableP2(ctx, observe)
+		_, _, _, p2Present, p2Err := store.discoverImmutableP2(ctx, observe, adoptPublication)
 		if p2Present {
 			if p2Err != nil {
 				return fmt.Errorf("prepare composite: immutable P2 namespace is unsafe: %w", p2Err)
@@ -2862,11 +2868,11 @@ func (store *PublicationStore) validatePublicationSchema(
 		finalFamily := schema == store.finalSchema || schema == store.compositeFinalSchema
 		selected := ""
 		switch envelope.SchemaVersion {
-		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.RunManifestV5, artifactwire.CompositeRunManifestV2:
+		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.RunManifestV5, artifactwire.RunManifestV6, artifactwire.CompositeRunManifestV2:
 			if manifestFamily {
 				selected = envelope.SchemaVersion
 			}
-		case artifactwire.ReviewArtifactV2, artifactwire.ReviewArtifactV3, artifactwire.ReviewArtifactV4, artifactwire.ReviewArtifactV5, artifactwire.CompositeReviewArtifactV2:
+		case artifactwire.ReviewArtifactV2, artifactwire.ReviewArtifactV3, artifactwire.ReviewArtifactV4, artifactwire.ReviewArtifactV5, artifactwire.ReviewArtifactV6, artifactwire.CompositeReviewArtifactV2:
 			if finalFamily {
 				selected = envelope.SchemaVersion
 			}
@@ -3190,9 +3196,18 @@ type publicationObservationFiles struct {
 	facts   *publicationJournalFacts
 }
 
+type immutableP2Mode uint8
+
+const (
+	adoptPublication immutableP2Mode = iota
+	inspectPublicationForCleanup
+	inspectPublicationForResume
+)
+
 func (store *PublicationStore) discoverImmutableP2(
 	ctx context.Context,
 	request ports.ObserveRunRequest,
+	mode immutableP2Mode,
 ) (
 	ports.PublicationObservation,
 	*ports.CommittedPublicationSnapshot,
@@ -3303,7 +3318,13 @@ func (store *PublicationStore) discoverImmutableP2(
 	); err != nil {
 		return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, err
 	}
-	if err := store.adoptCommittedSnapshot(request.Run(), snapshot); err != nil {
+	if mode != adoptPublication {
+		if mode == inspectPublicationForResume || manifestFacts.schemaVersion == artifactwire.RunManifestV6 {
+			if err := confirmPublicationDurabilityProof(request, facts, manifestFile.bytes); err != nil {
+				return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, err
+			}
+		}
+	} else if err := store.adoptCommittedSnapshot(request.Run(), snapshot); err != nil {
 		return ports.PublicationObservation{}, nil, publicationObservationFiles{}, false, nil
 	}
 	files, err := observeP2MutableDocuments(request)
@@ -3396,7 +3417,16 @@ func observeP2MutableDocuments(
 }
 
 func (store *PublicationStore) observeLocked(ctx context.Context, request ports.ObserveRunRequest) (ports.PublicationObservation, *ports.CommittedPublicationSnapshot, error) {
-	observation, snapshot, immutableFiles, complete, immutableErr := store.discoverImmutableP2(ctx, request)
+	return store.observePublication(ctx, request, false)
+}
+
+// A read-only caller may inspect existing state without the exclusive publication lock.
+func (store *PublicationStore) observePublication(ctx context.Context, request ports.ObserveRunRequest, readOnly bool) (ports.PublicationObservation, *ports.CommittedPublicationSnapshot, error) {
+	mode := adoptPublication
+	if readOnly {
+		mode = inspectPublicationForCleanup
+	}
+	observation, snapshot, immutableFiles, complete, immutableErr := store.discoverImmutableP2(ctx, request, mode)
 	if complete {
 		if immutableErr != nil {
 			if publicationImmutableValidationOperational(immutableErr) {
@@ -3413,7 +3443,7 @@ func (store *PublicationStore) observeLocked(ctx context.Context, request ports.
 	if files.facts == nil {
 		return store.observeWithoutJournal(ctx, request, files)
 	}
-	return store.observeWithJournal(ctx, request, files)
+	return store.observeWithJournal(ctx, request, files, readOnly)
 }
 
 func (store *PublicationStore) readPublicationJournal(request ports.ObserveRunRequest) (publicationObservationFiles, []string) {
@@ -3514,7 +3544,7 @@ func (store *PublicationStore) observeWithoutJournal(ctx context.Context, reques
 	return observation, nil, nil
 }
 
-func (store *PublicationStore) observeWithJournal(ctx context.Context, request ports.ObserveRunRequest, files publicationObservationFiles) (ports.PublicationObservation, *ports.CommittedPublicationSnapshot, error) {
+func (store *PublicationStore) observeWithJournal(ctx context.Context, request ports.ObserveRunRequest, files publicationObservationFiles, readOnly bool) (ports.PublicationObservation, *ports.CommittedPublicationSnapshot, error) {
 	facts := *files.facts
 	finalNames, finalErr := publicationFinalNames(request.Run())
 	stagedNames, stagedErr := publicationStagedNames(request.Run())
@@ -3625,6 +3655,9 @@ func (store *PublicationStore) observeWithJournal(ctx context.Context, request p
 		return observation, nil, nil
 	}
 	if presentComposite == 3 {
+		if readOnly {
+			return publicationAmbiguity(files, []string{"composite_mismatch"})
+		}
 		if stagedPresent || !finalPresent {
 			return publicationAmbiguity(files, []string{"composite_final_conflict"})
 		}
@@ -4318,6 +4351,9 @@ func (store *PublicationStore) validateCommittedSnapshot(
 	if err := validatePublicationQualificationBindings(finalFacts.schemaVersion, finalFile.bytes, manifestFile.bytes); err != nil {
 		return ports.CommittedPublicationSnapshot{}, err
 	}
+	if err := store.validateOrdinaryRecovery(ctx, run, finalFacts.schemaVersion, manifestFile.bytes, finalFile.bytes); err != nil {
+		return ports.CommittedPublicationSnapshot{}, err
+	}
 	lineage, err := parsePublicationLineage(edgeFile.bytes)
 	if err != nil {
 		return ports.CommittedPublicationSnapshot{}, err
@@ -4386,6 +4422,9 @@ func (store *PublicationStore) validateCompositePayload(ctx context.Context, req
 	}
 	if err := validatePublicationQualificationBindings(finalFacts.schemaVersion, finalBytes, request.Manifest().Bytes()); err != nil {
 		return fmt.Errorf("commit composite: %w", err)
+	}
+	if err := store.validateOrdinaryRecovery(ctx, request.Run(), finalFacts.schemaVersion, request.Manifest().Bytes(), finalBytes); err != nil {
+		return err
 	}
 	lineage, err := parsePublicationLineage(request.LineageEdge().Bytes())
 	if err != nil {

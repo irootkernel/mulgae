@@ -722,10 +722,18 @@ func TestIntegrationLiveSourceRejectsProtectedGitDirectory(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			root := protected
 			if kind != "source" {
-				root = t.TempDir()
+				// Keep the external Git anchors under one test-owned parent.
+				// Pointer traversal verifies that parent on every read.
+				root = filepath.Join(filepath.Dir(protected), kind+"-worktree")
+				if err := os.Mkdir(root, 0700); err != nil {
+					t.Fatal(err)
+				}
 				gitDir := filepath.Join(canonical, ".git")
 				if kind == "common" {
-					admin := t.TempDir()
+					admin := filepath.Join(filepath.Dir(protected), "common-admin")
+					if err := os.Mkdir(admin, 0700); err != nil {
+						t.Fatal(err)
+					}
 					gitDir, err = filepath.EvalSymlinks(admin)
 					if err != nil {
 						t.Fatal(err)

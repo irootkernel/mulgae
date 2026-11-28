@@ -3,10 +3,12 @@
 package artifactwire
 
 const (
-	SupportIndexV1 = "mulgae-run-support-index.v1"
-	SupportIndexV2 = "mulgae-run-support-index.v2"
-	SupportIndexV4 = "mulgae-run-support-index.v4"
-	SupportIndexV3 = "mulgae-run-support-index.v3"
+	SupportIndexV1       = "mulgae-run-support-index.v1"
+	SupportIndexV2       = "mulgae-run-support-index.v2"
+	SupportIndexV5       = "mulgae-run-support-index.v5"
+	SupportIndexV5Schema = "https://mulgae.local/schemas/mulgae-run-support-index.v5.schema.json"
+	SupportIndexV4       = "mulgae-run-support-index.v4"
+	SupportIndexV3       = "mulgae-run-support-index.v3"
 )
 
 type ArtifactIdentity struct {

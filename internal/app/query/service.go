@@ -830,6 +830,10 @@ func (service *Service) buildSnapshotReview(
 		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV4Schema)
 		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV4Schema)
 	}
+	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV6 {
+		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV6Schema)
+		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV6Schema)
+	}
 	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV5 {
 		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV5Schema)
 		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV5Schema)

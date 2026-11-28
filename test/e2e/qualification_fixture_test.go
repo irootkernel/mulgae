@@ -308,7 +308,7 @@ func checkQualificationIsolationReadback(t *testing.T, project, session, run str
 		QualificationBlocks []json.RawMessage `json:"qualification_blocks"`
 	}
 	if err != nil || json.Unmarshal(raw, &manifest) != nil ||
-		manifest.SchemaVersion != "mulgae-run-manifest.v5" || manifest.CoverageStatus != "incomplete" ||
+		manifest.SchemaVersion != "mulgae-run-manifest.v6" || manifest.CoverageStatus != "incomplete" ||
 		len(manifest.SelectedRoles) != 2 || len(manifest.Attempts) != 1 || len(manifest.QualificationBlocks) != 1 {
 		t.Fatalf("v5 partial roster: %s (%v)", raw, err)
 	}

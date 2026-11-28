@@ -9,15 +9,17 @@ import (
 	"strings"
 
 	"github.com/irootkernel/mulgae/internal/app/evidence"
+	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 type liveArtistContext struct {
-	task     []byte
-	manifest []byte
-	images   []evidence.LiveBinaryReceipt
-	ready    bool
+	briefSHA256 string
+	task        []byte
+	manifest    []byte
+	images      []evidence.LiveBinaryReceipt
+	ready       bool
 }
 
 // ValidateLiveArtistInputs checks selected artist content during provider-free
@@ -68,7 +70,7 @@ func prepareLiveArtistContext(ctx context.Context, source ports.LiveSourceReader
 		if !file.IsText() {
 			return liveArtistContext{}, fmt.Errorf("live artist: brief is not text")
 		}
-		result.task = file.Bytes()
+		result.task, result.briefSHA256 = file.Bytes(), file.SHA256()
 	}
 	if len(result.task) == 0 && !inputs.Automatic() {
 		return liveArtistContext{}, fmt.Errorf("live artist: brief is missing or empty")
@@ -159,7 +161,7 @@ func prepareLiveArtistContext(ctx context.Context, source ports.LiveSourceReader
 		Status               string   `json:"status"`
 		TaskPath             string   `json:"task_path"`
 		VisualAssets         []visual `json:"visual_assets"`
-	}{"mulgae-live-artist-inputs.v1", identity.SHA256(), status, brief.String(), assets})
+	}{review.LiveArtistInputsSchemaVersion, identity.SHA256(), status, brief.String(), assets})
 	return result, err
 }
 

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -81,6 +80,8 @@ type liveSourceReader struct {
 	runner         Runner
 	root           ports.AnchoredRoot
 	target         ports.LiveSourceTarget
+	stageInventory string
+	leftOID        ports.GitObjectID
 	lease          ports.ProjectBindingLease
 	source         *canonicalRepositorySource
 	rootDir        *canonicalMetadataDirectory
@@ -104,13 +105,35 @@ type liveSourceReader struct {
 	// descriptor-verified metadata walk. The field only lets in-package tests
 	// observe the read; production always uses readCanonicalGitMetadata.
 	readExecutionConfig func(string) ([]byte, error)
-	// beforeReadReopen runs in-package test instrumentation right before the
-	// post-read stability reopen. Production leaves it nil.
+	// beforeReadReopen runs in-package test instrumentation before checking
+	// stability with a fresh descriptor traversal. Production leaves it nil.
 	beforeReadReopen func()
 }
 
 func (adapter *LiveSourceAdapter) OpenLiveSource(ctx context.Context, root ports.AnchoredRoot, selector ports.LiveSourceSelector) (ports.LiveSourceReader, error) {
-	if adapter == nil || ctx == nil || !root.Valid() || !selector.Valid() {
+	if !selector.Valid() {
+		return nil, sourceError(ports.LiveSourceInvalid, fmt.Errorf("invalid source selector"))
+	}
+	reader, err := adapter.openLiveProject(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	if reader.lease == nil && selector.Scope() != domain.LiveSourceWorkspace {
+		return nil, sourceError(ports.LiveSourceRevision, errors.Join(fmt.Errorf("Git source is unavailable"), reader.Close()))
+	}
+	if reader.lease != nil && selector.Scope() == domain.LiveSourceWorkspace {
+		if _, err := reader.RevalidateExecution(ctx); err != nil {
+			return nil, errors.Join(err, reader.Close())
+		}
+	}
+	if err := reader.admit(ctx, selector, nil); err != nil {
+		return nil, errors.Join(err, reader.Close())
+	}
+	return reader, nil
+}
+
+func (adapter *LiveSourceAdapter) openLiveProject(ctx context.Context, root ports.AnchoredRoot) (*liveSourceReader, error) {
+	if adapter == nil || ctx == nil || !root.Valid() {
 		return nil, sourceError(ports.LiveSourceInvalid, fmt.Errorf("invalid source request"))
 	}
 	if err := ctx.Err(); err != nil {
@@ -129,7 +152,7 @@ func (adapter *LiveSourceAdapter) OpenLiveSource(ctx context.Context, root ports
 	if err != nil {
 		return nil, sourceError(ports.LiveSourceUnsafe, err)
 	}
-	fail := func(code ports.LiveSourceErrorCode, cause error) (ports.LiveSourceReader, error) {
+	fail := func(code ports.LiveSourceErrorCode, cause error) (*liveSourceReader, error) {
 		return nil, sourceError(code, errors.Join(cause, reader.Close()))
 	}
 	var rootStat unix.Stat_t
@@ -160,14 +183,8 @@ func (adapter *LiveSourceAdapter) OpenLiveSource(ctx context.Context, root ports
 		}
 	} else if !os.IsNotExist(gitErr) {
 		return fail(ports.LiveSourceUnsafe, gitErr)
-	} else if selector.Scope() != domain.LiveSourceWorkspace {
-		return fail(ports.LiveSourceRevision, fmt.Errorf("Git source is unavailable"))
 	}
 	if err := reader.revalidate(ctx); err != nil {
-		_ = reader.Close()
-		return nil, err
-	}
-	if err := reader.admit(ctx, selector); err != nil {
 		_ = reader.Close()
 		return nil, err
 	}
@@ -320,6 +337,10 @@ func safeExecutionGitConfigKey(key string) bool {
 }
 
 func (reader *liveSourceReader) run(ctx context.Context, args ...string) (Result, error) {
+	return reader.runWithInput(ctx, nil, args...)
+}
+
+func (reader *liveSourceReader) runWithInput(ctx context.Context, input []byte, args ...string) (Result, error) {
 	if err := reader.revalidate(ctx); err != nil {
 		return Result{}, err
 	}
@@ -334,10 +355,12 @@ func (reader *liveSourceReader) run(ctx context.Context, args ...string) (Result
 	} {
 		prefix = append(prefix, "-c", setting)
 	}
-	command := Command{Dir: reader.root.String(), Args: append(prefix, args...)}
-	if len(args) > 0 && (args[0] == "cat-file" || args[0] == "ls-files" || args[0] == "ls-tree" || args[0] == "diff" || args[0] == "diff-tree") {
+	command := Command{Dir: reader.root.String(), Args: append(prefix, args...), metadataInput: input}
+	switch args[0] {
+	case "cat-file", "ls-files", "ls-tree", "diff", "diff-tree", "status":
 		command = command.withSourceSizedStdout()
 	}
+	command.noSubprocesses = args[0] == "status"
 	result, err := reader.runner.Run(ctx, command)
 	if checkErr := reader.revalidate(ctx); checkErr != nil {
 		return Result{}, checkErr
@@ -357,7 +380,7 @@ func (reader *liveSourceReader) resolve(ctx context.Context, revision string) (p
 	return oid, nil
 }
 
-func (reader *liveSourceReader) admit(ctx context.Context, selector ports.LiveSourceSelector) error {
+func (reader *liveSourceReader) admit(ctx context.Context, selector ports.LiveSourceSelector, recorded *ports.RecoverySourceObservation) error {
 	var base, head ports.GitObjectID
 	var changes []ports.LiveSourceChange
 	emptyBase := false
@@ -397,73 +420,19 @@ func (reader *liveSourceReader) admit(ctx context.Context, selector ports.LiveSo
 			}
 		}
 	case domain.LiveSourceStage:
-		if _, err := reader.index(ctx, nil); err != nil {
-			return err
+		_, inventory, indexErr := reader.stageEntries(ctx, nil, true)
+		if indexErr != nil {
+			return indexErr
 		}
-		base, err = reader.resolve(ctx, "HEAD")
-		if err != nil {
-			// Only a verified missing branch is an unborn HEAD. Other failed
-			// resolutions must not become an empty-tree comparison.
-			branch, branchErr := reader.run(ctx, "symbolic-ref", "--quiet", "HEAD")
-			if branchErr != nil {
-				return err
-			}
-			ref := strings.TrimSpace(string(branch.Stdout))
-			if !strings.HasPrefix(ref, "refs/heads/") || strings.ContainsAny(ref, "\x00\r\n") {
-				return err
-			}
-			_, missingErr := reader.run(ctx, "show-ref", "--verify", "--quiet", "--", ref)
-			var exit *exec.ExitError
-			if !errors.As(missingErr, &exit) || exit.ExitCode() != 1 {
-				return err
-			}
-			emptyBase = true
-		}
-	case domain.LiveSourceHead, domain.LiveSourceCommit:
-		revision := "HEAD"
-		if selector.Scope() == domain.LiveSourceCommit {
-			revision = selector.Value()
-		}
-		head, err = reader.resolve(ctx, revision)
+		reader.stageInventory = inventory
+		base, emptyBase, err = reader.stageHead(ctx)
 		if err != nil {
 			return err
 		}
-		if selector.Scope() == domain.LiveSourceCommit {
-			result, err := reader.run(ctx, "rev-list", "--parents", "--no-walk", "-n", "1", head.String())
-			if err != nil {
-				return sourceError(ports.LiveSourceRevision, err)
-			}
-			parents := strings.Fields(string(result.Stdout))
-			if len(parents) == 0 || parents[0] != head.String() {
-				return sourceError(ports.LiveSourceRevision, fmt.Errorf("invalid commit parents"))
-			}
-			emptyBase = len(parents) == 1
-			if !emptyBase {
-				base, err = ports.ParseGitObjectID(parents[1])
-				if err != nil {
-					return sourceError(ports.LiveSourceRevision, err)
-				}
-			}
-		}
-	case domain.LiveSourceDiff:
-		left, right, operator := selector.RangeOperands()
-		base, err = reader.resolve(ctx, left)
+	case domain.LiveSourceHead, domain.LiveSourceCommit, domain.LiveSourceDiff:
+		base, head, emptyBase, err = reader.resolveLiveObjects(ctx, selector, recorded)
 		if err != nil {
 			return err
-		}
-		head, err = reader.resolve(ctx, right)
-		if err != nil {
-			return err
-		}
-		if operator == "..." {
-			result, err := reader.run(ctx, "merge-base", base.String(), head.String())
-			if err != nil {
-				return sourceError(ports.LiveSourceNoMergeBase, err)
-			}
-			base, err = parseObjectID(result.Stdout, "merge base")
-			if err != nil {
-				return sourceError(ports.LiveSourceNoMergeBase, err)
-			}
 		}
 	}
 	reader.target, err = ports.NewLiveSourceTarget(selector, base, head, emptyBase, changes)
@@ -518,7 +487,15 @@ func (reader *liveSourceReader) changedPaths(ctx context.Context) ([]ports.LiveS
 			args = append(args, reader.target.Base().String())
 		}
 	case reader.target.EmptyBase():
-		args = []string{"diff-tree", "--root", "--no-commit-id", "-r", "--name-status", "-z", "--find-renames=50%", "-l0", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", reader.target.Head().String()}
+		paths, err := reader.list(ctx, domain.LiveSourceAfter)
+		if err != nil {
+			return nil, err
+		}
+		changes := make([]ports.LiveSourceChange, 0, len(paths))
+		for _, path := range paths {
+			changes = append(changes, ports.LiveSourceChange{Kind: "added", After: path})
+		}
+		return changes, nil
 	default:
 		args = append(args, reader.target.Base().String(), reader.target.Head().String())
 	}
@@ -672,15 +649,7 @@ func (reader *liveSourceReader) entries(ctx context.Context, side domain.LiveSou
 		}
 		return retained.entries, nil
 	}
-	args := []string{"ls-tree", "-r", "-z", "--full-tree", oid.String()}
-	if path != nil {
-		args = append(args, "--", path.String())
-	}
-	result, err := reader.run(ctx, args...)
-	if err != nil {
-		return nil, sourceError(ports.LiveSourceUnavailable, err)
-	}
-	entries, err := liveObjectEntries(result.Stdout, false, reader.excluded)
+	entries, err := reader.readTreeEntries(ctx, oid, path)
 	if err != nil {
 		return nil, err
 	}
@@ -693,19 +662,49 @@ func (reader *liveSourceReader) entries(ctx context.Context, side domain.LiveSou
 	return entries, nil
 }
 
+func (reader *liveSourceReader) readTreeEntries(ctx context.Context, oid ports.GitObjectID, path *ports.SafeRelativePath) (map[string]ports.GitObjectID, error) {
+	args := []string{"ls-tree", "-r", "-z", "--full-tree", oid.String()}
+	if path != nil {
+		args = append(args, "--", path.String())
+	}
+	result, err := reader.run(ctx, args...)
+	if err != nil {
+		return nil, sourceError(ports.LiveSourceUnavailable, err)
+	}
+	return liveObjectEntries(result.Stdout, false, reader.excluded)
+}
+
 func (reader *liveSourceReader) index(ctx context.Context, path *ports.SafeRelativePath) (map[string]ports.GitObjectID, error) {
+	entries, _, err := reader.stageEntries(ctx, path, false)
+	return entries, err
+}
+
+func (reader *liveSourceReader) stageEntries(ctx context.Context, path *ports.SafeRelativePath, observe bool) (map[string]ports.GitObjectID, string, error) {
 	args := []string{"ls-files", "--stage", "-z", "--"}
 	if path != nil {
 		args = append(args, path.String())
 	}
 	result, err := reader.run(ctx, args...)
 	if err != nil {
-		return nil, sourceError(ports.LiveSourceUnavailable, err)
+		return nil, "", sourceError(ports.LiveSourceUnavailable, err)
 	}
-	return liveObjectEntries(result.Stdout, true, reader.excluded)
+	var inventory []stageInventoryEntry
+	var collect func(stageInventoryEntry)
+	if observe {
+		collect = func(entry stageInventoryEntry) { inventory = append(inventory, entry) }
+	}
+	entries, err := parseLiveObjectEntries(result.Stdout, true, reader.excluded, collect)
+	if err != nil || !observe {
+		return entries, "", err
+	}
+	return entries, stageInventorySHA256(inventory), nil
 }
 
 func liveObjectEntries(data []byte, index bool, excluded func(string) bool) (map[string]ports.GitObjectID, error) {
+	return parseLiveObjectEntries(data, index, excluded, nil)
+}
+
+func parseLiveObjectEntries(data []byte, index bool, excluded func(string) bool, collect func(stageInventoryEntry)) (map[string]ports.GitObjectID, error) {
 	fields, err := liveNULFields(data)
 	if err != nil {
 		return nil, err
@@ -719,6 +718,13 @@ func liveObjectEntries(data []byte, index bool, excluded func(string) bool) (map
 		}
 		if index && parts[2] != "0" {
 			return nil, sourceError(ports.LiveSourceConflict, fmt.Errorf("index has unmerged entries"))
+		}
+		if collect != nil {
+			oid, err := ports.ParseGitObjectID(parts[1])
+			if err != nil || value == "" {
+				return nil, sourceError(ports.LiveSourceInvalid, fmt.Errorf("invalid stage inventory row"))
+			}
+			collect(stageInventoryEntry{path: value, mode: parts[0], oid: oid})
 		}
 		if excluded(value) || parts[0] == "160000" {
 			continue
@@ -940,7 +946,11 @@ func (reader *liveSourceReader) openRegular(path ports.SafeRelativePath) (int, e
 }
 
 func (reader *liveSourceReader) openRegularObserved(path ports.SafeRelativePath) (int, error) {
-	fd, err := reader.openPathObserved(path.String(), false)
+	return reader.openRegularWithParent(path, nil)
+}
+
+func (reader *liveSourceReader) openRegularWithParent(path ports.SafeRelativePath, parent *unix.Stat_t) (int, error) {
+	fd, err := reader.openPathWithParent(path.String(), false, parent)
 	if err != nil {
 		return -1, err
 	}
@@ -969,6 +979,10 @@ func (reader *liveSourceReader) openPath(relative string, directory bool) (int, 
 }
 
 func (reader *liveSourceReader) openPathObserved(relative string, directory bool) (int, error) {
+	return reader.openPathWithParent(relative, directory, nil)
+}
+
+func (reader *liveSourceReader) openPathWithParent(relative string, directory bool, parent *unix.Stat_t) (int, error) {
 	fd, err := unix.Openat(int(reader.rootDir.file.Fd()), ".", unix.O_RDONLY|unix.O_CLOEXEC|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return -1, rootOpenError{err: err}
@@ -981,6 +995,12 @@ func (reader *liveSourceReader) openPathObserved(relative string, directory bool
 		flags := unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
 		if i < len(parts)-1 || directory {
 			flags |= unix.O_DIRECTORY
+		}
+		if i == len(parts)-1 && parent != nil {
+			if err := unix.Fstat(fd, parent); err != nil {
+				_ = unix.Close(fd)
+				return -1, err
+			}
 		}
 		next, openErr := unix.Openat(fd, part, flags, 0)
 		_ = unix.Close(fd)
@@ -1020,7 +1040,8 @@ func (reader *liveSourceReader) readRegularWithLimit(path ports.SafeRelativePath
 }
 
 func (reader *liveSourceReader) readRegularObserved(path ports.SafeRelativePath, limit int64) ([]byte, error) {
-	fd, err := reader.openRegularObserved(path)
+	var originalParent, reopenedParent unix.Stat_t
+	fd, err := reader.openRegularWithParent(path, &originalParent)
 	if err != nil {
 		var rootErr rootOpenError
 		if errors.As(err, &rootErr) {
@@ -1051,13 +1072,13 @@ func (reader *liveSourceReader) readRegularObserved(path ports.SafeRelativePath,
 	if reader.beforeReadReopen != nil {
 		reader.beforeReadReopen()
 	}
-	reopened, err := reader.openRegular(path)
+	reopened, err := reader.openRegularWithParent(path, &reopenedParent)
 	if err != nil {
 		return nil, err
 	}
 	statErr := unix.Fstat(reopened, &after)
 	_ = unix.Close(reopened)
-	if statErr != nil || !sameStableFile(before, after) {
+	if statErr != nil || !sameStableFile(before, after) || !sameNamespaceFile(originalParent, reopenedParent) {
 		return nil, fmt.Errorf("source file namespace changed during read")
 	}
 	return data, nil

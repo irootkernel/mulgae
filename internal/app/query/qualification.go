@@ -8,7 +8,7 @@ import (
 )
 
 func publicationRoleFailures(manifest manifestDTO, roles []Role) ([]domain.RoleFailure, error) {
-	if manifest.SchemaVersion != artifactwire.RunManifestV5 {
+	if !artifactwire.ManifestHasQualificationBlocks(manifest.SchemaVersion) {
 		return nil, nil
 	}
 	failures := make(map[string]manifestFailureDTO, len(manifest.Failures))

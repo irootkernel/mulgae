@@ -1182,10 +1182,7 @@ func (service *Service) readManifestBoundSupportArtifacts(
 		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index is invalid", err)
 	}
 	live := artifactwire.LiveManifestFormat(envelope.SchemaVersion)
-	expectedLiveIndex := artifactwire.SupportIndexV3
-	if artifactwire.ManifestHasRequirementsBinding(envelope.SchemaVersion) {
-		expectedLiveIndex = artifactwire.SupportIndexV4
-	}
+	expectedLiveIndex := artifactwire.LiveSupportIndexVersion(envelope.SchemaVersion)
 	if live && supportIndex.SchemaVersion != expectedLiveIndex || !live && supportIndex.SchemaVersion != artifactwire.SupportIndexV1 && supportIndex.SchemaVersion != artifactwire.SupportIndexV2 {
 		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index schema is invalid", nil)
 	}
@@ -1231,6 +1228,9 @@ func (service *Service) readManifestBoundSupportArtifacts(
 		kind, classifyErr := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path)
 		if classifyErr != nil {
 			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support path invalid", classifyErr)
+		}
+		if kind == ports.RunSupportArtifactSelectiveRecovery && expectedLiveIndex != artifactwire.SupportIndexV5 {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "legacy index declares recovery support", nil)
 		}
 		if (kind == ports.RunSupportArtifactCaptureManifest || kind == ports.RunSupportArtifactCompositeMetadata || kind == ports.RunSupportArtifactSourceFinding) && supportIndex.SchemaVersion != artifactwire.SupportIndexV2 {
 			return nil, publicationFailure("publication.support", domain.FailureArtifact, "capture manifest requires support v2", nil)

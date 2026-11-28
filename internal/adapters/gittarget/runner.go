@@ -29,6 +29,7 @@ type Command struct {
 	Dir               string
 	Args              []string
 	sourceSizedStdout bool
+	noSubprocesses    bool
 	metadataInput     []byte
 }
 
@@ -38,6 +39,7 @@ func (command Command) Clone() Command {
 		Dir:               command.Dir,
 		Args:              cloneStrings(command.Args),
 		sourceSizedStdout: command.sourceSizedStdout,
+		noSubprocesses:    command.noSubprocesses,
 		metadataInput:     cloneBytes(command.metadataInput),
 	}
 }
@@ -214,7 +216,16 @@ func (runner ExecRunner) Run(ctx context.Context, command Command) (Result, erro
 	stdout := cappedBuffer{limit: maxStdout}
 	var sourceStdout bytes.Buffer
 	stderr := cappedBuffer{limit: maxStderr}
-	child := exec.CommandContext(ctx, gitExecutable, command.Args...)
+	executable, args := gitExecutable, command.Args
+	if command.noSubprocesses {
+		executable = "/usr/bin/sandbox-exec"
+		info, err := os.Lstat(executable)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			return Result{}, &CommandInputError{Reason: "pinned Git sandbox is unavailable"}
+		}
+		args = append([]string{"-p", "(version 1) (allow default) (deny process-fork)", "--", gitExecutable}, args...)
+	}
+	child := exec.CommandContext(ctx, executable, args...)
 	child.Dir = command.Dir
 	child.Env = DeterministicEnvironment()
 	if command.metadataInput != nil {

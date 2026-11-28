@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	liveManifestSchema = "https://mulgae.local/schemas/mulgae-run-manifest.v5.schema.json"
-	liveReviewSchema   = "https://mulgae.local/schemas/mulgae-review-artifact.v5.schema.json"
+	liveManifestSchema = "https://mulgae.local/schemas/mulgae-run-manifest.v6.schema.json"
+	liveReviewSchema   = "https://mulgae.local/schemas/mulgae-review-artifact.v6.schema.json"
 )
 
 type liveE2EEnvironment struct {
@@ -999,7 +999,7 @@ func loadLivePublishedWorkflow(t *testing.T, validator *jsonschema.Validator, pr
 	if err := json.Unmarshal(reviewBytes, &review); err != nil {
 		t.Fatalf("decode %s review: %v", command, err)
 	}
-	if manifest.SchemaVersion != "mulgae-run-manifest.v5" || review.SchemaVersion != "mulgae-review-artifact.v5" || manifest.QualificationBlocks == nil || len(manifest.QualificationBlocks) != 0 || manifest.RunID != *envelope.Result.RunID || review.RunID != manifest.RunID || manifest.RunType != command || review.RunType != manifest.RunType {
+	if manifest.SchemaVersion != "mulgae-run-manifest.v6" || review.SchemaVersion != "mulgae-review-artifact.v6" || manifest.QualificationBlocks == nil || len(manifest.QualificationBlocks) != 0 || manifest.RunID != *envelope.Result.RunID || review.RunID != manifest.RunID || manifest.RunType != command || review.RunType != manifest.RunType {
 		t.Fatalf("%s P2 identity mismatch: manifest=%#v review=%#v", command, manifest, review)
 	}
 	if manifest.ExitCode != envelope.Exit.Code || !manifest.Sealed || manifest.PublicationStatus != "committed" || manifest.PublicationAuthority != "P2" || review.PublicationStatus != "committed" {

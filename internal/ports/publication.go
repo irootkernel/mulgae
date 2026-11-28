@@ -601,6 +601,7 @@ const (
 	RunSupportArtifactRequirementsInput   RunSupportArtifactKind = "requirements_input"
 	RunSupportArtifactRequirementsContent RunSupportArtifactKind = "requirements_content"
 	RunSupportArtifactRequirements        RunSupportArtifactKind = "requirements"
+	RunSupportArtifactSelectiveRecovery   RunSupportArtifactKind = "selective_recovery"
 	RunSupportArtifactLiveSource          RunSupportArtifactKind = "live_source"
 	RunSupportArtifactSourceImage         RunSupportArtifactKind = "source_image"
 )
@@ -608,7 +609,7 @@ const (
 // Valid reports whether kind is a closed run-support artifact kind.
 func (kind RunSupportArtifactKind) Valid() bool {
 	switch kind {
-	case RunSupportArtifactCompositeMetadata, RunSupportArtifactSourceFinding, RunSupportArtifactExcerpt, RunSupportArtifactAttemptStatus,
+	case RunSupportArtifactCompositeMetadata, RunSupportArtifactSourceFinding, RunSupportArtifactSelectiveRecovery, RunSupportArtifactExcerpt, RunSupportArtifactAttemptStatus,
 		RunSupportArtifactInitialCandidate, RunSupportArtifactRetryCandidate, RunSupportArtifactRepairedCandidate,
 		RunSupportArtifactExtractedCandidate,
 		RunSupportArtifactInvocationStdout, RunSupportArtifactInvocationStderr,
@@ -882,6 +883,9 @@ func classifyCanonicalRunSupportPathValues(sessionID domain.SessionID, runID dom
 			return RunSupportArtifactRequirementsContent, nil
 		}
 		return "", fmt.Errorf("requirements content path is not canonical")
+	}
+	if relative == artifactwire.SelectiveRecoveryPath {
+		return RunSupportArtifactSelectiveRecovery, nil
 	}
 	if relative == "source/source.json" {
 		return RunSupportArtifactLiveSource, nil

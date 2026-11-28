@@ -675,14 +675,73 @@ func parseRoles(arguments []string, requestID string) (Invocation, error) {
 	}, nil
 }
 
-func parseReview(arguments []string, requestID string) (Invocation, error) {
-	positionals, options, err := parseOptions(arguments, map[string]bool{
+func reviewOptionGrammar() map[string]bool {
+	return map[string]bool{
 		"--workspace": false, "--stage": false, "--head": false,
 		"--diff": true, "--commit": true, "--objective": true,
 		"--roles": true, "--artist-brief": true, "--artist-design-specs": true,
 		"--session": true, "--preflight": false, "--output": true,
 		"--expected-project-binding": true, "--requirements": true,
-	})
+	}
+}
+
+// parseResumeReview is a private syntax seam for provider-free admission
+// fixtures. The public parser never selects this grammar.
+func parseResumeReview(arguments []string) (ReviewRequest, error) {
+	grammar := reviewOptionGrammar()
+	grammar["--resume-run"] = true
+	grammar["--artist-input-mode"] = true
+	positionals, options, err := parseOptions(arguments, grammar)
+	if err != nil {
+		return ReviewRequest{}, err
+	}
+	if len(positionals) != 0 {
+		return ReviewRequest{}, usageError("review accepts no positional arguments")
+	}
+	_, preflight := options["--preflight"]
+	if _, session := options["--session"]; session && preflight {
+		return ReviewRequest{}, usageError("review --preflight cannot import a session")
+	}
+	input := reviewrun.ResumeRequestInput{ParentRunID: options["--resume-run"], Preflight: preflight}
+	for _, flag := range []string{"--workspace", "--stage", "--head", "--diff", "--commit"} {
+		if _, found := options[flag]; found {
+			input.TargetSupplied = true
+		}
+	}
+	_, input.RolesSupplied = options["--roles"]
+	_, input.RequirementsSupplied = options["--requirements"]
+	if value, ok := options["--objective"]; ok {
+		if !validObjective(value) {
+			return ReviewRequest{}, usageError("review objective is malformed")
+		}
+		input.Objective = &value
+	}
+	if value, ok := options["--expected-project-binding"]; ok {
+		input.ExpectedProjectBinding, err = domain.ParseProjectBinding(value)
+		if err != nil {
+			return ReviewRequest{}, fmt.Errorf("%w: %w", ErrUsage, reviewrun.ErrGuardInvalid)
+		}
+	}
+	if value, ok := options["--artist-brief"]; ok {
+		if !validRelativePath(value) {
+			return ReviewRequest{}, usageError("artist brief path is not safe")
+		}
+		input.ArtistBrief = &value
+	}
+	if value, ok := options["--artist-design-specs"]; ok {
+		input.ArtistGlobs, err = parseArtistGlobsCSV(value)
+		if err != nil {
+			return ReviewRequest{}, err
+		}
+	}
+	if value, ok := options["--artist-input-mode"]; ok {
+		input.ArtistMode = &value
+	}
+	return reviewrun.NewResumeRequest(input)
+}
+
+func parseReview(arguments []string, requestID string) (Invocation, error) {
+	positionals, options, err := parseOptions(arguments, reviewOptionGrammar())
 	if err != nil {
 		return Invocation{}, err
 	}

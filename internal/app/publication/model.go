@@ -51,6 +51,9 @@ type SchemaValidator interface {
 // It deliberately has no ReviewID. A ReviewID is supplied only after this
 // pre-publication validation has completed.
 type PreparedCandidate struct {
+	recoveryFormat     bool
+	recoverySupport    []byte
+	recoverySummary    json.RawMessage
 	requirements       *preparedRequirements
 	capturedArchive    []byte
 	sessionID          domain.SessionID
@@ -822,6 +825,10 @@ func (candidate PreparedCandidate) ValidatedCandidateSHA256() string {
 			return ""
 		}
 		write(string(provenanceBytes))
+		if candidate.recoveryFormat {
+			write(artifactwire.SelectiveRecoveryV1)
+			write(string(candidate.recoverySupport))
+		}
 	} else {
 		write("Mulgae-PUBLICATION-CANDIDATE/1")
 	}
@@ -2271,10 +2278,7 @@ func validateBundleSupportIndexForFormat(
 	}
 	validVersion := index.SchemaVersion == artifactwire.SupportIndexV1 || index.SchemaVersion == artifactwire.SupportIndexV2
 	if live != nil {
-		validVersion = index.SchemaVersion == artifactwire.SupportIndexV3
-		if artifactwire.ReviewHasRequirementsBinding(live.SchemaVersion) {
-			validVersion = index.SchemaVersion == artifactwire.SupportIndexV4
-		}
+		validVersion = index.SchemaVersion == artifactwire.LiveSupportIndexVersion(manifestArtifactVersion(*live))
 	}
 	if !validVersion || len(index.Artifacts) != len(expected) {
 		return fmt.Errorf("support index contents are invalid")
@@ -2284,6 +2288,9 @@ func validateBundleSupportIndexForFormat(
 		kind, classifyErr := ports.ClassifyRunSupportArtifactPath(session, run, path)
 		if pathErr != nil || classifyErr != nil || (kind == ports.RunSupportArtifactCaptureManifest && index.SchemaVersion != artifactwire.SupportIndexV2) {
 			return fmt.Errorf("support index artifact path or version is invalid")
+		}
+		if kind == ports.RunSupportArtifactSelectiveRecovery && index.SchemaVersion != artifactwire.SupportIndexV5 {
+			return fmt.Errorf("legacy index declares selective recovery support")
 		}
 		if live == nil && (kind == ports.RunSupportArtifactLiveSource || kind == ports.RunSupportArtifactSourceImage) {
 			return fmt.Errorf("captured support index contains live source evidence")

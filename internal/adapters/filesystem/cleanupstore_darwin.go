@@ -61,7 +61,7 @@ func (store *CleanupStore) Observe(ctx context.Context) (clean.RetentionSnapshot
 	if store == nil || store.publication == nil {
 		return clean.RetentionSnapshot{}, errors.New("cleanup store: publication authority is required")
 	}
-	return store.snapshotLocked(ctx)
+	return store.snapshot(ctx, true)
 }
 
 // WithCleanupTransaction uses PublicationStore's authoritative lock namespace.
@@ -80,7 +80,7 @@ type cleanupTransaction struct{ *CleanupStore }
 
 func (transaction cleanupTransaction) Snapshot(ctx context.Context) (clean.RetentionSnapshot, error) {
 	transaction.coordinationProofs = make(map[string]cleanupCoordinationProof)
-	return transaction.CleanupStore.snapshotLocked(ctx)
+	return transaction.CleanupStore.snapshot(ctx, false)
 }
 func (transaction cleanupTransaction) PersistDryRunPlan(ctx context.Context, plan clean.CleanPlan) error {
 	return transaction.CleanupStore.persistDryRunPlan(ctx, plan)
@@ -126,17 +126,17 @@ func (store *CleanupStore) Snapshot(ctx context.Context) (clean.RetentionSnapsho
 	var snapshot clean.RetentionSnapshot
 	err := store.publication.withLock(ctx, store.root, func() error {
 		var err error
-		snapshot, err = store.snapshotLocked(ctx)
+		snapshot, err = store.snapshot(ctx, false)
 		return err
 	})
 	return snapshot, err
 }
 
-func (store *CleanupStore) snapshotLocked(ctx context.Context) (clean.RetentionSnapshot, error) {
+func (store *CleanupStore) snapshot(ctx context.Context, readOnly bool) (clean.RetentionSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return clean.RetentionSnapshot{}, err
 	}
-	runs, edges, protectedBytes, material, err := store.observeLocked(ctx)
+	runs, edges, protectedBytes, material, err := store.observeRuns(ctx, readOnly)
 	if err != nil {
 		return clean.RetentionSnapshot{}, err
 	}
@@ -297,7 +297,7 @@ func (store *CleanupStore) DeleteTombstoned(ctx context.Context, tombstone clean
 	return unix.Fsync(directory)
 }
 
-func (store *CleanupStore) observeLocked(ctx context.Context) ([]clean.RunObservation, []clean.LineageEdgeObservation, int64, []byte, error) {
+func (store *CleanupStore) observeRuns(ctx context.Context, readOnly bool) ([]clean.RunObservation, []clean.LineageEdgeObservation, int64, []byte, error) {
 	entries, err := os.ReadDir(store.root.String())
 	if err != nil {
 		return nil, nil, 0, nil, err
@@ -344,7 +344,7 @@ func (store *CleanupStore) observeLocked(ctx context.Context) ([]clean.RunObserv
 					if runErr != nil || requestErr != nil {
 						observation.Corrupt = true
 					} else {
-						publication, snapshot, observeErr := store.publication.observeLocked(ctx, request)
+						publication, snapshot, observeErr := store.publication.observePublication(ctx, request, readOnly)
 						if observeErr == nil && publication.ClassifierInput().Observation() == domain.DurableObservationP0None {
 							recovered, recoveryErr := recovery.ReadRetentionMetadata(ctx, lockedRecoveryReader{}, store.publication.validator, run, cleanupMaximumBytes)
 							if recoveryErr != nil {
@@ -439,10 +439,7 @@ func (store *CleanupStore) verifyLiveCleanupSupport(ctx context.Context, run por
 	if err := strictDecodePublicationJSON(indexFile.bytes, &index); err != nil {
 		return err
 	}
-	expectedIndex := artifactwire.SupportIndexV3
-	if artifactwire.ManifestHasRequirementsBinding(manifest.SchemaVersion) {
-		expectedIndex = artifactwire.SupportIndexV4
-	}
+	expectedIndex := artifactwire.LiveSupportIndexVersion(manifest.SchemaVersion)
 	if index.SchemaVersion != expectedIndex || index.Artifacts == nil {
 		return errors.New("cleanup store: invalid live support index")
 	}
@@ -455,8 +452,12 @@ func (store *CleanupStore) verifyLiveCleanupSupport(ctx context.Context, run por
 		if err != nil || seen[item.Path] || !cleanupSHA256(item.SHA256) {
 			return errors.New("cleanup store: invalid live support identity")
 		}
-		if _, err := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path); err != nil {
+		kind, err := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path)
+		if err != nil {
 			return err
+		}
+		if kind == ports.RunSupportArtifactSelectiveRecovery && expectedIndex != artifactwire.SupportIndexV5 {
+			return errors.New("cleanup store: legacy support index declares selective recovery")
 		}
 		seen[item.Path] = true
 		if err := verifyCleanupSupportHash(run.Root(), path, item.SHA256); err != nil {

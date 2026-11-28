@@ -89,6 +89,10 @@ Draft 2020-12 and a canonical
 | `mulgae-run-manifest.v4` | `../examples/run-manifest.v4.valid.json` |
 | `mulgae-review-artifact.v5` | `../examples/review-artifact.v5.valid.json` |
 | `mulgae-run-manifest.v5` | `../examples/run-manifest.v5.valid.json` |
+| `mulgae-review-artifact.v6` | `../examples/review-artifact.v6.valid.json` |
+| `mulgae-run-manifest.v6` | `../examples/run-manifest.v6.valid.json` |
+| `mulgae-run-support-index.v5` | `../examples/run-support-index.v5.valid.json` |
+| `mulgae-selective-recovery.v1` | `../examples/selective-recovery.v1.valid.json` |
 | `mulgae-runtime-run-status.v4` | `../examples/runtime-run-status.v4.valid.json` |
 | `mulgae-run-support-index.v4` | `../examples/run-support-index.v4.valid.json` |
 | `mulgae-command-result.v23` | `../examples/command-result.v23.valid.json` |
@@ -113,7 +117,7 @@ Breaking changes require a new schema version. Current commands emit v26,
 doctor emits v9, provider heartbeat emits v6, and review preflight emits v13.
 Earlier command, doctor, heartbeat, and preflight schemas remain frozen
 for historical validation dependencies. Current live publications use review
-artifact v4, run manifest v4 and `mulgae-run-support-index.v4`; receipt and export v2 bind
+artifact v6, run manifest v6 and `mulgae-run-support-index.v5`. Receipt and export v2 bind
 verified source observations. Historical ordinary, child and composite contracts
 remain readable with their original identity and integrity rules.
 

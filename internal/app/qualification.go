@@ -31,7 +31,7 @@ func QualificationBlockWire(block domain.QualificationBlock) artifactwire.Qualif
 // ValidateQualificationBindings verifies both copies of the roster and checks
 // that blocked roles cannot supply attempts, provenance, or artist evidence.
 func ValidateQualificationBindings(version string, roles []artifactwire.RoleOutcome, blocks *[]artifactwire.QualificationBlock, attempts []artifactwire.ManifestAttempt, production *artifactwire.LiveProductionProvenance, binaryCount int) error {
-	if (version == artifactwire.ReviewArtifactV5) != (blocks != nil) || blocks != nil && *blocks == nil {
+	if artifactwire.ReviewHasQualificationBlocks(version) != (blocks != nil) || blocks != nil && *blocks == nil {
 		return fmt.Errorf("invalid qualification block inventory for publication format")
 	}
 	expected := make([]artifactwire.QualificationBlock, 0)

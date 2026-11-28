@@ -40,6 +40,9 @@ func newPolicyReviewRunService(service RunService, policy RolePolicy) (RunServic
 }
 
 func (service policyReviewRunService) StartReviewRun(ctx context.Context, request Request, root ports.AnchoredRoot) (RunResult, error) {
+	if err := RejectResumeExecution(request); err != nil {
+		return RunResult{}, err
+	}
 	admitted, err := ResolveRequest(request, service.enabled, service.defaults, service.hasDefaults)
 	if err != nil {
 		reason := ErrRoleNotEnabled.Error()
@@ -55,6 +58,9 @@ func (service policyReviewRunService) StartReviewRun(ctx context.Context, reques
 }
 
 func (adapter liveReviewRunAdapter) StartReviewRun(ctx context.Context, request Request, root ports.AnchoredRoot) (RunResult, error) {
+	if err := RejectResumeExecution(request); err != nil {
+		return RunResult{}, err
+	}
 	if ctx == nil || !root.Valid() || !validReviewRunRequest(request) {
 		return RunResult{}, fmt.Errorf("live review: malformed request")
 	}

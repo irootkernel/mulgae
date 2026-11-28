@@ -101,6 +101,8 @@ func TestOrdinaryV5VersionPairsAtStoreAndCleanBoundaries(t *testing.T) {
 			indexReference := members["support_index"].(map[string]any)
 			indexBytes := []byte(`{"schema_version":"mulgae-run-support-index.v4","artifacts":[]}`)
 			indexReference["sha256"] = publicationSHA256(indexBytes)
+			indexPath := mustRelativePath(t, indexReference["path"].(string))
+			writePrivatePublicationTestFile(t, fixture.writer, fixture.run.Root(), indexPath, indexBytes)
 			manifestBytes := cleanupJSON(t, manifest)
 			manifestRecord, err := ports.NewImmutablePublicationArtifact(identity.Manifest().Path(), publicationSHA256(manifestBytes), manifestBytes)
 			if err != nil {
@@ -178,7 +180,7 @@ func TestOrdinaryV5VersionPairsAtStoreAndCleanBoundaries(t *testing.T) {
 			}
 			files := map[ports.SafeRelativePath][]byte{
 				finalRef.Path(): finalBytes, manifestRecord.Path(): manifestBytes, edge.Path(): edge.Bytes(),
-				epochPath: epochBytes, mustRelativePath(t, indexReference["path"].(string)): indexBytes,
+				epochPath: epochBytes,
 			}
 			for path, raw := range files {
 				if mixed && path == finalRef.Path() {

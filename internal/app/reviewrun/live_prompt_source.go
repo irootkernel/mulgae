@@ -93,11 +93,10 @@ func (source *livePromptSource) compile(ctx context.Context, job review.Invocati
 	}
 	// Select the requirements response form after stage-specific contracts so
 	// extraction and reformat repair cannot override it with finding-only JSON.
-	if len(assigned) > 0 {
-		template, err = source.templates.ComposeRequirementsReview(template, source.requirementsLayer)
-		if err != nil {
-			return review.RuntimePrompt{}, err
-		}
+	withArtist := job.Role() == domain.RoleArtist && len(source.artist.manifest) != 0
+	template, err = completeLivePromptTemplate(source.templates, template, source.requirementsLayer, len(assigned) > 0, withArtist)
+	if err != nil {
+		return review.RuntimePrompt{}, err
 	}
 	manifest, err := template.TrustedLayerManifestJSON()
 	if err != nil {
@@ -122,7 +121,7 @@ func (source *livePromptSource) compile(ctx context.Context, job review.Invocati
 		context := prompt.NewPayload(source.projectContext)
 		input.ProjectContext = &context
 	}
-	if job.Role() == domain.RoleArtist && len(source.artist.manifest) != 0 {
+	if withArtist {
 		task, visual := prompt.NewPayload(source.artist.task), prompt.NewPayload(source.artist.manifest)
 		input.TaskRequirements, input.VisualAssetsManifest = &task, &visual
 	}
@@ -151,4 +150,18 @@ func (source *livePromptSource) compile(ctx context.Context, job review.Invocati
 		return review.RuntimePrompt{}, err
 	}
 	return review.RuntimePrompt{Prompt: compiled, Target: source.identity.Bytes(), AdapterProfile: "live-review", AdapterParameters: map[string]string{prompt.TrustedLayerManifestAdapterParameter: manifest}}, nil
+}
+
+func completeLivePromptTemplate(templates review.TemplateSet, template prompt.TrustedTemplate, requirements prompt.TrustedLayer, withRequirements, withArtist bool) (prompt.TrustedTemplate, error) {
+	if withRequirements {
+		var err error
+		template, err = templates.ComposeRequirementsReview(template, requirements)
+		if err != nil {
+			return prompt.TrustedTemplate{}, err
+		}
+	}
+	if withArtist {
+		return review.ComposeLiveArtistInputs(template)
+	}
+	return template, nil
 }

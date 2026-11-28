@@ -2,6 +2,10 @@ package artifactwire
 
 // Independent format axes; callers retain version selection.
 const (
+	ReviewArtifactV6                = "mulgae-review-artifact.v6"
+	ReviewArtifactV6Schema          = "https://mulgae.local/schemas/mulgae-review-artifact.v6.schema.json"
+	RunManifestV6                   = "mulgae-run-manifest.v6"
+	RunManifestV6Schema             = "https://mulgae.local/schemas/mulgae-run-manifest.v6.schema.json"
 	ReviewArtifactV5                = "mulgae-review-artifact.v5"
 	ReviewArtifactV5Schema          = "https://mulgae.local/schemas/mulgae-review-artifact.v5.schema.json"
 	RunManifestV5                   = "mulgae-run-manifest.v5"
@@ -45,6 +49,8 @@ const (
 // LiveOrdinaryPair selects exactly the recognized matching live format pair.
 func LiveOrdinaryPair(review, manifest string) bool {
 	switch review {
+	case ReviewArtifactV6:
+		return manifest == RunManifestV6
 	case ReviewArtifactV3:
 		return manifest == RunManifestV3
 	case ReviewArtifactV4:
@@ -58,7 +64,7 @@ func LiveOrdinaryPair(review, manifest string) bool {
 
 func LiveReviewFormat(version string) bool {
 	switch version {
-	case ReviewArtifactV3, ReviewArtifactV4, ReviewArtifactV5:
+	case ReviewArtifactV3, ReviewArtifactV4, ReviewArtifactV5, ReviewArtifactV6:
 		return true
 	default:
 		return false
@@ -67,7 +73,7 @@ func LiveReviewFormat(version string) bool {
 
 func LiveManifestFormat(version string) bool {
 	switch version {
-	case RunManifestV3, RunManifestV4, RunManifestV5:
+	case RunManifestV3, RunManifestV4, RunManifestV5, RunManifestV6:
 		return true
 	default:
 		return false
@@ -76,7 +82,7 @@ func LiveManifestFormat(version string) bool {
 
 func ReviewHasRequirementsBinding(version string) bool {
 	switch version {
-	case ReviewArtifactV4, ReviewArtifactV5:
+	case ReviewArtifactV4, ReviewArtifactV5, ReviewArtifactV6:
 		return true
 	default:
 		return false
@@ -85,7 +91,7 @@ func ReviewHasRequirementsBinding(version string) bool {
 
 func ManifestHasRequirementsBinding(version string) bool {
 	switch version {
-	case RunManifestV4, RunManifestV5:
+	case RunManifestV4, RunManifestV5, RunManifestV6:
 		return true
 	default:
 		return false
@@ -94,5 +100,23 @@ func ManifestHasRequirementsBinding(version string) bool {
 
 // QualificationPairCompatible only adds the v5 pairing constraint to historical store rules.
 func QualificationPairCompatible(review, manifest string) bool {
-	return review != ReviewArtifactV5 && manifest != RunManifestV5 || LiveOrdinaryPair(review, manifest)
+	return !ReviewHasQualificationBlocks(review) && !ManifestHasQualificationBlocks(manifest) || LiveOrdinaryPair(review, manifest)
+}
+
+func ReviewHasQualificationBlocks(version string) bool {
+	return version == ReviewArtifactV5 || version == ReviewArtifactV6
+}
+
+func ManifestHasQualificationBlocks(version string) bool {
+	return version == RunManifestV5 || version == RunManifestV6
+}
+
+func LiveSupportIndexVersion(manifest string) string {
+	if manifest == RunManifestV6 {
+		return SupportIndexV5
+	}
+	if ManifestHasRequirementsBinding(manifest) {
+		return SupportIndexV4
+	}
+	return SupportIndexV3
 }

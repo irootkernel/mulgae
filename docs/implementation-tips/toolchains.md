@@ -17,6 +17,8 @@ support range is promised; development uses the exact declared version.
 
 ## Setup
 
+Stage reviews require Apple Git 2.43 or later to check for an unborn HEAD with `show-ref --exists` (verified on 2.54).
+
 Install mise explicitly if it is missing:
 
 ```sh

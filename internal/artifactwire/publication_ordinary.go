@@ -119,6 +119,25 @@ type ManifestAttempt struct {
 	InvocationCount  int    `json:"invocation_count"`
 }
 
+type AttemptStatusArtifact struct {
+	Kind             string            `json:"kind"`
+	SecurityRejected bool              `json:"security_rejected"`
+	Artifact         *ArtifactIdentity `json:"artifact,omitempty"`
+}
+
+type AttemptInvocationStatus struct {
+	Sequence  uint64                  `json:"sequence"`
+	Purpose   string                  `json:"purpose"`
+	State     string                  `json:"state"`
+	Artifacts []AttemptStatusArtifact `json:"artifacts"`
+}
+
+type AttemptStatus struct {
+	SchemaVersion string                    `json:"schema_version"`
+	AttemptID     string                    `json:"attempt_id"`
+	Invocations   []AttemptInvocationStatus `json:"invocations"`
+}
+
 type PathPointer struct {
 	Path string `json:"path"`
 }

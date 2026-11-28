@@ -55,6 +55,9 @@ func StartReviewRun(
 	request Request,
 	projectRoot ports.AnchoredRoot,
 ) (RunResult, error) {
+	if err := RejectResumeExecution(request); err != nil {
+		return RunResult{}, err
+	}
 	if nilInterface(reviewRuns) || !projectRoot.Valid() {
 		return RunResult{}, workflowFailure("review.start", domain.FailureInternal, "review application is unavailable", nil)
 	}
@@ -87,6 +90,7 @@ type reviewPreflightComposer func(context.Context, ports.AnchoredRoot) (Prefligh
 type deferredRunService struct {
 	compose          reviewRunComposer
 	composePreflight reviewPreflightComposer
+	resume           *ResumeAdmissionService
 }
 
 func NewDeferredRunService(compose reviewRunComposer) RunService {
@@ -96,14 +100,28 @@ func NewDeferredRunService(compose reviewRunComposer) RunService {
 	return &deferredRunService{compose: compose}
 }
 
-func NewDeferredRunServiceWithPreflight(compose reviewRunComposer, preflight reviewPreflightComposer) RunService {
+func NewDeferredRunServiceWithPreflight(compose reviewRunComposer, preflight reviewPreflightComposer, resume ...ResumeAdmissionService) RunService {
 	if compose == nil || preflight == nil {
 		return NewUnavailableRunService(errors.New("review composition is unavailable"))
 	}
-	return &deferredRunService{compose: compose, composePreflight: preflight}
+	service := &deferredRunService{compose: compose, composePreflight: preflight}
+	if len(resume) != 0 {
+		service.resume = &resume[0]
+	}
+	return service
+}
+
+func (service *deferredRunService) PreflightResume(ctx context.Context, request Request, root ports.AnchoredRoot) (ResumePreflightResult, error) {
+	if service == nil || service.resume == nil {
+		return ResumePreflightResult{}, guardFailure(GuardError("resume_preflight_unavailable"))
+	}
+	return service.resume.PreflightResume(ctx, request, root)
 }
 
 func (service *deferredRunService) StartReviewRun(ctx context.Context, request Request, root ports.AnchoredRoot) (RunResult, error) {
+	if err := RejectResumeExecution(request); err != nil {
+		return RunResult{}, err
+	}
 	composed, err := service.PrepareReviewRun(ctx, root)
 	if err != nil {
 		return RunResult{}, err

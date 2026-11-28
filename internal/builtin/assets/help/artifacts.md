@@ -19,7 +19,7 @@ A new live review uses this logical layout:
   review_<uuidv7>.json
 ```
 
-New live reviews use a v5 artifact and manifest with a v4 support index. They
+New live reviews use a v6 artifact and manifest with a v5 support index. They
 bind live source selection, attempt and provider identity, complete reports,
 verified excerpts and selected raster observations. Earlier v3 live roots
 remain readable.
@@ -52,7 +52,7 @@ private source archives. Cleanup uses native dry-run eligibility and retains
 active, incomplete, corrupt and required-ancestor state. Never delete runtime
 files to simulate recovery or bypass cleanup protection.
 
-Ordinary live reviews use final and manifest v5. Qualification blocks remain in
+Qualification blocks remain in
 the selected roster with a provider and reason, and have no attempt or role
 report. Diagnostic-only status records can identify the same blocked roles
 even when no publication was created.

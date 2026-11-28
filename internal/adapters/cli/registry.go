@@ -22,8 +22,8 @@ const (
 	recoveryCompositeReviewContractURI  = artifactwire.CompositeReviewArtifactV2Schema
 	doctorResultContractURI             = "https://mulgae.local/schemas/mulgae-doctor-result.v9.schema.json"
 	heartbeatResultContractURI          = "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v6.schema.json"
-	runManifestContractURI              = artifactwire.RunManifestV5Schema
-	reviewArtifactContractURI           = artifactwire.ReviewArtifactV5Schema
+	runManifestContractURI              = artifactwire.RunManifestV6Schema
+	reviewArtifactContractURI           = artifactwire.ReviewArtifactV6Schema
 	reviewPreflightContractURI          = "https://mulgae.local/schemas/mulgae-review-preflight.v13.schema.json"
 	providerContractEvidenceContractURI = "https://mulgae.local/schemas/mulgae-provider-contract-evidence.v4.schema.json"
 	cleanPlanContractURI                = "https://mulgae.local/schemas/mulgae-clean-plan.v1.schema.json"

@@ -67,6 +67,7 @@ func (request TargetRequest) Value() string { return request.value }
 
 // Request contains the immutable independent-review fields.
 type Request struct {
+	resume                 *resumeRequest
 	expectedProjectBinding string
 	target                 TargetRequest
 	objective              string

@@ -101,8 +101,8 @@ func requirementsExecutionApplication(t *testing.T, root ports.AnchoredRoot, rea
 		t.Fatal(err)
 	}
 	live, err := reviewrun.NewLiveService(reviewrun.LiveDependencies{
-		Coordination: coordination,
-		Sources:      sources, ReviewerHome: requirementsNeutralHome{root: neutral}, CredentialRoots: []ports.AnchoredRoot{credentials},
+		Coordination: coordination, RecoverySettings: configuredRecoverySettings(policy.config),
+		Sources: sources, ReviewerHome: requirementsNeutralHome{root: neutral}, CredentialRoots: []ports.AnchoredRoot{credentials},
 		Admission: productionLiveRequestAdmission{policy: policy}, Clock: mcpTestClock{}, IDs: ids,
 		Build:     reviewrun.BuildIdentity{Product: "mulgae", Version: "test", Module: "github.com/irootkernel/mulgae", VCSRevision: "fixture"},
 		Authority: factory, Validator: validator, Publication: publisher, PublicationWriter: writer, Templates: templates, Common: common, RequirementsPrompt: requirements,
@@ -382,7 +382,7 @@ func TestRequirementsNonGitEligibilityPreservesObjectiveOnlyExecution(t *testing
 		t.Fatal(err)
 	}
 	support, present := final["requirements_support"]
-	if final["schema_version"] != "mulgae-review-artifact.v5" || !present || support != nil || factory.calls != 0 {
+	if final["schema_version"] != "mulgae-review-artifact.v6" || !present || support != nil || factory.calls != 0 {
 		t.Fatalf("new objective-only publication lost v4/null semantics: %s", raw)
 	}
 }

@@ -226,3 +226,67 @@ type LiveSourceReader interface {
 type LiveSourceOpener interface {
 	OpenLiveSource(context.Context, AnchoredRoot, LiveSourceSelector) (LiveSourceReader, error)
 }
+
+// RecoverySourceObservation is a comparable selection observation separate from
+// the original-source identity. Workspace count equality carries no byte or
+// path guarantee.
+type RecoverySourceObservation struct {
+	selector         LiveSourceSelector
+	base, head, left GitObjectID
+	count            uint64
+	inventory        string
+	git              bool
+	emptyBase        bool
+}
+
+func NewWorkspaceRecoveryObservation(git bool, count uint64) RecoverySourceObservation {
+	return RecoverySourceObservation{selector: LiveSourceSelector{scope: domain.LiveSourceWorkspace}, git: git, count: count}
+}
+
+func NewStageRecoveryObservation(head GitObjectID, inventory string) (RecoverySourceObservation, error) {
+	if err := validateSHA256(inventory); err != nil {
+		return RecoverySourceObservation{}, fmt.Errorf("invalid stage inventory: %w", err)
+	}
+	return RecoverySourceObservation{selector: LiveSourceSelector{scope: domain.LiveSourceStage}, head: head, inventory: inventory, git: true, emptyBase: !head.Valid()}, nil
+}
+
+func NewGitRecoveryObservation(target LiveSourceTarget, left GitObjectID) (RecoverySourceObservation, error) {
+	switch target.Selector().Scope() {
+	case domain.LiveSourceHead, domain.LiveSourceCommit:
+		if left.Valid() {
+			return RecoverySourceObservation{}, fmt.Errorf("unexpected range operand")
+		}
+	case domain.LiveSourceDiff:
+		_, _, operator := target.Selector().RangeOperands()
+		if !left.Valid() || (operator == ".." && left != target.Base()) {
+			return RecoverySourceObservation{}, fmt.Errorf("invalid range operand")
+		}
+	default:
+		return RecoverySourceObservation{}, fmt.Errorf("expected resolved Git target")
+	}
+	return RecoverySourceObservation{selector: target.Selector(), base: target.Base(), head: target.Head(), left: left, git: true, emptyBase: target.EmptyBase()}, nil
+}
+
+func (value RecoverySourceObservation) Selector() LiveSourceSelector { return value.selector }
+func (value RecoverySourceObservation) Base() GitObjectID            { return value.base }
+func (value RecoverySourceObservation) Head() GitObjectID            { return value.head }
+func (value RecoverySourceObservation) Left() GitObjectID            { return value.left }
+func (value RecoverySourceObservation) EmptyBase() bool              { return value.emptyBase }
+func (value RecoverySourceObservation) Git() bool                    { return value.git }
+func (value RecoverySourceObservation) InventorySHA256() string      { return value.inventory }
+func (value RecoverySourceObservation) WorkspaceCount() uint64       { return value.count }
+
+type RecoverySourceReader interface {
+	LiveSourceReader
+	ObserveRecoverySource(context.Context) (RecoverySourceObservation, error)
+}
+
+type RecoveryProjectLease interface {
+	Observation() ProjectBindingObservation
+	OpenRecoverySource(context.Context, RecoverySourceObservation) (RecoverySourceReader, error)
+	Close() error
+}
+
+type RecoverySourceOpener interface {
+	OpenRecoveryProject(context.Context, AnchoredRoot) (RecoveryProjectLease, error)
+}

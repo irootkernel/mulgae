@@ -1,0 +1,21 @@
+{
+  "schema_version": "mulgae-run-support-index.v5",
+  "artifacts": [
+    {
+      "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/attempts/a_019f596a-d045-7432-9230-a3fb8111ab11/status.json",
+      "sha256": "sha256:930bcd08c90a7396ace5640b173c3ba7cef492802cdf704e353db19d05e2cb02"
+    },
+    {
+      "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/source/source.json",
+      "sha256": "sha256:feccc439aca5debd0208adb22aa1df1ab3c43de25dac31033b9f3625f815a68e"
+    },
+    {
+      "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/role-reports/logic.md",
+      "sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    {
+      "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/support/selective-recovery.json",
+      "sha256": "sha256:ad854fe85d34fa55201bbae289eb6c1e70421c19750dd28c8b7ee21ea7e2d517"
+    }
+  ]
+}

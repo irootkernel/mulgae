@@ -6,15 +6,18 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 	"time"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/app/publication"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/validation"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -46,6 +49,7 @@ type LivePublicationCommitter interface {
 }
 
 type LiveDependencies struct {
+	RecoverySettings     map[Family]ProviderRecoverySettings
 	Coordination         *ReviewCoordinator
 	PublicationWriter    ports.SecureFileWriter
 	RequirementsPrompt   prompt.TrustedLayer
@@ -78,6 +82,7 @@ func NewLiveService(dependencies LiveDependencies) (*LiveService, error) {
 	dependencies.ControlPlaneRoots = append([]ports.AnchoredRoot(nil), dependencies.ControlPlaneRoots...)
 	dependencies.ControlPlaneLiterals = append([]ports.AnchoredRoot(nil), dependencies.ControlPlaneLiterals...)
 	dependencies.ProjectContext = append([]byte(nil), dependencies.ProjectContext...)
+	dependencies.RecoverySettings = maps.Clone(dependencies.RecoverySettings)
 	return &LiveService{dependencies: dependencies}, nil
 }
 
@@ -256,6 +261,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	var attempts []publication.AttemptArtifactInput
 	var requirementResults validation.RequirementResults
 	var artist liveArtistContext
+	var recovery *artifactwire.SelectiveRecovery
 	if !source.Target().NoChange() {
 		owner, err = service.dependencies.Coordination.startReview(ctx, ReviewAcquireRequest{Root: request.ArtifactRoot, SessionID: identity.sessionID, RunID: identity.runID}, receipt.RunDeadline())
 		if err != nil {
@@ -297,6 +303,35 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 			execution, err = ports.NewLiveReviewExecutionWithControlPlane(execution, service.dependencies.ControlPlaneRoots, service.dependencies.ControlPlaneLiterals)
 			if err != nil {
 				return Result{}, projectAdmissionFailure(err)
+			}
+		}
+		if service.dependencies.RecoverySettings != nil {
+			reader, ok := source.(ports.RecoverySourceReader)
+			if !ok {
+				return Result{}, liveSourceAdmissionFailure(ports.NewLiveSourceError(ports.LiveSourceUnavailable, fmt.Errorf("recovery observation unavailable")))
+			}
+			observation, err := reader.ObserveRecoverySource(ctx)
+			if err != nil {
+				return Result{}, liveSourceAdmissionFailure(err)
+			}
+			policy, err := buildResumePolicy(currentPlan, resumePolicyMaterials{
+				templates: service.dependencies.Templates, common: service.dependencies.Common, requirements: service.dependencies.RequirementsPrompt,
+				projectContext: service.dependencies.ProjectContext, guide: service.dependencies.ReviewerHome.Guide(), settings: service.dependencies.RecoverySettings,
+			}, request.HasObjective, requirements.Requirements())
+			if err != nil {
+				return Result{}, publicationCandidateFailure(err)
+			}
+			inputs, err := recoveryInputIdentities(request, requirements, artist)
+			if err != nil {
+				return Result{}, publicationCandidateFailure(err)
+			}
+			recovery = &artifactwire.SelectiveRecovery{
+				SchemaVersion: artifactwire.SelectiveRecoveryV1, SessionID: identity.sessionID.String(), RunID: identity.runID.String(),
+				SourceIdentitySHA256: sourceIdentity.SHA256(), Source: coreapp.RecoverySourceWire(observation), Policy: policy, Inputs: inputs,
+			}
+			if binding.Valid() {
+				value := binding.String()
+				recovery.ProjectBinding = &value
 			}
 		}
 		if err := diagnostics.observeRunEvent(ctx, domain.DiagnosticQualificationStarted, "qualification", "admit", ""); err != nil {
@@ -476,7 +511,11 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 				return Result{}, err
 			}
 		}
-		for _, capture := range runtime.DrainCaptures() {
+		captures := runtime.DrainCaptures()
+		if recovery != nil {
+			recovery.Execution = executionRecovery(qualifiedPlan, executionReceipt, summaries)
+		}
+		for _, capture := range captures {
 			for _, artifact := range capture.Artifacts() {
 				attempts = append(attempts, publication.AttemptArtifactInput{AttemptID: capture.AttemptID(), InvocationSequence: capture.Sequence(), Artifact: artifact})
 			}
@@ -510,6 +549,12 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	}
 	if request.HasRequirements {
 		candidate, err = publication.WithRequirements(candidate, requirementResults)
+		if err != nil {
+			return Result{}, publicationCandidateFailure(err)
+		}
+	}
+	if service.dependencies.RecoverySettings != nil {
+		candidate, err = publication.WithSelectiveRecovery(candidate, recovery)
 		if err != nil {
 			return Result{}, publicationCandidateFailure(err)
 		}

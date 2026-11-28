@@ -1,0 +1,119 @@
+{
+  "schema_version": "mulgae-run-manifest.v6",
+  "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf",
+  "run_id": "r_019f596a-cfe4-7c9c-b82e-7149158243ba",
+  "run_type": "review",
+  "state": "failed",
+  "sealed": true,
+  "created_at": "2026-07-13T03:00:00.5Z",
+  "started_at": "2026-07-13T03:00:00.5Z",
+  "completed_at": "2026-07-13T03:00:00.5Z",
+  "mulgae_version": "test",
+  "immutable_lineage": {
+    "parent_run_id": null,
+    "source_run_id": null,
+    "source_review_id": null,
+    "source_finding_ref": null,
+    "replay_mode": null,
+    "lineage_edge_path": "store/lineage-edges/e_019f596a-d174-7321-b920-c2d312c82cc2.json",
+    "lineage_edge_sha256": "sha256:cd1dd092d3de2036d40a064b61f0fbc1e1706836a7ccdaa163c0fba52b8daf97"
+  },
+  "target": {
+    "manifest_path": "source/source.json",
+    "source_identity_sha256": "sha256:87baffbf5aebb20121d9176136272bf300e23b78c4203c0061f9b64e819a750f"
+  },
+  "selected_roles": [
+    "logic",
+    "security"
+  ],
+  "required_roles": [
+    "logic"
+  ],
+  "attempts": [
+    {
+      "attempt_id": "a_019f596a-d045-7432-9230-a3fb8111ab11",
+      "role": "logic",
+      "provider_instance": "grok-logic",
+      "selected_as": "primary",
+      "state": "succeeded",
+      "parse_state": "valid",
+      "validation_state": "valid",
+      "path": "attempts/a_019f596a-d045-7432-9230-a3fb8111ab11/status.json",
+      "invocation_count": 1
+    }
+  ],
+  "content_verdict": "no_findings",
+  "coverage_status": "incomplete",
+  "structured_extraction_status": "structured",
+  "publication_status": "committed",
+  "ci_decision": "fail",
+  "ci_reason_codes": [
+    "required_role_incomplete"
+  ],
+  "persisted_journal_state": "manifest_committed",
+  "durable_observation_class": "P2_COMMITTED",
+  "derived_publication_status": "committed",
+  "publication_authority": "P2",
+  "recovery_journal": {
+    "expected_staged": {
+      "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/publication/staged/review_019f596a-d174-7321-b920-c2d312c82cc2.json.tmp",
+      "sha256": "sha256:7af5324069b5df71fb0bbe8cd8e261daa95f23d91c43edebf545e1428016cfea"
+    },
+    "expected_final": {
+      "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/review_019f596a-d174-7321-b920-c2d312c82cc2.json",
+      "sha256": "sha256:7af5324069b5df71fb0bbe8cd8e261daa95f23d91c43edebf545e1428016cfea"
+    },
+    "validated_candidate_sha256": "sha256:625f6b32f5faae08bd3d5e0f28666095c271f5a3e6a1f7cca575f48a8cdeff81"
+  },
+  "composite_identity": {
+    "manifest": {
+      "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/manifest.json"
+    },
+    "lineage_edge": {
+      "path": "store/lineage-edges/e_019f596a-d174-7321-b920-c2d312c82cc2.json",
+      "sha256": "sha256:cd1dd092d3de2036d40a064b61f0fbc1e1706836a7ccdaa163c0fba52b8daf97"
+    },
+    "epoch": {
+      "path": "store/epochs/epoch_00000000000000000001.json"
+    },
+    "support_index": {
+      "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/support/index.json",
+      "sha256": "sha256:8951a449f05e33237dc7b823ab31072f79e20b8bb02900540996c8f4f7b35706"
+    }
+  },
+  "recovery_action": "reconstruct_completed_status",
+  "final_review": {
+    "review_id": "019f596a-d174-7321-b920-c2d312c82cc2",
+    "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/review_019f596a-d174-7321-b920-c2d312c82cc2.json",
+    "sha256": "sha256:7af5324069b5df71fb0bbe8cd8e261daa95f23d91c43edebf545e1428016cfea"
+  },
+  "role_reports": [
+    {
+      "role": "logic",
+      "path": "role-reports/logic.md",
+      "sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "byte_length": 10,
+      "provider_instance": "grok-logic",
+      "attempt_id": "a_019f596a-d045-7432-9230-a3fb8111ab11",
+      "content_type": "text/markdown",
+      "transport": "staged_file"
+    }
+  ],
+  "failures": [],
+  "warnings": [],
+  "exit_code": 4,
+  "requirements_support": null,
+  "qualification_blocks": [
+    {
+      "role": "security",
+      "provider_instance": "zcode-security",
+      "provider_family": "zcode",
+      "class": "auth",
+      "reason_code": "login_required"
+    }
+  ],
+  "recovery_support": {
+    "path": "support/selective-recovery.json",
+    "sha256": "sha256:ad854fe85d34fa55201bbae289eb6c1e70421c19750dd28c8b7ee21ea7e2d517"
+  }
+}

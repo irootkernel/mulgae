@@ -1,0 +1,207 @@
+{
+  "schema_version": "mulgae-selective-recovery.v1",
+  "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf",
+  "run_id": "r_019f596a-cfe4-7c9c-b82e-7149158243ba",
+  "project_binding": "sha256:aba0bf3012ea92cfa4883c4cde27ece5af96e7fd33c476ee9995ec74756cd81f",
+  "source_identity_sha256": "sha256:87baffbf5aebb20121d9176136272bf300e23b78c4203c0061f9b64e819a750f",
+  "source": {
+    "basis": "workspace_count",
+    "scope": "workspace",
+    "operand": "",
+    "change_count": 1
+  },
+  "policy": {
+    "descriptor_version": 1,
+    "roster": [
+      {
+        "role": "logic",
+        "required": true,
+        "route": {
+          "provider_family": "grok",
+          "provider_instance": "grok-logic"
+        },
+        "requested_model": {
+          "mode": "inherited",
+          "value": null
+        },
+        "requested_effort": {
+          "mode": "inherited",
+          "value": null
+        }
+      },
+      {
+        "role": "security",
+        "required": false,
+        "route": {
+          "provider_family": "zcode",
+          "provider_instance": "zcode-security"
+        },
+        "requested_model": {
+          "mode": "inherited",
+          "value": null
+        },
+        "requested_effort": {
+          "mode": "inherited",
+          "value": null
+        }
+      }
+    ],
+    "ci": {
+      "request_changes_fails": true,
+      "degraded_review_fails": true,
+      "incomplete_review_fails": true,
+      "request_changes_at_or_above": "high"
+    },
+    "extraction": {
+      "enabled": true,
+      "policy_version": 1,
+      "role_max_invocations": 2,
+      "run_max_invocations": 14
+    },
+    "project_context_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reviewer_guide": {
+      "id": "review:shared-guide",
+      "version": "1",
+      "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+    },
+    "prompt_templates": [
+      {
+        "role": "logic",
+        "purpose": "initial",
+        "template_id": "builtin:template/live-review/logic",
+        "template_version": "1",
+        "layers": [
+          {
+            "id": "review:shared-guide",
+            "version": "1",
+            "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+          }
+        ]
+      },
+      {
+        "role": "logic",
+        "purpose": "retry",
+        "template_id": "builtin:template/live-review/logic",
+        "template_version": "1",
+        "layers": [
+          {
+            "id": "review:shared-guide",
+            "version": "1",
+            "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+          }
+        ]
+      },
+      {
+        "role": "logic",
+        "purpose": "repair",
+        "template_id": "builtin:template/live-review/logic",
+        "template_version": "1",
+        "layers": [
+          {
+            "id": "review:shared-guide",
+            "version": "1",
+            "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+          }
+        ]
+      },
+      {
+        "role": "logic",
+        "purpose": "extract",
+        "template_id": "builtin:template/live-review/logic",
+        "template_version": "1",
+        "layers": [
+          {
+            "id": "review:shared-guide",
+            "version": "1",
+            "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+          }
+        ]
+      },
+      {
+        "role": "security",
+        "purpose": "initial",
+        "template_id": "builtin:template/live-review/security",
+        "template_version": "1",
+        "layers": [
+          {
+            "id": "review:shared-guide",
+            "version": "1",
+            "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+          }
+        ]
+      },
+      {
+        "role": "security",
+        "purpose": "retry",
+        "template_id": "builtin:template/live-review/security",
+        "template_version": "1",
+        "layers": [
+          {
+            "id": "review:shared-guide",
+            "version": "1",
+            "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+          }
+        ]
+      },
+      {
+        "role": "security",
+        "purpose": "repair",
+        "template_id": "builtin:template/live-review/security",
+        "template_version": "1",
+        "layers": [
+          {
+            "id": "review:shared-guide",
+            "version": "1",
+            "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+          }
+        ]
+      },
+      {
+        "role": "security",
+        "purpose": "extract",
+        "template_id": "builtin:template/live-review/security",
+        "template_version": "1",
+        "layers": [
+          {
+            "id": "review:shared-guide",
+            "version": "1",
+            "sha256": "sha256:83ca68be6227af2feb15f227485ed18aff8ecae99416a4bd6df3be1b5e8059b4"
+          }
+        ]
+      }
+    ]
+  },
+  "inputs": {
+    "objective_sha256": null,
+    "requirements": null,
+    "artist": null
+  },
+  "execution": {
+    "max_workers": 1,
+    "max_active_lanes": 1,
+    "run_deadline_ns": 120000000000,
+    "roles": [
+      {
+        "role": "logic",
+        "provider_instance": "grok-logic",
+        "timeout_ns": 60000000000
+      }
+    ],
+    "invocations": [
+      {
+        "role": "logic",
+        "attempt_id": "a_019f596a-d045-7432-9230-a3fb8111ab11",
+        "invocation_sequence": 1,
+        "purpose": "initial",
+        "observed_model": {
+          "state": "unavailable",
+          "value": null
+        },
+        "observed_effort": {
+          "state": "unavailable",
+          "value": null
+        }
+      }
+    ]
+  }
+}

@@ -70,6 +70,7 @@ func composeReviewRuns(
 	}
 	service, err := reviewrun.NewLiveService(reviewrun.LiveDependencies{
 		Coordination:       coordination,
+		RecoverySettings:   configuredRecoverySettings(graph.policy.config),
 		RequirementsPrompt: requirementsPrompt, PublicationWriter: writer,
 		Sources: graph.liveSources, ReviewerHome: graph.reviewerHome, CredentialRoots: graph.credentialRoots,
 		ControlPlaneRoots:    graph.controlPlaneRoots,
@@ -134,6 +135,9 @@ func composeReviewPreflight(ctx context.Context, catalog ports.ContractCatalog, 
 }
 
 func (service *rootCleaningReviewRunService) StartReviewRun(ctx context.Context, request reviewrun.Request, root ports.AnchoredRoot) (result reviewrun.RunResult, err error) {
+	if err := reviewrun.RejectResumeExecution(request); err != nil {
+		return result, err
+	}
 	if service == nil || service.inner == nil || service.graph == nil {
 		return reviewrun.RunResult{}, fmt.Errorf("review composition: unavailable composed service")
 	}
@@ -463,13 +467,9 @@ func (source *configuredProductionCandidateSource) providerSettings() (zcodeMode
 	if source == nil {
 		return "", "", "", ""
 	}
-	if provider := source.config.Providers.ZCode; provider != nil {
-		zcodeModel, zcodeReasoningEffort = provider.Model, provider.ReasoningEffort
-	}
-	if provider := source.config.Providers.Grok; provider != nil {
-		grokModel, grokReasoningEffort = provider.Model, provider.ReasoningEffort
-	}
-	return zcodeModel, zcodeReasoningEffort, grokModel, grokReasoningEffort
+	settings := configuredRecoverySettings(source.config)
+	zcode, grok := settings[reviewrun.FamilyZCode], settings[reviewrun.FamilyGrok]
+	return zcode.Model, zcode.Effort, grok.Model, grok.Effort
 }
 
 func (source *configuredProductionCandidateSource) newHeartbeatCandidate(ctx context.Context, workspace ports.WorkspaceSnapshotIdentity, family reviewrun.Family) (reviewrun.QualifiedRunCandidate, error) {

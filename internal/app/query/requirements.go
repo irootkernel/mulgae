@@ -95,7 +95,7 @@ func verifyRequirementsSupport(ctx context.Context, validator SchemaValidator, r
 		return nil, err
 	}
 	v4 := artifactwire.ReviewHasRequirementsBinding(final.SchemaVersion)
-	if v4 != (indexVersion == artifactwire.SupportIndexV4) {
+	if v4 != (indexVersion == artifactwire.SupportIndexV4 || indexVersion == artifactwire.SupportIndexV5) {
 		return nil, fmt.Errorf("requirements support index version mismatch")
 	}
 	availability := domain.AssessmentUnavailable

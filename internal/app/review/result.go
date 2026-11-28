@@ -158,7 +158,7 @@ func (templates TemplateSet) ComposeRootReview(role domain.Role, objective *prom
 		if err := objective.Lint().Err(); err != nil {
 			return prompt.TrustedTemplate{}, fmt.Errorf("review templates: objective: %w", err)
 		}
-		layer, err := prompt.NewTrustedLayer("review:objective", "1", objective.Bytes())
+		layer, err := objectiveTrustedLayer(objective.Bytes())
 		if err != nil {
 			return prompt.TrustedTemplate{}, fmt.Errorf("review templates: objective: %w", err)
 		}
@@ -166,6 +166,10 @@ func (templates TemplateSet) ComposeRootReview(role domain.Role, objective *prom
 	}
 	layers = append(layers, templates.JSONOutput())
 	return prompt.ComposeTrustedTemplate("builtin:template/root-review/"+string(role), "1", layers...)
+}
+
+func objectiveTrustedLayer(raw []byte) (prompt.TrustedLayer, error) {
+	return prompt.NewTrustedLayer("review:objective", "1", raw)
 }
 
 // ComposeRootReviewRepair appends the frozen repair contract and canonical plan

@@ -145,7 +145,22 @@ func (candidate PreparedCandidate) assembleBoundMembers(
 	excerpts []ports.ImmutablePublicationArtifact,
 	roleReports func() []manifestRoleReportWire,
 ) (PublicationBundle, error) {
-	supportIndex, err := buildRunSupportIndex(paths.supportIndex, excerpts)
+	var indexVersion string
+	if candidate.recoveryFormat {
+		indexVersion = artifactwire.SupportIndexV5
+		if len(candidate.recoverySupport) != 0 {
+			member, err := candidate.recoveryArtifact()
+			if err != nil {
+				return PublicationBundle{}, err
+			}
+			schema, _ := ports.ParseAssetID(artifactwire.SelectiveRecoveryV1Schema)
+			if err := validator.Validate(ctx, schema, member.Bytes()); err != nil {
+				return PublicationBundle{}, err
+			}
+			excerpts = append(excerpts, member)
+		}
+	}
+	supportIndex, err := buildRunSupportIndexWithVersion(paths.supportIndex, excerpts, indexVersion)
 	if err != nil {
 		return PublicationBundle{}, buildFailure(domain.DiagnosticPhasePublicationPersistence, domain.DiagnosticCausePublicationSerializationFailed, err)
 	}
@@ -154,7 +169,11 @@ func (candidate PreparedCandidate) assembleBoundMembers(
 	if err != nil {
 		return PublicationBundle{}, buildFailure(domain.DiagnosticPhasePublicationFinalReview, domain.DiagnosticCausePublicationSerializationFailed, err)
 	}
-	finalSchema, err := ports.ParseAssetID(artifactwire.ReviewArtifactV5Schema)
+	finalSchemaURI := artifactwire.ReviewArtifactV5Schema
+	if candidate.recoveryFormat {
+		finalSchemaURI = artifactwire.ReviewArtifactV6Schema
+	}
+	finalSchema, err := ports.ParseAssetID(finalSchemaURI)
 	if err != nil {
 		return PublicationBundle{}, fmt.Errorf("publication build: final schema asset: %w", err)
 	}
@@ -178,12 +197,34 @@ func (candidate PreparedCandidate) assembleBoundMembers(
 	if err != nil {
 		return PublicationBundle{}, buildFailure(domain.DiagnosticPhasePublicationManifest, domain.DiagnosticCausePublicationSerializationFailed, err)
 	}
-	manifestSchema, err := ports.ParseAssetID(artifactwire.RunManifestV5Schema)
+	manifestSchemaURI := artifactwire.RunManifestV5Schema
+	if candidate.recoveryFormat {
+		manifestSchemaURI = artifactwire.RunManifestV6Schema
+	}
+	manifestSchema, err := ports.ParseAssetID(manifestSchemaURI)
 	if err != nil {
 		return PublicationBundle{}, fmt.Errorf("publication build: manifest schema asset: %w", err)
 	}
 	if err := validator.Validate(ctx, manifestSchema, cloneBytes(manifestBytes)); err != nil {
 		return PublicationBundle{}, buildFailure(domain.DiagnosticPhasePublicationManifest, domain.DiagnosticCausePublicationSchemaFailed, fmt.Errorf("publication build: run manifest schema validation: %w", err))
+	}
+	if candidate.recoveryFormat {
+		root, _ := ports.NewAnchoredRoot("/")
+		run, err := ports.NewPublicationRun(root, candidate.sessionID, candidate.runID)
+		if err != nil {
+			return PublicationBundle{}, err
+		}
+		_, err = coreapp.ValidateOrdinaryRecovery(ctx, validator, run, finalBytes, manifestBytes, supportIndex.Bytes(), func(path string) ([]byte, error) {
+			for _, member := range excerpts {
+				if member.Path().String() == path {
+					return member.Bytes(), nil
+				}
+			}
+			return nil, fmt.Errorf("missing candidate support")
+		})
+		if err != nil {
+			return PublicationBundle{}, err
+		}
 	}
 	manifest, err := immutableArtifact(paths.manifest, manifestBytes)
 	if err != nil {
@@ -485,6 +526,10 @@ func (candidate PreparedCandidate) buildNormalizedFindingExcerpts(excerptsDir st
 type runSupportIndexWire = artifactwire.SupportIndex
 
 func buildRunSupportIndex(path ports.SafeRelativePath, artifacts []ports.ImmutablePublicationArtifact) (ports.ImmutablePublicationArtifact, error) {
+	return buildRunSupportIndexWithVersion(path, artifacts, "")
+}
+
+func buildRunSupportIndexWithVersion(path ports.SafeRelativePath, artifacts []ports.ImmutablePublicationArtifact, format string) (ports.ImmutablePublicationArtifact, error) {
 	identities := make([]artifactIdentityWire, 0, len(artifacts))
 	seen := make(map[string]struct{}, len(artifacts))
 	for _, artifact := range artifacts {
@@ -512,6 +557,9 @@ func buildRunSupportIndex(path ports.SafeRelativePath, artifacts []ports.Immutab
 			version = artifactwire.SupportIndexV4
 		}
 	}
+	if format != "" {
+		version = format
+	}
 	bytes, err := marshalCanonical(runSupportIndexWire{SchemaVersion: version, Artifacts: identities})
 	if err != nil {
 		return ports.ImmutablePublicationArtifact{}, fmt.Errorf("publication build: serialize support index: %w", err)
@@ -523,31 +571,11 @@ func buildRunSupportIndex(path ports.SafeRelativePath, artifacts []ports.Immutab
 	return artifact, nil
 }
 
-type attemptArtifactWire struct {
-	Kind             string                `json:"kind"`
-	SecurityRejected bool                  `json:"security_rejected"`
-	Artifact         *artifactIdentityWire `json:"artifact,omitempty"`
-}
-
-type attemptInvocationStatusWire struct {
-	Sequence  uint64                `json:"sequence"`
-	Purpose   string                `json:"purpose"`
-	State     string                `json:"state"`
-	Artifacts []attemptArtifactWire `json:"artifacts"`
-}
-
-type attemptStatusWire struct {
-	SchemaVersion string                        `json:"schema_version"`
-	AttemptID     string                        `json:"attempt_id"`
-	Invocations   []attemptInvocationStatusWire `json:"invocations"`
-}
-
 func (candidate PreparedCandidate) buildAttemptArtifacts() ([]ports.ImmutablePublicationArtifact, error) {
 	artifacts := make([]ports.ImmutablePublicationArtifact, 0)
 	for _, role := range candidate.roles {
 		for _, attempt := range role.attempts {
-			status := attemptStatusWire{SchemaVersion: "mulgae-attempt-status.v1", AttemptID: attempt.id.String()}
-			hasCapture := false
+			status := artifactwire.AttemptStatus{SchemaVersion: "mulgae-attempt-status.v1", AttemptID: attempt.id.String()}
 			repairOrdinal := 0
 			retryOrdinal := 0
 			extractOrdinal := 0
@@ -561,16 +589,15 @@ func (candidate PreparedCandidate) buildAttemptArtifacts() ([]ports.ImmutablePub
 				if invocation.purpose == domain.InvocationExtract {
 					extractOrdinal++
 				}
-				if len(invocation.artifacts) == 0 {
+				if len(invocation.artifacts) == 0 && !candidate.recoveryFormat {
 					continue
 				}
-				hasCapture = true
-				item := attemptInvocationStatusWire{
+				item := artifactwire.AttemptInvocationStatus{
 					Sequence: invocation.sequence, Purpose: string(invocation.purpose), State: string(invocation.state),
-					Artifacts: make([]attemptArtifactWire, 0, len(invocation.artifacts)),
+					Artifacts: make([]artifactwire.AttemptStatusArtifact, 0, len(invocation.artifacts)),
 				}
 				for _, capture := range invocation.artifacts {
-					wire := attemptArtifactWire{Kind: string(capture.kind), SecurityRejected: capture.securityRejected}
+					wire := artifactwire.AttemptStatusArtifact{Kind: string(capture.kind), SecurityRejected: capture.securityRejected}
 					if !capture.securityRejected {
 						var path ports.SafeRelativePath
 						var err error
@@ -603,7 +630,7 @@ func (candidate PreparedCandidate) buildAttemptArtifacts() ([]ports.ImmutablePub
 				}
 				status.Invocations = append(status.Invocations, item)
 			}
-			if !hasCapture {
+			if len(status.Invocations) == 0 {
 				continue
 			}
 			statusBytes, err := marshalCanonical(status)
@@ -638,9 +665,14 @@ func (candidate PreparedCandidate) buildFinalBytes(
 			break
 		}
 	}
+	version := artifactwire.ReviewArtifactV5
+	if candidate.recoveryFormat {
+		version = artifactwire.ReviewArtifactV6
+	}
 	return marshalCanonical(finalReviewWire{
+		RecoverySupport:     candidate.recoveryBinding(),
 		RequirementsSupport: candidate.requirementsBinding(),
-		SchemaVersion:       artifactwire.ReviewArtifactV5,
+		SchemaVersion:       version,
 		SessionID:           candidate.sessionID.String(),
 		RunID:               candidate.runID.String(),
 		ReviewID:            reviewID.String(),
@@ -670,7 +702,7 @@ func (candidate PreparedCandidate) buildFinalBytes(
 		Limitations:  append([]string{}, candidate.limits...),
 		Provenance: provenanceWire{
 			AggregationPath: aggregationPath, FinalValidationPath: finalValidationPath, ManifestPath: "manifest.json",
-			Production: nil, LiveProduction: candidate.liveProvenanceWire(),
+			Production: nil, LiveProduction: candidate.liveProvenanceWire(), RecoverySourceComparison: candidate.recoverySummary,
 		},
 	})
 }
@@ -686,10 +718,15 @@ func (candidate PreparedCandidate) buildManifestBytesWithRoleReports(
 	roleReports []manifestRoleReportWire,
 ) ([]byte, error) {
 	blocks := candidate.qualificationBlocks()
+	version := artifactwire.RunManifestV5
+	if candidate.recoveryFormat {
+		version = artifactwire.RunManifestV6
+	}
 	return marshalCanonical(runManifestWire{
+		RecoverySupport:            candidate.recoveryBinding(),
 		QualificationBlocks:        &blocks,
 		RequirementsSupport:        candidate.requirementsBinding(),
-		SchemaVersion:              artifactwire.RunManifestV5,
+		SchemaVersion:              version,
 		SessionID:                  candidate.sessionID.String(),
 		RunID:                      candidate.runID.String(),
 		RunType:                    string(candidate.publicationLineage().runType),
@@ -1111,11 +1148,12 @@ type currentEvidenceWire struct {
 }
 
 type provenanceWire struct {
-	AggregationPath     string                        `json:"aggregation_path"`
-	FinalValidationPath string                        `json:"final_validation_path"`
-	ManifestPath        string                        `json:"manifest_path"`
-	Production          *productionProvenanceWire     `json:"production,omitempty"`
-	LiveProduction      *liveProductionProvenanceWire `json:"live_production,omitempty"`
+	RecoverySourceComparison json.RawMessage               `json:"recovery_source_comparison,omitempty"`
+	AggregationPath          string                        `json:"aggregation_path"`
+	FinalValidationPath      string                        `json:"final_validation_path"`
+	ManifestPath             string                        `json:"manifest_path"`
+	Production               *productionProvenanceWire     `json:"production,omitempty"`
+	LiveProduction           *liveProductionProvenanceWire `json:"live_production,omitempty"`
 }
 
 type productionProvenanceWire = artifactwire.ProductionProvenance
@@ -1129,6 +1167,7 @@ type followupOutcomeWire struct {
 }
 
 type finalReviewWire struct {
+	RecoverySupport            json.RawMessage       `json:"recovery_support,omitempty"`
 	RequirementsSupport        *artifactIdentityWire `json:"requirements_support,omitempty"`
 	SchemaVersion              string                `json:"schema_version"`
 	SessionID                  string                `json:"session_id"`
@@ -1180,6 +1219,7 @@ type finalReviewIdentityWire = artifactwire.FinalReviewIdentity
 type manifestFailureWire = artifactwire.ManifestFailure
 
 type runManifestWire struct {
+	RecoverySupport            json.RawMessage                    `json:"recovery_support,omitempty"`
 	QualificationBlocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks,omitempty"`
 	RequirementsSupport        *artifactIdentityWire              `json:"requirements_support,omitempty"`
 	SchemaVersion              string                             `json:"schema_version"`

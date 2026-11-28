@@ -64,12 +64,12 @@ func TestRetainedLiveGoldenBytes(t *testing.T) {
 			}
 			actual, want := publicationGoldenVectorLines(t, bundle), publicationGoldenVectors[family.name]
 			if len(actual) != len(want) {
-				t.Fatal("current version dropped a retained member")
+				t.Fatal("v5 writer fixture dropped a retained member")
 			}
 			for i, line := range actual {
 				oldFields, newFields := strings.Fields(want[i]), strings.Fields(line)
 				if len(oldFields) != 3 || len(newFields) != 3 || oldFields[0] != newFields[0] || oldFields[1] != newFields[1] {
-					t.Fatal("current version changed retained member identity/order")
+					t.Fatal("v5 writer fixture changed retained member identity/order")
 				}
 				versionBound := i < 7 || strings.HasSuffix(newFields[1], "/support/index.json")
 				if !versionBound && line != want[i] {
@@ -89,14 +89,14 @@ func TestRetainedLiveGoldenBytes(t *testing.T) {
 					expected = artifactwire.RunManifestV5
 				}
 				if string(value["schema_version"]) != `"`+expected+`"` || string(value["requirements_support"]) != "null" {
-					t.Fatal("current producer lost v5/explicit-null expectation")
+					t.Fatal("v5 writer fixture lost explicit-null expectation")
 				}
 			}
 			for _, member := range bundle.SupportArtifacts() {
 				if strings.HasSuffix(member.Path().String(), "/support/index.json") {
 					var index runSupportIndexWire
 					if err := json.Unmarshal(member.Bytes(), &index); err != nil || index.SchemaVersion != artifactwire.SupportIndexV4 {
-						t.Fatal("current support index lost v4 expectation")
+						t.Fatal("v5 writer fixture lost its v4 support index")
 					}
 				}
 			}

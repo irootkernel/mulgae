@@ -954,6 +954,13 @@ pair and after shared strict-object changes. Keep the corpus, its tests and
 provenance unchanged. The extracted query/report mechanics preserve their
 acceptance sets; other parsers and provider protocol tolerance are unchanged.
 
+For the ordinary recovery checkpoint, exercise workspace count, stage index
+and resolved-object comparisons with isolated Git fixtures. Cover a visible
+epoch without post-sync evidence and a prepared or visible v6 tuple with
+invalid recovery support. Use the attached MCP and CLI fixtures to check
+request discovery and rejection at this checkpoint. Compile the live-tagged
+fixtures with `./dev go vet -tags live_e2e ./test/e2e`.
+
 ## Historical compatibility corpus
 
 `internal/testsupport/historical/testdata/corpus.json` records synthetic, fixed

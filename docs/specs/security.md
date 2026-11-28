@@ -412,6 +412,20 @@ failures never authorize repair or publication.
 
 Mulgae output remains advisory after every technical check passes.
 
+### Ordinary recovery support
+
+Mulgae captures recovery metadata from admitted sources and the configured
+roster before any provider qualifies. Workspace status runs with the Git
+configuration allowlist and an independent subprocess restriction that blocks
+filter processes. Counted files pass descriptor-relative no-follow checks.
+A provider-free eligibility check compares the observed project binding before
+opening any recorded Git object.
+
+The read-only parent reader opens existing store locks. It requires a matching
+post-sync journal before it accepts a visible epoch as committed. Interrupted
+ordinary publications validate the recovery support inside the transaction
+lock before epoch installation or adoption.
+
 ## Historical composite evidence isolation
 
 Retained composites bind copied source findings, available evidence, source receipts

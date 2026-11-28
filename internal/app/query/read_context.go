@@ -2,8 +2,10 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"math"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/capture"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -23,19 +25,22 @@ import (
 // never attached to the Service, and a new request, including an MCP
 // continuation, verifies freshly.
 type readContext struct {
-	service      *Service
-	byRun        map[string]*contextRun
-	order        []*contextRun
-	walking      *contextRun
-	recoverySeen map[string]struct{}
+	retainRecoveryInputs bool
+	service              *Service
+	byRun                map[string]*contextRun
+	order                []*contextRun
+	walking              *contextRun
+	recoverySeen         map[string]struct{}
 }
 
 // contextRun is one publication consumed inside a read context.
 type contextRun struct {
-	requirements *verifiedRequirements
-	run          ports.PublicationRun
-	stage        string
-	binding      observedRun
+	recovery             *artifactwire.SelectiveRecovery
+	recoveryRequirements []byte
+	requirements         *verifiedRequirements
+	run                  ports.PublicationRun
+	stage                string
+	binding              observedRun
 
 	review        CommittedReview
 	hasReview     bool
@@ -227,7 +232,7 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 	if err != nil || kind != ports.RunSupportArtifactSupportIndex {
 		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "support index path is not canonical", err)
 	}
-	artifact, err := context.boundArtifact(ctx, node, path, ref.SHA256, context.service.maxReadBytes)
+	artifact, err := context.boundArtifact(ctx, node, path, ref.SHA256, math.MaxInt64-1)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +241,17 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "support index decode failed", err)
 	}
 	live := review.liveSource != nil
-	if live && index.SchemaVersion != artifactwire.SupportIndexV3 && index.SchemaVersion != artifactwire.SupportIndexV4 || !live && index.SchemaVersion != artifactwire.SupportIndexV1 && index.SchemaVersion != artifactwire.SupportIndexV2 {
+	currentRecovery := false
+	if live {
+		manifest, err := decodeManifestDTO(review.ManifestBytes())
+		if err != nil {
+			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed manifest decode failed", err)
+		}
+		currentRecovery = manifest.SchemaVersion == artifactwire.RunManifestV6
+	}
+	if live && (currentRecovery && index.SchemaVersion != artifactwire.SupportIndexV5 ||
+		!currentRecovery && index.SchemaVersion != artifactwire.SupportIndexV3 && index.SchemaVersion != artifactwire.SupportIndexV4) ||
+		!live && index.SchemaVersion != artifactwire.SupportIndexV1 && index.SchemaVersion != artifactwire.SupportIndexV2 {
 		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "support index is invalid", nil)
 	}
 	// Empty artifacts is schema-valid for provider-free no-change publications.
@@ -252,6 +267,9 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 		}
 		if (kind == ports.RunSupportArtifactCaptureManifest || kind == ports.RunSupportArtifactCompositeMetadata || kind == ports.RunSupportArtifactSourceFinding) && index.SchemaVersion != artifactwire.SupportIndexV2 {
 			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "capture manifest requires support index v2", nil)
+		}
+		if kind == ports.RunSupportArtifactSelectiveRecovery && !currentRecovery {
+			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "legacy index declares recovery support", nil)
 		}
 		if !live && (kind == ports.RunSupportArtifactLiveSource || kind == ports.RunSupportArtifactSourceImage) {
 			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "historical support contains live source authority", nil)
@@ -282,6 +300,32 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 		requirements, err := verifyRequirementsSupport(ctx, context.service.validator, run, review, artifacts, index.SchemaVersion)
 		if err != nil {
 			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed requirements support is invalid", err)
+		}
+		if currentRecovery {
+			if err := context.service.validator.Validate(ctx, requiredSchemaAsset(artifactwire.SupportIndexV5Schema), artifact.Bytes()); err != nil {
+				return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "recovery index schema is invalid", err)
+			}
+			prefix := artifactwire.RunPath(run.SessionID().String(), run.RunID().String(), "")
+			recovery, err := coreapp.ValidateOrdinaryRecovery(ctx, context.service.validator, run, review.FinalBytes(), review.ManifestBytes(), artifact.Bytes(), func(path string) ([]byte, error) {
+				member, ok := artifacts[path]
+				if !ok {
+					return nil, fmt.Errorf("required support is missing")
+				}
+				bytes := member.Bytes()
+				if path == prefix+artifactwire.SelectiveRecoveryPath {
+					return bytes, context.service.validator.Validate(ctx, requiredSchemaAsset(artifactwire.SelectiveRecoveryV1Schema), bytes)
+				}
+				return bytes, nil
+			})
+			if err != nil {
+				return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "ordinary recovery support is invalid", err)
+			}
+			if context.retainRecoveryInputs {
+				node.recovery = recovery
+				if recovery != nil && recovery.Inputs.Requirements != nil {
+					node.recoveryRequirements = artifacts[prefix+recovery.Inputs.Requirements.Path].Bytes()
+				}
+			}
 		}
 		node.requirements = requirements
 		node.index = identities

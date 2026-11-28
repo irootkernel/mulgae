@@ -255,6 +255,7 @@ type AttemptCapture struct {
 
 func (capture AttemptCapture) AttemptID() domain.AttemptID { return capture.attemptID }
 func (capture AttemptCapture) Sequence() uint64            { return capture.sequence }
+
 func (capture AttemptCapture) Artifacts() []ports.CapturedAttemptArtifact {
 	return append([]ports.CapturedAttemptArtifact(nil), capture.artifacts...)
 }
@@ -454,7 +455,8 @@ func (runtime *ProviderInvocationRuntime) Capture(attemptID domain.AttemptID, se
 }
 
 func cloneAttemptCapture(capture AttemptCapture) AttemptCapture {
-	return AttemptCapture{attemptID: capture.attemptID, sequence: capture.sequence, artifacts: append([]ports.CapturedAttemptArtifact(nil), capture.artifacts...)}
+	capture.artifacts = append([]ports.CapturedAttemptArtifact(nil), capture.artifacts...)
+	return capture
 }
 
 // RuntimeArtifacts returns defensive source snapshots in attempt then invocation

@@ -167,6 +167,11 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 	}
 	build, buildErr := buildIdentityFrom(info, overrides.Version, overrides.Revision)
 	startupInspector := environment.NewStartupDiscoveryInspector(os.Getenv("PATH"), root)
+	resumeAdmission, err := composeResumeAdmission(publicationStore, validator, catalog, gitAdapter)
+	if err != nil {
+		writeDiagnostic(stderr, "mulgae: recovery admission is unavailable\n")
+		return 10
+	}
 	reviewRuns := reviewrun.NewDeferredRunServiceWithPreflight(func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.RunService, error) {
 		if buildErr != nil {
 			return nil, unavailableBuildMetadata(buildErr)
@@ -174,7 +179,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		return composeReviewRuns(reviewContext, build, reviewRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore)
 	}, func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.PreflightService, error) {
 		return composeReviewPreflight(reviewContext, catalog, reviewRoot, gitAdapter)
-	})
+	}, resumeAdmission)
 	heartbeats := deferredHeartbeatService{clock: clock, compose: func(heartbeatContext context.Context, heartbeatRoot ports.AnchoredRoot) (*productionRuntimeGraph, error) {
 		if buildErr != nil {
 			return nil, unavailableBuildMetadata(buildErr)

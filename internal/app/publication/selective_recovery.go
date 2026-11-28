@@ -1,0 +1,60 @@
+package publication
+
+import (
+	"encoding/json"
+	"fmt"
+
+	coreapp "github.com/irootkernel/mulgae/internal/app"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
+	"github.com/irootkernel/mulgae/internal/ports"
+)
+
+// WithSelectiveRecovery sets the current ordinary publication format. Legacy
+// fixture builders can still construct exact earlier artifacts.
+func WithSelectiveRecovery(candidate PreparedLiveCandidate, doc *artifactwire.SelectiveRecovery) (PreparedLiveCandidate, error) {
+	if (doc == nil) != candidate.candidate.noChange || candidate.candidate.target.live == nil || candidate.candidate.recoveryFormat {
+		return PreparedLiveCandidate{}, fmt.Errorf("invalid selective recovery attachment")
+	}
+	candidate.candidate.recoveryFormat = true
+	candidate.candidate.recoverySummary = json.RawMessage("null")
+	if doc == nil {
+		return candidate, nil
+	}
+	if doc.SessionID != candidate.SessionID().String() || doc.RunID != candidate.RunID().String() {
+		return PreparedLiveCandidate{}, fmt.Errorf("selective recovery attachment has a different run identity")
+	}
+	raw, err := coreapp.EncodeSelectiveRecovery(*doc)
+	if err != nil {
+		return PreparedLiveCandidate{}, err
+	}
+	if _, err := coreapp.DecodeSelectiveRecovery(raw); err != nil {
+		return PreparedLiveCandidate{}, err
+	}
+	candidate.candidate.recoverySupport = raw
+	summary, err := json.Marshal(artifactwire.RecoverySourceSummary{
+		Basis: doc.Source.Basis, WorkspaceChangeCount: doc.Source.Count,
+	})
+	if err != nil {
+		return PreparedLiveCandidate{}, err
+	}
+	candidate.candidate.recoverySummary = summary
+	return candidate, nil
+}
+
+func (candidate PreparedCandidate) recoveryBinding() json.RawMessage {
+	if !candidate.recoveryFormat {
+		return nil
+	}
+	if len(candidate.recoverySupport) == 0 {
+		return json.RawMessage("null")
+	}
+	value, _ := json.Marshal(artifactwire.ArtifactIdentity{
+		Path: artifactwire.SelectiveRecoveryPath, SHA256: coreapp.RecoveryDigest(candidate.recoverySupport),
+	})
+	return value
+}
+
+func (candidate PreparedCandidate) recoveryArtifact() (ports.ImmutablePublicationArtifact, error) {
+	path := mustPublicationPath(artifactwire.RunPath(candidate.sessionID.String(), candidate.runID.String(), artifactwire.SelectiveRecoveryPath))
+	return immutableArtifact(path, candidate.recoverySupport)
+}
