@@ -14,13 +14,14 @@ import (
 
 // RunResultInput carries the typed terminal facts returned by a RunService.
 type RunResultInput struct {
+	SelectedRoles        []domain.Role
 	SessionID            domain.SessionID
 	RunID                domain.RunID
 	RunManifestURI       ports.SafeRelativePath
 	ReviewArtifactURI    ports.SafeRelativePath
 	TerminalExit         domain.OperationalExitDecision
 	Coverage             domain.CoverageStatus
-	TerminalFailures     []ProviderExecutionFailure
+	TerminalFailures     []TerminalProviderFailure
 	RoleReports          []RoleReportURI
 	Binding              domain.ProjectBinding
 	SourceIdentitySHA256 string
@@ -33,7 +34,8 @@ type RunResult struct{ input RunResultInput }
 // NewRunResult freezes terminal facts. StartReviewRun verifies a service result
 // before returning it to any transport.
 func NewRunResult(input RunResultInput) RunResult {
-	input.TerminalFailures = append([]ProviderExecutionFailure(nil), input.TerminalFailures...)
+	input.SelectedRoles = append([]domain.Role(nil), input.SelectedRoles...)
+	input.TerminalFailures = append([]TerminalProviderFailure(nil), input.TerminalFailures...)
 	input.RoleReports = append([]RoleReportURI(nil), input.RoleReports...)
 	return RunResult{input: input}
 }
@@ -52,8 +54,12 @@ func (result RunResult) CoverageStatus() domain.CoverageStatus { return result.i
 func (result RunResult) RoleReportURIs() []RoleReportURI {
 	return append([]RoleReportURI(nil), result.input.RoleReports...)
 }
-func (result RunResult) TerminalProviderFailures() []ProviderExecutionFailure {
-	return append([]ProviderExecutionFailure(nil), result.input.TerminalFailures...)
+func (result RunResult) SelectedRoles() []domain.Role {
+	return append([]domain.Role(nil), result.input.SelectedRoles...)
+}
+
+func (result RunResult) TerminalProviderFailures() []TerminalProviderFailure {
+	return append([]TerminalProviderFailure(nil), result.input.TerminalFailures...)
 }
 
 func (result RunResult) Validate() error {
@@ -83,7 +89,22 @@ func (result RunResult) Validate() error {
 	if !coverage.Valid() || (coverage == domain.CoverageIncomplete) != (result.TerminalExit().Code() == domain.ExitIncompleteCoverage) {
 		return errors.New("invalid review result coverage")
 	}
+	selected := make(map[domain.Role]bool, len(result.input.SelectedRoles))
+	for _, role := range result.input.SelectedRoles {
+		if !role.Valid() || selected[role] {
+			return errors.New("invalid review result selected roles")
+		}
+		selected[role] = true
+	}
+	failed := make(map[domain.Role]bool, len(result.input.TerminalFailures))
 	for _, failure := range result.input.TerminalFailures {
+		if failed[failure.Role()] || len(selected) > 0 && !selected[failure.Role()] {
+			return errors.New("invalid review result terminal failure role")
+		}
+		if failure.qualification.Valid() && (len(selected) == 0 || seen[string(failure.Role())] || coverage != domain.CoverageIncomplete) {
+			return errors.New("invalid review result qualification block")
+		}
+		failed[failure.Role()] = true
 		if err := failure.validate(); err != nil {
 			return fmt.Errorf("invalid review terminal provider failure: %w", err)
 		}
@@ -144,7 +165,7 @@ func newRunResultFromLive(result Result) (RunResult, error) {
 			continue
 		}
 	}
-	if len(successful)+len(failures) != len(result.Coordinator().RoleSummaries()) {
+	if len(successful)+len(failures) != len(result.Coordinator().RoleSummaries())+len(result.blocks) {
 		return RunResult{}, errors.New("review run: incomplete terminal role attribution")
 	}
 	roleReportURIs, err := projectRoleReportURIsFromReviewRun(result, successful)
@@ -163,7 +184,7 @@ func newRunResultFromLive(result Result) (RunResult, error) {
 		SessionID: result.SessionID(), RunID: result.RunID(),
 		RunManifestURI: manifestURI, ReviewArtifactURI: reviewURI,
 		TerminalExit: terminalExit, Coverage: result.CoverageStatus(),
-		TerminalFailures: failures, RoleReports: roleReportURIs,
+		TerminalFailures: failures, RoleReports: roleReportURIs, SelectedRoles: result.selectedRoles,
 		Binding: result.LiveProjectBinding(), SourceIdentitySHA256: result.SourceIdentitySHA256(),
 		Guarded: result.Guarded(),
 	}), nil

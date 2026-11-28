@@ -156,6 +156,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	}
 	var diagnostics *runtimeDiagnosticLifecycle
 	var coordinated review.CoordinatorResult
+	var blocks []domain.QualificationBlock
 	defer func() {
 		err = errors.Join(err, finishCleanup(), dispositionErr)
 		if !sourceClosed {
@@ -181,7 +182,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 			result = Result{}
 		}
 		summary, _ := coordinationDiagnosticSummary(err)
-		finalized, finalizeErr := diagnostics.finalize(callerCtx, state, cause, phase, uri, coordinated, summary)
+		finalized, finalizeErr := diagnostics.finalize(callerCtx, state, cause, phase, uri, coordinated, blocks, summary)
 		if finalizeErr != nil {
 			result = Result{}
 			err = NewAllocatedRunIdentityError(diagnostics.identity.sessionID, diagnostics.identity.runID, errors.Join(err, finalizeErr))
@@ -316,13 +317,26 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 			}
 		}
 		if err != nil {
+			blocks = qualificationBlocksFromError(err)
+			if callerErr := callerCtx.Err(); callerErr != nil {
+				return Result{}, errors.Join(err, callerErr)
+			}
 			for _, observation := range qualificationObservationsFromError(err) {
 				if diagnosticErr := diagnostics.observeQualificationCandidate(ctx, observation); diagnosticErr != nil {
-					return Result{}, diagnosticErr
+					return Result{}, errors.Join(err, diagnosticErr)
 				}
 			}
 			if diagnosticErr := diagnostics.observeRunEvent(ctx, domain.DiagnosticQualificationRejected, "qualification", "admit", ""); diagnosticErr != nil {
-				return Result{}, diagnosticErr
+				return Result{}, errors.Join(err, diagnosticErr)
+			}
+			var outcome *qualificationOutcomeError
+			if providerCompletionKnown && errors.As(err, &outcome) && outcome.allBlocked && !qualificationHasIndependentProtection(err) {
+				if _, _, bindErr := partitionQualifiedPlan(plan, blocks); bindErr != nil {
+					return Result{}, protectedQualificationError(bindErr)
+				}
+				if terminalErr := terminalExecutionFailure("", 0, qualificationTerminalFailures(blocks)); terminalErr != nil {
+					return Result{}, terminalErr
+				}
 			}
 			return Result{}, err
 		}
@@ -348,12 +362,23 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 			}
 			return Result{}, fmt.Errorf("live review: qualified role planner unavailable")
 		}
-		qualifiedPlan, err := planner.PlanSelectedRoles(ctx, request.Selection.Roles())
-		if err != nil || !reflect.DeepEqual(qualifiedPlan, plan) {
-			if diagnosticErr := diagnostics.observeRunEvent(ctx, domain.DiagnosticQualificationRejected, "qualification", "admit", ""); diagnosticErr != nil {
-				return Result{}, diagnosticErr
-			}
-			return Result{}, errors.Join(fmt.Errorf("live review: qualified plan differs from admitted plan"), err)
+		if outcome, ok := qualified.(interface {
+			QualificationBlocks() []domain.QualificationBlock
+		}); ok {
+			blocks = outcome.QualificationBlocks()
+		}
+		executablePlan, admittedRoles, err := partitionQualifiedPlan(plan, blocks)
+		if err != nil {
+			return Result{}, protectedQualificationError(err)
+		}
+		qualifiedPlan, err := planner.PlanSelectedRoles(ctx, admittedRoles)
+		if err != nil || !reflect.DeepEqual(qualifiedPlan, executablePlan) {
+			diagnosticErr := diagnostics.observeRunEvent(ctx, domain.DiagnosticQualificationRejected, "qualification", "admit", "")
+			return Result{}, errors.Join(protectedQualificationError(fmt.Errorf("live review: qualified plan differs from admitted plan: %w", err)), diagnosticErr)
+		}
+		executionReceipt, err := validatePlan(qualifiedPlan, admittedRoles)
+		if err != nil {
+			return Result{}, protectedQualificationError(err)
 		}
 		if err := diagnostics.observeRunEvent(ctx, domain.DiagnosticQualificationSucceeded, "qualification", "admit", ""); err != nil {
 			return Result{}, err
@@ -391,7 +416,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		}
 		defer runtime.DrainRuntimeArtifactsForRun(identity.runID)
 		defer runtime.DiscardInitialInputsForRun(identity.runID)
-		coordinator, err := review.NewCoordinatorWithRuntimeDiagnostics(service.dependencies.Clock, runIDs, runtime, plan.MaxWorkers, receipt, diagnostics.Sink())
+		coordinator, err := review.NewCoordinatorWithRuntimeDiagnostics(service.dependencies.Clock, runIDs, runtime, qualifiedPlan.MaxWorkers, executionReceipt, diagnostics.Sink())
 		if err != nil {
 			return Result{}, classifyReviewPreparationFailure(ctx, diagnostics, ReviewPreparationCoordinator, err)
 		}
@@ -404,21 +429,34 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		if err != nil {
 			return Result{}, err
 		}
-		run, err := newRootReviewRun(identity, runTarget, plan.Assignments)
+		run, err := newRootReviewRun(identity, runTarget, qualifiedPlan.Assignments)
 		if err != nil {
 			return Result{}, err
 		}
 		if err := owner.preparationFailure(preparation, nil); err != nil {
 			return Result{}, err
 		}
-		if err := owner.admitExecution(receipt.RunDeadline()); err != nil {
+		if err := owner.admitExecution(executionReceipt.RunDeadline()); err != nil {
 			return Result{}, err
 		}
 		cancelPreparation()
 		ctx = owner.workContext()
-		coordinated, err = coordinator.ExecuteRun(ctx, &run, plan.Assignments, plan.Threshold, plan.Policy)
+		coordinated, err = coordinator.ExecuteRun(ctx, &run, qualifiedPlan.Assignments, plan.Threshold, plan.Policy)
 		if err != nil {
 			return Result{}, classifyCoordinatorExecutionFailure(ctx, diagnostics, err)
+		}
+		summaries := coordinated.RoleSummaries()
+		if len(summaries) != len(admittedRoles) {
+			return Result{}, protectedQualificationError(errors.New("review coordinator returned an incomplete admitted roster"))
+		}
+		summarized := make(map[domain.Role]bool, len(summaries))
+		for _, summary := range summaries {
+			summarized[summary.Role()] = true
+		}
+		for _, role := range admittedRoles {
+			if !summarized[role] {
+				return Result{}, protectedQualificationError(errors.New("review coordinator role differs from admitted roster"))
+			}
 		}
 		if err := screened.DetectorError(); err != nil {
 			return Result{}, err
@@ -426,11 +464,14 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		if screened.Blocked() {
 			return Result{}, projectAdmissionFailure(fmt.Errorf("provider packet rejected"))
 		}
-		if err := CoordinatorExecutionFailure(coordinated); err != nil {
+		if err := callerCtx.Err(); err != nil {
+			return Result{}, errors.Join(err, coordinatorTerminalFailure(coordinated, blocks))
+		}
+		if err := coordinatorTerminalFailure(coordinated, blocks); err != nil {
 			return Result{}, err
 		}
 		if request.HasRequirements {
-			requirementResults, err = runtime.RequirementsResult(plan.Extraction)
+			requirementResults, err = runtime.RequirementsResult(plan.Extraction, blocks)
 			if err != nil {
 				return Result{}, err
 			}
@@ -457,7 +498,12 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 		sort.Slice(roles, func(i, j int) bool { return roleOrdinal(roles[i]) < roleOrdinal(roles[j]) })
 		candidate, err = publication.PrepareLiveNoChangeCandidate(identity.sessionID, identity.runID, source.Target(), roles, plan.Threshold, provenance)
 	} else {
-		candidate, err = publication.PrepareLiveCandidate(publication.LiveCandidateInput{Result: coordinated, Target: source.Target(), SeverityThreshold: plan.Threshold, Provenance: provenance, AttemptArtifacts: attempts, BinaryEvidence: artist.images})
+		for _, block := range blocks {
+			if block.Role() == domain.RoleArtist {
+				artist.images = nil
+			}
+		}
+		candidate, err = publication.PrepareLiveCandidate(publication.LiveCandidateInput{ConfiguredAssignments: plan.Assignments, QualificationBlocks: blocks, Result: coordinated, Target: source.Target(), SeverityThreshold: plan.Threshold, Provenance: provenance, AttemptArtifacts: attempts, BinaryEvidence: artist.images})
 	}
 	if err != nil {
 		return Result{}, publicationCandidateFailure(err)
@@ -489,6 +535,7 @@ func (service *LiveService) Execute(ctx context.Context, request LiveRequest) (r
 	if err == nil {
 		result.projectBinding, result.sourceIdentity = binding, sourceIdentity.SHA256()
 		result.guarded = request.ExpectedProjectBinding.String() != ""
+		result.blocks, result.selectedRoles = blocks, request.Selection.Roles()
 	}
 	return result, err
 }

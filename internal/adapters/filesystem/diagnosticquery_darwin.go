@@ -152,6 +152,9 @@ func decodeDiagnosticRunStatus(data []byte, sessionID domain.SessionID, runID do
 	if err := rejectLegacyDiagnosticStatus(data); err != nil {
 		return ports.RuntimeDiagnosticRunStatus{}, fmt.Errorf("diagnostic query: %w", err)
 	}
+	if err := rejectDuplicatePublicationJSONKeys(data); err != nil {
+		return ports.RuntimeDiagnosticRunStatus{}, err
+	}
 	var wire runtimeDiagnosticRunStatusWire
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -184,8 +187,13 @@ func decodeDiagnosticRunStatus(data []byte, sessionID domain.SessionID, runID do
 			return ports.RuntimeDiagnosticRunStatus{}, fmt.Errorf("diagnostic query: invalid P2 URI")
 		}
 	}
+	rows, err := diagnosticRoleFailures(wire)
+	if err != nil {
+		return ports.RuntimeDiagnosticRunStatus{}, err
+	}
 	input := ports.RuntimeDiagnosticRunStatusInput{
-		SessionID: sessionID, RunID: runID, State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt,
+		RoleFailures: rows,
+		SessionID:    sessionID, RunID: runID, State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt,
 		CompletedAt: completedAt, HasCompletedAt: hasCompletedAt, SelectedRoles: wire.SelectedRoles,
 		RolePathTotal: wire.RolePathTotal, RolePathCompleted: wire.RolePathCompleted, RolePathFailed: wire.RolePathFailed,
 		LastSequence: wire.LastSequence, TerminalCause: wire.TerminalCause, TerminalPhase: wire.TerminalPhase, P2URI: p2URI,

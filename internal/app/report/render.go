@@ -143,7 +143,7 @@ func reportFinalFromCommitted(review query.CommittedReview) (reportFinalDTO, err
 	}
 	final := reportFinalDTO{CreatedAt: metadata.CreatedAt, SchemaVersion: metadata.SchemaVersion, SessionID: review.SessionID().String(), RunID: review.RunID().String(), ReviewID: review.ReviewID().String(), RunType: string(review.RunType()), Target: reportTargetDTO{ContentSHA256: review.TargetSHA256(), ManifestPath: "target/target-manifest.json"}, ImmutableLineage: reportLineageDTO{LineageEdgePath: review.LineageEdgePath().String(), LineageEdgeSHA256: review.LineageEdgeSHA256()}, ContentVerdict: string(review.ContentVerdict()), CoverageStatus: string(review.CoverageStatus()), StructuredExtractionStatus: string(review.StructuredExtractionStatus()), PublicationStatus: string(review.PublicationStatus()), CIDecision: string(review.CIDecision()), CIReasonCodes: metadata.CIReasonCodes, SeverityThreshold: reportSeverityDTO{RequestChangesAtOrAbove: string(review.RequestChangesThreshold()), PolicySource: "root_review"}, RoleOutcomes: []reportRoleDTO{}, Findings: []reportFindingDTO{}, Limitations: []string{}, Provenance: reportProvenanceDTO{ManifestPath: "manifest.json"}}
 	if review.SourceIdentitySHA256() != "" {
-		// Query has already verified the v3 final and its indexed source support.
+		// Query has already verified the live final and its indexed source support.
 		final.Target = metadata.Target
 		final.Validation = metadata.Validation
 		final.SeverityThreshold = metadata.SeverityThreshold
@@ -155,6 +155,10 @@ func reportFinalFromCommitted(review query.CommittedReview) (reportFinalDTO, err
 		provider, hasProvider := role.ProviderInstance()
 		selected, hasSelected := role.SelectedVia()
 		item := reportRoleDTO{Role: string(role.Name()), Required: role.Required(), Outcome: role.Outcome(), ValidFindingIDs: role.ValidFindingIDs(), Limitations: role.Limitations()}
+		if block, ok := role.QualificationBlock(); ok {
+			wire := coreapp.QualificationBlockWire(block)
+			item.QualificationFailure = &wire.QualificationFailure
+		}
 		if hasAttempt {
 			value := attempt.String()
 			item.AttemptID = &value
@@ -194,7 +198,7 @@ func decodeReportStrictObject(raw []byte, destination any) error {
 }
 
 func (final reportFinalDTO) consistentWith(review query.CommittedReview) error {
-	if final.SchemaVersion != artifactwire.ReviewArtifactV1 && final.SchemaVersion != artifactwire.ReviewArtifactV2 && !((final.SchemaVersion == artifactwire.ReviewArtifactV3 || final.SchemaVersion == artifactwire.ReviewArtifactV4) && review.SourceIdentitySHA256() != "") && (final.SchemaVersion != artifactwire.CompositeReviewArtifactV1 && final.SchemaVersion != artifactwire.CompositeReviewArtifactV2) ||
+	if final.SchemaVersion != artifactwire.ReviewArtifactV1 && final.SchemaVersion != artifactwire.ReviewArtifactV2 && !(artifactwire.LiveReviewFormat(final.SchemaVersion) && review.SourceIdentitySHA256() != "") && (final.SchemaVersion != artifactwire.CompositeReviewArtifactV1 && final.SchemaVersion != artifactwire.CompositeReviewArtifactV2) ||
 		final.SessionID != review.SessionID().String() ||
 		final.RunID != review.RunID().String() ||
 		final.ReviewID != review.ReviewID().String() ||
@@ -1000,7 +1004,7 @@ func reportExcerptMatchesCurrentIdentity(excerpt []byte, item query.Evidence, re
 func writeProviderIssues(output *strings.Builder, review query.CommittedReview) {
 	failed := make([]query.Role, 0, len(review.Roles()))
 	for _, role := range review.Roles() {
-		if role.Outcome() == "failed" {
+		if role.Outcome() == "failed" || role.Outcome() == domain.QualificationBlockedOutcome {
 			failed = append(failed, role)
 		}
 	}
@@ -1027,7 +1031,15 @@ func writeProviderIssues(output *strings.Builder, review query.CommittedReview) 
 		} else {
 			writeField(output, "Failure reason", "none")
 		}
-		writeField(output, "Remediation", providerIssueRemediation(reason))
+		if _, ok := role.QualificationBlock(); ok {
+			writeField(output, "Stage", "qualification")
+			writeField(output, "Review attempts", "0")
+			if reason == "login_required" {
+				writeField(output, "Remediation", "Authenticate outside Mulgae before starting a new review.")
+			}
+		} else {
+			writeField(output, "Remediation", providerIssueRemediation(reason))
+		}
 		writeField(output, "Next action", "mulgae help workflows")
 		writeBlankLine(output)
 	}

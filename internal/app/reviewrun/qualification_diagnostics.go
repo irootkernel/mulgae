@@ -187,7 +187,7 @@ func (prepared *PreparedRunDiagnostics) Finish(ctx context.Context, terminalErr 
 			terminalErr = errors.Join(err, terminalErr)
 		}
 	}
-	final, err := lifecycle.finalize(ctx, state, cause, phase, ports.SafeRelativePath{}, review.CoordinatorResult{})
+	final, err := lifecycle.finalize(ctx, state, cause, phase, ports.SafeRelativePath{}, review.CoordinatorResult{}, nil)
 	if err != nil {
 		terminalErr = errors.Join(err, terminalErr)
 	} else {

@@ -1,0 +1,472 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "session_id",
+    "run_id",
+    "state",
+    "started_at",
+    "updated_at",
+    "selected_roles",
+    "role_path_total",
+    "role_path_completed",
+    "role_path_failed",
+    "last_seq",
+    "dropped_events",
+    "diagnostic_only",
+    "publication_authority",
+    "role_failures"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mulgae-runtime-run-status.v4"
+    },
+    "session_id": {
+      "type": "string",
+      "pattern": "^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "running",
+        "completed",
+        "degraded",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "completed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "selected_roles": {
+      "type": "array",
+      "maxItems": 7,
+      "items": {
+        "$ref": "#/$defs/role"
+      },
+      "uniqueItems": true
+    },
+    "role_path_total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "role_path_completed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "role_path_failed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "last_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "dropped_events": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "diagnostic_only": {
+      "const": true
+    },
+    "publication_authority": {
+      "const": false
+    },
+    "terminal_cause": {
+      "type": "string",
+      "enum": [
+        "haepari_readiness_failed",
+        "haepari_queue_expired",
+        "haepari_cancelled",
+        "haepari_hold_budget_exceeded",
+        "haepari_protection_lost",
+        "haepari_local_drain_unverified",
+        "haepari_disposition_failed",
+        "haepari_persistence_failed",
+        "provider_spawn_failed",
+        "provider_execution_failed",
+        "provider_turn_failed",
+        "provider_process_wait_failed",
+        "provider_process_group_cleanup_failed",
+        "provider_transport_verification_failed",
+        "provider_prompt_file_prestart_identity_failed",
+        "provider_prompt_file_posttermination_identity_failed",
+        "provider_transport_receipt_mismatch",
+        "provider_lifecycle_receipt_invalid",
+        "provider_output_frame_missing",
+        "provider_output_missing",
+        "provider_output_frame_mismatch",
+        "provider_signal_receipt_mismatch",
+        "provider_output_envelope_invalid",
+        "provider_output_decode_failed",
+        "provider_protocol_event_decode_failed",
+        "provider_output_file_missing",
+        "provider_output_file_invalid",
+        "provider_output_staging_violation",
+        "provider_output_staging_cleanup_failed",
+        "provider_result_binding_failed",
+        "provider_observation_invalid",
+        "provider_observation_mismatch",
+        "provider_ownership_violation",
+        "live_source_unsafe",
+        "provider_packet_security_rejected",
+        "diagnostic_security_rejected",
+        "candidate_validation_failed",
+        "candidate_repair_plan_invalid",
+        "workspace_revalidation_failed",
+        "diagnostic_persistence_failed",
+        "publication_candidate_invalid",
+        "publication_evidence_verification_failed",
+        "publication_schema_validation_failed",
+        "publication_serialization_failed",
+        "publication_store_lock_failed",
+        "publication_path_preparation_failed",
+        "publication_persistence_failed",
+        "publication_installation_failed",
+        "publication_commit_failed",
+        "provider_login_required",
+        "provider_authentication_failed",
+        "provider_quota_exceeded",
+        "provider_rate_limited",
+        "provider_timed_out",
+        "provider_permission_denied",
+        "review_prompt_source_preparation_failed",
+        "review_provider_runtime_preparation_failed",
+        "review_provider_output_staging_preparation_failed",
+        "review_coordinator_preparation_failed",
+        "review_coordinator_admission_preparation_failed",
+        "review_root_run_preparation_failed"
+      ]
+    },
+    "terminal_phase": {
+      "type": "string",
+      "enum": [
+        "publication_candidate",
+        "publication_final_review",
+        "publication_manifest",
+        "publication_store_lock",
+        "publication_persistence",
+        "publication_staging",
+        "publication_installation",
+        "publication_commit",
+        "diagnostics"
+      ]
+    },
+    "p2_uri": {
+      "type": "string",
+      "minLength": 1
+    },
+    "diagnostic_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "component",
+        "phase"
+      ],
+      "properties": {
+        "component": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "phase": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "invariant_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "provider_instance": {
+          "type": "string"
+        },
+        "attempt_id": {
+          "type": "string",
+          "pattern": "^a_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "invocation_id": {
+          "type": "string"
+        },
+        "protocol_terminal": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "provider_session_fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "provider_turn_fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "role_failures": {
+      "type": "array",
+      "maxItems": 7,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "provider_instance",
+              "stage",
+              "attempt_count",
+              "provider_family",
+              "class",
+              "reason_code"
+            ],
+            "properties": {
+              "role": {
+                "$ref": "#/$defs/role"
+              },
+              "provider_instance": {
+                "type": "string",
+                "pattern": "^(zcode|grok)-(logic|security|maintainability|product|documentation|testing|artist)$"
+              },
+              "stage": {
+                "const": "qualification"
+              },
+              "attempt_count": {
+                "const": 0
+              },
+              "provider_family": {
+                "type": "string",
+                "enum": [
+                  "zcode",
+                  "grok"
+                ]
+              },
+              "class": {
+                "type": "string",
+                "enum": [
+                  "auth",
+                  "provider_unavailable",
+                  "timeout",
+                  "quota",
+                  "rate_limit",
+                  "invalid_provider_output"
+                ]
+              },
+              "reason_code": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "class": {
+                    "const": "auth"
+                  },
+                  "reason_code": {
+                    "type": "string",
+                    "enum": [
+                      "login_required",
+                      "provider_permission_denied",
+                      "authentication_failed"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "class": {
+                    "const": "provider_unavailable"
+                  },
+                  "reason_code": {
+                    "type": "string",
+                    "enum": [
+                      "provider_unavailable",
+                      "version_incompatible",
+                      "application_version_incompatible"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "class": {
+                    "const": "timeout"
+                  },
+                  "reason_code": {
+                    "type": "string",
+                    "enum": [
+                      "provider_timeout"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "class": {
+                    "const": "quota"
+                  },
+                  "reason_code": {
+                    "type": "string",
+                    "enum": [
+                      "quota"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "class": {
+                    "const": "rate_limit"
+                  },
+                  "reason_code": {
+                    "type": "string",
+                    "enum": [
+                      "rate_limit"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "class": {
+                    "const": "invalid_provider_output"
+                  },
+                  "reason_code": {
+                    "type": "string",
+                    "enum": [
+                      "qualification_output_rejected"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "provider_instance",
+              "stage",
+              "class",
+              "reason_code",
+              "attempt_count"
+            ],
+            "properties": {
+              "role": {
+                "$ref": "#/$defs/role"
+              },
+              "provider_instance": {
+                "type": "string",
+                "pattern": "^(zcode|grok)-(logic|security|maintainability|product|documentation|testing|artist)$"
+              },
+              "stage": {
+                "const": "execution"
+              },
+              "class": {
+                "enum": [
+                  "provider_unavailable",
+                  "invalid_provider_output",
+                  "timeout",
+                  "auth",
+                  "quota",
+                  "rate_limit",
+                  "security_policy_violation",
+                  "configuration_violation",
+                  "artifact_failure",
+                  "mulgae_internal_error",
+                  "user_cancelled"
+                ]
+              },
+              "reason_code": {
+                "enum": [
+                  "invalid_provider_output",
+                  "unrepairable_provider_output",
+                  "invalid_evidence_claim",
+                  "unrepairable_evidence_claim",
+                  "semantic_contradiction",
+                  "provider_unavailable",
+                  "provider_turn_failed",
+                  "provider_spawn_failed",
+                  "timeout",
+                  "auth",
+                  "login_required",
+                  "quota",
+                  "rate_limit",
+                  "security_violation",
+                  "mutation_violation",
+                  "configuration_violation",
+                  "artifact_failure",
+                  "cancelled",
+                  "internal_invariant",
+                  "provider_permission_denied",
+                  "provider_timeout",
+                  "provider_output_missing",
+                  "provider_output_decode_failed",
+                  "provider_protocol_event_decode_failed"
+                ]
+              },
+              "attempt_count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mulgae.local/schemas/mulgae-runtime-run-status.v4.schema.json",
+  "title": "Mulgae Runtime Run Status v4",
+  "$defs": {
+    "role": {
+      "type": "string",
+      "enum": [
+        "logic",
+        "security",
+        "maintainability",
+        "product",
+        "documentation",
+        "testing",
+        "artist"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "role_failures": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

@@ -267,7 +267,10 @@ inspection is unavailable; those separate reads do not establish a page receipt.
 If no run ID was returned, report the terminal outcome without inventing one.
 
 For `provider_login_required`, use the exact returned run ID to inspect the
-diagnostic status. For a committed incomplete result with a `login_required`
+diagnostic status. A trusted login failure can originate in qualification or
+execution. When an admitted peer publishes, inspect the incomplete result for
+the configured provider and reason on each blocked role. Qualification blocks
+have zero review attempts. For a committed incomplete result with a `login_required`
 role reason, inspect the returned publication and preserve its verified peer
 results. Report the affected provider instances and direct the operator to
 authenticate outside Mulgae. Any new review requires user authority.

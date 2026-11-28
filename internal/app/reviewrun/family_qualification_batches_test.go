@@ -408,8 +408,8 @@ func buildK1AdmissionParts(t *testing.T) *k1AdmissionParts {
 	factory, err := NewQualifiedRunFactory(qualifier, &k1RegistryFactory{
 		registries: registries,
 		operationalFailures: map[string]error{
-			"grok-security":  matrixCause(domain.FailureProviderUnavailable),
-			"zcode-security": matrixCause(domain.FailureProviderUnavailable),
+			"grok-security":  ports.NewQualificationNoAcquisition(matrixCause(domain.FailureProviderUnavailable)),
+			"zcode-security": ports.NewQualificationNoAcquisition(matrixCause(domain.FailureProviderUnavailable)),
 		},
 	}, qualifierClock{now: matrixNow})
 	if err != nil {
@@ -574,11 +574,12 @@ func TestRunFamilyQualificationBatchesFatalSelectionMatrix(t *testing.T) {
 			if cell.wantFirst {
 				wantSelected, wantRejected = cell.errA, cell.errB
 			}
-			if !errors.Is(err, wantSelected) || err != wantSelected {
+			if !errors.Is(err, wantSelected) {
 				t.Fatalf("selected error = %v, want the %s group's original error value", err, selectedLabel(cell.wantFirst))
 			}
-			if errors.Is(err, wantRejected) && wantRejected != wantSelected {
-				t.Fatal("non-selected same-batch error was joined into the returned error")
+			preserve := nonPublishableCoordinatorFailure(runtimeDiagnosticFailureClass(wantRejected))
+			if errors.Is(err, wantRejected) != preserve && wantRejected != wantSelected {
+				t.Fatalf("independent protected same-batch error retention = %v, want %t", err, preserve)
 			}
 			if cell.wantClass != "" && runtimeDiagnosticFailureClass(err) != cell.wantClass {
 				t.Fatalf("selected error class = %q, want %q", runtimeDiagnosticFailureClass(err), cell.wantClass)
@@ -797,8 +798,8 @@ func TestBatchFailedDrainRetainsOwnership(t *testing.T) {
 	if runErr == nil || run != nil {
 		t.Fatalf("failed drain returned run=%v err=%v", run, runErr)
 	}
-	if !errors.Is(runErr, protectedCause) {
-		t.Fatalf("selected fatal error = %v, want the later protected cause", runErr)
+	if runtimeDiagnosticFailureClass(runErr) != domain.FailureInternal {
+		t.Fatalf("unverified drain lost protected precedence: %v", runErr)
 	}
 	if errors.Is(runErr, ordinaryCause) {
 		t.Fatal("earlier ordinary cause was joined into the selected error")
@@ -819,16 +820,13 @@ func TestBatchFailedDrainRetainsOwnership(t *testing.T) {
 	if receipt, ok := ProviderRunTerminalReceiptFromError(runErr); ok || receipt.Valid() {
 		t.Fatalf("terminal receipt exposed after failed drain: %#v ok=%t", receipt, ok)
 	}
-	// The composite drains children in sorted instance order and stops at the
-	// first failure, so the earlier-sorted child (grok-logic) observes both
-	// factory drain attempts; the later child stays retained and unclosed for
-	// the retryable cleanup owner.
+	// Both started children retain ownership and are drained independently.
 	registry := factory.registries.(*guardRegistryFactory)
 	if closes := len(registry.registries["grok-logic"].closeContexts); closes != 2 {
 		t.Fatalf("drain attempts = %d, want exactly 2", closes)
 	}
-	if closes := registry.registries["zcode-logic"].closed; closes != 0 {
-		t.Fatalf("later-instance closes = %d, want 0 while the earlier child keeps failing", closes)
+	if closes := registry.registries["zcode-logic"].closed; closes != 3 {
+		t.Fatalf("later-instance closes = %d, want the rejection drain and both settlement attempts", closes)
 	}
 }
 

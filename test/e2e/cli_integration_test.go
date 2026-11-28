@@ -170,7 +170,8 @@ func TestIntegrationReviewExecutionLoginCLIAndMCP(t *testing.T) {
 					requireLoginFixtureCLIReasons(t, response.wire, false)
 				} else {
 					want := []any{map[string]any{"role": "security", "provider_instance": "zcode-security",
-						"reason_code": "login_required", "login_guidance": "Authenticate outside Mulgae, then rerun."}}
+						"reason_code": "login_required", "login_guidance": "Authenticate outside Mulgae, then rerun.",
+						"stage": "execution", "class": "auth", "attempt_count": float64(1)}}
 					if response.wire["outcome"] != "success" || response.wire["error"] != nil ||
 						result["coverage_status"] != "incomplete" || result["terminal_exit_code"] != float64(4) ||
 						!reflect.DeepEqual(result["role_failures"], want) {
@@ -180,6 +181,18 @@ func TestIntegrationReviewExecutionLoginCLIAndMCP(t *testing.T) {
 				page := cli(0, "inspect", "--run", run, "--expected-project-binding", binding)["result"].(map[string]any)
 				receipt, _ := page["publication_receipt"].(string)
 				peerPage := success("inspect_review", map[string]any{"run_id": run, "expected_project_binding": binding, "expected_publication_receipt": receipt})
+				peerStatus := success("get_run", map[string]any{"run_id": run})
+				for _, verified := range []map[string]any{peerPage, peerStatus} {
+					rows, _ := verified["role_failures"].([]any)
+					if len(rows) != 1 || verified["selected_roles"] != nil {
+						t.Fatalf("verified execution-only read lost facts or added a qualification roster: %#v", verified)
+					}
+					row := rows[0].(map[string]any)
+					if row["role"] != "security" || row["provider_instance"] != "zcode-security" ||
+						row["stage"] != "execution" || row["reason_code"] != "login_required" || row["attempt_count"] != float64(1) {
+						t.Fatalf("verified execution-only role failure: %#v", row)
+					}
+				}
 				requirements := page["requirements"].(map[string]any)
 				items := requirements["items"].([]any)
 				if receipt == "" || page["coverage_status"] != "incomplete" || page["publication_authority"] != "P2" ||
@@ -364,6 +377,12 @@ func assertMixedLoginFixture(t *testing.T, project, session, run, transport stri
 
 type fixturePaneEvent struct {
 	Event, Namespace string
+	Drain            *fixtureQualificationDrain
+}
+
+type fixtureQualificationDrain struct {
+	Pane, NamespaceRoot, RuntimeRoot, Socket string
+	PID                                      int
 }
 
 func requireFixtureLoginPanes(t *testing.T, log string, wantSecurityPane bool) {
@@ -880,6 +899,25 @@ func TestIntegrationPublicationLockCancellationPreservesTypedFailureAndArtifacts
 		!bytes.Contains(diagnosticLog, []byte(`"cause":"publication_store_lock_failed"`)) {
 		t.Fatalf("publication-lock cancellation did not preserve the typed failure:\n%s", diagnosticLog)
 	}
+	var lifecycleFailure bool
+	for line := range bytes.Lines(diagnosticLog) {
+		var event struct {
+			Event domain.RuntimeDiagnosticEventCode `json:"event"`
+			Cause domain.RuntimeDiagnosticCause     `json:"cause"`
+		}
+		if err := json.Unmarshal(line, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Event == domain.DiagnosticPublicationFailed {
+			lifecycleFailure = true
+			if event.Cause != domain.DiagnosticCausePublicationStoreLockFailed {
+				t.Fatalf("publication failure event lost its closed cause: %+v", event)
+			}
+		}
+	}
+	if !lifecycleFailure {
+		t.Fatal("the publication lifecycle observer did not persist publication_failed")
+	}
 	for _, event := range []domain.RuntimeDiagnosticEventCode{
 		domain.DiagnosticPublicationPreparationStarted,
 		domain.DiagnosticPublicationStaged,
@@ -1248,7 +1286,14 @@ func buildFakeZCodeWithReport(t *testing.T, root, binary, launcher, logPath, mod
 	if err != nil || expected != binary {
 		t.Fatalf("create companion fixture: %v", err)
 	}
-	buildFakeHerdrCore(t, root, launcher, fakeZCodeObserverSocket(logPath), strings.HasPrefix(mode, "exec-login-") || strings.HasPrefix(mode, "probe-login-"))
+	paneObservation := ""
+	switch {
+	case mode == "probe-login-blocked-drain":
+		paneObservation = "drain"
+	case strings.HasPrefix(mode, "exec-login-") || strings.HasPrefix(mode, "probe-login-"):
+		paneObservation = "1"
+	}
+	buildFakeHerdrCore(t, root, launcher, fakeZCodeObserverSocket(logPath), paneObservation)
 	source := filepath.Join(t.TempDir(), "main.go")
 	program := `package main
 
@@ -1286,6 +1331,10 @@ func main() {
 		return
 	case "--check-desktop":
 		if value(argv, "--app-bundle") != appBundle { panic("wrong fake app bundle") }
+		if mode == "app-version" {
+			emit(map[string]any{"compatible":false,"reason":"app_version_below_minimum","appVersion":"3.18.1","appBundle":appBundle,"minZcodeAppVersion":"3.18.2"})
+			os.Exit(1)
+		}
 		emit(map[string]any{"compatible":true,"appVersion":"4.0.0","appBundle":appBundle,"minZcodeAppVersion":"3.18.2"})
 		return
 	case "prepare-isolated":
@@ -1339,18 +1388,40 @@ func main() {
 	var output string
 	switch {
 	case strings.Contains(prompt, "Prove readiness by returning exactly one JSON object and nothing else."):
-		if mode == "probe-login-blocked" {
+		switch mode {
+		case "probe-login-blocked", "probe-login-blocked-drain":
 			block("AUTH")
+			return
+		case "probe-refusal-wrong-nonce":
+			must(os.WriteFile(destination[1], []byte(capabilityProof(prompt)+"\nMULGAE_COMPLETE:wrong-invocation\n"), 0600))
+			block("QUOTA")
+			return
+		case "probe-quota":
+			block("QUOTA")
+			return
+		case "probe-rate_limit":
+			block("RATE_LIMIT")
+			return
+		case "probe-permission":
+			block("PERMISSION")
+			return
+		case "probe-unavailable", "probe-timeout":
+			if mode == "probe-unavailable" { fmt.Println("service unavailable") } else { fmt.Println("timeout waiting for response") }
+			fmt.Println("MULGAE_FIXTURE_ERROR")
+			_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 			return
 		}
 		output = capabilityProof(prompt)
+		if mode == "probe-wrong-nonce" {
+			nonce = "MULGAE_COMPLETE:wrong-invocation"
+		}
 	case strings.Contains(prompt, "Mulgae admitted extraction target metadata"):
 		output = extraction(prompt)
 	default:
 		role := roleGuide.FindStringSubmatch(prompt)
 		if len(role) == 2 {
 			switch {
-			case role[1] == "SECURITY" && (mode == "exec-login-blocked" || mode == "exec-login-mixed"):
+			case mode == "exec-login-all" || role[1] == "SECURITY" && (mode == "exec-login-blocked" || mode == "exec-login-mixed"):
 				block("AUTH")
 				return
 			case role[1] == "LOGIC" && mode == "exec-login-mixed":
@@ -1480,11 +1551,11 @@ func report(prompt string) string {
 
 }
 
-func buildFakeHerdrCore(t *testing.T, root, path, socket string, recordPanes bool) {
+func buildFakeHerdrCore(t *testing.T, root, path, socket, paneObservation string) {
 	t.Helper()
 	linkerFlags := "-X main.observerSocket=" + socket
-	if recordPanes {
-		linkerFlags += " -X main.observePaneLifecycle=1"
+	if paneObservation != "" {
+		linkerFlags += " -X main.observePaneLifecycle=" + paneObservation
 	}
 	build := exec.Command("go", "build", "-ldflags", linkerFlags, "-o", path, "./test/e2e/testdata/herdr")
 	build.Dir, build.Env = root, goBuildEnv(os.Environ())
@@ -2108,8 +2179,9 @@ func startFakeZCodeObserver(t *testing.T, logPath, barrierPath string) {
 					Observation fakeZCodeObservation
 					Barrier     bool
 					PID         int
-					PaneEvent   string `json:"pane_event"`
-					Namespace   string `json:"namespace"`
+					PaneEvent   string                     `json:"pane_event"`
+					Namespace   string                     `json:"namespace"`
+					Drain       *fixtureQualificationDrain `json:"drain"`
 				}
 				if json.NewDecoder(connection).Decode(&request) != nil {
 					return
@@ -2119,7 +2191,7 @@ func startFakeZCodeObserver(t *testing.T, logPath, barrierPath string) {
 					var file *os.File
 					file, err = os.OpenFile(logPath+".panes", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 					if err == nil {
-						err = errors.Join(json.NewEncoder(file).Encode(fixturePaneEvent{Event: request.PaneEvent, Namespace: request.Namespace}), file.Close())
+						err = errors.Join(json.NewEncoder(file).Encode(fixturePaneEvent{Event: request.PaneEvent, Namespace: request.Namespace, Drain: request.Drain}), file.Close())
 					}
 				} else if request.Barrier {
 					err = os.WriteFile(filepath.Join(barrierPath, strconv.Itoa(request.PID)+".ready"), []byte("ready"), 0600)

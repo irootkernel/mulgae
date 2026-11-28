@@ -26,3 +26,8 @@ that returns only a free-form report used to commit no findings, so
 `ci.fail_on_severity` could not fire. With extraction, such a run may commit
 findings and exit `1` as a policy outcome. Read the JSON envelope rather than
 treating a nonzero exit as an execution failure.
+
+For incomplete reviews, read the artifact URI and the role reasons. Status and
+inspect can report qualification blocks with zero review attempts. An exact
+run ID returned with `provider_login_required` identifies the terminal
+diagnostic record.

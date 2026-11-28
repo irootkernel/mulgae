@@ -634,7 +634,7 @@ func TestQualifiedRunFactoryDoesNotLoginBeforeQualificationNamespaceDrains(t *te
 			instance: candidate.Definition.Instance(), generation: "generation-1", policy: candidate.Definition.RuntimeSafetyPolicyIdentity(),
 		}},
 		receipt:   mustProviderRunTerminalReceipt(t, acquiredProviderNamespaceTerminalReceipt(t, candidate.Definition.Instance(), "generation-1")),
-		closeErrs: []error{errors.New("first drain failed"), errors.New("second drain failed")},
+		closeErrs: []error{errors.New("rejection drain failed"), errors.New("first settlement failed"), errors.New("second settlement failed")},
 	}
 	qualifier := CurrentQualifierFunc(func(_ context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
 		cause, err := domain.NewFailure("capability", domain.FailureAuthentication, "provider login required", ports.ErrProviderLoginRequired)
@@ -648,7 +648,7 @@ func TestQualifiedRunFactoryDoesNotLoginBeforeQualificationNamespaceDrains(t *te
 		t.Fatal(err)
 	}
 	_, err = factory.NewQualifiedRun(context.Background(), []QualifiedRunCandidate{candidate})
-	if err == nil || registry.closed != 2 {
+	if err == nil || registry.closed != 3 {
 		t.Fatalf("incomplete drain recovery: error=%v closes=%d", err, registry.closed)
 	}
 	if _, ok := QualifiedRunRegistryFromError(err); !ok {

@@ -69,7 +69,7 @@ func decodeRequirementsBinding(raw json.RawMessage) (*artifactIdentityDTO, error
 }
 
 func validateRequirementsBinding(final finalDTO, manifest manifestDTO) error {
-	if final.SchemaVersion != artifactwire.ReviewArtifactV4 {
+	if !artifactwire.ReviewHasRequirementsBinding(final.SchemaVersion) {
 		if len(final.RequirementsSupport) != 0 || len(manifest.RequirementsSupport) != 0 {
 			return fmt.Errorf("legacy publication declares requirements support")
 		}
@@ -94,7 +94,7 @@ func verifyRequirementsSupport(ctx context.Context, validator SchemaValidator, r
 	if err != nil {
 		return nil, err
 	}
-	v4 := final.SchemaVersion == artifactwire.ReviewArtifactV4
+	v4 := artifactwire.ReviewHasRequirementsBinding(final.SchemaVersion)
 	if v4 != (indexVersion == artifactwire.SupportIndexV4) {
 		return nil, fmt.Errorf("requirements support index version mismatch")
 	}
@@ -139,6 +139,10 @@ func verifyRequirementsSupport(ctx context.Context, validator SchemaValidator, r
 			images[image.Side+"\x00"+image.Path] = image.SHA256
 		}
 		rows := evaluation.Assessments()
+		blocked := make(map[domain.Role]bool)
+		for _, role := range review.roles {
+			blocked[role.Name()] = role.Outcome() == domain.QualificationBlockedOutcome
+		}
 		for i, ref := range refs {
 			artifact, ok := artifacts[prefix+ref.Path()]
 			if !ok || !ref.Matches(artifact.Bytes()) {
@@ -147,6 +151,9 @@ func verifyRequirementsSupport(ctx context.Context, validator SchemaValidator, r
 			content, err := validation.DecodeRequirementContent(artifact.Bytes(), rows[i], review.SourceIdentitySHA256())
 			if err != nil {
 				return nil, err
+			}
+			if blocked[rows[i].OwnerRole()] && (!rows[i].QualificationOmitted() || len(content.Evidence) != 0) {
+				return nil, fmt.Errorf("qualification-blocked requirement owner has an invalid assessment")
 			}
 			for _, item := range content.Evidence {
 				current := item.Current

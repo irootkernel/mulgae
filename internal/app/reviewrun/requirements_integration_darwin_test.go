@@ -445,8 +445,9 @@ func TestIntegrationRequirementsLiveServicePublishesOrdinaryAndEveryNoChange(t *
 				SchemaVersion string            `json:"schema_version"`
 				Attempts      []json.RawMessage `json:"attempts"`
 				Reports       []json.RawMessage `json:"role_reports"`
+				Blocks        []json.RawMessage `json:"qualification_blocks"`
 			}
-			if json.Unmarshal(manifestRaw, &manifest) != nil || manifest.SchemaVersion != "mulgae-run-manifest.v4" || empty && (len(manifest.Attempts) != 0 || len(manifest.Reports) != 0 || source.reads != 0) {
+			if json.Unmarshal(manifestRaw, &manifest) != nil || manifest.SchemaVersion != "mulgae-run-manifest.v5" || manifest.Blocks == nil || len(manifest.Blocks) != 0 || empty && (len(manifest.Attempts) != 0 || len(manifest.Reports) != 0 || source.reads != 0) {
 				t.Fatal("no-change fabricated work")
 			}
 
@@ -819,6 +820,13 @@ func TestIntegrationLiveServicePostDeadlineAndPartialTimeoutPublication(t *testi
 			page, err := queries.Inspect(ctx, runRef, binding, query.InspectionRequest{QueryKind: "inspect", RequirementsLimit: 10})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "partial-provider-timeout" {
+				want := domain.RoleFailure{Role: domain.RoleSecurity, ProviderInstance: "provider.security", Stage: domain.FailureStageExecution,
+					Class: domain.FailureTimeout, ReasonCode: "provider_timeout", AttemptCount: 1}
+				if len(page.RoleFailures) != 1 || page.RoleFailures[0] != want || len(page.SelectedRoles) != 0 {
+					t.Fatalf("verified v5 timeout facts or selected roster = %+v / %v", page.RoleFailures, page.SelectedRoles)
+				}
 			}
 			if page.Requirements == nil || *page.Requirements.SelectedCount != 2 || *page.Requirements.EvaluatedCount != tc.wantEvaluated {
 				t.Fatalf("requirements counts = %+v, want selected=2 evaluated=%d", page.Requirements, tc.wantEvaluated)

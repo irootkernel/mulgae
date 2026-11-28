@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +32,6 @@ func (lifecycle *runtimeDiagnosticLifecycle) ObservePublicationLifecycle(ctx con
 	level := domain.RuntimeDiagnosticInfo
 	operation := "commit"
 	var cause domain.RuntimeDiagnosticCause
-	var failure, mitigation string
 	switch event {
 	case publication.LifecyclePreparationStarted:
 		code = domain.DiagnosticPublicationPreparationStarted
@@ -47,8 +47,8 @@ func (lifecycle *runtimeDiagnosticLifecycle) ObservePublicationLifecycle(ctx con
 		if diagnostic, ok := observation.FailureDiagnostic(); ok {
 			operation = string(diagnostic.Phase())
 			cause = diagnostic.Cause()
-			failure = diagnostic.Failure()
-			mitigation = diagnostic.Mitigation()
+			// The log accepts closed tokens. Failure and mitigation prose
+			// belongs to the publication error shown to the caller.
 		}
 	default:
 		return diagnosticArtifactFailure("reviewrun.diagnostics.publication", fmt.Errorf("unknown publication lifecycle event %q", event))
@@ -56,7 +56,7 @@ func (lifecycle *runtimeDiagnosticLifecycle) ObservePublicationLifecycle(ctx con
 	_, err := lifecycle.emit(ctx, domain.RuntimeDiagnosticEventInput{
 		Level: level, Component: "publication", Operation: operation, Event: code,
 		SessionID: lifecycle.identity.sessionID, RunID: lifecycle.identity.runID,
-		Cause: cause, Failure: failure, Mitigation: mitigation,
+		Cause: cause,
 	})
 	return err
 }
@@ -191,6 +191,7 @@ func (lifecycle *runtimeDiagnosticLifecycle) finalize(
 	phase domain.RuntimeDiagnosticPhase,
 	p2URI ports.SafeRelativePath,
 	coordinator review.CoordinatorResult,
+	blocks []domain.QualificationBlock,
 	supplements ...ports.RuntimeDiagnosticSummary,
 ) (ports.RuntimeDiagnosticFinalizeResult, error) {
 	if lifecycle == nil || nilInterface(lifecycle.sink) {
@@ -216,10 +217,23 @@ func (lifecycle *runtimeDiagnosticLifecycle) finalize(
 			rolePathFailed++
 		}
 	}
+	facts, err := coordinatorTerminalProviderFailures(coordinator.RoleSummaries())
+	if err != nil {
+		return ports.RuntimeDiagnosticFinalizeResult{}, diagnosticArtifactFailure("reviewrun.diagnostics.finalize", err)
+	}
+	rows := make([]domain.RoleFailure, 0, len(facts)+len(blocks))
+	for _, fact := range append(facts, qualificationTerminalFailures(blocks)...) {
+		row := fact.RoleFailure()
+		if row.ValidRuntimeDiagnostic() {
+			rows = append(rows, row)
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return roleOrdinal(rows[i].Role) < roleOrdinal(rows[j].Role) })
+	rolePathFailed += len(blocks)
 	status, err := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{
 		SessionID: lifecycle.identity.sessionID, RunID: lifecycle.identity.runID, State: state,
 		StartedAt: lifecycle.identity.startedAt, UpdatedAt: now, CompletedAt: now, HasCompletedAt: true,
-		SelectedRoles: lifecycle.roles, RolePathTotal: len(lifecycle.roles), RolePathCompleted: rolePathCompleted, RolePathFailed: rolePathFailed,
+		SelectedRoles: lifecycle.roles, RoleFailures: rows, RolePathTotal: len(lifecycle.roles), RolePathCompleted: rolePathCompleted, RolePathFailed: rolePathFailed,
 		LastSequence: lastSequence, TerminalCause: cause, TerminalPhase: phase, P2URI: p2URI, HasP2URI: p2URI.Valid(),
 	})
 	if err != nil {
@@ -270,6 +284,9 @@ func runtimeDiagnosticP2URI(result Result, terminalErr error) (ports.SafeRelativ
 
 func runtimeDiagnosticTerminalDecision(parent context.Context, result Result, err error) (domain.RunState, domain.RuntimeDiagnosticCause, domain.RuntimeDiagnosticPhase) {
 	if err == nil {
+		if len(result.blocks) != 0 {
+			return domain.RunFailed, "", ""
+		}
 		state := result.Coordinator().RunState()
 		if state == domain.RunCompleted || state == domain.RunDegraded {
 			return state, "", ""
@@ -277,7 +294,10 @@ func runtimeDiagnosticTerminalDecision(parent context.Context, result Result, er
 		return domain.RunCompleted, "", ""
 	}
 	class := runtimeDiagnosticFailureClass(err)
-	if cause, ok := CoordinationFailureReason(err); ok {
+	if class == domain.FailureArtifact && runtimeDiagnosticPersistenceFailure(err) {
+		return domain.RunFailed, domain.DiagnosticCausePersistenceFailed, domain.DiagnosticPhaseDiagnostics
+	}
+	if cause, ok := CoordinationFailureReason(err); ok && (class == domain.FailureArtifact || class == domain.FailureConfiguration || class == domain.FailureCancelled) {
 		state := domain.RunFailed
 		if class == domain.FailureCancelled {
 			state = domain.RunCancelled
@@ -287,10 +307,10 @@ func runtimeDiagnosticTerminalDecision(parent context.Context, result Result, er
 	if _, ok := ProviderLoginRequiredProvidersFromError(err); ok && class == domain.FailureAuthentication {
 		return domain.RunFailed, domain.DiagnosticCauseLoginRequired, ""
 	}
-	if _, cause, ok := ReviewPreparationFailureFromError(err); ok {
+	if _, cause, ok := ReviewPreparationFailureFromError(err); ok && (class == domain.FailureInternal || class == "" || class == domain.FailureCancelled && parent.Err() == nil) {
 		return domain.RunFailed, cause, ""
 	}
-	if cause := qualificationTerminalCause(err); cause.Valid() && class != domain.FailureCancelled &&
+	if cause := qualificationTerminalCause(err); cause.Valid() && (class.ProviderFault() || class == domain.FailureConfiguration && IsAllBlockedQualification(err)) &&
 		(cause != domain.DiagnosticCauseLoginRequired || class == domain.FailureAuthentication) {
 		return domain.RunFailed, cause, ""
 	}

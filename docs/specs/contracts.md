@@ -56,8 +56,9 @@ The stable composition failure reasons are `composite_target_mismatch`,
 `composite_selection_ambiguous`, `composite_validation_failed`, and
 `composite_publication_incomplete`.
 
-Live-source roots use `mulgae-review-artifact.v3`, `mulgae-run-manifest.v3`,
-and `mulgae-run-support-index.v3`. Their `source_identity_sha256` binds the
+Current live-source roots use `mulgae-review-artifact.v5`,
+`mulgae-run-manifest.v5`, and `mulgae-run-support-index.v4`. The v3 live-root
+formats remain historical. The `source_identity_sha256` binds the
 canonical selector and resolved Git operands, never mutable file contents or a
 candidate inventory. They omit captured `content_sha256`, snapshot provenance,
 and replay support. Workspace and index consistency is `caller_maintained`;
@@ -101,6 +102,17 @@ a newer one wrote with `config_yaml_invalid`. Because `config.yaml` is the Git-s
 authority, every collaborator on a project must run a Mulgae at least as new as
 the release that last wrote that file. Earlier config versions are rejected
 rather than migrated automatically.
+
+Ordinary live producers now write matching `mulgae-review-artifact.v5` and
+`mulgae-run-manifest.v5` documents. The manifest's `qualification_blocks`
+matches the final's `qualification_blocked` outcomes. Each block identifies
+the configured role/provider and typed failure. It carries no attempt or
+report and counts toward incomplete coverage. If qualification blocked a
+requirement's owner, the requirement is derived as `unverified` with
+`answer_omitted`. A blocked artist contributes no retained image evidence.
+Readers continue to verify historical ordinary pairs with their stored format.
+CLI v26 uses top-level reason codes in review, status and inspect. MCP v1
+exposes the typed role facts in the existing data envelope.
 
 ## Configuration
 
@@ -267,9 +279,14 @@ reason.
 Caller cancellation at coordinator worker close or during pre-publication
 settlement blocks publication and takes precedence over login. Mandatory drain
 still completes or retains its cleanup authority. Internal, security, and
-artifact failures retain precedence over cancellation. Pure caller cancellation
-and caller deadline outcomes use exit 9. A durable P2 publication retains its
-verified identity when cancellation follows the commit boundary.
+artifact failures retain precedence over cancellation. Lock acquisition
+interrupted after Mulgae observes contention yields
+`publication_store_lock_failed` (`artifact`, exit 7). A lock release failure
+during acquisition also yields that result. Cancellation or deadline expiry
+before any observed contention yields `request_cancelled` (exit 9) when lock
+release succeeds. Pure cancellation elsewhere in review or publication uses
+the same exit 9. A durable P2 publication retains its verified identity when
+cancellation follows the commit boundary.
 
 Recovery retention refusal does not replace the original execution failure or
 its exit. An independently failing mandatory provider drain, abort, or workspace
@@ -341,17 +358,22 @@ non-retryable `invocation_registry_closed` rather than observer-only
 `await_cancelled`. Empty stdin EOF ends the transport itself, so pending calls
 may receive no response even though shutdown still cancels and drains their
 server-owned reviews. Invocation state is never recovered after server exit.
-When a selected qualification outcome requires login, Mulgae drains the
-started qualification authority and stops before review role dispatch. A
-qualification login or an execution login that controls a zero-accepted-role
-result returns `provider_login_required`. The CLI uses exit 4, includes the
-allocated session and run IDs and the installed diagnostic URI, and returns
-null publication URIs. MCP `run_review` and terminal `await_review` return
-`outcome: error`, `data: null`, `class: readiness`, and `stage: execution`.
-Login guidance names the sorted, unique provider instances and directs the
-operator to authenticate outside Mulgae. The error carries the allocated
-session and run IDs. Terminal await also carries the invocation ID. A protected
-failure retains its own projection.
+Mulgae verifies teardown for a route rejected by provider-local qualification
+before it dispatches admitted routes. The full selected roster remains visible
+in a partial publication. A blocked role has a configured provider and a
+typed qualification reason, with no review attempts. Protected failures stop
+dispatch or publication according to the normal precedence rules.
+
+When no role is accepted, trusted login from qualification or execution
+determines the provider-local terminal outcome. The CLI uses exit 4, includes
+the allocated session and run IDs and the installed diagnostic URI, and
+returns null publication URIs. MCP `run_review` and terminal `await_review`
+return `outcome: error`, `data: null`, `class: readiness`, `code:
+provider_login_required`, `stage: execution`, and `retryable: false`. That
+public stage also applies when every route was blocked at qualification.
+Login guidance names the sorted unique providers with trusted login failures
+in a list bounded to 512 bytes. Authentication takes place outside Mulgae.
+Terminal await also includes the invocation ID.
 
 If every selected qualification failure has reason `rate_limit` and that
 outcome controls the result, MCP returns `provider_rate_limited` at
@@ -360,7 +382,7 @@ outcome controls the result, MCP returns `provider_rate_limited` at
 readiness. These terminal errors use `retryable: false` because a new
 `run_review` would create a distinct run.
 
-When a provider-local execution failure leaves an accepted peer, an
+When a provider-local qualification or execution failure leaves an accepted peer, an
 incomplete publication returns CLI exit 4 and keeps the v26 `review_started`
 result with its verified artifact and role-report URIs. Its
 `required_role_incomplete` reason identifies coverage. Each login failure
@@ -372,8 +394,11 @@ MCP `run_review` and terminal `await_review` return that publication with
 `outcome: success`, `data.terminal_exit_code: 4`, and
 `data.coverage_status: incomplete`. Existing `data.reasons[]` entries keep
 their `{code, exit_code}` shape and order, including execution `rate_limit`
-reasons. `data.role_failures[]` lists `role`, `provider_instance`, and
-`reason_code` in fixed role order. A `login_required` row also includes
+reasons. `data.selected_roles` carries the full selected roster for a
+qualification-blocked partial review. `data.role_failures[]` lists `role`,
+`provider_instance`, `stage`, `class`, `reason_code`, and `attempt_count` in
+fixed role order. Qualification blocks also carry `provider_family` and an
+`attempt_count` of zero. A `login_required` row also includes
 `login_guidance: "Authenticate outside Mulgae, then rerun."` Use the returned
 run ID to inspect coverage, content verdict, and CI independently.
 
@@ -500,7 +525,7 @@ may change only explicitly allowed provider-owned paths.
 
 ## Artifact layout
 
-Current live roots use artifact/manifest v3, support-index v3, receipt/export v2,
+Current live roots use artifact/manifest v5, support-index v4, receipt/export v2,
 `source/source.json`, verified excerpts and selected raster observations. They
 retain complete role reports and attempts without creating captured source
 manifests, copied execution trees or full-source replay archives. Source identity
@@ -814,10 +839,14 @@ Runtime event logs and diagnostic-only run status use the role-path vocabulary
 (`role_path_scheduled`, `role_path_started`,
 `role_path_completed`, `role_path_cancelled`, and `role_path_*` status counts).
 Current writers emit `mulgae-runtime-log.v4`,
-`mulgae-runtime-run-status.v3`, and `mulgae-runtime-invocation-status.v2`.
-Run-status query and cleanup readers retain v2 compatibility but reject v1
-documents and old lane-named fields with the typed unsupported-contract error.
-Run-status resume and write paths require the current v3 contract.
+`mulgae-runtime-run-status.v4`, and `mulgae-runtime-invocation-status.v2`.
+Run status v4 records bounded `role_failures` in canonical role order and
+preserves the lexically sorted selected roster. Qualification rows have zero
+attempts. Run-status query and cleanup readers also accept legacy v2 and v3
+without those rows. They reject v1 documents and old lane-named fields with
+the typed unsupported-contract error. Run-status resume and write paths
+require v4. A durable P2 remains readable if deferred diagnostic finalization
+fails.
 
 Current `review` invocations create distinct root runs. Historical child and
 composite artifacts retain their immutable lineage, selected-role assignments,
@@ -1158,7 +1187,10 @@ family, so no group moves ahead of an earlier unresolved group. Distinct
 families in a batch may qualify concurrently. Same-family probes and the
 individual namespace admissions within a group run sequentially.
 
-A fatal group failure stops later batches. Every started group drains its
+A trusted local rejection leaves only its configured routes blocked after
+verified drain. Recognized native failure identity is required for partial
+admission. Generic stderr, launch failures and unverifiable probe evidence
+cannot authorize an executable subset. A fatal group failure stops later batches. Every started group drains its
 acquired namespaces or explicitly retains cleanup authority. If all groups
 avoid fatal failure, routes, evidence and observations keep their original
 group order and nonfatal rejections use the ordinary admission policy. Fatal
@@ -1417,7 +1449,7 @@ no total-content ceiling.
 The [frozen EPIC-008 contracts](review-completeness-and-iteration.md#frozen-requirements-assessment-contracts)
 own optional input, assessment accounting, bounded support/read metadata and
 unbounded retained content. Current commands emit command-result v26, preflight
-v13 and live review artifacts/manifests v4 with support index v4. Earlier
+v13 and live review artifacts/manifests v5 with support index v4. Earlier
 substantive schema/example pairs remain unchanged.
 
 ### Input admission and eligibility
@@ -1457,7 +1489,7 @@ MCP keeps its existing start/await/cancel lifecycle and common v1 tool envelope.
 
 ### Publication and independent assessment
 
-Every newly produced ordinary/no-change final and manifest uses v4 and declares
+Every newly produced ordinary/no-change final and manifest uses v5 and declares
 `requirements_support`: explicit null without input, or matching metadata path
 and SHA-256 with input. The v4 support index binds exact input, bounded metadata
 and every ordinal item content body. The atomic publication owner preserves

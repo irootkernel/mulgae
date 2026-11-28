@@ -17,6 +17,7 @@ type ProviderQualificationFailure struct {
 	family           Family
 	reasonCode       string
 	diagnosticCause  domain.RuntimeDiagnosticCause
+	blocks           []domain.QualificationBlock
 	cause            error
 }
 
@@ -27,6 +28,63 @@ func (failure ProviderQualificationFailure) Family() Family     { return failure
 func (failure ProviderQualificationFailure) ReasonCode() string { return failure.reasonCode }
 func (failure ProviderQualificationFailure) DiagnosticCause() domain.RuntimeDiagnosticCause {
 	return failure.diagnosticCause
+}
+
+func qualificationRejection(candidate QualifiedRunCandidate, cause error, versionReason string) (ProviderQualificationFailure, error) {
+	definition := candidate.Definition
+	var rejection *ports.ProviderQualificationRejection
+	class, reason := domain.FailureClass(""), versionReason
+	if versionReason != "" {
+		class = domain.FailureProviderUnavailable
+	} else if errors.As(cause, &rejection) {
+		class, reason = rejection.Class, rejection.Reason
+	} else if errors.Is(cause, ports.ErrProviderLoginRequired) && runtimeDiagnosticFailureClass(cause) == domain.FailureAuthentication {
+		class, reason = domain.FailureAuthentication, "login_required"
+	}
+	var failure ProviderQualificationFailure
+	var err error
+	if reason == "version_incompatible" || reason == "application_version_incompatible" {
+		legacyConfiguration, configErr := domain.NewFailure("reviewrun.qualification", domain.FailureConfiguration, "provider version is incompatible", cause)
+		if configErr != nil {
+			return ProviderQualificationFailure{}, configErr
+		}
+		failure, err = NewProviderQualificationFailure(definition.Instance(), Family(definition.Family()), reason, legacyConfiguration)
+	} else {
+		failure, err = newOperationalQualificationFailure(definition, cause)
+	}
+	if err != nil || reason == "" {
+		return failure, err
+	}
+	for _, role := range candidate.SupportedRoles {
+		block, err := domain.NewQualificationBlock(role, definition.Instance(), definition.Family(), class, reason)
+		if err != nil {
+			// Generic qualification callers may use a historical instance
+			// identity. It can retain a readiness error without a live block.
+			if versionReason == "" && definition.Instance() != definition.Family()+"-"+string(role) {
+				failure.blocks = nil
+				return failure, nil
+			}
+			return ProviderQualificationFailure{}, err
+		}
+		failure.blocks = append(failure.blocks, block)
+	}
+	return failure, nil
+}
+
+type qualificationOutcomeError struct {
+	error
+	blocks     []domain.QualificationBlock
+	allBlocked bool
+}
+
+func (err *qualificationOutcomeError) Unwrap() error { return err.error }
+
+func qualificationBlocksFromError(err error) []domain.QualificationBlock {
+	var outcome *qualificationOutcomeError
+	if !errors.As(err, &outcome) {
+		return nil
+	}
+	return append([]domain.QualificationBlock(nil), outcome.blocks...)
 }
 
 func newOperationalQualificationFailure(definition ports.ProviderRuntimeDefinition, cause error) (ProviderQualificationFailure, error) {
@@ -242,4 +300,40 @@ func providerQualificationReadinessError(failures []ProviderQualificationFailure
 		return aggregate
 	}
 	return failure
+}
+
+// IsAllBlockedQualification identifies the preserved compatibility fallback
+// after all selected qualification routes settled without execution.
+func IsAllBlockedQualification(err error) bool {
+	var outcome *qualificationOutcomeError
+	_, settled := ProviderRunTerminalReceiptFromError(err)
+	return settled && errors.As(err, &outcome) && outcome != nil && outcome.allBlocked && !qualificationHasIndependentProtection(err)
+}
+
+// qualificationHasIndependentProtection excludes only the all-blocked
+// compatibility causes. Cleanup and cancellation remain independent.
+func qualificationHasIndependentProtection(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch value := err.(type) {
+	case *qualificationOutcomeError:
+		return !value.allBlocked && qualificationHasIndependentProtection(value.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, cause := range value.Unwrap() {
+			if qualificationHasIndependentProtection(cause) {
+				return true
+			}
+		}
+		return false
+	case *domain.Failure:
+		if nonPublishableCoordinatorFailure(value.Class()) {
+			return true
+		}
+		return qualificationHasIndependentProtection(value.Unwrap())
+	case interface{ Unwrap() error }:
+		return qualificationHasIndependentProtection(value.Unwrap())
+	default:
+		return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	}
 }

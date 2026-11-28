@@ -193,3 +193,9 @@ func (evaluation RequirementEvaluation) Counts() (selected, evaluated int, known
 func (evaluation RequirementEvaluation) Assessments() []RequirementAssessment {
 	return append([]RequirementAssessment(nil), evaluation.assessments...)
 }
+
+// QualificationOmitted reports the required derived assessment for a blocked owner.
+func (assessment RequirementAssessment) QualificationOmitted() bool {
+	return assessment.Verdict() == RequirementUnverified && assessment.Origin() == AssessmentDerived &&
+		assessment.Reason() == AssessmentAnswerOmitted
+}

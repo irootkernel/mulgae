@@ -26,10 +26,10 @@ func TestZCodeRegistryRetainsTerminalFailures(t *testing.T) {
 		"missing marker": ports.StagedOutputCompletionMarkerMissing, "wrong marker": ports.StagedOutputCompletionMarkerMismatch,
 	}
 	for _, scenario := range []string{
-		"account", "keychain", "blocked auth", "blocked auth empty report",
+		"account", "keychain", "blocked auth", "blocked auth bound report", "blocked auth empty report",
 		"blocked auth unexpected entry", "blocked auth symlink", "blocked auth hardlink",
 		"account cleanup", "keychain cleanup", "blocked auth cleanup", "model", "residual",
-		"runtime drift", "binding drift", "qualification package drift", "missing output", "empty output", "missing marker", "wrong marker",
+		"runtime drift", "binding drift", "qualification package drift", "qualification internal and fixture drift", "missing output", "empty output", "missing marker", "wrong marker",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
@@ -106,6 +106,9 @@ done
 			terminalIdentity := defaultFakeTerminalIdentity(t)
 			terminal := &fakeTerminalSessionRunner{identity: terminalIdentity}
 			terminal.runFunc = func(_ context.Context, req ports.TerminalExecutionRequest) (ports.TerminalExecutionObservation, error) {
+				if scenario == "qualification internal and fixture drift" {
+					return ports.TerminalExecutionObservation{}, nil
+				}
 				if reason := stagedRejections[scenario]; reason != "" {
 					if reason != ports.StagedOutputMissing {
 						boundary, _ := req.Process().LiveReadOnlyBoundary()
@@ -145,6 +148,9 @@ done
 							t.Fatal(err)
 						}
 						err = os.Link(target, path)
+					case "blocked auth bound report":
+						nonce := extractPromptNonce(t, req.PromptFilePath().String())
+						err = os.WriteFile(path, []byte("fixture report\n"+terminalCompletionNoncePrefix+nonce+"\n"), 0o600)
 					case "blocked auth empty report":
 						err = os.WriteFile(path, nil, 0o600)
 					}
@@ -185,10 +191,12 @@ done
 			}
 			defer home.Close()
 
-			if scenario == "qualification package drift" {
-				member := filepath.Join(filepath.Dir(filepath.Dir(pkg.Launcher.Path)), "lib", "toolchain.mjs")
-				if err := os.WriteFile(member, []byte("changed fixture package member"), 0o600); err != nil {
-					t.Fatal(err)
+			if scenario == "qualification package drift" || scenario == "qualification internal and fixture drift" {
+				if scenario == "qualification package drift" {
+					member := filepath.Join(filepath.Dir(filepath.Dir(pkg.Launcher.Path)), "lib", "toolchain.mjs")
+					if err := os.WriteFile(member, []byte("changed fixture package member"), 0o600); err != nil {
+						t.Fatal(err)
+					}
 				}
 				materializer, err := workspaceadapter.NewMaterializer(root(f.root), filesystemadapter.NewContentDetector())
 				if err != nil {
@@ -211,9 +219,22 @@ done
 				if err != nil {
 					t.Fatal(err)
 				}
+				var lease ProbeFixtureLease = fixture
+				drift := errors.New("fixture revalidation failed")
+				if scenario == "qualification internal and fixture drift" {
+					lease = driftingProbeFixture{ProbeFixtureLease: fixture, drift: drift}
+				}
 				_, err = probe.QualifyCurrent(ctx, CurrentProbeRequest{
-					Definition: definition, Namespace: ns, Fixture: fixture, Invocation: NativeProbeInvocation{}, Now: time.Now().UTC(), TTL: time.Minute,
+					Definition: definition, Namespace: ns, Fixture: lease, Invocation: NativeProbeInvocation{}, Now: time.Now().UTC(), TTL: time.Minute,
 				})
+				if scenario == "qualification internal and fixture drift" {
+					var typed *domain.Failure
+					if !errors.As(err, &typed) || typed.Class() != domain.FailureInternal || !errors.Is(err, drift) {
+						t.Fatalf("runBound lost the native internal failure or guard drift: %v", err)
+					}
+					requireProviderDiagnosticCause(t, err, domain.DiagnosticCauseObservationInvalid)
+					return
+				}
 				assertZCodeRegistrySecurityFailure(t, err, domain.DiagnosticCauseProviderOwnershipViolation)
 				return
 			}
@@ -293,6 +314,14 @@ done
 				}
 				return
 			}
+			if scenario == "wrong marker" {
+				if observation.Status() != ports.ProviderExecutionStatusSecurityViolation ||
+					observation.PrimaryCause() != domain.DiagnosticCauseProviderOutputStagingViolation ||
+					observation.StagedOutputRejection() != "" || !hasProcess {
+					t.Fatalf("wrong completion nonce lost protection: %+v", observation)
+				}
+				return
+			}
 			if got, want := observation.StagedOutputRejection(), stagedRejections[scenario]; got != want {
 				t.Fatalf("staged output rejection = %q, want %q", got, want)
 			}
@@ -307,14 +336,14 @@ done
 				}
 			}
 			switch scenario {
-			case "account", "keychain", "blocked auth", "blocked auth empty report":
+			case "account", "keychain", "blocked auth", "blocked auth bound report":
 				process, _ := observation.AvailableProcessObservation()
 				if observation.Status() != ports.ProviderExecutionStatusAuthentication || observation.PrimaryCause() != domain.DiagnosticCauseLoginRequired ||
 					observation.DiagnosticCode() != "login_required" || hasProcess != paneAuth ||
 					(len(terminal.requests) == 1) != paneAuth || paneAuth && !process.ProcessGroupAbsent() {
 					t.Fatalf("login refusal lost classification or process evidence: %s/%s", observation.Status(), observation.DiagnosticCode())
 				}
-			case "blocked auth unexpected entry", "blocked auth symlink", "blocked auth hardlink":
+			case "blocked auth unexpected entry", "blocked auth symlink", "blocked auth hardlink", "blocked auth empty report":
 				process, _ := observation.AvailableProcessObservation()
 				if observation.Status() != ports.ProviderExecutionStatusSecurityViolation ||
 					observation.PrimaryCause() != domain.DiagnosticCauseProviderOutputStagingViolation ||
@@ -344,3 +373,23 @@ func assertZCodeRegistrySecurityFailure(t *testing.T, err error, cause domain.Ru
 		t.Fatalf("failure lost security class or %s: %v", cause, err)
 	}
 }
+
+type driftingProbeFixture struct {
+	ProbeFixtureLease
+	drift error
+}
+
+func (fixture driftingProbeFixture) RevalidateForExecution() (ports.WorkspaceExecutionGuard, error) {
+	guard, err := fixture.ProbeFixtureLease.RevalidateForExecution()
+	if err != nil {
+		return nil, err
+	}
+	return driftingProbeGuard{WorkspaceExecutionGuard: guard, drift: fixture.drift}, nil
+}
+
+type driftingProbeGuard struct {
+	ports.WorkspaceExecutionGuard
+	drift error
+}
+
+func (guard driftingProbeGuard) RevalidateAfterExecution() error { return guard.drift }

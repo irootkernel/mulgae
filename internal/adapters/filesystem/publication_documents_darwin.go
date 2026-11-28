@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -44,6 +45,7 @@ type publicationJournalFacts struct {
 }
 
 type publicationManifestFacts struct {
+	schemaVersion string
 	sessionID     string
 	runID         string
 	finalReviewID string
@@ -264,9 +266,10 @@ func requiredPublicationJSON[T any](object map[string]json.RawMessage, key strin
 }
 
 type publicationFinalFacts struct {
-	sessionID string
-	runID     string
-	reviewID  string
+	schemaVersion string
+	sessionID     string
+	runID         string
+	reviewID      string
 }
 
 func parsePublicationFinalFacts(document []byte) (publicationFinalFacts, error) {
@@ -275,7 +278,7 @@ func parsePublicationFinalFacts(document []byte) (publicationFinalFacts, error) 
 		return publicationFinalFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || schema != artifactwire.ReviewArtifactV1 && schema != artifactwire.ReviewArtifactV2 && schema != artifactwire.ReviewArtifactV3 && schema != artifactwire.ReviewArtifactV4 && (schema != artifactwire.CompositeReviewArtifactV1 && schema != artifactwire.CompositeReviewArtifactV2) {
+	if err != nil || schema != artifactwire.ReviewArtifactV1 && schema != artifactwire.ReviewArtifactV2 && !artifactwire.LiveReviewFormat(schema) && (schema != artifactwire.CompositeReviewArtifactV1 && schema != artifactwire.CompositeReviewArtifactV2) {
 		return publicationFinalFacts{}, errors.New("invalid final review schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")
@@ -299,7 +302,7 @@ func parsePublicationFinalFacts(document []byte) (publicationFinalFacts, error) 
 	if _, err := domain.ParseReviewID(reviewID); err != nil {
 		return publicationFinalFacts{}, err
 	}
-	return publicationFinalFacts{sessionID: sessionID, runID: runID, reviewID: reviewID}, nil
+	return publicationFinalFacts{schemaVersion: schema, sessionID: sessionID, runID: runID, reviewID: reviewID}, nil
 }
 
 func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, error) {
@@ -308,7 +311,7 @@ func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, e
 		return publicationManifestFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || schema != artifactwire.RunManifestV1 && schema != artifactwire.RunManifestV2 && schema != artifactwire.RunManifestV3 && schema != artifactwire.RunManifestV4 && (schema != artifactwire.CompositeRunManifestV1 && schema != artifactwire.CompositeRunManifestV2) {
+	if err != nil || schema != artifactwire.RunManifestV1 && schema != artifactwire.RunManifestV2 && !artifactwire.LiveManifestFormat(schema) && (schema != artifactwire.CompositeRunManifestV1 && schema != artifactwire.CompositeRunManifestV2) {
 		return publicationManifestFacts{}, errors.New("invalid manifest schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")
@@ -384,7 +387,8 @@ func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, e
 		derivedStatus == string(domain.PublicationCommitted) &&
 		authority == string(domain.PublicationAuthorityP2)
 	return publicationManifestFacts{
-		sessionID: sessionID, runID: runID, finalReviewID: finalReview.ReviewID, finalPath: finalReview.Path,
+		schemaVersion: schema,
+		sessionID:     sessionID, runID: runID, finalReviewID: finalReview.ReviewID, finalPath: finalReview.Path,
 		finalSHA256: finalReview.SHA256, lineagePath: lineage.LineageEdgePath, lineageSHA256: lineage.LineageEdgeSHA256,
 		manifestPath: composite.Manifest.Path, epochPath: composite.Epoch.Path, exitCode: exitCode, committed: committed,
 	}, nil
@@ -433,4 +437,41 @@ func parsePublicationEpoch(document []byte) (publicationEpochWire, error) {
 		}
 	}
 	return wire, nil
+}
+
+func validatePublicationQualificationBindings(version string, final, manifest []byte) error {
+	if version != artifactwire.ReviewArtifactV5 {
+		return nil
+	}
+	var review struct {
+		RoleOutcomes []artifactwire.RoleOutcome `json:"role_outcomes"`
+		Target       struct {
+			LiveSource *struct {
+				BinaryEvidence []json.RawMessage `json:"binary_evidence"`
+			} `json:"live_source"`
+		} `json:"target"`
+		Provenance struct {
+			LiveProduction *artifactwire.LiveProductionProvenance `json:"live_production"`
+		} `json:"provenance"`
+	}
+	var roster struct {
+		SelectedRoles []string                           `json:"selected_roles"`
+		RequiredRoles []string                           `json:"required_roles"`
+		Blocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks"`
+		Attempts      []artifactwire.ManifestAttempt     `json:"attempts"`
+	}
+	if err := json.Unmarshal(final, &review); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(manifest, &roster); err != nil {
+		return err
+	}
+	if err := coreapp.ValidatePublicationRoleRoster(review.RoleOutcomes, roster.SelectedRoles, roster.RequiredRoles); err != nil {
+		return err
+	}
+	binaryCount := 0
+	if review.Target.LiveSource != nil {
+		binaryCount = len(review.Target.LiveSource.BinaryEvidence)
+	}
+	return coreapp.ValidateQualificationBindings(version, review.RoleOutcomes, roster.Blocks, roster.Attempts, review.Provenance.LiveProduction, binaryCount)
 }

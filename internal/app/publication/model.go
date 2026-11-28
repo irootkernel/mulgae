@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/capture"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/review"
@@ -383,6 +384,7 @@ type preparedAxes struct {
 }
 
 type preparedRole struct {
+	qualification   domain.QualificationBlock
 	role            domain.Role
 	required        bool
 	state           domain.RoleTaskState
@@ -940,6 +942,10 @@ func (candidate PreparedCandidate) ValidatedCandidateSHA256() string {
 		write(role.outcome)
 		write(string(role.failureClass))
 		write(role.failureReason)
+		if role.qualification.Valid() {
+			write(role.qualification.Instance())
+			write(role.qualification.Family())
+		}
 		write(fmt.Sprintf("%t", role.reportsOnly))
 		write(string(role.reportMarkdown))
 		write(string(role.outputTransport))
@@ -1589,7 +1595,7 @@ func validateTerminalRun(state domain.RunState, roles []preparedRole, coverage d
 	}
 	failedAny := false
 	for _, role := range roles {
-		if role.outcome != "failed" {
+		if role.outcome != "failed" && role.outcome != domain.QualificationBlockedOutcome {
 			continue
 		}
 		failedAny = true
@@ -1672,6 +1678,16 @@ func (candidate PreparedCandidate) validateNoChange() error {
 }
 
 func validatePreparedRole(role preparedRole) error {
+	if role.outcome == domain.QualificationBlockedOutcome {
+		block := role.qualification
+		if !block.Valid() || block.Role() != role.role || block.Class() != role.failureClass || block.Reason() != role.failureReason ||
+			role.role.RequiredFloor() && !role.required || role.state != domain.RoleTaskFailed || role.valid || role.degraded || role.repaired ||
+			len(role.attempts) != 0 || len(role.reportMarkdown) != 0 || len(role.validFindingIDs) != 0 || role.reportsOnly ||
+			role.outputTransport != "" || !reflect.DeepEqual(role.limitations, []string{domain.QualificationBlockedLimitation}) {
+			return fmt.Errorf("qualification-blocked role is inconsistent")
+		}
+		return nil
+	}
 	if !role.role.Valid() || !terminalRoleState(role.state) || len(role.attempts) == 0 {
 		return fmt.Errorf("identity, state, or attempts are invalid")
 	}
@@ -2256,7 +2272,7 @@ func validateBundleSupportIndexForFormat(
 	validVersion := index.SchemaVersion == artifactwire.SupportIndexV1 || index.SchemaVersion == artifactwire.SupportIndexV2
 	if live != nil {
 		validVersion = index.SchemaVersion == artifactwire.SupportIndexV3
-		if live.SchemaVersion == artifactwire.ReviewArtifactV4 {
+		if artifactwire.ReviewHasRequirementsBinding(live.SchemaVersion) {
 			validVersion = index.SchemaVersion == artifactwire.SupportIndexV4
 		}
 	}
@@ -2666,6 +2682,13 @@ func validateFinalOutcomeSemantics(runType domain.RunType, replayMode *string, f
 			validateStringSlice(role.Limitations, 20, 2000, true) != nil {
 			return "", "", "", fmt.Errorf("final review role outcome %q is malformed", role.Role)
 		}
+		if role.Outcome == domain.QualificationBlockedOutcome {
+			if _, err := coreapp.RoleQualificationBlock(role); err != nil {
+				return "", "", "", err
+			}
+			roles[index] = domain.RoleResultSummary{Role: parsedRole, Selected: true, Required: role.Required}
+			continue
+		}
 		if role.Outcome == "skipped" || role.Outcome == "not_applicable" {
 			if role.AttemptID != nil || role.ProviderInstance != nil || role.SelectedVia != nil ||
 				len(role.ValidFindingIDs) != 0 || role.FailureReason != nil {
@@ -2822,6 +2845,8 @@ func roleLimitationsForOutcome(outcome string) ([]string, error) {
 		return []string{"Role coverage is degraded."}, nil
 	case "failed":
 		return []string{"Role coverage is incomplete due to a terminal provider failure."}, nil
+	case domain.QualificationBlockedOutcome:
+		return []string{domain.QualificationBlockedLimitation}, nil
 	case "not_applicable":
 		return []string{"No Git changes were captured."}, nil
 	default:
@@ -2947,7 +2972,7 @@ func validateCommittedStructuredExtractionStatus(manifest runManifestWire, final
 				Role: parsedRole, Selected: true, Required: outcome.Required, Valid: true,
 				Degraded: outcome.Outcome == "degraded", ReportsOnly: reportsOnly,
 			})
-		case "failed", "skipped":
+		case "failed", "skipped", domain.QualificationBlockedOutcome:
 			summaries = append(summaries, domain.RoleResultSummary{
 				Role: parsedRole, Selected: true, Required: outcome.Required, Valid: false,
 			})
@@ -3018,6 +3043,13 @@ func validateManifestRoleReports(manifest runManifestWire, final finalReviewWire
 }
 
 func validateManifestRoleBindings(manifest runManifestWire, final finalReviewWire) (bool, error) {
+	binaryCount := 0
+	if final.Target.LiveSource != nil {
+		binaryCount = len(final.Target.LiveSource.BinaryEvidence)
+	}
+	if err := coreapp.ValidateQualificationBindings(final.SchemaVersion, final.RoleOutcomes, manifest.QualificationBlocks, manifest.Attempts, final.Provenance.LiveProduction, binaryCount); err != nil {
+		return false, err
+	}
 	if len(manifest.SelectedRoles) != len(final.RoleOutcomes) {
 		return false, fmt.Errorf("manifest selected roles do not match final role outcomes")
 	}
@@ -3109,6 +3141,10 @@ func validateManifestRoleBindings(manifest runManifestWire, final finalReviewWir
 		}
 		if outcome.Required {
 			required = append(required, outcome.Role)
+		}
+		if outcome.Outcome == domain.QualificationBlockedOutcome {
+			failedAny = true
+			continue
 		}
 		if outcome.Outcome == "not_applicable" {
 			if outcome.AttemptID != nil || outcome.ProviderInstance != nil || outcome.SelectedVia != nil ||

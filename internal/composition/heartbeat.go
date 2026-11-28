@@ -138,6 +138,11 @@ func heartbeatBaseResult(checkedAt time.Time, request appheartbeat.Request) apph
 }
 
 func heartbeatFailure(err error) (string, string) {
+	if reviewrun.IsAllBlockedQualification(err) {
+		if _, required := reviewrun.ProviderLoginRequiredProvidersFromError(err); required {
+			return "authentication_failure", "authentication_required"
+		}
+	}
 	var failure *domain.Failure
 	if errors.As(err, &failure) && failure != nil {
 		switch failure.Class() {

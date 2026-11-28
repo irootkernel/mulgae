@@ -128,26 +128,32 @@ func (factory *NamespaceFactory) validatePinnedRoot() error {
 // family-specific environment shaping.
 func (factory *NamespaceFactory) AcquireProviderNamespace(ctx context.Context, instance, family string) (ports.ProviderNamespaceLease, error) {
 	return ports.AcquireProviderNamespaceLease(ctx, instance, func(ctx context.Context, instance string, binding ports.ProviderNamespaceTerminalBinding) (ports.ProviderNamespaceLease, error) {
-		return factory.acquireProviderNamespace(ctx, instance, family, binding)
+		lease, err := factory.acquireProviderNamespace(ctx, instance, family, binding)
+		if owner, retained := NamespaceFromConstructionError(err); retained {
+			return nil, ports.NewRetainedPreBindingNamespaceRollback(err, err, func(context.Context) error {
+				return owner.RetryConstructionCleanup()
+			})
+		}
+		return lease, err
 	})
 }
 
 func (factory *NamespaceFactory) acquireProviderNamespace(ctx context.Context, instance, family string, binding ports.ProviderNamespaceTerminalBinding) (ports.ProviderNamespaceLease, error) {
 	if factory == nil || factory.rootDirectory == nil || !validCanonicalAbsolute(factory.root) || !validProviderInstanceID(instance) ||
 		!validNamespaceFamily(family) {
-		return nil, fmt.Errorf("provider namespace factory: invalid request")
+		return nil, ports.NewQualificationNoAcquisition(fmt.Errorf("provider namespace factory: invalid request"))
 	}
 	if err := factory.validatePinnedRoot(); err != nil {
-		return nil, err
+		return nil, ports.NewQualificationNoAcquisition(err)
 	}
 	generation, err := namespaceGeneration()
 	if err != nil {
-		return nil, err
+		return nil, ports.NewQualificationNoAcquisition(err)
 	}
 	rootName := "provider-" + instance + "-" + generation
 	parentFD, err := unix.Dup(int(factory.rootDirectory.Fd()))
 	if err != nil {
-		return nil, fmt.Errorf("provider namespace factory: duplicate root authority: %w", err)
+		return nil, ports.NewQualificationNoAcquisition(fmt.Errorf("provider namespace factory: duplicate root authority: %w", err))
 	}
 	parentDirectory := os.NewFile(uintptr(parentFD), "provider namespace parent")
 	if err := unix.Mkdirat(parentFD, rootName, 0700); err != nil {
@@ -157,16 +163,20 @@ func (factory *NamespaceFactory) acquireProviderNamespace(ctx context.Context, i
 	}
 	var rootEntry unix.Stat_t
 	if err := unix.Fstatat(parentFD, rootName, &rootEntry, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		cleanupErr := unix.Unlinkat(parentFD, rootName, unix.AT_REMOVEDIR)
-		return nil, namespaceConstructionDescriptorError(
-			errors.Join(fmt.Errorf("provider namespace factory: inspect namespace: %w", err), cleanupErr), parentDirectory,
-		)
+		owner := &namespaceLease{
+			parentDirectory: parentDirectory, rootName: rootName,
+			closeRootDirectory: closeNamespaceDescriptor, closeParentDirectory: closeNamespaceDescriptor,
+		}
+		return nil, namespaceConstructionError(fmt.Errorf("provider namespace factory: inspect namespace: %w", err), err, owner)
 	}
 	if rootEntry.Mode&unix.S_IFMT != unix.S_IFDIR {
-		cleanupErr := unix.Unlinkat(parentFD, rootName, unix.AT_REMOVEDIR)
-		return nil, namespaceConstructionDescriptorError(
-			errors.Join(fmt.Errorf("provider namespace factory: unsafe namespace"), cleanupErr), parentDirectory,
-		)
+		owner := &namespaceLease{
+			parentDirectory: parentDirectory, rootName: rootName,
+			cleanupDevice: rootEntry.Dev, cleanupInode: rootEntry.Ino,
+			closeRootDirectory: closeNamespaceDescriptor, closeParentDirectory: closeNamespaceDescriptor,
+		}
+		cause := fmt.Errorf("provider namespace factory: unsafe namespace")
+		return nil, namespaceConstructionError(cause, cause, owner)
 	}
 	rootFD, err := openNamespaceRootDescriptor(parentFD, rootName, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -188,22 +198,19 @@ func (factory *NamespaceFactory) acquireProviderNamespace(ctx context.Context, i
 	rootDirectory := os.NewFile(uintptr(rootFD), "provider namespace root")
 	root := filepath.Join(factory.root, rootName)
 	lease, err := newNamespaceLease(instance, generation, root, rootName, parentDirectory, rootDirectory, binding, family == FamilyZcode)
-	if err == nil {
-		lease.managedParent = factory.managedParent
-		err = factory.validatePinnedRoot()
-		if err == nil {
-			err = lease.ValidateForSpawn()
-		}
-		if err != nil {
-			err = fmt.Errorf("provider namespace factory: root drift after construction: %w", err)
-		}
-	}
 	if err != nil {
-		cleanupErr := lease.removeNamespaceRoot()
+		cleanupErr := lease.RetryConstructionCleanup()
 		if cleanupErr == nil {
-			cleanupErr = lease.closeNamespaceDescriptors()
+			return nil, ports.NewQualificationAcquisitionRollback(err, ports.ProviderNamespaceTerminalReceipt{})
 		}
 		return nil, namespaceConstructionError(err, cleanupErr, lease)
+	}
+	lease.managedParent = factory.managedParent
+	if err := factory.validatePinnedRoot(); err != nil {
+		return lease, fmt.Errorf("provider namespace factory: root drift after construction: %w", err)
+	}
+	if err := lease.ValidateForSpawn(); err != nil {
+		return lease, fmt.Errorf("provider namespace factory: root drift after construction: %w", err)
 	}
 	return lease, nil
 }
@@ -225,6 +232,9 @@ func namespaceConstructionDescriptorError(cause error, parent *os.File) error {
 		closeParentDirectory: closeNamespaceDescriptor,
 	}
 	closeErr := owner.closeNamespaceDescriptors()
+	if closeErr == nil {
+		return ports.NewQualificationAcquisitionRollback(cause, ports.ProviderNamespaceTerminalReceipt{})
+	}
 	return namespaceConstructionError(cause, closeErr, owner)
 }
 func namespaceConstructionError(cause, cleanupErr error, lease *namespaceLease) error {

@@ -57,25 +57,31 @@ func (qualifier *ProviderCurrentQualifier) QualifyCurrent(ctx context.Context, r
 
 	fixtures := make([]ports.ProviderQualificationFixtureLease, 0, 2)
 	defer func() {
-		if cleanupErr := drainProbeFixtures(fixtures); cleanupErr != nil {
-			failure, failureErr := domain.NewFailure("reviewrun.current.cleanup", domain.FailureInternal, "qualification fixture cleanup failed", cleanupErr)
-			if failureErr != nil {
-				cleanupErr = failureErr
-			} else {
-				cleanupErr = failure
-			}
-			if err != nil {
-				err = errors.Join(cleanupErr, err)
-			} else {
-				result = CurrentQualificationResult{}
-				err = cleanupErr
-			}
+		pending, cleanupErr := drainProbeFixtures(fixtures)
+		if cleanupErr == nil {
+			return
 		}
+		if len(pending) == 0 {
+			err = errors.Join(protectedQualificationError(cleanupErr), err)
+		} else {
+			retry := func(ctx context.Context) (ports.ProviderNamespaceTerminalReceipt, error) {
+				pending, _ = drainProbeFixturesWithContext(ctx, pending)
+				if len(pending) > 0 {
+					return ports.ProviderNamespaceTerminalReceipt{}, errors.New("review run: unresolved qualification fixture cleanup")
+				}
+				return ports.ProviderNamespaceTerminalReceipt{}, nil
+			}
+			if err == nil {
+				err = errors.New("qualification fixture cleanup failed")
+			}
+			err = ports.NewRetainedQualificationAcquisition(err, cleanupErr, retry)
+		}
+		result = CurrentQualificationResult{}
 	}()
 
 	base, acquireErr := qualifier.acquire(ctx, request.BaseRole, &fixtures)
 	if acquireErr != nil {
-		return CurrentQualificationResult{}, acquireErr
+		return CurrentQualificationResult{}, protectedQualificationError(acquireErr)
 	}
 
 	provider := request.Definition.Instance()
@@ -90,7 +96,9 @@ func (qualifier *ProviderCurrentQualifier) QualifyCurrent(ctx context.Context, r
 		// failure must never reuse the consumed workspace, and a fixture
 		// acquisition failure must never mask the original provider failure.
 		retryFixture, retryAcquireErr := qualifier.acquire(ctx, request.BaseRole, &fixtures)
-		if retryAcquireErr == nil {
+		if retryAcquireErr != nil {
+			probeErr = errors.Join(probeErr, protectedQualificationError(retryAcquireErr))
+		} else {
 			observations = append(observations, rejectedQualificationObservation(provider, probeErr, true))
 			probeRequest.Fixture = retryFixture
 			probeResult, probeErr = qualifier.probe.QualifyProviderCurrent(ctx, probeRequest)
@@ -98,10 +106,10 @@ func (qualifier *ProviderCurrentQualifier) QualifyCurrent(ctx context.Context, r
 	}
 	if probeErr != nil {
 		observations = append(observations, rejectedQualificationObservation(provider, probeErr, false))
-		if errors.Is(probeErr, ports.ErrProviderLoginRequired) {
-			return CurrentQualificationResult{}, withQualificationObservations(newProviderLoginRequiredError([]string{provider}, probeErr), observations)
+		if errors.Is(probeErr, ports.ErrProviderLoginRequired) && runtimeDiagnosticFailureClass(probeErr) == domain.FailureAuthentication {
+			probeErr = newProviderLoginRequiredError([]string{provider}, probeErr)
 		}
-		return CurrentQualificationResult{}, withQualificationObservations(admissionProbeError(probeErr), observations)
+		return CurrentQualificationResult{}, withQualificationObservations(probeErr, observations)
 	}
 	observations = append(observations, qualifiedQualificationObservation(provider))
 	observed := request.Identity
@@ -255,10 +263,12 @@ func (qualifier *ProviderCurrentQualifier) rolesFor(request CurrentQualification
 
 func (qualifier *ProviderCurrentQualifier) acquire(ctx context.Context, role domain.Role, acquired *[]ports.ProviderQualificationFixtureLease) (ports.ProviderQualificationFixtureLease, error) {
 	fixture, err := qualifier.fixtures.Acquire(ctx, role)
+	if !nilInterface(fixture) {
+		*acquired = append(*acquired, fixture)
+	}
 	if err != nil {
 		return nil, err
 	}
-	*acquired = append(*acquired, fixture)
 	if fixture == nil || fixture.Validate() != nil || fixture.Role() != role || !fixture.WorkspaceSnapshotIdentity().Valid() {
 		return nil, fmt.Errorf("review run: invalid acquired fixture for %q", role)
 	}
@@ -296,32 +306,37 @@ func canonicalQualificationRoles(baseRole domain.Role, requestedRoles []domain.R
 	return roles, nil
 }
 
-func drainProbeFixtures(fixtures []ports.ProviderQualificationFixtureLease) error {
+func drainProbeFixtures(fixtures []ports.ProviderQualificationFixtureLease) ([]ports.ProviderQualificationFixtureLease, error) {
+	return drainProbeFixturesWithContext(context.Background(), fixtures)
+}
+
+func drainProbeFixturesWithContext(parent context.Context, fixtures []ports.ProviderQualificationFixtureLease) ([]ports.ProviderQualificationFixtureLease, error) {
 	var result error
+	var pending []ports.ProviderQualificationFixtureLease
 	for _, fixture := range fixtures {
 		if fixture == nil {
-			result = errors.Join(result, fmt.Errorf("review run: nil acquired qualification fixture"))
+			result = errors.Join(result, errors.New("review run: nil acquired qualification fixture"))
 			continue
 		}
-		var receiptErr error
+		drained := false
 		for attempt := 0; attempt < 2; attempt++ {
-			ctx, cancel := context.WithTimeout(context.Background(), currentQualificationDrainWait)
+			ctx, cancel := context.WithTimeout(parent, currentQualificationDrainWait)
 			receipt, err := fixture.DrainTerminal(ctx)
 			cancel()
 			if err == nil && receipt.Valid() && receipt.WorkspaceSnapshotIdentity() == fixture.WorkspaceSnapshotIdentity() {
-				receiptErr = nil
+				drained = true
 				break
 			}
 			if err == nil {
-				err = fmt.Errorf("invalid terminal receipt")
+				err = errors.New("invalid terminal receipt")
 			}
-			receiptErr = err
+			result = errors.Join(result, fmt.Errorf("review run: drain qualification fixture for %q: %w", fixture.Role(), err))
 		}
-		if receiptErr != nil {
-			result = errors.Join(result, fmt.Errorf("review run: drain qualification fixture for %q: %w", fixture.Role(), receiptErr))
+		if !drained {
+			pending = append(pending, fixture)
 		}
 	}
-	return result
+	return pending, result
 }
 
 // retryableOperationalProbeFailure admits exactly one bounded retry for a
@@ -345,6 +360,11 @@ func retryableOperationalProbeFailure(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) && failure.Class() != domain.FailureTimeout {
 		return false
 	}
+	class := runtimeDiagnosticFailureClass(err)
+	if nonPublishableCoordinatorFailure(class) && (class != domain.FailureCancelled ||
+		failure.Class() != domain.FailureTimeout || !errors.Is(err, context.DeadlineExceeded)) {
+		return false
+	}
 	switch failure.Class() {
 	case domain.FailureTimeout, domain.FailureQuota, domain.FailureRateLimit, domain.FailureProviderUnavailable:
 		return true
@@ -361,18 +381,6 @@ func retryableOperationalProbeFailure(err error) bool {
 		}
 	}
 	return false
-}
-
-func admissionProbeError(err error) error {
-	var failure *domain.Failure
-	if !errors.As(err, &failure) || failure.Class() != domain.FailureInvalidOutput {
-		return err
-	}
-	adapted, adaptationErr := domain.NewFailure("reviewrun.current.capability", domain.FailureInvalidOutput, failure.Reason(), err)
-	if adaptationErr != nil {
-		return err
-	}
-	return adapted
 }
 
 func currentProbeAppReceipts(

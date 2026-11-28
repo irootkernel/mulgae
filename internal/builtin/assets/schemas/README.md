@@ -87,6 +87,9 @@ Draft 2020-12 and a canonical
 | `mulgae-provider-review-output.v3` | `../examples/provider-review-output.v3.valid.json` |
 | `mulgae-review-artifact.v4` | `../examples/review-artifact.v4.valid.json` |
 | `mulgae-run-manifest.v4` | `../examples/run-manifest.v4.valid.json` |
+| `mulgae-review-artifact.v5` | `../examples/review-artifact.v5.valid.json` |
+| `mulgae-run-manifest.v5` | `../examples/run-manifest.v5.valid.json` |
+| `mulgae-runtime-run-status.v4` | `../examples/runtime-run-status.v4.valid.json` |
 | `mulgae-run-support-index.v4` | `../examples/run-support-index.v4.valid.json` |
 | `mulgae-command-result.v23` | `../examples/command-result.v23.valid.json` |
 | `mulgae-review-preflight.v11` | `../examples/review-preflight.v11.valid.json` |

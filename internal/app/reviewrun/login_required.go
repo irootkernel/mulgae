@@ -35,7 +35,7 @@ func NewProviderLoginRequiredError(providers []string, cause error) error {
 		write++
 	}
 	canonical = canonical[:write]
-	if len(canonical) == 0 {
+	if len(canonical) == 0 || len(strings.Join(canonical, ", ")) > 512 {
 		return fmt.Errorf("review run: provider login requirement has no provider attribution")
 	}
 	return &ProviderLoginRequiredError{providers: canonical, cause: cause}
@@ -70,7 +70,7 @@ func ProviderLoginRequiredProvidersFromError(err error) ([]string, bool) {
 	return providers, len(providers) != 0
 }
 
-func terminalLoginProviders(failures []ProviderExecutionFailure) []string {
+func terminalLoginProviders(failures []TerminalProviderFailure) []string {
 	providers := make([]string, 0, len(failures))
 	for _, failure := range failures {
 		if failure.LoginRequired() {

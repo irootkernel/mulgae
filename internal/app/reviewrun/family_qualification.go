@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -238,6 +239,7 @@ type familyGroupAdmission struct {
 	generations   map[string]string
 	instances     []string
 	closedReceipt map[string]ports.ProviderRunTerminalReceipt
+	cleanup       []*ports.QualificationAcquisitionError
 }
 
 func mergeFamilyGroupAdmissions(parts []familyGroupAdmission) familyGroupAdmission {
@@ -252,6 +254,7 @@ func mergeFamilyGroupAdmissions(parts []familyGroupAdmission) familyGroupAdmissi
 		merged.failures = append(merged.failures, part.failures...)
 		merged.observations = append(merged.observations, part.observations...)
 		merged.instances = append(merged.instances, part.instances...)
+		merged.cleanup = append(merged.cleanup, part.cleanup...)
 		for instance, registry := range part.admitted {
 			merged.admitted[instance] = registry
 		}
@@ -309,6 +312,9 @@ func runFamilyQualificationBatches(
 		closedReceipt: make(map[string]ports.ProviderRunTerminalReceipt),
 	}
 	for _, batch := range batches {
+		if err := ctx.Err(); err != nil {
+			return merged, err
+		}
 		parts := make([]familyGroupAdmission, len(batch))
 		errs := make([]error, len(batch))
 		var wait sync.WaitGroup
@@ -350,7 +356,19 @@ func runFamilyQualificationBatches(
 				selectedRank = rank
 			}
 		}
-		return merged, errs[selected]
+		winning := errs[selected]
+		for index, other := range errs {
+			class := runtimeDiagnosticFailureClass(other)
+			if index == selected || !nonPublishableCoordinatorFailure(class) {
+				continue
+			}
+			if cancelled := ctx.Err(); cancelled != nil && class == domain.FailureCancelled &&
+				errors.Is(winning, cancelled) && errors.Is(other, cancelled) {
+				continue
+			}
+			winning = errors.Join(winning, other)
+		}
+		return merged, winning
 	}
 	return merged, nil
 }
@@ -366,6 +384,7 @@ func mergeFamilyGroupCleanup(merged *familyGroupAdmission, part familyGroupAdmis
 		merged.generations[instance] = generation
 	}
 	merged.instances = append(merged.instances, part.instances...)
+	merged.cleanup = append(merged.cleanup, part.cleanup...)
 	for instance, receipt := range part.closedReceipt {
 		merged.closedReceipt[instance] = receipt
 	}

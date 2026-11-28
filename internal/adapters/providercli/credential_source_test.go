@@ -343,3 +343,29 @@ func credentialSourceTempDir(t *testing.T) string {
 	}
 	return path
 }
+
+func TestCredentialDecoratorRetainsOwnerUntilExactRollbackReceipt(t *testing.T) {
+	home := credentialSourceTempDir(t)
+	writeCredentialSource(t, home, ".grok/auth.json", "fixture token")
+	lease := newFailingProjectionLease(t)
+	verify := lease.drain
+	lease.drain = func(context.Context) (ports.ProviderNamespaceTerminalReceipt, error) {
+		return ports.ProviderNamespaceTerminalReceipt{}, nil
+	}
+	factory, err := NewCredentialProjectingNamespaceFactoryWithPolicies(staticLeaseFactory{lease}, home,
+		map[string]CredentialSourceFamily{"provider": CredentialSourceGrok},
+		map[string]RuntimeSafetyPolicy{"provider": mustCredentialSourcePolicy(t, CredentialSourceGrok)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := factory.AcquireProviderNamespace(t.Context(), "provider", FamilyGrok)
+	owners := ports.RetainedQualificationAcquisitions(err)
+	if got != nil || len(owners) != 1 || lease.drained {
+		t.Fatalf("unverified credential decorator rollback: lease=%v error=%v owners=%d", got, err, len(owners))
+	}
+	lease.drain = verify
+	receipt, err := owners[0].Drain(t.Context())
+	if err != nil || !receipt.Valid() || receipt.ProviderInstance() != lease.ProviderInstance() || receipt.Generation() != lease.Generation() || !lease.drained {
+		t.Fatalf("unable to verify retained credential decorator ownership: %#v, %v", receipt, err)
+	}
+}

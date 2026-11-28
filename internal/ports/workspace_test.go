@@ -252,15 +252,14 @@ func TestQualificationWorkspaceTerminalDrainRequiresCompletedAcquisition(t *test
 				case "nil":
 					return nil, nil
 				case "mismatch":
-					return &qualificationTerminalTestLease{identity: mismatch}, nil
+					return &qualificationTerminalTestLease{identity: mismatch, drain: func(context.Context) (QualificationWorkspaceTerminalReceipt, error) {
+						return QualificationWorkspaceTerminalReceipt{workspace: mismatch}, nil
+					}}, nil
 				default:
 					acquired.drain = drain
 					return acquired, nil
 				}
 			})
-			if effects != 0 {
-				t.Fatalf("qualification terminal effects ran during acquisition: %d", effects)
-			}
 			if test.kind != "success" {
 				if err == nil || lease != nil {
 					t.Fatalf("qualification acquisition (%s) = %v, %v", test.kind, lease, err)
@@ -269,8 +268,8 @@ func TestQualificationWorkspaceTerminalDrainRequiresCompletedAcquisition(t *test
 				if drainErr == nil || receipt.Valid() {
 					t.Fatal("qualification terminal drain issued proof after failed acquisition")
 				}
-				if effects != 0 {
-					t.Fatalf("qualification terminal effects ran after failed acquisition: %d", effects)
+				if effects != 1 {
+					t.Fatalf("failed acquisition rollback effects = %d, want one", effects)
 				}
 				return
 			}

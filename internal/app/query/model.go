@@ -25,6 +25,7 @@ type SchemaValidator interface {
 // CommittedReview is a defensive read view of a semantically verified P2 final
 // review. Exact final and manifest bytes remain available only as copies.
 type CommittedReview struct {
+	roleFailures       []domain.RoleFailure
 	requirements       *verifiedRequirements
 	liveSource         *evidence.LiveSourceRead
 	compositeSupport   *compositesupport.Document
@@ -505,6 +506,7 @@ type runtimePromptManifestDTO = artifactwire.RuntimePromptManifest
 
 // Role is the report-facing summary for one selected role.
 type Role struct {
+	qualification    domain.QualificationBlock
 	role             domain.Role
 	required         bool
 	outcome          string
@@ -519,6 +521,11 @@ type Role struct {
 
 // Name returns the fixed Mulgae role.
 func (role Role) Name() domain.Role { return role.role }
+
+// QualificationBlock reports the role's verified pre-execution rejection.
+func (role Role) QualificationBlock() (domain.QualificationBlock, bool) {
+	return role.qualification, role.qualification.Valid()
+}
 
 // Required reports whether the role was required for coverage.
 func (role Role) Required() bool { return role.required }
@@ -675,6 +682,8 @@ func (item Evidence) Verification() evidence.ReceiptStatus { return item.verific
 // artifact details are present only after an independent P2 committed read.
 // RoleReportURIs are present only after support-indexed artifact verification.
 type RunStatus struct {
+	roleFailures      []domain.RoleFailure
+	selectedRoles     []domain.Role
 	failedRunRecovery recovery.Status
 	sessionID         domain.SessionID
 	runID             domain.RunID
@@ -853,41 +862,42 @@ type productionProvenanceDTO = artifactwire.ProductionProvenance
 type productionProviderDTO = artifactwire.ProductionProvider
 
 type manifestDTO struct {
-	RequirementsSupport        json.RawMessage         `json:"requirements_support,omitempty"`
-	SchemaVersion              string                  `json:"schema_version"`
-	SessionID                  string                  `json:"session_id"`
-	RunID                      string                  `json:"run_id"`
-	RunType                    string                  `json:"run_type"`
-	State                      string                  `json:"state"`
-	Sealed                     bool                    `json:"sealed"`
-	CreatedAt                  string                  `json:"created_at"`
-	StartedAt                  *string                 `json:"started_at"`
-	CompletedAt                *string                 `json:"completed_at"`
-	MulgaeVersion              string                  `json:"mulgae_version"`
-	ImmutableLineage           lineageDTO              `json:"immutable_lineage"`
-	FollowupOutcome            *followupOutcomeDTO     `json:"followup_outcome"`
-	Target                     manifestTargetDTO       `json:"target"`
-	SelectedRoles              []string                `json:"selected_roles"`
-	RequiredRoles              []string                `json:"required_roles"`
-	Attempts                   []manifestAttemptDTO    `json:"attempts"`
-	ContentVerdict             string                  `json:"content_verdict"`
-	CoverageStatus             string                  `json:"coverage_status"`
-	StructuredExtractionStatus string                  `json:"structured_extraction_status"`
-	PublicationStatus          string                  `json:"publication_status"`
-	CIDecision                 string                  `json:"ci_decision"`
-	CIReasonCodes              []string                `json:"ci_reason_codes"`
-	PersistedJournalState      string                  `json:"persisted_journal_state"`
-	DurableObservationClass    string                  `json:"durable_observation_class"`
-	DerivedPublicationStatus   string                  `json:"derived_publication_status"`
-	PublicationAuthority       string                  `json:"publication_authority"`
-	RecoveryJournal            recoveryJournalDTO      `json:"recovery_journal"`
-	CompositeIdentity          compositeIdentityDTO    `json:"composite_identity"`
-	RecoveryAction             string                  `json:"recovery_action"`
-	FinalReview                *finalReviewDTO         `json:"final_review"`
-	RoleReports                []manifestRoleReportDTO `json:"role_reports"`
-	Failures                   []manifestFailureDTO    `json:"failures"`
-	Warnings                   []string                `json:"warnings"`
-	ExitCode                   int                     `json:"exit_code"`
+	QualificationBlocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks,omitempty"`
+	RequirementsSupport        json.RawMessage                    `json:"requirements_support,omitempty"`
+	SchemaVersion              string                             `json:"schema_version"`
+	SessionID                  string                             `json:"session_id"`
+	RunID                      string                             `json:"run_id"`
+	RunType                    string                             `json:"run_type"`
+	State                      string                             `json:"state"`
+	Sealed                     bool                               `json:"sealed"`
+	CreatedAt                  string                             `json:"created_at"`
+	StartedAt                  *string                            `json:"started_at"`
+	CompletedAt                *string                            `json:"completed_at"`
+	MulgaeVersion              string                             `json:"mulgae_version"`
+	ImmutableLineage           lineageDTO                         `json:"immutable_lineage"`
+	FollowupOutcome            *followupOutcomeDTO                `json:"followup_outcome"`
+	Target                     manifestTargetDTO                  `json:"target"`
+	SelectedRoles              []string                           `json:"selected_roles"`
+	RequiredRoles              []string                           `json:"required_roles"`
+	Attempts                   []manifestAttemptDTO               `json:"attempts"`
+	ContentVerdict             string                             `json:"content_verdict"`
+	CoverageStatus             string                             `json:"coverage_status"`
+	StructuredExtractionStatus string                             `json:"structured_extraction_status"`
+	PublicationStatus          string                             `json:"publication_status"`
+	CIDecision                 string                             `json:"ci_decision"`
+	CIReasonCodes              []string                           `json:"ci_reason_codes"`
+	PersistedJournalState      string                             `json:"persisted_journal_state"`
+	DurableObservationClass    string                             `json:"durable_observation_class"`
+	DerivedPublicationStatus   string                             `json:"derived_publication_status"`
+	PublicationAuthority       string                             `json:"publication_authority"`
+	RecoveryJournal            recoveryJournalDTO                 `json:"recovery_journal"`
+	CompositeIdentity          compositeIdentityDTO               `json:"composite_identity"`
+	RecoveryAction             string                             `json:"recovery_action"`
+	FinalReview                *finalReviewDTO                    `json:"final_review"`
+	RoleReports                []manifestRoleReportDTO            `json:"role_reports"`
+	Failures                   []manifestFailureDTO               `json:"failures"`
+	Warnings                   []string                           `json:"warnings"`
+	ExitCode                   int                                `json:"exit_code"`
 }
 
 type manifestRoleReportDTO = artifactwire.ManifestRoleReport
@@ -996,4 +1006,12 @@ func cloneBytes(source []byte) []byte {
 		return nil
 	}
 	return append([]byte(nil), source...)
+}
+
+func (status RunStatus) RoleFailures() []domain.RoleFailure {
+	return append([]domain.RoleFailure(nil), status.roleFailures...)
+}
+
+func (status RunStatus) SelectedRoles() []domain.Role {
+	return append([]domain.Role(nil), status.selectedRoles...)
 }

@@ -541,6 +541,7 @@ func (application *Application) newRequestID() (requestID string, err error) {
 }
 
 type execution struct {
+	readReasons            []app.Diagnostic
 	human                  []byte
 	data                   []byte
 	failureData            []byte
@@ -589,6 +590,8 @@ func (application *Application) renderSuccess(ctx context.Context, invocation In
 		commandResult, err = app.NewCommittedCommandOutcomeWithReasons(invocation.Command(), run.exit, run.data, run.committedReasonDetails)
 	} else if len(run.committedReasons) != 0 {
 		commandResult, err = app.NewCommittedCommandOutcome(invocation.Command(), run.exit, run.data, run.committedReasons)
+	} else if len(run.readReasons) != 0 {
+		commandResult, err = app.NewCommandReadSuccess(invocation.Command(), run.data, run.readReasons)
 	} else {
 		commandResult, err = app.NewCommandSuccess(invocation.Command(), run.data)
 	}
@@ -909,13 +912,16 @@ func executionFailureFor(command app.CommandName, err error, fallback domain.Fai
 			exit:         app.ExitCodeReadiness,
 		}
 	}
-	if failures, qualificationFailed := reviewrun.ProviderQualificationFailuresFromError(err); qualificationFailed {
+	class := reducedFailureClass(err, fallback)
+	if failures, qualificationFailed := reviewrun.ProviderQualificationFailuresFromError(err); qualificationFailed &&
+		(class.ProviderFault() || class == domain.FailureConfiguration && reviewrun.IsAllBlockedQualification(err)) {
 		facts := make([]string, 0, len(failures))
 		for _, failure := range failures {
 			facts = append(facts, failure.ProviderInstance()+"="+failure.ReasonCode())
 		}
 		failureList := strings.Join(facts, ", ")
-		if permissionFailures := qualificationPermissionDeniedFailures(failures); len(permissionFailures) > 0 {
+		if permissionFailures := qualificationPermissionDeniedFailures(failures); len(permissionFailures) > 0 &&
+			(class == domain.FailureAuthentication || class == domain.FailureConfiguration && reviewrun.IsAllBlockedQualification(err)) {
 			hint := providerFailureHint(review.AttemptConditionProviderPermissionDenied)
 			providers := make([]string, len(permissionFailures))
 			for index, failure := range permissionFailures {
@@ -948,7 +954,6 @@ func executionFailureFor(command app.CommandName, err error, fallback domain.Fai
 				recommendedNextCommand: hint,
 			}
 		}
-		class := reducedFailureClass(err, fallback)
 		retryable := qualificationFailureRetryable(class)
 		message := "Provider qualification failed: " + failureList + ". Resolve provider qualification, then rerun the command."
 		if retryable {
@@ -965,15 +970,14 @@ func executionFailureFor(command app.CommandName, err error, fallback domain.Fai
 			exit:         requestedExit(class),
 		}
 	}
-	class := reducedFailureClass(err, fallback)
 	if failures, executionFailed := reviewrun.ProviderExecutionFailuresFromError(err); executionFailed && class != domain.FailureCancelled {
-		for _, winner := range failures {
-			if winner.FailureClass() != class {
-				continue
-			}
+		if winner, ok := reviewrun.AttemptedProviderFailureFromError(err); ok && winner.FailureClass() == class {
 			facts := make([]string, 0, len(failures))
+			facts = append(facts, fmt.Sprintf("role=%s provider=%s reason=%s", winner.Role(), winner.ProviderInstance(), winner.ReasonCode()))
 			for _, failure := range failures {
-				facts = append(facts, fmt.Sprintf("role=%s provider=%s reason=%s", failure.Role(), failure.ProviderInstance(), failure.ReasonCode()))
+				if failure.Role() != winner.Role() {
+					facts = append(facts, fmt.Sprintf("role=%s provider=%s reason=%s", failure.Role(), failure.ProviderInstance(), failure.ReasonCode()))
+				}
 			}
 			failureList := strings.Join(facts, ", ")
 			hint := providerFailureHint(review.AttemptCondition(winner.ReasonCode()))
@@ -1098,7 +1102,7 @@ func qualificationPermissionDeniedFailures(failures []reviewrun.ProviderQualific
 	return permissionFailures
 }
 
-func providerExecutionFailureCode(failure reviewrun.ProviderExecutionFailure) string {
+func providerExecutionFailureCode(failure reviewrun.TerminalProviderFailure) string {
 	if failure.LoginRequired() {
 		return "login_required"
 	}

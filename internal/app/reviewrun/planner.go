@@ -415,3 +415,36 @@ func compareQualifiedRoutes(left, right QualifiedRoute) int {
 	}
 	return 0
 }
+
+// partitionQualifiedPlan checks block attribution against the configured plan
+// and derives the exact assignments and budgets eligible for execution.
+func partitionQualifiedPlan(plan ExecutionPlan, blocks []domain.QualificationBlock) (ExecutionPlan, []domain.Role, error) {
+	executable := plan
+	executable.Assignments = nil
+	executable.Budgets = nil
+	blocked := make(map[domain.Role]domain.QualificationBlock, len(blocks))
+	for _, block := range blocks {
+		if !block.Valid() || blocked[block.Role()].Valid() {
+			return ExecutionPlan{}, nil, fmt.Errorf("review run: invalid or duplicate qualification block")
+		}
+		blocked[block.Role()] = block
+	}
+	roles := make([]domain.Role, 0, len(plan.Assignments))
+	for index, assignment := range plan.Assignments {
+		role := assignment.Role()
+		if block, ok := blocked[role]; ok {
+			if block.Instance() != assignment.PrimaryRoute().ProviderInstance() {
+				return ExecutionPlan{}, nil, fmt.Errorf("review run: qualification block provider differs from configured route")
+			}
+			delete(blocked, role)
+			continue
+		}
+		executable.Assignments = append(executable.Assignments, assignment)
+		executable.Budgets = append(executable.Budgets, plan.Budgets[index])
+		roles = append(roles, role)
+	}
+	if len(blocked) != 0 {
+		return ExecutionPlan{}, nil, fmt.Errorf("review run: qualification block has an unselected role")
+	}
+	return executable, roles, nil
+}

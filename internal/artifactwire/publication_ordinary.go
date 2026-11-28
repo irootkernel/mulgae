@@ -30,7 +30,21 @@ type SeverityThreshold struct {
 	PolicySource            string `json:"policy_source"`
 }
 
+type QualificationFailure struct {
+	ProviderFamily string `json:"provider_family"`
+	Class          string `json:"class"`
+	ReasonCode     string `json:"reason_code"`
+}
+
+type QualificationBlock struct {
+	Role             string `json:"role"`
+	ProviderInstance string `json:"provider_instance"`
+	QualificationFailure
+}
+
 type RoleOutcome struct {
+	QualificationFailure *QualificationFailure `json:"qualification_failure,omitempty"`
+
 	Role             string   `json:"role"`
 	Required         bool     `json:"required"`
 	Outcome          string   `json:"outcome"`

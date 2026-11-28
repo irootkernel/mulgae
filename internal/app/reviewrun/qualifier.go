@@ -126,6 +126,7 @@ type QualifiedRun struct {
 	registry                  QualifiedRunRegistry
 	admitted                  []qualifiedProviderEvidence
 	qualificationFailures     []ProviderQualificationFailure
+	qualificationBlocks       []domain.QualificationBlock
 	qualificationObservations []ProviderQualificationObservation
 
 	terminalMu sync.Mutex
@@ -176,6 +177,7 @@ type qualifiedRunRegistryComposite struct {
 	closeMu sync.Mutex
 	closed  map[string]ports.ProviderRunTerminalReceipt
 	receipt ports.ProviderRunTerminalReceipt
+	cleanup []*ports.QualificationAcquisitionError
 }
 
 // NewQualifiedRun qualifies each candidate in its own retained namespace.
@@ -207,45 +209,37 @@ func (factory *QualifiedRunFactory) newQualifiedRunAttempt(ctx context.Context, 
 	admission, admitErr := runFamilyQualificationBatches(ctx, batches, func(ctx context.Context, group familyQualificationGroup) (familyGroupAdmission, error) {
 		return factory.admitFamilyQualificationGroup(ctx, group, now)
 	})
-	cleanupFailures := 0
-	closeAdmitted := func(parent context.Context) (ports.ProviderRunTerminalReceipt, QualifiedRunRegistry, error) {
-		if len(admission.admitted) == 0 {
-			return ports.NewEmptyProviderRunTerminalReceipt(), nil, nil
-		}
+	blocks := make([]domain.QualificationBlock, 0)
+	legacyOnly := false
+	for _, failure := range admission.failures {
+		blocks = append(blocks, failure.blocks...)
+		legacyOnly = legacyOnly || len(failure.blocks) == 0
+	}
+	if admitErr != nil || len(admission.routes) == 0 || legacyOnly {
 		registry := &qualifiedRunRegistryComposite{
 			registries: admission.admitted, generations: admission.generations,
-			instances: append([]string(nil), admission.instances...), closed: admission.closedReceipt,
+			instances: admission.instances, closed: admission.closedReceipt, cleanup: admission.cleanup,
 		}
-		var lastErr error
-		for attempt := cleanupFailures; attempt < 2; attempt++ {
-			cleanupCtx, cancel := context.WithTimeout(parent, time.Minute)
+		failed := admitErr
+		if failed == nil {
+			failed = providerQualificationReadinessError(admission.failures)
+		}
+		allBlocked := admitErr == nil && len(admission.routes) == 0
+		if allBlocked || len(blocks) > 0 {
+			failed = &qualificationOutcomeError{error: failed, blocks: blocks, allBlocked: allBlocked}
+		}
+		failed = withQualificationObservations(failed, admission.observations)
+		var drainErr error
+		for attempt := 0; attempt < 2; attempt++ {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			receipt, err := registry.Close(cleanupCtx)
 			cancel()
 			if err == nil && receipt.Valid() {
-				return receipt, nil, nil
+				return nil, newQualifiedRunConstructionError(errors.Join(failed, drainErr), receipt)
 			}
-			if err == nil {
-				lastErr = fmt.Errorf("review run: terminal drain returned incomplete receipt")
-			} else {
-				lastErr = err
-			}
+			drainErr = errors.Join(drainErr, protectedQualificationError(err))
 		}
-		return ports.ProviderRunTerminalReceipt{}, registry, fmt.Errorf("review run: terminal drain: %w", lastErr)
-	}
-	if admitErr != nil {
-		receipt, registry, err := closeAdmitted(ctx)
-		if err != nil {
-			return nil, newQualifiedRunConstructionError(admitErr, ports.ProviderRunTerminalReceipt{}, registry)
-		}
-		return nil, newQualifiedRunConstructionError(admitErr, receipt)
-	}
-	if len(admission.routes) == 0 {
-		receipt, registry, err := closeAdmitted(ctx)
-		failure := providerQualificationReadinessError(admission.failures)
-		if err != nil {
-			return nil, newQualifiedRunConstructionError(failure, ports.ProviderRunTerminalReceipt{}, registry)
-		}
-		return nil, newQualifiedRunConstructionError(failure, receipt)
+		return nil, newQualifiedRunConstructionError(errors.Join(failed, drainErr), ports.ProviderRunTerminalReceipt{}, registry)
 	}
 	retainedInstances := make([]string, 0, len(admission.routes))
 	for _, instance := range admission.instances {
@@ -257,7 +251,7 @@ func (factory *QualifiedRunFactory) newQualifiedRunAttempt(ctx context.Context, 
 		routes: admission.routes, registry: &qualifiedRunRegistryComposite{
 			registries: admission.admitted, generations: admission.generations, instances: retainedInstances,
 		},
-		admitted: admission.evidence, qualificationFailures: append([]ProviderQualificationFailure(nil), admission.failures...),
+		admitted: admission.evidence, qualificationBlocks: blocks, qualificationFailures: append([]ProviderQualificationFailure(nil), admission.failures...),
 		qualificationObservations: append([]ProviderQualificationObservation(nil), admission.observations...),
 	}, nil
 }
@@ -291,7 +285,13 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 			return admission, err
 		}
 		for _, candidate := range group.candidates {
-			failure, err := NewProviderQualificationFailure(candidate.Definition.Instance(), FamilyZCode, "application_version_incompatible", cause)
+			var failure ProviderQualificationFailure
+			var err error
+			if candidate.Profile.ApplicationVersionClassification() == VersionRed {
+				failure, err = qualificationRejection(candidate, cause, "application_version_incompatible")
+			} else {
+				failure, err = NewProviderQualificationFailure(candidate.Definition.Instance(), FamilyZCode, "application_version_incompatible", cause)
+			}
 			if err != nil {
 				return admission, err
 			}
@@ -304,7 +304,9 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 		if !ok {
 			return nil
 		}
-		receipt, err := closeQualifiedRunRegistry(ctx, registry, instance, admission.generations[instance])
+		drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		receipt, err := closeQualifiedRunRegistry(drainCtx, registry, instance, admission.generations[instance])
 		if err != nil {
 			return err
 		}
@@ -313,41 +315,50 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 		delete(admission.generations, instance)
 		return nil
 	}
-	releaseAll := func() {
-		for _, instance := range append([]string(nil), admission.instances...) {
-			_ = release(instance)
-		}
-	}
 	for _, candidate := range group.candidates {
 		definition := candidate.Definition
 		registry, err := factory.registries.NewProviderQualificationRegistry(ctx, []ports.ProviderRuntimeDefinition{definition})
 		if err != nil {
-			if currentQualificationUnavailable(err) {
-				failure, failureErr := newOperationalQualificationFailure(definition, err)
-				if failureErr != nil {
-					releaseAll()
-					return admission, failureErr
-				}
-				admission.failures = append(admission.failures, failure)
-				continue
-			}
 			if retained, ok := factory.registries.RegistryFromConstructionError(err); ok {
 				admission.admitted[definition.Instance()] = retained
 				admission.instances = append(admission.instances, definition.Instance())
 				if namespace, retainedNS := retained.QualificationNamespace(definition.Instance()); retainedNS {
 					admission.generations[definition.Instance()] = namespace.Generation()
 				}
+				return admission, protectedQualificationError(err)
 			}
-			releaseAll()
-			return admission, providerQualificationBoundaryError(definition, err, qualificationReasonCode(err, "qualification_failed"))
+			if owners := ports.RetainedQualificationAcquisitions(err); len(owners) > 0 {
+				admission.cleanup = append(admission.cleanup, owners...)
+				return admission, protectedQualificationError(err)
+			}
+			settlement, proved := ports.QualificationAcquisitionFromError(err)
+			if proved && currentQualificationUnavailable(err) {
+				receipt, _ := settlement.Drain(ctx)
+				if receipt.Valid() {
+					if receipt.ProviderInstance() != definition.Instance() {
+						return admission, protectedQualificationError(fmt.Errorf("qualification acquisition receipt mismatch"))
+					}
+					aggregate, err := ports.NewProviderRunTerminalReceipt([]ports.ProviderNamespaceTerminalReceipt{receipt})
+					if err != nil {
+						return admission, protectedQualificationError(err)
+					}
+					admission.instances = append(admission.instances, definition.Instance())
+					admission.closedReceipt[definition.Instance()] = aggregate
+				}
+				failure, failureErr := qualificationRejection(candidate, err, "")
+				if failureErr != nil {
+					return admission, protectedQualificationError(failureErr)
+				}
+				admission.failures = append(admission.failures, failure)
+				continue
+			}
+			return admission, protectedQualificationError(err)
 		}
 		admission.admitted[definition.Instance()] = registry
 		admission.instances = append(admission.instances, definition.Instance())
 		namespace, ok := registry.QualificationNamespace(definition.Instance())
 		if !ok || namespace == nil || namespace.ProviderInstance() != definition.Instance() || namespace.Generation() == "" ||
 			namespace.RuntimeSafetyPolicyIdentity() != definition.RuntimeSafetyPolicyIdentity() {
-			_ = release(definition.Instance())
-			releaseAll()
 			return admission, fmt.Errorf("review run: production registry did not retain namespace for %q", definition.Instance())
 		}
 		admission.generations[definition.Instance()] = namespace.Generation()
@@ -369,12 +380,10 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 	}
 	repRegistry, ok := admission.admitted[repDefinition.Instance()]
 	if !ok {
-		releaseAll()
 		return admission, fmt.Errorf("review run: representative namespace unavailable for %q", repDefinition.Instance())
 	}
 	repNamespace, ok := repRegistry.QualificationNamespace(repDefinition.Instance())
 	if !ok {
-		releaseAll()
 		return admission, fmt.Errorf("review run: representative namespace unavailable for %q", repDefinition.Instance())
 	}
 	requestIdentity := qualificationIdentity(representative, repDefinition, repNamespace.Generation())
@@ -384,29 +393,28 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 	})
 	if qualificationErr != nil {
 		admission.observations = append(admission.observations, qualificationObservationsFromError(qualificationErr)...)
-		if _, loginRequired := ProviderLoginRequiredProvidersFromError(qualificationErr); loginRequired {
-			// Leave namespaces admitted so the factory-level drain owns cleanup proof.
-			return admission, fmt.Errorf("review run: current qualification for %q: %w", repDefinition.Instance(), qualificationErr)
+		admission.cleanup = append(admission.cleanup, ports.RetainedQualificationAcquisitions(qualificationErr)...)
+		if !currentQualificationUnavailable(qualificationErr) {
+			return admission, protectedQualificationError(qualificationErr)
 		}
-		if currentQualificationUnavailable(qualificationErr) {
-			failedCandidates := make([]QualifiedRunCandidate, 0, len(group.candidates))
-			for _, candidate := range group.candidates {
-				if _, retained := admission.admitted[candidate.Definition.Instance()]; retained {
-					failedCandidates = append(failedCandidates, candidate)
-				}
+		for _, candidate := range group.candidates {
+			instance := candidate.Definition.Instance()
+			if _, retained := admission.admitted[instance]; !retained {
+				continue
 			}
-			releaseAll()
-			for _, candidate := range failedCandidates {
-				failure, failureErr := newOperationalQualificationFailure(candidate.Definition, qualificationErr)
-				if failureErr != nil {
-					return admission, failureErr
-				}
-				admission.failures = append(admission.failures, failure)
+			failure, err := qualificationRejection(candidate, qualificationErr, "")
+			if err != nil {
+				return admission, protectedQualificationError(err)
 			}
-			return admission, nil
+			if err := release(instance); err != nil {
+				if failure.DiagnosticCause() == domain.DiagnosticCauseLoginRequired || errors.Is(qualificationErr, ports.ErrProviderLoginRequired) {
+					return admission, errors.Join(protectedQualificationError(err), qualificationErr)
+				}
+				return admission, protectedQualificationError(err)
+			}
+			admission.failures = append(admission.failures, failure)
 		}
-		// Leave namespaces admitted so construction cleanup can retain or prove drain.
-		return admission, providerQualificationBoundaryError(repDefinition, qualificationErr, qualificationReasonCode(qualificationErr, "qualification_failed"))
+		return admission, nil
 	}
 	// Attempt-1 rejections survive a successful bounded retry so runtime
 	// diagnostics still record the transient probe failure.
@@ -431,7 +439,6 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 		} else if hasDeriver {
 			namespace, ok := admission.admitted[definition.Instance()].QualificationNamespace(definition.Instance())
 			if !ok {
-				releaseAll()
 				return admission, fmt.Errorf("review run: destination namespace unavailable for %q", definition.Instance())
 			}
 			result, routeErr = deriver.DeriveEquivalentFamilyRoute(ctx, FamilyRouteDerivationRequest{
@@ -443,30 +450,28 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 			routeErr = fmt.Errorf("family route derivation unavailable for sibling instance %q", definition.Instance())
 		}
 		if routeErr != nil {
-			releaseAll()
 			return admission, fmt.Errorf("review run: derive family qualification for %q: %w", definition.Instance(), routeErr)
 		}
 		identity.Version = result.Version
 		profile := candidate.Profile.WithQualifiedVersion(result.VersionArgv, result.Version)
 		qualification := ValidateQualification(QualificationInput{Identity: identity, Version: result.Version, KnownIncompatible: result.KnownIncompatible, Receipts: result.Receipts, Now: now})
 		supportedRoles, roleErr := qualifiedSupportedRoles(candidate, result, identity)
-		if profile.Classification() == VersionRed {
-			_ = release(definition.Instance())
+		if profile.Classification() == VersionRed && roleErr == nil && (definition.Version() == "" || profile.Version() == definition.Version()) {
+			if err := release(definition.Instance()); err != nil {
+				return admission, protectedQualificationError(err)
+			}
 			cause, causeErr := domain.NewFailure("reviewrun.qualification", domain.FailureConfiguration, "provider version is incompatible", nil)
 			if causeErr != nil {
-				releaseAll()
 				return admission, causeErr
 			}
-			failure, failureErr := NewProviderQualificationFailure(definition.Instance(), Family(definition.Family()), "version_incompatible", cause)
+			failure, failureErr := qualificationRejection(candidate, cause, "version_incompatible")
 			if failureErr != nil {
-				releaseAll()
 				return admission, failureErr
 			}
 			admission.failures = append(admission.failures, failure)
 			continue
 		}
 		if !profile.Available() || (definition.Version() != "" && profile.Version() != definition.Version()) || !qualification.Available() || roleErr != nil {
-			releaseAll()
 			cause, causeErr := domain.NewFailure("reviewrun.qualification", domain.FailureProviderUnavailable, "current qualification is invalid", nil)
 			if causeErr != nil {
 				return admission, causeErr
@@ -481,18 +486,15 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 		}
 		route, err := ports.NewProviderRoute(definition.Instance())
 		if err != nil {
-			releaseAll()
 			return admission, fmt.Errorf("review run: provider route for %q: %w", definition.Instance(), err)
 		}
 		ordinal, _ := familyOrdinal(identity.Family)
 		qualified, err := NewQualifiedRoute(qualification, route, candidate.Limits, supportedRoles, result.BaseRole, ordinal)
 		if err != nil {
-			releaseAll()
 			return admission, fmt.Errorf("review run: qualified route for %q: %w", definition.Instance(), err)
 		}
 		evidence, err := admittedEvidenceFromQualification(identity, result)
 		if err != nil {
-			releaseAll()
 			return admission, fmt.Errorf("review run: retain admitted evidence for %q: %w", definition.Instance(), err)
 		}
 		admission.routes = append(admission.routes, qualified)
@@ -723,18 +725,15 @@ func (err *qualifiedRunConstructionError) RunAuthority() RunAuthority {
 }
 
 func currentQualificationUnavailable(err error) bool {
-	var failure *domain.Failure
-	if !errors.As(err, &failure) {
-		return false
+	return runtimeDiagnosticFailureClass(err).ProviderFault()
+}
+
+func protectedQualificationError(err error) error {
+	if nonPublishableCoordinatorFailure(runtimeDiagnosticFailureClass(err)) {
+		return err
 	}
-	switch failure.Class() {
-	case domain.FailureProviderUnavailable, domain.FailureAuthentication, domain.FailureTimeout, domain.FailureQuota, domain.FailureRateLimit:
-		return true
-	case domain.FailureInvalidOutput:
-		return failure.Stage() == "reviewrun.current.capability"
-	default:
-		return false
-	}
+	failure, _ := domain.NewFailure("reviewrun.qualification", domain.FailureInternal, "qualification boundary could not be verified", err)
+	return failure
 }
 
 func qualificationReasonCode(err error, fallback string) string {
@@ -827,21 +826,59 @@ func (registry *qualifiedRunRegistryComposite) Close(ctx context.Context) (ports
 		registry.closed = make(map[string]ports.ProviderRunTerminalReceipt, len(instances))
 	}
 	receipts := make([]ports.ProviderNamespaceTerminalReceipt, 0, len(instances))
+	var drainErr error
+	pending := registry.cleanup[:0]
+	for _, owner := range registry.cleanup {
+		receipt, err := owner.Drain(ctx)
+		if err != nil {
+			pending = append(pending, owner)
+			drainErr = errors.Join(drainErr, err)
+		} else if receipt.Valid() {
+			aggregate, err := ports.NewProviderRunTerminalReceipt([]ports.ProviderNamespaceTerminalReceipt{receipt})
+			if err != nil {
+				drainErr = errors.Join(drainErr, err)
+			} else {
+				registry.closed[receipt.ProviderInstance()] = aggregate
+				if _, exists := registry.registries[receipt.ProviderInstance()]; !exists {
+					registry.instances = append(registry.instances, receipt.ProviderInstance())
+				}
+			}
+		}
+	}
+	registry.cleanup = pending
+	instances = append(instances[:0], registry.instances...)
+	sort.Strings(instances)
 	for _, instance := range instances {
 		receipt, closed := registry.closed[instance]
 		if !closed {
 			child, ok := registry.registries[instance]
 			if !ok || child == nil {
-				return ports.ProviderRunTerminalReceipt{}, fmt.Errorf("review run: admitted registry unavailable for %q", instance)
+				drainErr = errors.Join(drainErr, fmt.Errorf("review run: registry unavailable for %q", instance))
+				continue
 			}
 			var err error
-			receipt, err = closeQualifiedRunRegistry(ctx, child, instance, registry.generations[instance])
+			if registry.generations[instance] == "" {
+				receipt, err = child.Close(ctx)
+				if err == nil && !receipt.Valid() {
+					err = fmt.Errorf("review run: incomplete construction cleanup receipt")
+				}
+			} else {
+				receipt, err = closeQualifiedRunRegistry(ctx, child, instance, registry.generations[instance])
+			}
 			if err != nil {
-				return ports.ProviderRunTerminalReceipt{}, err
+				drainErr = errors.Join(drainErr, err)
+				continue
 			}
 			registry.closed[instance] = receipt
 		}
 		receipts = append(receipts, receipt.NamespaceReceipts()...)
+	}
+	if drainErr != nil {
+		return ports.ProviderRunTerminalReceipt{}, drainErr
+	}
+	if len(receipts) == 0 {
+		registry.receipt = ports.NewEmptyProviderRunTerminalReceipt()
+		return registry.receipt, nil
 	}
 	aggregate, err := ports.NewProviderRunTerminalReceipt(receipts)
 	if err != nil {

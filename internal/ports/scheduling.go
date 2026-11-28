@@ -208,6 +208,8 @@ type ProviderNamespaceTerminalBinding struct {
 }
 
 type providerNamespaceTerminalBindingState struct {
+	drainMu          sync.Mutex
+	effects          func(context.Context) error
 	mu               sync.Mutex
 	open             bool
 	bound            bool
@@ -226,29 +228,65 @@ type ProviderNamespaceAcquisition func(context.Context, string, ProviderNamespac
 // successful namespace acquisition without wrapping the concrete lease.
 func AcquireProviderNamespaceLease(ctx context.Context, providerInstance string, acquire ProviderNamespaceAcquisition) (ProviderNamespaceLease, error) {
 	if ctx == nil {
-		return nil, fmt.Errorf("provider namespace acquisition: nil context")
+		return nil, NewQualificationNoAcquisition(fmt.Errorf("provider namespace acquisition: nil context"))
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, NewQualificationNoAcquisition(err)
 	}
 	if !validProviderInstanceID(providerInstance) || acquire == nil {
-		return nil, fmt.Errorf("provider namespace acquisition: invalid request")
+		return nil, NewQualificationNoAcquisition(fmt.Errorf("provider namespace acquisition: invalid request"))
 	}
 	state := &providerNamespaceTerminalBindingState{open: true, providerInstance: providerInstance}
 	lease, err := acquire(ctx, providerInstance, ProviderNamespaceTerminalBinding{state: state})
 	state.mu.Lock()
-	defer state.mu.Unlock()
 	state.open = false
-	if err != nil {
+	bound := state.bound
+	matched := !isNilProviderNamespaceLease(lease) && bound && lease.ProviderInstance() == providerInstance && lease.Generation() == state.generation
+	state.acquired = err == nil && matched
+	state.mu.Unlock()
+	if err == nil && matched {
+		return lease, nil
+	}
+	if err == nil {
+		err = fmt.Errorf("provider namespace acquisition: terminal binding mismatch")
+	}
+	if _, known := QualificationAcquisitionFromError(err); known && !bound && isNilProviderNamespaceLease(lease) {
 		return nil, err
 	}
-	if isNilProviderNamespaceLease(lease) || !state.bound || !validProviderInstanceID(state.providerInstance) ||
-		state.generation == "" || strings.IndexByte(state.generation, 0) >= 0 ||
-		lease.ProviderInstance() != state.providerInstance || lease.Generation() != state.generation {
-		return nil, fmt.Errorf("provider namespace acquisition: terminal binding mismatch")
+	if !bound {
+		if isNilProviderNamespaceLease(lease) {
+			return nil, NewUnverifiedQualificationAcquisition(err)
+		}
+		return nil, NewRetainedQualificationAcquisition(err, fmt.Errorf("unbound namespace lease"), func(ctx context.Context) (ProviderNamespaceTerminalReceipt, error) {
+			return VerifyProviderNamespaceDrain(ctx, lease, lease.ProviderInstance(), lease.Generation())
+		})
 	}
-	state.acquired = true
-	return lease, nil
+	rollback := func(ctx context.Context) (ProviderNamespaceTerminalReceipt, error) {
+		var mismatchedErr error
+		if !matched && !isNilProviderNamespaceLease(lease) {
+			_, mismatchedErr = VerifyProviderNamespaceDrain(ctx, lease, lease.ProviderInstance(), lease.Generation())
+		}
+		receipt, boundErr := state.drain(ctx, true)
+		return receipt, errors.Join(mismatchedErr, boundErr)
+	}
+	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	receipt, drainErr := rollback(drainCtx)
+	if drainErr != nil {
+		return nil, NewRetainedQualificationAcquisition(err, drainErr, rollback)
+	}
+	return nil, NewQualificationAcquisitionRollback(err, receipt)
+}
+
+func VerifyProviderNamespaceDrain(ctx context.Context, lease ProviderNamespaceLease, instance, generation string) (ProviderNamespaceTerminalReceipt, error) {
+	receipt, err := lease.DrainTerminal(ctx)
+	if err != nil {
+		return ProviderNamespaceTerminalReceipt{}, err
+	}
+	if !receipt.Valid() || instance == "" || generation == "" || receipt.ProviderInstance() != instance || receipt.Generation() != generation {
+		return ProviderNamespaceTerminalReceipt{}, fmt.Errorf("provider namespace rollback receipt does not match acquisition")
+	}
+	return receipt, nil
 }
 
 // Bind associates terminal effects with this acquisition's exact generation.
@@ -265,25 +303,36 @@ func (binding ProviderNamespaceTerminalBinding) Bind(generation string, drainAnd
 	}
 	state.generation = generation
 	state.bound = true
+	state.effects = drainAndVerify
 	return func(ctx context.Context) (ProviderNamespaceTerminalReceipt, error) {
-		if ctx == nil {
-			return ProviderNamespaceTerminalReceipt{}, fmt.Errorf("provider namespace terminal drain: nil context")
-		}
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		if !state.acquired || !state.bound {
-			return ProviderNamespaceTerminalReceipt{}, fmt.Errorf("provider namespace terminal drain: unavailable")
-		}
-		if state.drained {
-			return state.receipt, nil
-		}
-		if err := drainAndVerify(ctx); err != nil {
-			return ProviderNamespaceTerminalReceipt{}, err
-		}
-		state.receipt = newProviderNamespaceTerminalReceipt(state.providerInstance, state.generation)
-		state.drained = true
-		return state.receipt, nil
+		return state.drain(ctx, false)
 	}, nil
+}
+
+func (state *providerNamespaceTerminalBindingState) drain(ctx context.Context, rollback bool) (ProviderNamespaceTerminalReceipt, error) {
+	if ctx == nil {
+		return ProviderNamespaceTerminalReceipt{}, fmt.Errorf("provider namespace terminal drain: nil context")
+	}
+	state.drainMu.Lock()
+	defer state.drainMu.Unlock()
+	state.mu.Lock()
+	allowed := state.bound && (state.acquired || rollback && !state.open)
+	drained, receipt := state.drained, state.receipt
+	state.mu.Unlock()
+	if !allowed {
+		return ProviderNamespaceTerminalReceipt{}, fmt.Errorf("provider namespace terminal drain: unavailable")
+	}
+	if drained {
+		return receipt, nil
+	}
+	if err := state.effects(ctx); err != nil {
+		return ProviderNamespaceTerminalReceipt{}, err
+	}
+	receipt = newProviderNamespaceTerminalReceipt(state.providerInstance, state.generation)
+	state.mu.Lock()
+	state.drained, state.receipt = true, receipt
+	state.mu.Unlock()
+	return receipt, nil
 }
 
 func newProviderNamespaceTerminalReceipt(providerInstance, generation string) ProviderNamespaceTerminalReceipt {
@@ -359,27 +408,31 @@ func NewEmptyProviderRunTerminalReceipt() ProviderRunTerminalReceipt {
 }
 
 // NewProviderRunTerminalReceipt constructs aggregate terminal cleanup evidence.
-// Every receipt must be valid and represent a distinct provider instance.
+// Every receipt must be valid and represent a distinct instance and generation.
 func NewProviderRunTerminalReceipt(receipts []ProviderNamespaceTerminalReceipt) (ProviderRunTerminalReceipt, error) {
 	if len(receipts) == 0 {
 		return ProviderRunTerminalReceipt{}, fmt.Errorf("provider run terminal receipt: no namespace receipts")
 	}
 	copied := append([]ProviderNamespaceTerminalReceipt(nil), receipts...)
 	sort.Slice(copied, func(left, right int) bool {
-		return copied[left].ProviderInstance() < copied[right].ProviderInstance()
+		a, b := copied[left], copied[right]
+		if a.ProviderInstance() == b.ProviderInstance() {
+			return a.Generation() < b.Generation()
+		}
+		return a.ProviderInstance() < b.ProviderInstance()
 	})
 	for index, receipt := range copied {
 		if !receipt.Valid() {
 			return ProviderRunTerminalReceipt{}, fmt.Errorf("provider run terminal receipt: invalid namespace receipt")
 		}
-		if index > 0 && copied[index-1].ProviderInstance() == receipt.ProviderInstance() {
-			return ProviderRunTerminalReceipt{}, fmt.Errorf("provider run terminal receipt: duplicate provider instance %q", receipt.ProviderInstance())
+		if index > 0 && copied[index-1].ProviderInstance() == receipt.ProviderInstance() && copied[index-1].Generation() == receipt.Generation() {
+			return ProviderRunTerminalReceipt{}, fmt.Errorf("provider run terminal receipt: duplicate namespace generation for %q", receipt.ProviderInstance())
 		}
 	}
 	return ProviderRunTerminalReceipt{receipts: copied}, nil
 }
 
-// NamespaceReceipts returns a caller-owned copy in canonical instance order.
+// NamespaceReceipts returns a caller-owned copy in canonical instance and generation order.
 func (receipt ProviderRunTerminalReceipt) NamespaceReceipts() []ProviderNamespaceTerminalReceipt {
 	return append([]ProviderNamespaceTerminalReceipt(nil), receipt.receipts...)
 }

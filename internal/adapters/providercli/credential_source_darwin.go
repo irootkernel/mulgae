@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"syscall"
+	"time"
 
 	"github.com/irootkernel/mulgae/internal/ports"
 	"golang.org/x/sys/unix"
@@ -194,38 +195,60 @@ func newCredentialProjectingNamespaceFactory(base ports.ProviderNamespaceFactory
 
 func (factory *credentialProjectingNamespaceFactory) AcquireProviderNamespace(ctx context.Context, instance, providerFamily string) (lease ports.ProviderNamespaceLease, err error) {
 	if factory == nil || ctx == nil || ctx.Err() != nil || !validCredentialSourceInstance(instance) {
-		return nil, fmt.Errorf("credential source factory: invalid request")
+		return nil, ports.NewQualificationNoAcquisition(fmt.Errorf("credential source factory: invalid request"))
 	}
 	family, ok := factory.instanceFamilies[instance]
 	if !ok {
-		return nil, fmt.Errorf("credential source factory: unknown provider instance")
+		return nil, ports.NewQualificationNoAcquisition(fmt.Errorf("credential source factory: unknown provider instance"))
 	}
 	if err := factory.revalidateHome(instance); err != nil {
-		return nil, err
+		return nil, ports.NewQualificationNoAcquisition(err)
 	}
 	lease, err = factory.base.AcquireProviderNamespace(ctx, instance, providerFamily)
+	acquired := lease
+	if !nilProviderNamespaceLease(acquired) {
+		actualInstance, generation := acquired.ProviderInstance(), acquired.Generation()
+		defer func() {
+			if err == nil {
+				return
+			}
+			drain := func(ctx context.Context) (ports.ProviderNamespaceTerminalReceipt, error) {
+				return ports.VerifyProviderNamespaceDrain(ctx, acquired, actualInstance, generation)
+			}
+			drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			receipt, rollbackErr := drain(drainCtx)
+			if rollbackErr != nil {
+				err = ports.NewRetainedQualificationAcquisition(err, rollbackErr, drain)
+			} else {
+				err = ports.NewQualificationAcquisitionRollback(err, receipt)
+			}
+			lease = nil
+		}()
+	}
 	if err != nil {
+		if nilProviderNamespaceLease(acquired) {
+			if _, known := ports.QualificationAcquisitionFromError(err); !known {
+				return nil, ports.NewUnverifiedQualificationAcquisition(err)
+			}
+		}
 		return nil, err
 	}
-	if lease == nil || lease.ProviderInstance() != instance || lease.Generation() == "" {
-		if lease != nil {
-			_, _ = lease.DrainTerminal(context.Background())
-		}
+	if nilProviderNamespaceLease(lease) {
+		return nil, ports.NewUnverifiedQualificationAcquisition(fmt.Errorf("credential source factory: missing base lease"))
+	}
+	if lease.ProviderInstance() != instance || lease.Generation() == "" {
 		return nil, fmt.Errorf("credential source factory: invalid base lease")
 	}
 	concrete, ok := lease.(*namespaceLease)
 	if !ok {
-		_, _ = lease.DrainTerminal(context.Background())
 		return nil, fmt.Errorf("credential source factory: base lease is not a concrete namespace")
 	}
 	policy, ok := factory.instancePolicies[instance]
 	if !ok {
-		_, _ = lease.DrainTerminal(context.Background())
 		return nil, fmt.Errorf("credential source factory: missing runtime safety policy")
 	}
-	policy = cloneRuntimeSafetyPolicy(policy)
-	if err := concrete.installRuntimeSafetyPolicy(policy); err != nil {
-		_, _ = lease.DrainTerminal(context.Background())
+	if err := concrete.installRuntimeSafetyPolicy(cloneRuntimeSafetyPolicy(policy)); err != nil {
 		return nil, err
 	}
 	if family == CredentialSourceZCode {
@@ -241,14 +264,6 @@ func (factory *credentialProjectingNamespaceFactory) AcquireProviderNamespace(ct
 		concrete.grokRuntimeHome = factory.runtimeHome
 		concrete.grokConfiguredRoots = roots
 	}
-	acquired := lease
-	defer func() {
-		if err != nil {
-			_, _ = acquired.DrainTerminal(context.Background())
-			lease = nil
-		}
-	}()
-
 	for _, source := range credentialSources[family] {
 		if err := factory.project(ctx, lease, instance, family, source); err != nil {
 			return nil, fmt.Errorf("credential source factory: projection failed: %w", err)

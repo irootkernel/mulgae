@@ -102,8 +102,8 @@
       "items": {
         "$ref": "#/$defs/file"
       },
-      "maxItems": 202,
-      "minItems": 202,
+      "maxItems": 208,
+      "minItems": 208,
       "type": "array",
       "uniqueItems": true
     },

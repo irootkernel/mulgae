@@ -1041,3 +1041,38 @@ func TestProcessRequestReuseOfProvenPacketBinding(t *testing.T) {
 		t.Fatal("post-output lifecycle request is invalid or lost its lifecycle policy")
 	}
 }
+
+func TestNamespaceAcquisitionRetainsBoundRollbackAfterCallbackFailure(t *testing.T) {
+	acquireErr := errors.New("construction failed before lease handoff")
+	rollbackErr := errors.New("verified cleanup incomplete")
+	calls := 0
+	var executionDrain ProviderNamespaceTerminalDrain
+	lease, err := AcquireProviderNamespaceLease(t.Context(), "grok-logic", func(_ context.Context, _ string, binding ProviderNamespaceTerminalBinding) (ProviderNamespaceLease, error) {
+		var err error
+		executionDrain, err = binding.Bind("generation", func(ctx context.Context) error {
+			if _, ok := ctx.Deadline(); calls == 0 && (!ok || ctx.Err() != nil) {
+				t.Fatal("rollback used the caller cancellation context")
+			}
+			calls++
+			if calls == 1 {
+				return rollbackErr
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return nil, acquireErr
+	})
+	owners := RetainedQualificationAcquisitions(errors.Join(NewQualificationNoAcquisition(acquireErr), err))
+	if lease != nil || len(owners) != 1 || !errors.Is(err, acquireErr) || !errors.Is(err, rollbackErr) || calls != 1 {
+		t.Fatalf("lease=%#v owners=%#v err=%v calls=%d", lease, owners, err, calls)
+	}
+	receipt, err := owners[0].Drain(t.Context())
+	if err != nil || !receipt.Valid() || receipt.ProviderInstance() != "grok-logic" || receipt.Generation() != "generation" || calls != 2 {
+		t.Fatalf("receipt=%#v err=%v calls=%d", receipt, err, calls)
+	}
+	if forged, err := executionDrain(t.Context()); err == nil || forged.Valid() {
+		t.Fatalf("failed lease supplied an execution drain receipt: %#v / %v", forged, err)
+	}
+}

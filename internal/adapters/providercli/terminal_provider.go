@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -152,11 +153,13 @@ type terminalDriverResult struct {
 // terminal_provider.go without allowing post-kill screen capture text to
 // override security, launch-boundary, or staging failures.
 type terminalDriverFailure struct {
-	status       ports.ProviderExecutionStatus
-	diagnostic   string
-	cause        domain.RuntimeDiagnosticCause
-	cleanupCause domain.RuntimeDiagnosticCause
-	err          error
+	nativeRefusal         bool
+	provedStagedRejection bool
+	status                ports.ProviderExecutionStatus
+	diagnostic            string
+	cause                 domain.RuntimeDiagnosticCause
+	cleanupCause          domain.RuntimeDiagnosticCause
+	err                   error
 }
 
 func (f *terminalDriverFailure) Error() string {
@@ -474,6 +477,13 @@ func mergeTerminalEnvironment(base, overlays []ports.EnvironmentVariable) ([]por
 // staging, parameterized output-file staging, timeout carving, post-ESRCH
 // staging + B-1 Control 5 validation, completion-nonce verification/stripping,
 // and closed failure classification.
+func joinTerminalCleanupFailure(primary, cleanup error) error {
+	if coreapp.FailurePrecedence(protectedProbeFailure(primary)) >= coreapp.FailurePrecedence(protectedProbeFailure(cleanup)) {
+		return errors.Join(primary, cleanup)
+	}
+	return errors.Join(cleanup, primary)
+}
+
 func executeTerminalInvocation(
 	ctx context.Context,
 	runner ports.TerminalSessionRunner,
@@ -552,13 +562,12 @@ func executeTerminalInvocation(
 	}
 	defer func() {
 		cleanupErr := outputLease.Cleanup()
-		// Login can leave peers publishable, so staging cleanup must be verified
-		// even when authentication already stopped this invocation.
-		if cleanupErr != nil && (retErr == nil || errors.Is(retErr, ports.ErrProviderLoginRequired)) {
+		if cleanupErr != nil {
 			cause := stagedOutputCause(cleanupErr)
 			status, diagnostic := providerFailureProjection(cause)
 			res.OutputBytes = nil
-			retErr = newTerminalDriverFailure(status, diagnostic, cause, "", cleanupErr)
+			res.StagedReceipt = ports.StagedOutputReceipt{}
+			retErr = joinTerminalCleanupFailure(retErr, newTerminalDriverFailure(status, diagnostic, cause, "", cleanupErr))
 		}
 	}()
 	outputDest, err := outputLease.Destination()
@@ -589,7 +598,13 @@ func executeTerminalInvocation(
 		return terminalDriverResult{}, providerRuntimeFailure(domain.DiagnosticCausePromptFilePreStartFailed, err)
 	}
 	defer func() {
-		_ = promptLease.Cleanup()
+		if err := promptLease.Cleanup(); err != nil {
+			cause := domain.DiagnosticCausePromptFilePostEndFailed
+			status, diagnostic := providerFailureProjection(cause)
+			res.OutputBytes = nil
+			res.StagedReceipt = ports.StagedOutputReceipt{}
+			retErr = joinTerminalCleanupFailure(retErr, newTerminalDriverFailure(status, diagnostic, cause, "", err))
+		}
 	}()
 	inv.PromptPath = promptLease.path
 
@@ -794,6 +809,32 @@ func executeTerminalInvocation(
 	// or no pane ever started).
 	_, hasLifecycle := procObs.LifecycleReceipt()
 	paneNeverStarted := termObs.PaneID() == "" && !hasLifecycle
+	verifyRefusalStaging := func(requireNonce bool) error {
+		var stageErr error
+		if boundary.BashGate() {
+			if err := outputLease.checkProfileSurvivors(profileSentinel, req.SurvivorCheck); err != nil {
+				stageErr = stagedOutputViolation("B-1 survivor check failed: %w", err)
+			}
+		}
+		if stageErr == nil {
+			present, err := outputLease.verifyOptionalStagedFile()
+			stageErr = err
+			if stageErr == nil && present && requireNonce {
+				var staged []byte
+				staged, _, stageErr = outputLease.Validate()
+				if stageErr == nil {
+					_, stageErr = verifyAndStripCompletionNonce(staged, completionNonce)
+				}
+			}
+		}
+		if stageErr == nil {
+			return nil
+		}
+		cause := domain.DiagnosticCauseProviderOutputStagingViolation
+		status, diagnostic := providerFailureProjection(cause)
+		return newTerminalDriverFailure(status, diagnostic, cause, "", stageErr)
+	}
+
 	switch procObs.Termination() {
 	case ports.ProcessTerminationResidualProcessGroup:
 		return baseResult, newTerminalDriverFailure(
@@ -862,6 +903,9 @@ func executeTerminalInvocation(
 				fmt.Errorf("timed-out terminal pane process group still present after teardown"),
 			)
 		}
+		if stageErr := verifyRefusalStaging(false); stageErr != nil {
+			return baseResult, stageErr
+		}
 		return baseResult, newTerminalDriverFailure(
 			ports.ProviderExecutionStatusTimedOut,
 			"process_timeout",
@@ -883,40 +927,17 @@ func executeTerminalInvocation(
 		)
 	}
 
+	var refusal *terminalDriverFailure
 	if profile.RequireOSCReporting() {
 		status, _ := termObs.ProgramStatus()
 		blockedKind, _ := termObs.BlockedKind()
-		if profile.Family() == FamilyZcode && termObs.Reported() && !termObs.ExitedBeforeReport() &&
-			status == ports.TerminalProgramStatusBlocked && blockedKind == ports.TerminalBlockedKindAuth {
-			failure := classifyOSCTerminalOutcome(profile.Family(), termObs, procObs)
-			if failure.Cause() != domain.DiagnosticCauseLoginRequired {
-				return baseResult, failure
-			}
-			var stageErr error
-			if boundary.BashGate() {
-				// A blocked pane may have produced no staged report. The B-1
-				// survivor check is still required before its peers can publish.
-				if err := outputLease.checkProfileSurvivors(profileSentinel, req.SurvivorCheck); err != nil {
-					stageErr = stagedOutputViolation("B-1 survivor check failed: %w", err)
-				}
-			}
-			if stageErr == nil {
-				stageErr = outputLease.verifyOptionalStagedFile()
-			}
-			if stageErr != nil {
-				cause := domain.DiagnosticCauseProviderOutputStagingViolation
-				status, diagnostic := providerFailureProjection(cause)
-				return baseResult, newTerminalDriverFailure(status, diagnostic, cause, "", stageErr)
-			}
-			return baseResult, failure
+		zcodeAuth := profile.Family() == FamilyZcode && termObs.Reported() && !termObs.ExitedBeforeReport() &&
+			status == ports.TerminalProgramStatusBlocked && blockedKind == ports.TerminalBlockedKindAuth
+		if classifier, ok := profile.(terminalFailureClassifier); ok && !zcodeAuth {
+			refusal = classifier.ClassifyFailure(termObs, procObs)
 		}
-		if classifier, ok := profile.(terminalFailureClassifier); ok {
-			if failure := classifier.ClassifyFailure(termObs, procObs); failure != nil {
-				return baseResult, failure
-			}
-		}
-		if failure := classifyOSCTerminalOutcome(profile.Family(), termObs, procObs); failure != nil {
-			return baseResult, failure
+		if refusal == nil {
+			refusal = classifyOSCTerminalOutcome(profile.Family(), termObs, procObs, req.Purpose == terminalPurposeQualification)
 		}
 	} else {
 		exitCode, exited := procObs.ExitCode()
@@ -927,7 +948,7 @@ func executeTerminalInvocation(
 				status = ports.ProviderExecutionStatusInternalFailure
 				diagnostic = "process_internal"
 			}
-			return baseResult, newTerminalDriverFailure(
+			refusal = newTerminalDriverFailure(
 				status,
 				diagnostic,
 				domain.DiagnosticCauseProviderExecutionFailed,
@@ -935,6 +956,18 @@ func executeTerminalInvocation(
 				fmt.Errorf("non-OSC terminal provider exited abnormally (termination=%s exit=%d)", procObs.Termination(), exitCode),
 			)
 		}
+	}
+	if refusal != nil {
+		// A refusal may leave the staging directory empty. Any output it
+		// leaves must belong to this invocation before cleanup can proceed.
+		if stageErr := verifyRefusalStaging(profile.RequireCompletionNonce(req.Purpose)); stageErr != nil {
+			if protectedProbeFailure(refusal).Valid() {
+				return baseResult, joinTerminalCleanupFailure(refusal, stageErr)
+			}
+			// Failed verification invalidates the provider-local result.
+			return baseResult, stageErr
+		}
+		return baseResult, refusal
 	}
 
 	// Post-ESRCH staged output validation (+ B-1 Control 5 when BashGate active).
@@ -949,7 +982,9 @@ func executeTerminalInvocation(
 	if stageErr != nil {
 		cause := stagedOutputCause(stageErr)
 		status, diagnostic := providerFailureProjection(cause)
-		return baseResult, newTerminalDriverFailure(status, diagnostic, cause, "", stageErr)
+		failure := newTerminalDriverFailure(status, diagnostic, cause, "", stageErr)
+		failure.provedStagedRejection = req.Purpose == terminalPurposeQualification
+		return baseResult, failure
 	}
 
 	if profile.RequireCompletionNonce(req.Purpose) {
@@ -957,7 +992,9 @@ func executeTerminalInvocation(
 		if nonceErr != nil {
 			cause := stagedOutputCause(nonceErr)
 			status, diagnostic := providerFailureProjection(cause)
-			return baseResult, newTerminalDriverFailure(status, diagnostic, cause, "", nonceErr)
+			failure := newTerminalDriverFailure(status, diagnostic, cause, "", nonceErr)
+			failure.provedStagedRejection = req.Purpose == terminalPurposeQualification && cause == domain.DiagnosticCauseProviderOutputFileInvalid
+			return baseResult, failure
 		}
 		stagedBytes = stripped
 		sum := sha256.Sum256(stagedBytes)
@@ -987,6 +1024,7 @@ func classifyOSCTerminalOutcome(
 	family string,
 	termObs ports.TerminalExecutionObservation,
 	procObs ports.ProcessObservation,
+	qualification bool,
 ) *terminalDriverFailure {
 	if termObs.ExitedBeforeReport() || !termObs.Reported() {
 		status := ports.ProviderExecutionStatusUnavailable
@@ -1065,14 +1103,20 @@ func classifyOSCTerminalOutcome(
 		if len(screen) == 0 {
 			screen = procObs.Stdout()
 		}
-		if nativeStatus, nativeDiag, nativeCause, known := nativeProviderOutcome(family, nil, screen); known {
+		nativeStatus, nativeDiag, nativeCause, known := nativeProviderOutcome(family, nil, screen)
+		if qualification {
+			nativeStatus, nativeDiag, nativeCause, known = qualificationNativeOutcome(family, nil, screen)
+		}
+		if known {
 			var causeErr error
 			if nativeCause == domain.DiagnosticCauseLoginRequired {
 				causeErr = fmt.Errorf("terminal provider error: %w", ports.ErrProviderLoginRequired)
 			} else {
 				causeErr = fmt.Errorf("terminal provider error (%s)", nativeCause)
 			}
-			return newTerminalDriverFailure(nativeStatus, nativeDiag, nativeCause, "", causeErr)
+			failure := newTerminalDriverFailure(nativeStatus, nativeDiag, nativeCause, "", causeErr)
+			failure.nativeRefusal = true
+			return failure
 		}
 		return newTerminalDriverFailure(
 			ports.ProviderExecutionStatusUnavailable,

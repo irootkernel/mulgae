@@ -5,31 +5,51 @@ import (
 	"fmt"
 	"sort"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/domain"
 )
 
-// ProviderExecutionFailure is one safe terminal provider fact. It contains no
+// TerminalProviderFailure is one safe terminal provider fact. It contains no
 // native output, path, credential material, or free-form provider text.
-type ProviderExecutionFailure struct {
+type TerminalProviderFailure struct {
 	providerInstance string
 	role             domain.Role
 	reasonCode       string
 	class            domain.FailureClass
 	timeoutFacts     review.ProviderTimeoutFacts
 	hasTimeoutFacts  bool
+	qualification    domain.QualificationBlock
+	attemptCount     int
 }
 
-func (failure ProviderExecutionFailure) ProviderInstance() string { return failure.providerInstance }
-func (failure ProviderExecutionFailure) Role() domain.Role        { return failure.role }
-func (failure ProviderExecutionFailure) ReasonCode() string       { return failure.reasonCode }
-func (failure ProviderExecutionFailure) FailureClass() domain.FailureClass {
+func (failure TerminalProviderFailure) RoleFailure() domain.RoleFailure {
+	if failure.qualification.Valid() {
+		return failure.qualification.RoleFailure()
+	}
+	return domain.RoleFailure{Role: failure.role, ProviderInstance: failure.providerInstance, Stage: domain.FailureStageExecution,
+		Class: failure.class, ReasonCode: failure.reasonCode, AttemptCount: failure.attemptCount}
+}
+
+func qualificationTerminalFailures(blocks []domain.QualificationBlock) []TerminalProviderFailure {
+	failures := make([]TerminalProviderFailure, 0, len(blocks))
+	for _, block := range blocks {
+		failures = append(failures, TerminalProviderFailure{
+			providerInstance: block.Instance(), role: block.Role(), reasonCode: block.Reason(), class: block.Class(), qualification: block,
+		})
+	}
+	return failures
+}
+func (failure TerminalProviderFailure) ProviderInstance() string { return failure.providerInstance }
+func (failure TerminalProviderFailure) Role() domain.Role        { return failure.role }
+func (failure TerminalProviderFailure) ReasonCode() string       { return failure.reasonCode }
+func (failure TerminalProviderFailure) FailureClass() domain.FailureClass {
 	return failure.class
 }
-func (failure ProviderExecutionFailure) LoginRequired() bool {
+func (failure TerminalProviderFailure) LoginRequired() bool {
 	return failure.class == domain.FailureAuthentication && failure.reasonCode == string(review.AttemptConditionLoginRequired)
 }
-func (failure ProviderExecutionFailure) ProviderTimeoutFacts() (review.ProviderTimeoutFacts, bool) {
+func (failure TerminalProviderFailure) ProviderTimeoutFacts() (review.ProviderTimeoutFacts, bool) {
 	return failure.timeoutFacts, failure.hasTimeoutFacts
 }
 
@@ -39,15 +59,16 @@ func NewProviderExecutionFailure(
 	role domain.Role,
 	reasonCode string,
 	class domain.FailureClass,
-) (ProviderExecutionFailure, error) {
-	failure := ProviderExecutionFailure{
+) (TerminalProviderFailure, error) {
+	failure := TerminalProviderFailure{
 		providerInstance: providerInstance,
 		role:             role,
 		reasonCode:       reasonCode,
 		class:            class,
+		attemptCount:     1,
 	}
 	if err := failure.validate(); err != nil {
-		return ProviderExecutionFailure{}, err
+		return TerminalProviderFailure{}, err
 	}
 	return failure, nil
 }
@@ -58,22 +79,26 @@ func NewProviderExecutionFailureWithTimeoutFacts(
 	reasonCode string,
 	class domain.FailureClass,
 	facts review.ProviderTimeoutFacts,
-) (ProviderExecutionFailure, error) {
-	failure := ProviderExecutionFailure{
+) (TerminalProviderFailure, error) {
+	failure := TerminalProviderFailure{
 		providerInstance: providerInstance,
 		role:             role,
 		reasonCode:       reasonCode,
 		class:            class,
+		attemptCount:     1,
 		timeoutFacts:     facts,
 		hasTimeoutFacts:  true,
 	}
 	if err := failure.validate(); err != nil {
-		return ProviderExecutionFailure{}, err
+		return TerminalProviderFailure{}, err
 	}
 	return failure, nil
 }
 
-func (failure ProviderExecutionFailure) validate() error {
+func (failure TerminalProviderFailure) validate() error {
+	if failure.qualification.Valid() {
+		return nil
+	}
 	if failure.providerInstance == "" || !failure.role.Valid() ||
 		!failure.class.Valid() ||
 		!review.AttemptCondition(failure.reasonCode).Valid() {
@@ -88,11 +113,12 @@ func (failure ProviderExecutionFailure) validate() error {
 }
 
 type ProviderExecutionFailuresError struct {
-	failures []ProviderExecutionFailure
+	failures        []TerminalProviderFailure
+	attemptedWinner TerminalProviderFailure
 }
 
-func newProviderExecutionFailuresError(failures []ProviderExecutionFailure) error {
-	canonical := append([]ProviderExecutionFailure(nil), failures...)
+func newProviderExecutionFailuresError(failures []TerminalProviderFailure) error {
+	canonical := append([]TerminalProviderFailure(nil), failures...)
 	for _, failure := range canonical {
 		if err := failure.validate(); err != nil {
 			return err
@@ -109,11 +135,17 @@ func newProviderExecutionFailuresError(failures []ProviderExecutionFailure) erro
 	if len(canonical) == 0 {
 		return fmt.Errorf("review run: provider execution failure is empty")
 	}
-	return &ProviderExecutionFailuresError{failures: canonical}
+	aggregate := &ProviderExecutionFailuresError{failures: canonical}
+	for _, fact := range canonical {
+		if fact.attemptCount > 0 && coreapp.FailurePrecedence(fact.class) > coreapp.FailurePrecedence(aggregate.attemptedWinner.class) {
+			aggregate.attemptedWinner = fact
+		}
+	}
+	return aggregate
 }
 
 // NewProviderExecutionFailuresError constructs a canonical safe aggregate.
-func NewProviderExecutionFailuresError(failures []ProviderExecutionFailure) error {
+func NewProviderExecutionFailuresError(failures []TerminalProviderFailure) error {
 	return newProviderExecutionFailuresError(failures)
 }
 
@@ -122,10 +154,20 @@ func (failure *ProviderExecutionFailuresError) Error() string {
 }
 
 // ProviderExecutionFailuresFromError returns only closed safe provider facts.
-func ProviderExecutionFailuresFromError(err error) ([]ProviderExecutionFailure, bool) {
+func ProviderExecutionFailuresFromError(err error) ([]TerminalProviderFailure, bool) {
 	var failure *ProviderExecutionFailuresError
 	if !errors.As(err, &failure) || failure == nil || len(failure.failures) == 0 {
 		return nil, false
 	}
-	return append([]ProviderExecutionFailure(nil), failure.failures...), true
+	return append([]TerminalProviderFailure(nil), failure.failures...), true
+}
+
+// AttemptedProviderFailureFromError returns the winning execution-stage fact.
+// A qualification-only fact cannot supply attempted execution attribution.
+func AttemptedProviderFailureFromError(err error) (TerminalProviderFailure, bool) {
+	var failure *ProviderExecutionFailuresError
+	if !errors.As(err, &failure) || failure == nil || failure.attemptedWinner.attemptCount == 0 {
+		return TerminalProviderFailure{}, false
+	}
+	return failure.attemptedWinner, true
 }

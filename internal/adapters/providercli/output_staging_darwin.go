@@ -308,22 +308,22 @@ func (lease *stagedOutputLease) verifyStagedEntries() error {
 
 // verifyOptionalStagedFile checks staging integrity after a blocked invocation.
 // A blocked invocation may leave the staging directory empty.
-func (lease *stagedOutputLease) verifyOptionalStagedFile() error {
+func (lease *stagedOutputLease) verifyOptionalStagedFile() (bool, error) {
 	directoryFD := int(lease.directory.Fd())
 	if err := lease.verifyDirectoryIdentity(directoryFD); err != nil {
-		return err
+		return false, err
 	}
 	if err := lease.verifyStagedEntries(); err != nil {
 		if stagedOutputCause(err) == domain.DiagnosticCauseProviderOutputFileMissing {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	var staged unix.Stat_t
 	if err := unix.Fstatat(directoryFD, lease.filename, &staged, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return stagedOutputViolation("inspect staged file: %w", err)
+		return false, stagedOutputViolation("inspect staged file: %w", err)
 	}
-	return lease.verifyStagedFileIdentity(&staged)
+	return true, lease.verifyStagedFileIdentity(&staged)
 }
 
 func (lease *stagedOutputLease) verifyStagedFileIdentity(staged *unix.Stat_t) error {

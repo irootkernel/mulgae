@@ -191,7 +191,7 @@ func (r *Registry) runInLiveTerminal(
 	defer func() {
 		if postErr := execution.Revalidate(context.WithoutCancel(ctx)); postErr != nil {
 			report = nil
-			err = fail(postErr)
+			err = joinTerminalCleanupFailure(err, fail(postErr))
 		}
 	}()
 	authority, authorityErr := adapterAuthorityForFamily(definition.family)

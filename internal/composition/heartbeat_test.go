@@ -751,8 +751,14 @@ func TestHeartbeatDrainsTerminalWithDetachedContextOnLateCancellation(t *testing
 				terminalRunner.mu.Lock()
 				liveDrains := terminalRunner.liveDrains
 				terminalRunner.mu.Unlock()
-				if liveDrains != 1 {
-					t.Fatalf("liveDrains = %d, want 1", liveDrains)
+				wantDrains := 1
+				if failQual {
+					// Qualification attempts two detached settlements, then
+					// heartbeat retries the retained cleanup owner.
+					wantDrains = 3
+				}
+				if liveDrains != wantDrains {
+					t.Fatalf("liveDrains = %d, want %d", liveDrains, wantDrains)
 				}
 			})
 		}

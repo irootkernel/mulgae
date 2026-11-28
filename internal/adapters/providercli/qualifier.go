@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -389,16 +390,21 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 		if !definition.zcodeCompanion.Valid() || !acceptedObservedVersion(version) {
 			return CurrentProbeResult{}, securityProbeFailure("version", "companion version identity unavailable", nil)
 		}
-		if !VersionAtLeast(version, 0, 2, 0) {
-			return CurrentProbeResult{}, probeFailure("version", domain.FailureProviderUnavailable, "companion version below supported minimum", nil)
+		if definition.Version() != "" && version != definition.Version() {
+			return CurrentProbeResult{}, securityProbeFailure("version", "pinned companion version identity drift", nil)
 		}
-
+		if !VersionAtLeast(version, 0, 2, 0) {
+			return CurrentProbeResult{}, localProbeFailure(domain.FailureProviderUnavailable, "version_incompatible", errors.New("companion version below supported minimum"))
+		}
 	} else {
 		versionObservation, _, _, _, _, versionError = probe.runBound(ctx, definition, namespace, fixture, versionArgv, environment, timeout, nil, "")
 		if versionError != nil {
 			return CurrentProbeResult{}, versionError
 		}
 		version, err = plainSemver(definition.Family(), versionObservation)
+		if version != "" && definition.Version() != "" && version != definition.Version() {
+			return CurrentProbeResult{}, securityProbeFailure("version", "pinned provider version identity drift", err)
+		}
 		if err != nil {
 			return CurrentProbeResult{}, classifyProbeFailure(ctx, definition.Family(), err, versionObservation.Stderr(), versionObservation.Stdout())
 		}
@@ -452,6 +458,16 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 		output = capabilityEvidence
 	}
 	if evidenceErr := acceptCapabilityResponse(ctx, definition.Family(), output, capabilityObservation.Stderr(), roleFixture); evidenceErr != nil {
+		for _, candidate := range bytes.Split(output, []byte{'\n'}) {
+			if proof, err := parseProbeEvidenceJSON(bytes.TrimSpace(candidate)); err == nil &&
+				(proof.Root != roleFixture.Nonce() || proof.Link != roleFixture.Link() || proof.Role != string(roleFixture.Role())) {
+				return CurrentProbeResult{}, securityProbeFailure("capability", "capability challenge identity mismatch", evidenceErr)
+			}
+		}
+		var invalid *domain.Failure
+		if errors.As(evidenceErr, &invalid) && invalid.Class() == domain.FailureInvalidOutput {
+			return CurrentProbeResult{}, &ports.ProviderQualificationRejection{Class: domain.FailureInvalidOutput, Reason: "qualification_output_rejected", Cause: evidenceErr}
+		}
 		return CurrentProbeResult{}, evidenceErr
 	}
 	transport, _ := capabilityObservation.ProviderPacketTransportReceipt()
@@ -510,7 +526,7 @@ func (probe *CurrentProbe) runBound(ctx context.Context, definition RuntimeDefin
 	}
 	defer func() {
 		if closeErr := guard.Close(); closeErr != nil {
-			err = securityProbeFailure("fixture", "fixture guard close failed", closeErr)
+			err = errors.Join(err, securityProbeFailure("fixture", "fixture guard close failed", closeErr))
 		}
 	}()
 	root := guard.WorkspaceRoot()
@@ -623,26 +639,21 @@ func (probe *CurrentProbe) runBound(ctx context.Context, definition RuntimeDefin
 			})
 			observation = termRes.Process
 			terminalIdentity = termRes.RuntimeIdentity
+			termErr = classifyQualificationProcessError(ctx, definition.Family(), observation, termErr)
 			if postErr := guard.RevalidateAfterExecution(); postErr != nil {
-				return observation, nil, nil, nil, terminalIdentity, securityProbeFailure("fixture", "post-execution fixture drift", postErr)
+				return observation, nil, nil, nil, terminalIdentity, errors.Join(termErr, securityProbeFailure("fixture", "post-execution fixture drift", postErr))
 			}
 			if terminalIdentity.Valid() && definition.Family() == FamilyGrok {
 				if binder, ok := namespace.(interface {
 					bindGrokTerminalRuntimeIdentity(ports.TerminalRuntimeIdentity) error
 				}); ok {
 					if bindErr := binder.bindGrokTerminalRuntimeIdentity(terminalIdentity); bindErr != nil {
-						return observation, nil, nil, nil, terminalIdentity, securityProbeFailure("namespace", "terminal runtime identity drift", bindErr)
+						return observation, nil, nil, nil, terminalIdentity, errors.Join(termErr, securityProbeFailure("namespace", "terminal runtime identity drift", bindErr))
 					}
 				}
 			}
 			if termErr != nil {
-				if interruption := qualificationInterruptionFailure(observation, termErr); interruption != nil {
-					if errors.Is(interruption, context.Canceled) {
-						return observation, nil, nil, nil, terminalIdentity, interruption
-					}
-					termErr = interruption
-				}
-				return observation, nil, nil, nil, terminalIdentity, classifyProbeFailure(ctx, definition.Family(), qualificationProcessFailure(definition.Family(), observation, termErr), observation.Stderr(), observation.Stdout())
+				return observation, nil, nil, nil, terminalIdentity, termErr
 			}
 			if definition.Family() == FamilyZcode {
 				if !termRes.ZCodePreparation.valid() || !terminalIdentity.Valid() {
@@ -719,19 +730,30 @@ func (probe *CurrentProbe) runBound(ctx context.Context, definition RuntimeDefin
 		return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("spawn", "spawn verification failed", err)
 	}
 	observation, err = probe.runner.Run(ctx, request)
+	err = classifyQualificationProcessError(ctx, definition.Family(), observation, err)
 	if postErr := guard.RevalidateAfterExecution(); postErr != nil {
-		return observation, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("fixture", "post-execution fixture drift", postErr)
+		return observation, nil, nil, nil, ports.TerminalRuntimeIdentity{}, errors.Join(err, securityProbeFailure("fixture", "post-execution fixture drift", postErr))
 	}
 	if err != nil {
-		if interruption := qualificationInterruptionFailure(observation, err); interruption != nil {
-			if errors.Is(interruption, context.Canceled) {
-				return observation, nil, nil, nil, ports.TerminalRuntimeIdentity{}, interruption
-			}
-			err = interruption
-		}
-		return observation, nil, nil, nil, ports.TerminalRuntimeIdentity{}, classifyProbeFailure(ctx, definition.Family(), qualificationProcessFailure(definition.Family(), observation, err), observation.Stderr(), observation.Stdout())
+		return observation, nil, nil, nil, ports.TerminalRuntimeIdentity{}, err
 	}
 	return observation, nil, argv, environment, ports.TerminalRuntimeIdentity{}, nil
+}
+
+func classifyQualificationProcessError(ctx context.Context, family string, observation ports.ProcessObservation, err error) error {
+	if err == nil {
+		return nil
+	}
+	if observation.Termination() == ports.ProcessTerminationStartFailed && protectedProbeFailure(err) != domain.FailureInternal {
+		err = probeFailure("capability", domain.FailureInternal, "provider process failed to start", err)
+	}
+	if interruption := qualificationInterruptionFailure(observation, err); interruption != nil {
+		if errors.Is(interruption, context.Canceled) {
+			return interruption
+		}
+		err = interruption
+	}
+	return classifyProbeFailure(ctx, family, qualificationProcessFailure(family, observation, err), observation.Stderr(), observation.Stdout())
 }
 
 func isProtectedQualificationSecurityFailure(err error) bool {
@@ -769,17 +791,22 @@ func qualificationInterruptionFailure(observation ports.ProcessObservation, err 
 	if !observation.Valid() || err == nil {
 		return nil
 	}
-	if isProtectedQualificationSecurityFailure(err) {
+	var typed *domain.Failure
+	if protectedProbeFailure(err) != "" || errors.As(err, &typed) {
 		return nil
 	}
 	switch observation.Termination() {
 	case ports.ProcessTerminationCancelled:
 		return errors.Join(context.Canceled, err)
 	case ports.ProcessTerminationTimedOut:
+		if !observation.ProcessGroupAbsent() {
+			return securityProbeFailure("process", "timed-out provider process teardown could not be verified", err)
+		}
 		// A process-local timeout is retryable while the enclosing qualification
 		// context still has budget. Do not make it indistinguishable from exhaustion
 		// of that enclosing context by wrapping context.DeadlineExceeded here.
-		return newProviderOutputFailure(domain.DiagnosticCauseTimedOut, errors.New("provider process timed out"))
+		cause := probeFailure("capability", domain.FailureTimeout, "provider process timed out", newProviderOutputFailure(domain.DiagnosticCauseTimedOut, errors.New("provider process timed out")))
+		return &ports.ProviderQualificationRejection{Class: domain.FailureTimeout, Reason: "provider_timeout", Cause: cause}
 	default:
 		return nil
 	}
@@ -787,16 +814,16 @@ func qualificationInterruptionFailure(observation ports.ProcessObservation, err 
 
 func qualificationProcessFailure(family string, observation ports.ProcessObservation, err error) error {
 	var failure *domain.Failure
-	if errors.As(err, &failure) {
-		return failure
+	if errors.As(err, &failure) || protectedProbeFailure(err) != "" {
+		return err
 	}
 	var termFailure *terminalDriverFailure
 	if errors.As(err, &termFailure) && termFailure.Cause().Valid() {
-		return termFailure
+		return err
 	}
 	if cause, ok := providerDiagnosticCause(err); ok {
 		if (cause == domain.DiagnosticCauseProviderExecutionFailed || cause == domain.DiagnosticCauseProviderTurnFailed) && observation.Valid() {
-			if _, _, nativeCause, known := nativeProviderOutcome(family, observation.Stdout(), observation.Stderr()); known {
+			if _, _, nativeCause, known := qualificationNativeOutcome(family, observation.Stdout(), observation.Stderr()); known {
 				cause = nativeCause
 			}
 		}
@@ -1226,7 +1253,7 @@ func plainSemver(family string, observation ports.ProcessObservation) (string, e
 		return "", fmt.Errorf("invalid plain semver version output")
 	}
 	if family == FamilyGrok && !VersionAtLeast(version, 1, 0, 89) {
-		return "", fmt.Errorf("Grok version is below 1.0.89")
+		return version, localProbeFailure(domain.FailureProviderUnavailable, "version_incompatible", errors.New("Grok version is below 1.0.89"))
 	}
 	return version, nil
 }
@@ -1238,7 +1265,7 @@ func acceptCapabilityResponse(ctx context.Context, family string, output, stderr
 	}
 	// A zero exit code does not erase native failure evidence. Classify it only
 	// after proof validation fails, so valid narrated proofs keep their meaning.
-	if _, _, cause, known := nativeProviderOutcome(family, output, stderr); known {
+	if _, _, cause, known := qualificationNativeOutcome(family, output, stderr); known {
 		return classifyProbeFailure(ctx, family, newProviderOutputFailure(cause, errors.New("capability response failed")), stderr, output)
 	}
 	return err
@@ -1458,43 +1485,96 @@ func controlledProbeJSON(output []byte) ([]byte, error) {
 	return append([]byte(nil), trimmed...), nil
 }
 
-func classifyProbeFailure(ctx context.Context, family string, err error, stderr []byte, additionalDiagnostics ...[]byte) error {
-	// Security and unverified cleanup outrank concurrent cancellation or
-	// context deadline exhaustion.
-	var failure *domain.Failure
-	if errors.As(err, &failure) && failure.Class() == domain.FailureSecurityPolicy {
-		return failure
+// qualificationNativeOutcome excludes generic text-derived login aliases.
+func qualificationNativeOutcome(family string, stdout, stderr []byte) (ports.ProviderExecutionStatus, string, domain.RuntimeDiagnosticCause, bool) {
+	status, reason, cause, ok := nativeProviderOutcome(family, stdout, stderr)
+	if cause == domain.DiagnosticCauseLoginRequired &&
+		(family != FamilyGrok || !providerLoginRequired(stdout) && !providerLoginRequired(stderr)) {
+		return "", "", "", false
 	}
-	var processFailure *ports.ProcessExecutionError
-	if errors.As(err, &processFailure) {
-		if cleanup, ok := processFailure.CleanupCause(); ok && cleanup == domain.DiagnosticCauseProcessGroupCleanupFailed {
-			return securityProbeFailure("capability", "provider execution boundary violated", err)
+	return status, reason, cause, ok
+}
+
+func protectedProbeFailure(err error) domain.FailureClass {
+	var winner domain.FailureClass
+	var walk func(error)
+	walk = func(err error) {
+		var class domain.FailureClass
+		switch failure := err.(type) {
+		case *domain.Failure:
+			class = failure.Class()
+		case *terminalDriverFailure:
+			switch failure.Status() {
+			case ports.ProviderExecutionStatusInternalFailure:
+				class = domain.FailureInternal
+			case ports.ProviderExecutionStatusConfigurationViolation:
+				class = domain.FailureConfiguration
+			case ports.ProviderExecutionStatusSecurityViolation, ports.ProviderExecutionStatusMutationViolation:
+				class = domain.FailureSecurityPolicy
+			}
+			if failure.CleanupCause() == domain.DiagnosticCauseProcessGroupCleanupFailed && class != domain.FailureInternal {
+				class = domain.FailureSecurityPolicy
+			}
+		case *ports.ProcessExecutionError:
+			if failure.PrimaryCause() == domain.DiagnosticCauseObservationInvalid {
+				class = domain.FailureInternal
+			} else {
+				if status, _ := providerFailureProjection(failure.PrimaryCause()); status == ports.ProviderExecutionStatusSecurityViolation {
+					class = domain.FailureSecurityPolicy
+				}
+				if cleanup, ok := failure.CleanupCause(); ok && cleanup == domain.DiagnosticCauseProcessGroupCleanupFailed {
+					class = domain.FailureSecurityPolicy
+				}
+			}
 		}
+		if cause, ok := err.(interface {
+			Cause() domain.RuntimeDiagnosticCause
+		}); ok && class == "" {
+			if cause.Cause() == domain.DiagnosticCauseProviderOutputStagingCleanupFailed {
+				class = domain.FailureArtifact
+			} else if cause.Cause() == domain.DiagnosticCauseObservationInvalid {
+				class = domain.FailureInternal
+			} else if status, _ := providerFailureProjection(cause.Cause()); status == ports.ProviderExecutionStatusSecurityViolation {
+				class = domain.FailureSecurityPolicy
+			}
+		}
+		if class.Valid() && !class.ProviderFault() && coreapp.FailurePrecedence(class) > coreapp.FailurePrecedence(winner) {
+			winner = class
+		}
+		switch wrapped := err.(type) {
+		case interface{ Unwrap() []error }:
+			for _, child := range wrapped.Unwrap() {
+				walk(child)
+			}
+		case interface{ Unwrap() error }:
+			walk(wrapped.Unwrap())
+		}
+	}
+	walk(err)
+	return winner
+}
+
+func localProbeFailure(class domain.FailureClass, reason string, err error) error {
+	return &ports.ProviderQualificationRejection{Class: class, Reason: reason, Cause: probeFailure("capability", class, "provider qualification rejected", err)}
+}
+
+func classifyProbeFailure(ctx context.Context, family string, err error, stderr []byte, additionalDiagnostics ...[]byte) error {
+	if class := protectedProbeFailure(err); class.Valid() {
+		if typed, ok := err.(*domain.Failure); ok && typed.Class() == class && ctx.Err() == nil {
+			return err
+		}
+		return probeFailure("capability", class, "provider qualification boundary failed", errors.Join(err, ctx.Err()))
+	}
+	if ctx.Err() != nil {
+		return errors.Join(ctx.Err(), err)
 	}
 	var termFailure *terminalDriverFailure
 	isTerminalFailure := errors.As(err, &termFailure)
-	if isTerminalFailure {
-		if termFailure.CleanupCause() == domain.DiagnosticCauseProcessGroupCleanupFailed ||
-			termFailure.Status() == ports.ProviderExecutionStatusSecurityViolation ||
-			termFailure.Status() == ports.ProviderExecutionStatusMutationViolation {
-			return securityProbeFailure("capability", "provider execution boundary violated", err)
-		}
+	var failure *domain.Failure
+	if errors.As(err, &failure) {
+		return err
 	}
 	cause, hasCause := providerDiagnosticCause(err)
-	if hasCause {
-		if cause == domain.DiagnosticCauseProviderOutputStagingCleanupFailed {
-			return probeFailure("capability", domain.FailureArtifact, "provider staged output cleanup failed", err)
-		}
-		if status, _ := providerFailureProjection(cause); status == ports.ProviderExecutionStatusSecurityViolation {
-			return securityProbeFailure("capability", "provider execution boundary violated", err)
-		}
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if errors.As(err, &failure) {
-		return failure
-	}
 	stdout := bytes.Join(additionalDiagnostics, []byte{'\n'})
 	if isTerminalFailure {
 		switch termFailure.Status() {
@@ -1505,7 +1585,7 @@ func classifyProbeFailure(ctx context.Context, family string, err error, stderr 
 		}
 	}
 	if !isTerminalFailure && (!hasCause || cause == domain.DiagnosticCauseProviderExecutionFailed || cause == domain.DiagnosticCauseProviderTurnFailed) {
-		if _, _, nativeCause, ok := nativeProviderOutcome(family, stdout, stderr); ok {
+		if _, _, nativeCause, ok := qualificationNativeOutcome(family, stdout, stderr); ok {
 			cause, hasCause = nativeCause, true
 			err = newProviderOutputFailure(nativeCause, err)
 		}
@@ -1525,26 +1605,46 @@ func classifyProbeFailure(ctx context.Context, family string, err error, stderr 
 			return securityProbeFailure("capability", "provider execution boundary violated", err)
 		case domain.DiagnosticCauseProviderOutputFileMissing,
 			domain.DiagnosticCauseProviderOutputFileInvalid:
+			if isTerminalFailure && termFailure.provedStagedRejection {
+				return localProbeFailure(domain.FailureInvalidOutput, "qualification_output_rejected", err)
+			}
 			return probeFailure("capability", domain.FailureInvalidOutput, "provider staged output missing or invalid", err)
 		case domain.DiagnosticCauseTimedOut:
 			return probeFailure("capability", domain.FailureTimeout, "provider timed out", err)
 		case domain.DiagnosticCauseRateLimited:
+			if isTerminalFailure {
+				return localProbeFailure(domain.FailureRateLimit, "rate_limit", err)
+			}
 			return probeFailure("capability", domain.FailureRateLimit, "provider rate limited", err)
 		case domain.DiagnosticCauseQuotaExceeded:
+			if isTerminalFailure {
+				return localProbeFailure(domain.FailureQuota, "quota", err)
+			}
 			return probeFailure("capability", domain.FailureQuota, "provider quota unavailable", err)
 		case domain.DiagnosticCauseLoginRequired:
-			return probeFailure("capability", domain.FailureAuthentication, "provider login required", errors.Join(ports.ErrProviderLoginRequired, err))
-		case domain.DiagnosticCauseAuthenticationFailed, domain.DiagnosticCausePermissionDenied:
+			return localProbeFailure(domain.FailureAuthentication, "login_required", errors.Join(ports.ErrProviderLoginRequired, err))
+		case domain.DiagnosticCausePermissionDenied:
+			if isTerminalFailure {
+				return localProbeFailure(domain.FailureAuthentication, "provider_permission_denied", err)
+			}
+			return probeFailure("capability", domain.FailureAuthentication, "provider permission unavailable", err)
+		case domain.DiagnosticCauseAuthenticationFailed:
+			if isTerminalFailure && termFailure.nativeRefusal {
+				return localProbeFailure(domain.FailureAuthentication, "authentication_failed", err)
+			}
 			return probeFailure("capability", domain.FailureAuthentication, "provider authentication unavailable", err)
 		case domain.DiagnosticCauseProviderSpawnFailed, domain.DiagnosticCauseProviderExecutionFailed,
 			domain.DiagnosticCauseProviderTurnFailed, domain.DiagnosticCauseProviderProcessWaitFailed:
+			if isTerminalFailure && termFailure.nativeRefusal {
+				return localProbeFailure(domain.FailureProviderUnavailable, "provider_unavailable", err)
+			}
 			return probeFailure("capability", domain.FailureProviderUnavailable, "provider unavailable", err)
 		}
 	}
-	if status, _, _, ok := nativeProviderOutcome(family, stdout, stderr); ok {
+	if status, _, _, ok := qualificationNativeOutcome(family, stdout, stderr); ok {
 		switch status {
 		case ports.ProviderExecutionStatusAuthentication:
-			if errors.Is(err, ports.ErrProviderLoginRequired) || family != FamilyZcode && providerLoginRequired(bytes.Join([][]byte{stdout, stderr}, []byte{'\n'})) {
+			if errors.Is(err, ports.ErrProviderLoginRequired) || family == FamilyGrok && providerLoginRequired(bytes.Join([][]byte{stdout, stderr}, []byte{'\n'})) {
 				return probeFailure("capability", domain.FailureAuthentication, "provider login required", errors.Join(ports.ErrProviderLoginRequired, err))
 			}
 			return probeFailure("capability", domain.FailureAuthentication, "provider authentication unavailable", err)
@@ -1564,7 +1664,7 @@ func classifyProbeFailure(ctx context.Context, family string, err error, stderr 
 		loginRequired = loginRequired || providerLoginRequired(diagnostic)
 	}
 	switch {
-	case errors.Is(err, ports.ErrProviderLoginRequired) || family != FamilyZcode && loginRequired:
+	case errors.Is(err, ports.ErrProviderLoginRequired) || family == FamilyGrok && loginRequired:
 		return probeFailure("capability", domain.FailureAuthentication, "provider login required", errors.Join(ports.ErrProviderLoginRequired, err))
 	case family != FamilyZcode && (strings.Contains(message, "auth") || strings.Contains(message, "login") || strings.Contains(message, "sign in")):
 		return probeFailure("capability", domain.FailureAuthentication, "provider authentication unavailable", err)

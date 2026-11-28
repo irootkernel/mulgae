@@ -350,7 +350,7 @@ func testTypedWorkflowExecutionWire(t *testing.T) {
 	session := mustMCPSessionID(t, sid)
 	run := mustMCPRunID(t, rid)
 	diagnostic, _ := ports.NewSafeRelativePath(".mulgae/diagnostics/" + sid + "/" + rid)
-	diagnosticError := func(failures ...reviewrun.ProviderExecutionFailure) error {
+	diagnosticError := func(failures ...reviewrun.TerminalProviderFailure) error {
 		auth, _ := domain.NewFailure("reviewrun.execute", domain.FailureAuthentication, "provider login required", reviewrun.NewProviderExecutionFailuresError(failures))
 		return reviewrun.NewRuntimeDiagnosticReferenceErrorWithIdentity(diagnostic, session, run, auth)
 	}
@@ -361,12 +361,12 @@ func testTypedWorkflowExecutionWire(t *testing.T) {
 		exit                domain.OperationalExitCode
 		reason, mcpOutcome  string
 		failure, prepareErr error
-		failures            []reviewrun.ProviderExecutionFailure
+		failures            []reviewrun.TerminalProviderFailure
 		errorClass          string
 	}{
 		{name: "pass", exit: domain.ExitCommittedPass, reason: "policy_evaluated", mcpOutcome: "success"},
 		{name: "CI rejection", exit: domain.ExitCommittedCIRejected, reason: "request_changes_threshold", mcpOutcome: "request_changes"},
-		{name: "published mixed partial", exit: domain.ExitIncompleteCoverage, reason: "required_role_incomplete", mcpOutcome: "success", failures: []reviewrun.ProviderExecutionFailure{login, quota}},
+		{name: "published mixed partial", exit: domain.ExitIncompleteCoverage, reason: "required_role_incomplete", mcpOutcome: "success", failures: []reviewrun.TerminalProviderFailure{login, quota}},
 		{name: "diagnostic login first", exit: 4, reason: "provider_login_required", failure: diagnosticError(login, quota), errorClass: "readiness"},
 		{name: "diagnostic quota first", exit: 4, reason: "provider_login_required", failure: diagnosticError(quota, login), errorClass: "readiness"},
 		{name: "composer refusal", exit: 2, reason: "configuration_rejected", prepareErr: errors.New("/private/composer-detail"), errorClass: "usage"},
@@ -465,8 +465,8 @@ func testTypedWorkflowExecutionWire(t *testing.T) {
 						if partial {
 							want["coverage_status"] = "incomplete"
 							want["role_failures"] = []any{
-								map[string]any{"role": "security", "provider_instance": "zcode-security", "reason_code": "login_required", "login_guidance": guidance},
-								map[string]any{"role": "documentation", "provider_instance": "grok-documentation", "reason_code": "quota"},
+								map[string]any{"role": "security", "provider_instance": "zcode-security", "reason_code": "login_required", "stage": "execution", "class": "auth", "attempt_count": float64(1), "login_guidance": guidance},
+								map[string]any{"role": "documentation", "provider_instance": "grok-documentation", "reason_code": "quota", "stage": "execution", "class": "quota", "attempt_count": float64(1)},
 							}
 						}
 						assertMCPReviewWire(t, response.raw, response.tool, tc.mcpOutcome, want, nil)

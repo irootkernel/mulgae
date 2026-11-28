@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -153,7 +154,7 @@ func (candidate PreparedCandidate) assembleBoundMembers(
 	if err != nil {
 		return PublicationBundle{}, buildFailure(domain.DiagnosticPhasePublicationFinalReview, domain.DiagnosticCausePublicationSerializationFailed, err)
 	}
-	finalSchema, err := ports.ParseAssetID(candidate.artifactSchema(finalReviewSchemaAsset))
+	finalSchema, err := ports.ParseAssetID(artifactwire.ReviewArtifactV5Schema)
 	if err != nil {
 		return PublicationBundle{}, fmt.Errorf("publication build: final schema asset: %w", err)
 	}
@@ -177,7 +178,7 @@ func (candidate PreparedCandidate) assembleBoundMembers(
 	if err != nil {
 		return PublicationBundle{}, buildFailure(domain.DiagnosticPhasePublicationManifest, domain.DiagnosticCausePublicationSerializationFailed, err)
 	}
-	manifestSchema, err := ports.ParseAssetID(candidate.artifactSchema(runManifestSchemaAsset))
+	manifestSchema, err := ports.ParseAssetID(artifactwire.RunManifestV5Schema)
 	if err != nil {
 		return PublicationBundle{}, fmt.Errorf("publication build: manifest schema asset: %w", err)
 	}
@@ -639,7 +640,7 @@ func (candidate PreparedCandidate) buildFinalBytes(
 	}
 	return marshalCanonical(finalReviewWire{
 		RequirementsSupport: candidate.requirementsBinding(),
-		SchemaVersion:       candidate.artifactVersion(artifactwire.ReviewArtifactV1),
+		SchemaVersion:       artifactwire.ReviewArtifactV5,
 		SessionID:           candidate.sessionID.String(),
 		RunID:               candidate.runID.String(),
 		ReviewID:            reviewID.String(),
@@ -684,9 +685,11 @@ func (candidate PreparedCandidate) buildManifestBytesWithRoleReports(
 	supportIndex ports.ImmutablePublicationArtifact,
 	roleReports []manifestRoleReportWire,
 ) ([]byte, error) {
+	blocks := candidate.qualificationBlocks()
 	return marshalCanonical(runManifestWire{
+		QualificationBlocks:        &blocks,
 		RequirementsSupport:        candidate.requirementsBinding(),
-		SchemaVersion:              candidate.artifactVersion(artifactwire.RunManifestV1),
+		SchemaVersion:              artifactwire.RunManifestV5,
 		SessionID:                  candidate.sessionID.String(),
 		RunID:                      candidate.runID.String(),
 		RunType:                    string(candidate.publicationLineage().runType),
@@ -841,6 +844,11 @@ func (candidate PreparedCandidate) finalRoleOutcomes() []roleOutcomeWire {
 			Role: string(role.role), Required: role.required, Outcome: role.outcome,
 			ValidFindingIDs: append([]string{}, role.validFindingIDs...), FailureReason: failureReason,
 			Limitations: append([]string{}, role.limitations...),
+		}
+		if role.qualification.Valid() {
+			block := coreapp.QualificationBlockWire(role.qualification)
+			outcome.ProviderInstance = &block.ProviderInstance
+			outcome.QualificationFailure = &block.QualificationFailure
 		}
 		if len(role.attempts) != 0 {
 			finalAttempt := role.attempts[len(role.attempts)-1]
@@ -1172,41 +1180,42 @@ type finalReviewIdentityWire = artifactwire.FinalReviewIdentity
 type manifestFailureWire = artifactwire.ManifestFailure
 
 type runManifestWire struct {
-	RequirementsSupport        *artifactIdentityWire    `json:"requirements_support,omitempty"`
-	SchemaVersion              string                   `json:"schema_version"`
-	SessionID                  string                   `json:"session_id"`
-	RunID                      string                   `json:"run_id"`
-	RunType                    string                   `json:"run_type"`
-	State                      string                   `json:"state"`
-	Sealed                     bool                     `json:"sealed"`
-	CreatedAt                  string                   `json:"created_at"`
-	StartedAt                  *string                  `json:"started_at"`
-	CompletedAt                *string                  `json:"completed_at"`
-	MulgaeVersion              string                   `json:"mulgae_version"`
-	ImmutableLineage           immutableLineageWire     `json:"immutable_lineage"`
-	FollowupOutcome            *followupOutcomeWire     `json:"followup_outcome,omitempty"`
-	Target                     manifestTargetWire       `json:"target"`
-	SelectedRoles              []string                 `json:"selected_roles"`
-	RequiredRoles              []string                 `json:"required_roles"`
-	Attempts                   []manifestAttemptWire    `json:"attempts"`
-	ContentVerdict             string                   `json:"content_verdict"`
-	CoverageStatus             string                   `json:"coverage_status"`
-	StructuredExtractionStatus string                   `json:"structured_extraction_status"`
-	PublicationStatus          string                   `json:"publication_status"`
-	CIDecision                 string                   `json:"ci_decision"`
-	CIReasonCodes              []string                 `json:"ci_reason_codes"`
-	PersistedJournalState      string                   `json:"persisted_journal_state"`
-	DurableObservationClass    string                   `json:"durable_observation_class"`
-	DerivedPublicationStatus   string                   `json:"derived_publication_status"`
-	PublicationAuthority       string                   `json:"publication_authority"`
-	RecoveryJournal            recoveryJournalWire      `json:"recovery_journal"`
-	CompositeIdentity          compositeIdentityWire    `json:"composite_identity"`
-	RecoveryAction             string                   `json:"recovery_action"`
-	FinalReview                finalReviewIdentityWire  `json:"final_review"`
-	RoleReports                []manifestRoleReportWire `json:"role_reports"`
-	Failures                   []manifestFailureWire    `json:"failures"`
-	Warnings                   []string                 `json:"warnings"`
-	ExitCode                   int                      `json:"exit_code"`
+	QualificationBlocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks,omitempty"`
+	RequirementsSupport        *artifactIdentityWire              `json:"requirements_support,omitempty"`
+	SchemaVersion              string                             `json:"schema_version"`
+	SessionID                  string                             `json:"session_id"`
+	RunID                      string                             `json:"run_id"`
+	RunType                    string                             `json:"run_type"`
+	State                      string                             `json:"state"`
+	Sealed                     bool                               `json:"sealed"`
+	CreatedAt                  string                             `json:"created_at"`
+	StartedAt                  *string                            `json:"started_at"`
+	CompletedAt                *string                            `json:"completed_at"`
+	MulgaeVersion              string                             `json:"mulgae_version"`
+	ImmutableLineage           immutableLineageWire               `json:"immutable_lineage"`
+	FollowupOutcome            *followupOutcomeWire               `json:"followup_outcome,omitempty"`
+	Target                     manifestTargetWire                 `json:"target"`
+	SelectedRoles              []string                           `json:"selected_roles"`
+	RequiredRoles              []string                           `json:"required_roles"`
+	Attempts                   []manifestAttemptWire              `json:"attempts"`
+	ContentVerdict             string                             `json:"content_verdict"`
+	CoverageStatus             string                             `json:"coverage_status"`
+	StructuredExtractionStatus string                             `json:"structured_extraction_status"`
+	PublicationStatus          string                             `json:"publication_status"`
+	CIDecision                 string                             `json:"ci_decision"`
+	CIReasonCodes              []string                           `json:"ci_reason_codes"`
+	PersistedJournalState      string                             `json:"persisted_journal_state"`
+	DurableObservationClass    string                             `json:"durable_observation_class"`
+	DerivedPublicationStatus   string                             `json:"derived_publication_status"`
+	PublicationAuthority       string                             `json:"publication_authority"`
+	RecoveryJournal            recoveryJournalWire                `json:"recovery_journal"`
+	CompositeIdentity          compositeIdentityWire              `json:"composite_identity"`
+	RecoveryAction             string                             `json:"recovery_action"`
+	FinalReview                finalReviewIdentityWire            `json:"final_review"`
+	RoleReports                []manifestRoleReportWire           `json:"role_reports"`
+	Failures                   []manifestFailureWire              `json:"failures"`
+	Warnings                   []string                           `json:"warnings"`
+	ExitCode                   int                                `json:"exit_code"`
 }
 
 type lineageChildWire = artifactwire.LineageChild

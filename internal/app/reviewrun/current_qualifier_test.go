@@ -62,30 +62,12 @@ func TestCurrentProbeAppReceiptsRejectsUnboundGenericAuthority(t *testing.T) {
 
 func TestDrainProbeFixturesRetriesAndRejectsMismatchedReceipt(t *testing.T) {
 	fixture := newCurrentQualifierFixture(t, domain.RoleLogic, testCurrentQualifierWorkspaceIdentity(t), 1, false)
-	if err := drainProbeFixtures([]ports.ProviderQualificationFixtureLease{fixture}); err != nil || fixture.drains != 2 {
+	if pending, err := drainProbeFixtures([]ports.ProviderQualificationFixtureLease{fixture}); err == nil || len(pending) != 0 || fixture.drains != 2 {
 		t.Fatalf("retry drain = %v, calls=%d", err, fixture.drains)
 	}
 	fixture = newCurrentQualifierFixture(t, domain.RoleLogic, testCurrentQualifierWorkspaceIdentity(t), 0, true)
-	if err := drainProbeFixtures([]ports.ProviderQualificationFixtureLease{fixture}); err == nil || fixture.drains != 2 {
+	if pending, err := drainProbeFixtures([]ports.ProviderQualificationFixtureLease{fixture}); err == nil || len(pending) != 1 || fixture.drains != 2 {
 		t.Fatalf("wrong receipt drain = %v, calls=%d", err, fixture.drains)
-	}
-}
-
-func TestAdmissionProbeErrorPreservesTypedFailures(t *testing.T) {
-	auth, err := domain.NewFailure("capability", domain.FailureAuthentication, "authentication unavailable", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := admissionProbeError(auth); got != auth {
-		t.Fatal("authentication failure was replaced")
-	}
-	invalid, err := domain.NewFailure("capability", domain.FailureInvalidOutput, "bad evidence", errors.New("bad"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got *domain.Failure
-	if !errors.As(admissionProbeError(invalid), &got) || got.Stage() != "reviewrun.current.capability" || got.Class() != domain.FailureInvalidOutput {
-		t.Fatalf("invalid output was not adapted for admission: %v", got)
 	}
 }
 

@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	liveManifestSchema = "https://mulgae.local/schemas/mulgae-run-manifest.v4.schema.json"
-	liveReviewSchema   = "https://mulgae.local/schemas/mulgae-review-artifact.v4.schema.json"
+	liveManifestSchema = "https://mulgae.local/schemas/mulgae-run-manifest.v5.schema.json"
+	liveReviewSchema   = "https://mulgae.local/schemas/mulgae-review-artifact.v5.schema.json"
 )
 
 type liveE2EEnvironment struct {
@@ -122,7 +122,9 @@ type liveRoleReport struct {
 }
 
 type liveManifest struct {
-	Target struct {
+	SchemaVersion       string            `json:"schema_version"`
+	QualificationBlocks []json.RawMessage `json:"qualification_blocks"`
+	Target              struct {
 		SourceIdentitySHA256 string `json:"source_identity_sha256"`
 	} `json:"target"`
 	SessionID                 string           `json:"session_id"`
@@ -162,6 +164,7 @@ type liveFinding struct {
 }
 
 type liveReview struct {
+	SchemaVersion              string            `json:"schema_version"`
 	RunID                      string            `json:"run_id"`
 	ReviewID                   string            `json:"review_id"`
 	RunType                    string            `json:"run_type"`
@@ -996,7 +999,7 @@ func loadLivePublishedWorkflow(t *testing.T, validator *jsonschema.Validator, pr
 	if err := json.Unmarshal(reviewBytes, &review); err != nil {
 		t.Fatalf("decode %s review: %v", command, err)
 	}
-	if manifest.RunID != *envelope.Result.RunID || review.RunID != manifest.RunID || manifest.RunType != command || review.RunType != manifest.RunType {
+	if manifest.SchemaVersion != "mulgae-run-manifest.v5" || review.SchemaVersion != "mulgae-review-artifact.v5" || manifest.QualificationBlocks == nil || len(manifest.QualificationBlocks) != 0 || manifest.RunID != *envelope.Result.RunID || review.RunID != manifest.RunID || manifest.RunType != command || review.RunType != manifest.RunType {
 		t.Fatalf("%s P2 identity mismatch: manifest=%#v review=%#v", command, manifest, review)
 	}
 	if manifest.ExitCode != envelope.Exit.Code || !manifest.Sealed || manifest.PublicationStatus != "committed" || manifest.PublicationAuthority != "P2" || review.PublicationStatus != "committed" {

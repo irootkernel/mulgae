@@ -81,12 +81,15 @@ func TestRetainedLiveGoldenBytes(t *testing.T) {
 				if err := json.Unmarshal(raw, &value); err != nil {
 					t.Fatal(err)
 				}
-				expected := artifactwire.ReviewArtifactV4
+				expected := artifactwire.ReviewArtifactV5
 				if name == "manifest" {
-					expected = artifactwire.RunManifestV4
+					if string(value["qualification_blocks"]) != "[]" {
+						t.Fatal("v5 manifest blocks are not an explicit empty array")
+					}
+					expected = artifactwire.RunManifestV5
 				}
 				if string(value["schema_version"]) != `"`+expected+`"` || string(value["requirements_support"]) != "null" {
-					t.Fatal("current producer lost v4/explicit-null expectation")
+					t.Fatal("current producer lost v5/explicit-null expectation")
 				}
 			}
 			for _, member := range bundle.SupportArtifacts() {

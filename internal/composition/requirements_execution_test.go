@@ -382,7 +382,7 @@ func TestRequirementsNonGitEligibilityPreservesObjectiveOnlyExecution(t *testing
 		t.Fatal(err)
 	}
 	support, present := final["requirements_support"]
-	if final["schema_version"] != "mulgae-review-artifact.v4" || !present || support != nil || factory.calls != 0 {
+	if final["schema_version"] != "mulgae-review-artifact.v5" || !present || support != nil || factory.calls != 0 {
 		t.Fatalf("new objective-only publication lost v4/null semantics: %s", raw)
 	}
 }

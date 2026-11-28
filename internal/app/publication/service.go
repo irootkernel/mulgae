@@ -1107,8 +1107,18 @@ func terminalManifestFailureReasons(manifest runManifestWire) []string {
 		attemptByID[attempt.AttemptID] = attempt
 		finalAttemptByRole[attempt.Role] = attempt.AttemptID
 	}
+	blocked := make(map[string]string)
+	if manifest.QualificationBlocks != nil {
+		for _, block := range *manifest.QualificationBlocks {
+			blocked[block.Role] = block.QualificationFailure.ReasonCode
+		}
+	}
 	reasons := make([]string, 0, len(manifest.SelectedRoles))
 	for _, role := range manifest.SelectedRoles {
+		if reason := blocked[role]; reason != "" {
+			reasons = append(reasons, reason)
+			continue
+		}
 		finalAttemptID, present := finalAttemptByRole[role]
 		if !present {
 			continue
@@ -1171,9 +1181,9 @@ func (service *Service) readManifestBoundSupportArtifacts(
 	if err := unmarshalCanonicalPublicationRecord(indexArtifact.Bytes(), &supportIndex, "committed support index"); err != nil {
 		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index is invalid", err)
 	}
-	live := envelope.SchemaVersion == artifactwire.RunManifestV3 || envelope.SchemaVersion == artifactwire.RunManifestV4
+	live := artifactwire.LiveManifestFormat(envelope.SchemaVersion)
 	expectedLiveIndex := artifactwire.SupportIndexV3
-	if envelope.SchemaVersion == artifactwire.RunManifestV4 {
+	if artifactwire.ManifestHasRequirementsBinding(envelope.SchemaVersion) {
 		expectedLiveIndex = artifactwire.SupportIndexV4
 	}
 	if live && supportIndex.SchemaVersion != expectedLiveIndex || !live && supportIndex.SchemaVersion != artifactwire.SupportIndexV1 && supportIndex.SchemaVersion != artifactwire.SupportIndexV2 {
@@ -1446,7 +1456,7 @@ func completedRecoveryDocuments(
 		return PublicationDocument{}, PublicationDocument{}, err
 	}
 	normalExit := domain.OperationalExitCode(manifest.ExitCode)
-	if (manifest.SchemaVersion != artifactwire.RunManifestV1 && manifest.SchemaVersion != artifactwire.RunManifestV2 && manifest.SchemaVersion != artifactwire.RunManifestV3 && manifest.SchemaVersion != artifactwire.RunManifestV4 && (manifest.SchemaVersion != artifactwire.CompositeRunManifestV1 && manifest.SchemaVersion != artifactwire.CompositeRunManifestV2)) ||
+	if (manifest.SchemaVersion != artifactwire.RunManifestV1 && manifest.SchemaVersion != artifactwire.RunManifestV2 && !artifactwire.LiveManifestFormat(manifest.SchemaVersion) && (manifest.SchemaVersion != artifactwire.CompositeRunManifestV1 && manifest.SchemaVersion != artifactwire.CompositeRunManifestV2)) ||
 		manifest.SessionID != run.SessionID().String() ||
 		manifest.RunID != run.RunID().String() ||
 		manifest.PersistedJournalState != string(domain.JournalManifestCommitted) ||

@@ -3,7 +3,6 @@ package publication
 import (
 	"bytes"
 	"fmt"
-	"strings"
 
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
@@ -71,14 +70,6 @@ func (candidate PreparedCandidate) finalTargetWire() finalTargetWire {
 
 func (candidate PreparedCandidate) manifestTargetWire() manifestTargetWire {
 	return manifestTargetWire{ManifestPath: liveSourceManifestPath, SourceIdentitySHA256: candidate.target.sha256}
-}
-
-func (candidate PreparedCandidate) artifactVersion(legacy string) string {
-	return strings.TrimSuffix(legacy, ".v1") + ".v4"
-}
-
-func (candidate PreparedCandidate) artifactSchema(legacy string) string {
-	return strings.Replace(legacy, ".v1.schema.json", ".v4.schema.json", 1)
 }
 
 func (candidate PreparedCandidate) buildLiveSupport(existing []ports.ImmutablePublicationArtifact) ([]ports.ImmutablePublicationArtifact, error) {
@@ -197,8 +188,8 @@ func publicationOptionalStringsEqual(left, right *string) bool {
 
 func finalArtifactVersion(final finalReviewWire) string {
 	if final.Target.LiveSource != nil {
-		if final.SchemaVersion == artifactwire.ReviewArtifactV4 {
-			return artifactwire.ReviewArtifactV4
+		if artifactwire.LiveReviewFormat(final.SchemaVersion) {
+			return final.SchemaVersion
 		}
 		return artifactwire.ReviewArtifactV3
 	}
@@ -207,8 +198,11 @@ func finalArtifactVersion(final finalReviewWire) string {
 
 func manifestArtifactVersion(final finalReviewWire) string {
 	if final.Target.LiveSource != nil {
-		if final.SchemaVersion == artifactwire.ReviewArtifactV4 {
+		switch final.SchemaVersion {
+		case artifactwire.ReviewArtifactV4:
 			return artifactwire.RunManifestV4
+		case artifactwire.ReviewArtifactV5:
+			return artifactwire.RunManifestV5
 		}
 		return artifactwire.RunManifestV3
 	}
@@ -219,7 +213,7 @@ func validatePublicationTargetFormats(final finalReviewWire, manifest runManifes
 	if (final.RequirementsSupport == nil) != (manifest.RequirementsSupport == nil) || final.RequirementsSupport != nil && *final.RequirementsSupport != *manifest.RequirementsSupport {
 		return fmt.Errorf("requirements publication: final/manifest binding mismatch")
 	}
-	if final.SchemaVersion != artifactwire.ReviewArtifactV4 && final.RequirementsSupport != nil {
+	if !artifactwire.ReviewHasRequirementsBinding(final.SchemaVersion) && final.RequirementsSupport != nil {
 		return fmt.Errorf("requirements publication: legacy binding")
 	}
 	if final.Target.LiveSource == nil {

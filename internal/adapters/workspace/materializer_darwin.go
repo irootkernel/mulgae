@@ -278,7 +278,16 @@ func (m *Materializer) Materialize(ctx context.Context, request ports.WorkspaceS
 // boundary, without accepting publication or abort evidence.
 func (m *Materializer) MaterializeQualificationLease(ctx context.Context, request ports.WorkspaceSnapshotRequest) (ports.QualificationWorkspaceLease, error) {
 	return ports.AcquireQualificationWorkspaceLease(ctx, func(ctx context.Context, binding ports.QualificationWorkspaceTerminalBinding) (ports.QualificationWorkspaceLease, error) {
-		return m.materializeQualificationLease(ctx, request, binding)
+		lease, err := m.materializeQualificationLease(ctx, request, binding)
+		if owner, ok := MaterializationCleanupRetryOwner(err); ok {
+			return nil, ports.NewRetainedQualificationAcquisition(err, err, func(context.Context) (ports.ProviderNamespaceTerminalReceipt, error) {
+				return ports.ProviderNamespaceTerminalReceipt{}, owner.Retry()
+			})
+		}
+		if err != nil {
+			return nil, ports.NewQualificationAcquisitionRollback(err, ports.ProviderNamespaceTerminalReceipt{})
+		}
+		return lease, nil
 	})
 }
 

@@ -21,6 +21,8 @@ type RoleReportURI struct {
 // Final artifacts, axes and role reports require independently verified P2
 // support. Transports retain their field-presence and projection validation.
 type PublicationStatus struct {
+	SelectedRoles        []domain.Role
+	RoleFailures         []domain.RoleFailure
 	FailedRunRecovery    recovery.Status
 	SessionID            string
 	RunID                string

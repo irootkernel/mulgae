@@ -419,7 +419,7 @@ func (store *CleanupStore) verifyLiveCleanupSupport(ctx context.Context, run por
 	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 		return err
 	}
-	if manifest.SchemaVersion != artifactwire.RunManifestV3 && manifest.SchemaVersion != artifactwire.RunManifestV4 {
+	if !artifactwire.LiveManifestFormat(manifest.SchemaVersion) {
 		return nil
 	}
 	ref := manifest.CompositeIdentity.SupportIndex
@@ -440,7 +440,7 @@ func (store *CleanupStore) verifyLiveCleanupSupport(ctx context.Context, run por
 		return err
 	}
 	expectedIndex := artifactwire.SupportIndexV3
-	if manifest.SchemaVersion == artifactwire.RunManifestV4 {
+	if artifactwire.ManifestHasRequirementsBinding(manifest.SchemaVersion) {
 		expectedIndex = artifactwire.SupportIndexV4
 	}
 	if index.SchemaVersion != expectedIndex || index.Artifacts == nil {
@@ -619,6 +619,9 @@ func decodeCleanupDiagnosticStatus(data []byte, sessionID domain.SessionID, runI
 	if err := rejectLegacyDiagnosticStatus(data); err != nil {
 		return ports.RuntimeDiagnosticRunStatus{}, err
 	}
+	if err := rejectDuplicatePublicationJSONKeys(data); err != nil {
+		return ports.RuntimeDiagnosticRunStatus{}, err
+	}
 	var wire runtimeDiagnosticRunStatusWire
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
@@ -642,7 +645,11 @@ func decodeCleanupDiagnosticStatus(data []byte, sessionID domain.SessionID, runI
 			return ports.RuntimeDiagnosticRunStatus{}, errors.New("cleanup store: invalid diagnostic P2 URI")
 		}
 	}
-	status, err := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{SessionID: sessionID, RunID: runID, State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt, CompletedAt: completedAt, HasCompletedAt: wire.CompletedAt != "", SelectedRoles: wire.SelectedRoles, RolePathTotal: wire.RolePathTotal, RolePathCompleted: wire.RolePathCompleted, RolePathFailed: wire.RolePathFailed, LastSequence: wire.LastSequence, TerminalCause: wire.TerminalCause, TerminalPhase: wire.TerminalPhase, P2URI: p2URI, HasP2URI: wire.P2URI != "", DroppedEvents: wire.DroppedEvents})
+	rows, err := diagnosticRoleFailures(wire)
+	if err != nil {
+		return ports.RuntimeDiagnosticRunStatus{}, err
+	}
+	status, err := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{RoleFailures: rows, SessionID: sessionID, RunID: runID, State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt, CompletedAt: completedAt, HasCompletedAt: wire.CompletedAt != "", SelectedRoles: wire.SelectedRoles, RolePathTotal: wire.RolePathTotal, RolePathCompleted: wire.RolePathCompleted, RolePathFailed: wire.RolePathFailed, LastSequence: wire.LastSequence, TerminalCause: wire.TerminalCause, TerminalPhase: wire.TerminalPhase, P2URI: p2URI, HasP2URI: wire.P2URI != "", DroppedEvents: wire.DroppedEvents})
 	if err != nil {
 		return ports.RuntimeDiagnosticRunStatus{}, err
 	}

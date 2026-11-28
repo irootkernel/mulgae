@@ -1,0 +1,40 @@
+{
+  "schema_version": "mulgae-runtime-run-status.v4",
+  "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf",
+  "run_id": "r_019f596a-cfe4-7c9c-b82e-7149158243ba",
+  "state": "failed",
+  "started_at": "2026-07-13T03:00:00.5Z",
+  "updated_at": "2026-07-13T03:00:00.5Z",
+  "completed_at": "2026-07-13T03:00:00.5Z",
+  "selected_roles": [
+    "logic",
+    "security"
+  ],
+  "role_path_total": 2,
+  "role_path_completed": 0,
+  "role_path_failed": 2,
+  "last_seq": 10,
+  "dropped_events": 0,
+  "terminal_cause": "provider_login_required",
+  "diagnostic_only": true,
+  "publication_authority": false,
+  "role_failures": [
+    {
+      "role": "logic",
+      "provider_instance": "grok-logic",
+      "stage": "execution",
+      "attempt_count": 1,
+      "class": "quota",
+      "reason_code": "quota"
+    },
+    {
+      "role": "security",
+      "provider_instance": "zcode-security",
+      "stage": "qualification",
+      "attempt_count": 0,
+      "provider_family": "zcode",
+      "class": "auth",
+      "reason_code": "login_required"
+    }
+  ]
+}

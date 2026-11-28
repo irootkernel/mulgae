@@ -14,7 +14,7 @@ type preparedRequirements struct {
 	metadata []byte
 }
 
-// WithRequirements binds exact admitted input/results to the v4 producer.
+// WithRequirements binds exact admitted input/results to the ordinary live producer.
 func WithRequirements(live PreparedLiveCandidate, result validation.RequirementResults) (PreparedLiveCandidate, error) {
 	candidate := live.candidate
 	if !candidate.Valid() || candidate.requirements != nil || !result.Valid() || result.SourceIdentitySHA256() != candidate.target.sha256 || candidate.noChange != (result.Evaluation().Availability() == domain.AssessmentNotRun) {
@@ -34,10 +34,17 @@ func WithRequirements(live PreparedLiveCandidate, result validation.RequirementR
 	for _, image := range candidate.target.live.binary {
 		images[string(image.Side())+"\x00"+image.Path().String()] = image.FileSHA256()
 	}
+	blocked := make(map[domain.Role]bool)
+	for _, role := range candidate.roles {
+		blocked[role.role] = role.qualification.Valid()
+	}
 	for i, row := range result.Evaluation().Assessments() {
 		decoded, err := validation.DecodeRequirementContent(content[i], row, candidate.target.sha256)
 		if err != nil {
 			return PreparedLiveCandidate{}, err
+		}
+		if blocked[row.OwnerRole()] && (!row.QualificationOmitted() || len(decoded.Evidence) != 0) {
+			return PreparedLiveCandidate{}, fmt.Errorf("qualification-blocked requirement owner has an invalid assessment")
 		}
 		if err := validateRequirementImages(decoded, images); err != nil {
 			return PreparedLiveCandidate{}, err
@@ -89,7 +96,7 @@ func (candidate PreparedCandidate) buildRequirementsSupport(existing []ports.Imm
 }
 
 func validatePublishedRequirements(final finalReviewWire, artifacts map[string]ports.ImmutablePublicationArtifact) error {
-	v4 := final.SchemaVersion == artifactwire.ReviewArtifactV4
+	v4 := artifactwire.ReviewHasRequirementsBinding(final.SchemaVersion)
 	prefix := final.SessionID + "/" + final.RunID + "/"
 	binding := final.RequirementsSupport
 	expected := make(map[string]bool)
@@ -131,6 +138,10 @@ func validatePublishedRequirements(final finalReviewWire, artifacts map[string]p
 		for _, image := range final.Target.LiveSource.BinaryEvidence {
 			images[image.Side+"\x00"+image.Path] = image.SHA256
 		}
+		blocked := make(map[domain.Role]bool)
+		for _, role := range final.RoleOutcomes {
+			blocked[domain.Role(role.Role)] = role.Outcome == domain.QualificationBlockedOutcome
+		}
 		for i, ref := range references {
 			body, ok := artifacts[prefix+ref.Path()]
 			if !ok || !ref.Matches(body.Bytes()) {
@@ -139,6 +150,10 @@ func validatePublishedRequirements(final finalReviewWire, artifacts map[string]p
 			decoded, err := validation.DecodeRequirementContent(body.Bytes(), evaluation.Assessments()[i], final.Target.LiveSource.SourceIdentitySHA256)
 			if err != nil {
 				return err
+			}
+			row := evaluation.Assessments()[i]
+			if blocked[row.OwnerRole()] && (!row.QualificationOmitted() || len(decoded.Evidence) != 0) {
+				return fmt.Errorf("qualification-blocked requirement owner has an invalid assessment")
 			}
 			if err := validateRequirementImages(decoded, images); err != nil {
 				return err
@@ -167,7 +182,7 @@ func validateRequirementImages(content validation.RequirementContent, images map
 // every new v4 result that did not request requirements.
 func (value finalReviewWire) MarshalJSON() ([]byte, error) {
 	type plain finalReviewWire
-	if value.SchemaVersion != artifactwire.ReviewArtifactV4 {
+	if !artifactwire.ReviewHasRequirementsBinding(value.SchemaVersion) {
 		return marshalCanonical(plain(value))
 	}
 	return marshalCanonical(struct {
@@ -178,7 +193,7 @@ func (value finalReviewWire) MarshalJSON() ([]byte, error) {
 
 func (value runManifestWire) MarshalJSON() ([]byte, error) {
 	type plain runManifestWire
-	if value.SchemaVersion != artifactwire.RunManifestV4 {
+	if !artifactwire.ManifestHasRequirementsBinding(value.SchemaVersion) {
 		return marshalCanonical(plain(value))
 	}
 	return marshalCanonical(struct {

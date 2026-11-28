@@ -240,6 +240,12 @@ publication, diagnostic-only and unavailable status. It retains the original
 error and acquisition phase for the transport's failure projection. `RunStatusView` at the CLI boundary is
 an alias of the application-owned safe publication view.
 
+Qualification produces a configured block roster and a separately validated
+executable plan. Provider adapters own native failure identity and cleanup
+proof. Review execution contributes attempt-backed facts to the same terminal
+decision. Ordinary v5 publication binds both admitted and blocked roles, and
+status projects bounded role facts from verified P2 or a terminal diagnostic.
+
 The shared publication query adapter forwards verified reads to `query` and
 maps verified publication status for both transports. Its report-content
 method calls `report.ReadContent`. Whole-report rendering borrows the query's
@@ -296,7 +302,8 @@ undrained namespace children before closing reviewer-home or workspace ownership
    responsibility; committed operands stay fixed.
 9. Every provider drains before source closure. Failed drain retains exact cleanup
    ownership for a bounded retry and cannot create publication authority.
-10. Source closure precedes atomic P0/P1/P2 publication of v3 results and support.
+10. Source closure precedes atomic P0/P1/P2 publication of v5 reviews and manifests
+    with the v4 support index.
     Query verifies retained evidence without reading today's source.
 
 ## Live reviewer execution
@@ -384,7 +391,8 @@ raster bytes to source selection metadata. It cannot be used as a captured-targe
 proof. `evidence` owns the common source metadata and support checks used by
 publication and query; neither application package imports the other.
 
-`publication` writes live v3 roots through the existing P0/P1/P2 engine. It
+`publication` writes v5 live review artifacts and manifests with the v4 support
+index through the P0/P1/P2 engine. Earlier v3 live roots remain readable. Publication
 retains selection metadata, required excerpts, normalized findings, complete role
 reports, and selected PNG/JPEG/WebP bytes. Source closure is recorded separately
 from snapshot and workspace provenance. `query` verifies these stored members
@@ -772,7 +780,8 @@ of its finding/report output. `validation` owns strict unbounded assessment
 admission and the trusted in-memory provider-output v3 composition;
 `review` owns section retention and shared-slot scheduling through the existing
 coordinator. `publication.WithRequirements` binds exact input, bounded metadata
-and per-item content to the v4 candidate, support index, final and manifest.
+and per-item content to the v5 candidate, final and manifest through the v4
+support index.
 The optimized live builder shares those support members across preflight and
 issued-review bindings. Source verification finishes before lease closure;
 restart uses retained hash-bound members and never consults current source.

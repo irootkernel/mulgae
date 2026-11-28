@@ -270,7 +270,7 @@ func preflightFailureData(request ReviewRequest) []byte {
 	return nil
 }
 
-func committedProviderFailureReasons(failures []reviewrun.ProviderExecutionFailure) ([]app.CommittedReason, error) {
+func committedProviderFailureReasons(failures []reviewrun.TerminalProviderFailure) ([]app.CommittedReason, error) {
 	if len(failures) == 0 {
 		return nil, nil
 	}
@@ -287,6 +287,10 @@ func committedProviderFailureReasons(failures []reviewrun.ProviderExecutionFailu
 			)
 		} else {
 			message += fmt.Sprintf("; summary terminal provider outcome; hint run %s.", providerFailureHint(review.AttemptCondition(failure.ReasonCode())))
+		}
+		if roleFailure := failure.RoleFailure(); roleFailure.Stage == domain.FailureStageQualification {
+			code = roleFailure.ReasonCode
+			message = roleFailureMessage(roleFailure)
 		}
 		parsed, err := app.NewCommittedReason(code, message)
 		if err != nil {
@@ -1084,14 +1088,22 @@ func (application *Application) handleStatus(ctx context.Context, invocation Inv
 		if err != nil {
 			return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureArtifact)}
 		}
-		return execution{human: diagnosticStatusHumanOutput(acquired.Diagnostic), data: data}
+		result, err := roleFailureRead(data, diagnosticStatusHumanOutput(acquired.Diagnostic), acquired.Diagnostic.RoleFailures())
+		if err != nil {
+			return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureArtifact)}
+		}
+		return result
 	}
 	status := acquired.Status
 	data, err := statusResultData(request, status)
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureArtifact)}
 	}
-	return execution{human: statusHumanOutput(status), data: data}
+	result, err := roleFailureRead(data, statusHumanOutput(status), status.RoleFailures)
+	if err != nil {
+		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureArtifact)}
+	}
+	return result
 }
 
 // CLI failure wrapping stays at the transport boundary; acquisition receives the
@@ -1357,6 +1369,7 @@ func statusResultData(request StatusRequest, status RunStatusView) ([]byte, erro
 		return nil, err
 	}
 	return json.Marshal(struct {
+		SelectedRoles     []domain.Role   `json:"selected_roles,omitempty"`
 		FailedRunRecovery recovery.Status `json:"failed_run_recovery"`
 		Kind              string          `json:"kind"`
 		RunID             string          `json:"run_id"`
@@ -1373,7 +1386,7 @@ func statusResultData(request StatusRequest, status RunStatusView) ([]byte, erro
 		} `json:"role_report_uris"`
 		DiagnosticSummary *diagnosticSummaryResult `json:"diagnostic_summary,omitempty"`
 	}{
-		FailedRunRecovery: status.FailedRunRecovery, Kind: "status_read", RunID: status.RunID, RunState: runState,
+		SelectedRoles: status.SelectedRoles, FailedRunRecovery: status.FailedRunRecovery, Kind: "status_read", RunID: status.RunID, RunState: runState,
 		PublicationStatus: string(status.PublicationState), RecoveryAction: recoveryAction,
 		FinalArtifactURI: finalArtifactURI, ContentVerdict: contentVerdict,
 		CoverageStatus: coverageStatus, CIDecision: ciDecision, RoleReportURIs: roleReportURIs,

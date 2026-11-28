@@ -134,11 +134,12 @@ func (authority *integratedLiveAuthority) DrainTerminal(ctx context.Context) (Qu
 type integratedLiveFactory struct {
 	authority *integratedLiveAuthority
 	calls     int
+	err       error
 }
 
 func (factory *integratedLiveFactory) NewQualifiedLiveRun(context.Context, ports.LiveReviewExecution, RunSelection) (RunAuthority, error) {
 	factory.calls++
-	return factory.authority, nil
+	return factory.authority, factory.err
 }
 
 type integratedLiveProvider struct {
@@ -226,18 +227,26 @@ func (publisher *integratedLivePublisher) PublishLiveNextObserved(ctx context.Co
 }
 
 func TestIntegrationLiveServicePublishesVerifiedOriginalSourceAndNoChange(t *testing.T) {
-	for _, scope := range []domain.LiveSourceScope{domain.LiveSourceWorkspace, domain.LiveSourceStage, domain.LiveSourceHead, domain.LiveSourceCommit, domain.LiveSourceDiff, "empty-stage", "extraction", "repair", "non-git-workspace", "qualification-sink-failure", "disposition-failure", "disposition-protocol-failure", "cancel-execution", "partial-role-failure", "provider-drain-failure", "source-close-failure"} {
+	for _, scope := range []domain.LiveSourceScope{domain.LiveSourceWorkspace, domain.LiveSourceStage, domain.LiveSourceHead, domain.LiveSourceCommit, domain.LiveSourceDiff, "empty-stage", "extraction", "repair", "non-git-workspace", "qualification-sink-failure", "qualification-internal-diagnostic-failure", "qualification-security-diagnostic-failure", "pre-p2-diagnostic-failure", "post-p2-diagnostic-failure", "disposition-failure", "disposition-protocol-failure", "cancel-execution", "partial-role-failure", "provider-drain-failure", "source-close-failure"} {
 		t.Run(string(scope), func(t *testing.T) {
 			mode := ""
 			nonGit := scope == "non-git-workspace"
 			qualificationSinkFailure := scope == "qualification-sink-failure"
+			var qualificationClass domain.FailureClass
+			switch scope {
+			case "qualification-internal-diagnostic-failure":
+				qualificationClass = domain.FailureInternal
+			case "qualification-security-diagnostic-failure":
+				qualificationClass = domain.FailureSecurityPolicy
+			}
+			preP2DiagnosticFailure, postP2DiagnosticFailure := scope == "pre-p2-diagnostic-failure", scope == "post-p2-diagnostic-failure"
 			dispositionFailure := scope == "disposition-failure"
 			unsafeDisposition := scope == "disposition-protocol-failure"
 			terminalFailure := scope == "cancel-execution" || scope == "partial-role-failure" || scope == "provider-drain-failure" || scope == "source-close-failure"
 			if terminalFailure {
 				mode, scope = string(scope), domain.LiveSourceWorkspace
 			}
-			if nonGit || qualificationSinkFailure || dispositionFailure || unsafeDisposition {
+			if nonGit || qualificationSinkFailure || qualificationClass.Valid() || preP2DiagnosticFailure || postP2DiagnosticFailure || dispositionFailure || unsafeDisposition {
 				scope = domain.LiveSourceWorkspace
 			}
 			if scope == "extraction" || scope == "repair" {
@@ -342,6 +351,19 @@ func TestIntegrationLiveServicePublishesVerifiedOriginalSourceAndNoChange(t *tes
 			if qualificationSinkFailure {
 				diagnostics.refuseEvent, diagnostics.refusal = domain.DiagnosticQualificationSucceeded, errors.New("private diagnostic storage failure")
 			}
+			if qualificationClass.Valid() {
+				factory.err, err = domain.NewFailure("reviewrun.qualification", qualificationClass, "fixture qualification refused", errors.New("native failure"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				diagnostics.refuseEvent, diagnostics.refusal = domain.DiagnosticQualificationRejected, errors.New("private rejection diagnostic storage failure")
+			}
+			if preP2DiagnosticFailure {
+				diagnostics.refuseEvent, diagnostics.refusal = domain.DiagnosticPublicationInstalled, errors.New("private pre-P2 diagnostic failure")
+			}
+			if postP2DiagnosticFailure {
+				diagnostics.finalizeErr = errors.New("private deferred finalization failure")
+			}
 			coordination, intentStore, transport := newOwnerTestCoordinator(t)
 			if terminalFailure {
 				authority.drainCheck = func() {
@@ -379,6 +401,13 @@ func TestIntegrationLiveServicePublishesVerifiedOriginalSourceAndNoChange(t *tes
 			}
 			selection, _ := NewRunSelection(roles, nil)
 			result, err := service.Execute(ctx, LiveRequest{ProjectRoot: root, ArtifactRoot: artifacts, Target: selector, Selection: selection})
+			if qualificationClass.Valid() {
+				if runtimeDiagnosticFailureClass(err) != qualificationClass || !errors.Is(err, factory.err) || !errors.Is(err, diagnostics.refusal) ||
+					diagnostics.refusals != 1 || publisher.calls != 0 || provider.calls != 0 || result.Final().Valid() {
+					t.Fatalf("diagnostic rejection hid qualification failure or allowed effects: %v", err)
+				}
+				return
+			}
 			if terminalFailure {
 				if err == nil || publisher.calls != 0 || result.Final().Valid() || factory.calls != 1 || transport.acquires != 1 || transport.cancels != 0 {
 					t.Fatalf("failed protected execution published or changed acquisition identity: %v", err)
@@ -440,6 +469,24 @@ func TestIntegrationLiveServicePublishesVerifiedOriginalSourceAndNoChange(t *tes
 				}
 				if summary, ok := finalized.DiagnosticSummary(); !ok || summary.Component() != "coordination" || summary.InvariantID() != string(domain.DiagnosticCauseCoordinationDispositionFailed) {
 					t.Fatal("missing bounded disposition summary")
+				}
+				return
+			}
+			if preP2DiagnosticFailure || postP2DiagnosticFailure {
+				sessionID, runID, allocated := RuntimeDiagnosticIdentityFromError(err)
+				if !allocated || !runtimeDiagnosticPersistenceFailure(err) || publisher.calls != 1 || len(diagnostics.finalizeRequests) != 1 {
+					t.Fatalf("diagnostic write lost outcome, identity or publication scope: %v", err)
+				}
+				run, _ := ports.NewPublicationRun(artifacts, sessionID, runID)
+				queries, _ := query.NewService(store, schema, ports.PublicationStructuredMemberMaxBytes)
+				status, queryErr := queries.ReadRunStatus(ctx, run)
+				p2 := queryErr == nil && status.PublicationStatus() == domain.PublicationCommitted
+				finalized := diagnostics.finalizeRequests[0].Status()
+				if _, linked := finalized.P2URI(); p2 != postP2DiagnosticFailure || linked != p2 {
+					t.Fatalf("P2 authority=%t diagnostic linked=%t, deferred=%t", p2, linked, postP2DiagnosticFailure)
+				}
+				if preP2DiagnosticFailure && (finalized.TerminalCause() != domain.DiagnosticCausePersistenceFailed || finalized.TerminalPhase() != domain.DiagnosticPhaseDiagnostics) {
+					t.Fatalf("wrong pre-P2 diagnostic winner: %s / %s", finalized.TerminalCause(), finalized.TerminalPhase())
 				}
 				return
 			}

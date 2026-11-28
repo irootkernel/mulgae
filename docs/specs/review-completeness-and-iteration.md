@@ -553,7 +553,7 @@ Command-result v21 retains its embedded preflight v9 contract. TASK-028 supplies
 the internal requirements-bearing provider wire v2 and normalized provider
 output v3, plus review artifact v4, run manifest v4 and support index v4. Public
 objective-only execution used v3 until the TASK-029 cutover. New
-ordinary/no-change producers use v4 with verified readers.
+ordinary/no-change producers now use v5 with verified v4 and v5 readers.
 
 At TASK-029 activation, every new ordinary/no-change artifact and manifest uses v4
 and contains `requirements_support`: null for a request without requirements, or

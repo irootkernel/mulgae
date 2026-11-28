@@ -654,6 +654,28 @@ func updateFileCatalog(assets string, pairs []contractPair) error {
 			document.Files = append(document.Files, map[string]any{"path": path, "pair": pair, "schema_id": "https://mulgae.local/schemas/mulgae-run-support-index.v4.schema.json", "consumers": []string{"requirements-assessment"}, "media_type": "application/json", "disposition": "ADDED", "checksum_inclusion": true, "exclusion_reason": nil})
 		}
 	}
+	// These contracts are hand-authored and use independent version axes.
+	for _, pair := range []struct{ name, version, consumer string }{
+		{"review-artifact", "v5", "verified-publication"},
+		{"run-manifest", "v5", "verified-publication"},
+		{"runtime-run-status", "v4", "runtime-diagnostics"},
+	} {
+		schemaID := "mulgae-" + pair.name + "." + pair.version + ".schema.json"
+		schema := "sot/schemas/" + schemaID
+		example := "sot/examples/" + pair.name + "." + pair.version + ".valid.json"
+		for _, member := range []struct{ path, paired, media string }{
+			{schema, example, "application/schema+json"},
+			{example, schema, "application/json"},
+		} {
+			if _, exists := byPath[member.path]; !exists {
+				document.Files = append(document.Files, map[string]any{
+					"path": member.path, "pair": member.paired, "schema_id": "https://mulgae.local/schemas/" + schemaID,
+					"consumers": []string{pair.consumer}, "media_type": member.media, "disposition": "ADDED",
+					"checksum_inclusion": true, "exclusion_reason": nil,
+				})
+			}
+		}
+	}
 	sort.Slice(document.Files, func(i, j int) bool {
 		return document.Files[i]["path"].(string) < document.Files[j]["path"].(string)
 	})

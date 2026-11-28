@@ -193,18 +193,26 @@ func ProjectReviewRun(result reviewrun.RunResult) (BackendResult, error) {
 		"guarded": result.Guarded(), "project_binding": result.ProjectBinding().String(), "source_identity_sha256": result.SourceIdentitySHA256(),
 	}
 	projectMCPIncompleteReview(data, result.CoverageStatus(), result.TerminalProviderFailures())
+	if result.CoverageStatus() == domain.CoverageIncomplete && len(result.SelectedRoles()) != 0 {
+		data["selected_roles"] = result.SelectedRoles()
+	}
 	return BackendResult{Outcome: outcome, Data: data}, nil
 }
 
-func projectMCPIncompleteReview(data map[string]any, coverage domain.CoverageStatus, failures []reviewrun.ProviderExecutionFailure) {
+func projectMCPIncompleteReview(data map[string]any, coverage domain.CoverageStatus, failures []reviewrun.TerminalProviderFailure) {
 	if coverage != domain.CoverageIncomplete {
 		return
 	}
 	data["coverage_status"] = string(coverage)
 	roleFailures := make([]any, 0, len(failures))
 	for _, failure := range failures {
+		fact := failure.RoleFailure()
 		row := map[string]any{
-			"role": string(failure.Role()), "provider_instance": failure.ProviderInstance(), "reason_code": failure.ReasonCode(),
+			"role": string(fact.Role), "provider_instance": fact.ProviderInstance, "reason_code": fact.ReasonCode,
+			"stage": fact.Stage, "class": fact.Class, "attempt_count": fact.AttemptCount,
+		}
+		if fact.ProviderFamily != "" {
+			row["provider_family"] = fact.ProviderFamily
 		}
 		if failure.LoginRequired() {
 			row["login_guidance"] = "Authenticate outside Mulgae, then rerun."

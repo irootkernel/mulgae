@@ -17,6 +17,8 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/app/review"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
+	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -1380,5 +1382,30 @@ func TestProviderIssueRemediationSeparatesFixableFromRetryable(t *testing.T) {
 				t.Fatalf("providerIssueRemediation(%q) = %q, want it to mention %q", test.reason, got, test.want)
 			}
 		})
+	}
+}
+
+func TestRenderV5QualificationBlockedRole(t *testing.T) {
+	id, err := ports.ParseAssetID("example:review-artifact.v5.valid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err := builtin.NewCatalog().Read(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Live rendering reads a verified query projection and uses ordinary JSON
+	// metadata decoding. The strict legacy target shape excludes live_source.
+	var final reportFinalDTO
+	if err := json.Unmarshal(raw, &final); err != nil {
+		t.Fatal(err)
+	}
+	if final.SchemaVersion != artifactwire.ReviewArtifactV5 || len(final.RoleOutcomes) != 2 {
+		t.Fatalf("v5 report lost the selected role roster: %+v", final.RoleOutcomes)
+	}
+	block, err := coreapp.RoleQualificationBlock(final.RoleOutcomes[1])
+	if err != nil || block.Role() != domain.RoleSecurity || block.Instance() != "zcode-security" ||
+		block.Reason() != "login_required" || final.RoleOutcomes[1].AttemptID != nil {
+		t.Fatalf("report decoded an invalid qualification reason: %+v %v", block, err)
 	}
 }

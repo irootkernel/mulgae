@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -894,6 +895,76 @@ func TestQualificationFixtureV4EvidenceAcrossActiveProviderFamilies(t *testing.T
 					t.Fatalf("%s rejected positive-capability narrated output: %v", family, err)
 				}
 			})
+		})
+	}
+}
+
+func TestQualificationNativeFailureClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name, stderr string
+		cause        domain.RuntimeDiagnosticCause
+		class        domain.FailureClass
+		block        string
+	}{
+		{name: "not found", stderr: "tool not found", class: domain.FailureProviderUnavailable},
+		{name: "unavailable", stderr: "generic service unavailable", class: domain.FailureProviderUnavailable},
+		{name: "auth", stderr: "auth advice", class: domain.FailureAuthentication},
+		{name: "login", stderr: "login advice", class: domain.FailureAuthentication},
+		{name: "sign in", stderr: "sign in advice", class: domain.FailureAuthentication},
+		{name: "invalid output", stderr: "malformed output", class: domain.FailureInvalidOutput},
+		{name: "spawn", cause: domain.DiagnosticCauseProviderSpawnFailed, stderr: "unavailable", class: domain.FailureProviderUnavailable},
+		{name: "wait", cause: domain.DiagnosticCauseProviderProcessWaitFailed, stderr: "unavailable", class: domain.FailureProviderUnavailable},
+		{name: "Grok sentinel", stderr: "auth.login_required", class: domain.FailureAuthentication, block: "login_required"},
+		{name: "staging cleanup", cause: domain.DiagnosticCauseProviderOutputStagingCleanupFailed, stderr: "auth.login_required", class: domain.FailureArtifact},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cause error = errors.New("failed probe")
+			if tc.cause.Valid() {
+				cause = newProviderOutputFailure(tc.cause, cause)
+			}
+			err := classifyProbeFailure(t.Context(), FamilyGrok, cause, []byte(tc.stderr))
+			var failure *domain.Failure
+			var block *ports.ProviderQualificationRejection
+			if !errors.As(err, &failure) || failure.Class() != tc.class {
+				t.Fatalf("failure = %v, want %s", err, tc.class)
+			}
+			if errors.As(err, &block) != (tc.block != "") || block != nil && block.Reason != tc.block {
+				t.Fatalf("qualification block = %#v, want %q", block, tc.block)
+			}
+		})
+	}
+}
+
+func TestQualificationClassifiesNativeInternalBeforeFixtureFailure(t *testing.T) {
+	native := providerRuntimeFailure(domain.DiagnosticCauseObservationInvalid, errors.New("invalid native observation"))
+	fixture := securityProbeFailure("fixture", "post-execution fixture drift", errors.New("fixture changed"))
+	classified := classifyQualificationProcessError(t.Context(), FamilyGrok, ports.ProcessObservation{}, native)
+	joined := errors.Join(classified, fixture)
+	for _, mode := range []coreapp.FailureSelectionMode{coreapp.FailureCLIRawFallback, coreapp.FailureTypedOnly} {
+		winner, ok := coreapp.SelectFailure(joined, mode, domain.FailureInternal)
+		if !ok || winner.Class != domain.FailureInternal || !errors.Is(joined, native) || !errors.Is(joined, fixture) {
+			t.Fatalf("terminal reduction mode %v lost native internal precedence: %+v / %v", mode, winner, joined)
+		}
+	}
+}
+
+func TestQualificationTimeoutRequiresVerifiedProcessTermination(t *testing.T) {
+	reported := newTerminalDriverFailure(ports.ProviderExecutionStatusTimedOut, "provider_timed_out", domain.DiagnosticCauseTimedOut, "", errors.New("timeout waiting for response"))
+	for _, tc := range []struct {
+		name        string
+		observation ports.ProcessObservation
+		local       bool
+	}{
+		{name: "provider prose", observation: testProcessObservation(t, nil, nil, ports.ProcessTerminationExited, 1)},
+		{name: "verified timer", observation: protocolInterruptedObservation(t, ports.ProcessTerminationTimedOut), local: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := classifyQualificationProcessError(t.Context(), FamilyGrok, tc.observation, reported)
+			var rejection *ports.ProviderQualificationRejection
+			if local := errors.As(err, &rejection); local != tc.local || local && rejection.Reason != "provider_timeout" {
+				t.Fatalf("qualification timeout local=%t, want %t: %v", local, tc.local, err)
+			}
+			requireProviderDiagnosticCause(t, err, domain.DiagnosticCauseTimedOut)
 		})
 	}
 }

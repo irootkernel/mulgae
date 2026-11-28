@@ -647,8 +647,14 @@ func (r *Registry) BindProviderQualification(candidate ports.ProviderRuntimeDefi
 	return nil
 }
 
+type namespaceDrainKey struct {
+	instance   string
+	generation string
+}
+
 // Registry is an immutable, concurrent-safe opt-in set of provider capability profiles.
 type Registry struct {
+	acquisitionCleanup   []*ports.QualificationAcquisitionError
 	runner               ports.ProcessRunner
 	terminalRunner       ports.TerminalSessionRunner
 	terminalGeneration   string
@@ -657,7 +663,8 @@ type Registry struct {
 	definitions          map[string]definition
 	namespaces           map[string]ports.ProviderNamespaceLease
 	namespaceGenerations map[string]string
-	namespaceReceipts    map[string]ports.ProviderNamespaceTerminalReceipt
+	namespaceOwners      map[namespaceDrainKey]ports.ProviderNamespaceLease
+	namespaceReceipts    map[namespaceDrainKey]ports.ProviderNamespaceTerminalReceipt
 	activeInstances      map[string]struct{}
 	spawnVerifier        SpawnVerifier
 
@@ -672,9 +679,9 @@ type Registry struct {
 var _ ports.ObservedReviewProvider = (*Registry)(nil)
 var _ ports.ProviderOutputStagingLocator = (*Registry)(nil)
 
-// RegistryConstructionError retains a registry whose namespace cleanup failed
-// during construction. The retained registry must be closed with a fresh,
-// bounded context before its terminal receipts can be used.
+// RegistryConstructionError retains namespace cleanup ownership or aggregate
+// receipts from a failed construction. Close retrieves the verified receipts
+// and retries any unfinished drain.
 type RegistryConstructionError struct {
 	cause    error
 	registry *Registry
@@ -735,7 +742,8 @@ func newRegistryWithNamespaces(
 		definitions:          make(map[string]definition, len(definitions)),
 		namespaces:           make(map[string]ports.ProviderNamespaceLease, len(definitions)),
 		namespaceGenerations: make(map[string]string, len(definitions)),
-		namespaceReceipts:    make(map[string]ports.ProviderNamespaceTerminalReceipt, len(definitions)),
+		namespaceOwners:      make(map[namespaceDrainKey]ports.ProviderNamespaceLease, len(definitions)),
+		namespaceReceipts:    make(map[namespaceDrainKey]ports.ProviderNamespaceTerminalReceipt, len(definitions)),
 		activeInstances:      make(map[string]struct{}, len(definitions)),
 		activeZero:           activeZero,
 		closeMu:              make(chan struct{}, 1),
@@ -750,21 +758,40 @@ func newRegistryWithNamespaces(
 			return nil, registryConstructionError(cause, registry.drainNamespacesError(ctx), registry)
 		}
 		namespace, err := factory.AcquireProviderNamespace(ctx, definition.instance, definition.family)
+		var ownerKey namespaceDrainKey
+		if !nilProviderNamespaceLease(namespace) {
+			ownerKey = namespaceDrainKey{namespace.ProviderInstance(), namespace.Generation()}
+			registry.namespaceOwners[ownerKey] = namespace
+		}
 		if err != nil || nilProviderNamespaceLease(namespace) ||
-			namespace.ProviderInstance() != definition.instance || namespace.Generation() == "" ||
+			ownerKey.instance != definition.instance || ownerKey.generation == "" ||
 			namespace.ValidateForSpawn() != nil {
 			acquireErr := fmt.Errorf("provider registry: acquire namespace for %q", definition.instance)
 			if err != nil {
 				acquireErr = errors.Join(acquireErr, err)
 			}
-			if !nilProviderNamespaceLease(namespace) {
-				registry.namespaces[definition.instance] = namespace
+			registry.acquisitionCleanup = ports.RetainedQualificationAcquisitions(err)
+			hadRetainedRollback := len(registry.acquisitionCleanup) != 0
+			drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			receipt, rollbackErr := registry.drainNamespacesWithContext(drainCtx)
+			cancel()
+			if rollbackErr == nil {
+				switch receipts := receipt.NamespaceReceipts(); len(receipts) {
+				case 1:
+					return nil, ports.NewQualificationAcquisitionRollback(acquireErr, receipts[0])
+				case 0:
+					if !hadRetainedRollback {
+						return nil, acquireErr
+					}
+				}
+				registry.receipt = receipt
+				return nil, &RegistryConstructionError{cause: acquireErr, registry: registry}
 			}
-			return nil, registryConstructionError(acquireErr, registry.drainNamespacesError(ctx), registry)
+			return nil, registryConstructionError(acquireErr, rollbackErr, registry)
 		}
 		registry.definitions[definition.instance] = cloneDefinition(definition)
 		registry.namespaces[definition.instance] = namespace
-		registry.namespaceGenerations[definition.instance] = namespace.Generation()
+		registry.namespaceGenerations[definition.instance] = ownerKey.generation
 	}
 	return registry, nil
 }
@@ -1104,8 +1131,9 @@ func (r *Registry) Observe(ctx context.Context, invocation ports.ProviderInvocat
 		// Terminal driver failures already hold an exact closed classification
 		// that never lets post-kill screen text override security, launch, or
 		// staging failures.
+		protectedClass := protectedProbeFailure(runErr)
 		var termFailure *terminalDriverFailure
-		if errors.As(runErr, &termFailure) && (processObservation.Valid() ||
+		if errors.As(runErr, &termFailure) && protectedProbeFailure(termFailure) == protectedClass && (processObservation.Valid() ||
 			termFailure.Cause() == domain.DiagnosticCauseProviderOutputStagingCleanupFailed) {
 			status, diagnostic := termFailure.Status(), termFailure.Diagnostic()
 			if !processObservation.Valid() {
@@ -1131,7 +1159,7 @@ func (r *Registry) Observe(ctx context.Context, invocation ports.ProviderInvocat
 		cause, cleanupCause := providerRunCauses(runErr)
 		failureStatus, _ := providerFailureProjection(cause)
 		protectedFailure := failureStatus == ports.ProviderExecutionStatusSecurityViolation || cleanupCause != ""
-		if processObservation.Valid() && !protectedFailure {
+		if processObservation.Valid() && !protectedFailure && !protectedClass.Valid() {
 			switch processObservation.Termination() {
 			case ports.ProcessTerminationCancelled:
 				return failedProviderObservationWithRetainedSession(
@@ -1435,7 +1463,12 @@ func stagedFileObservation(
 func stagedOutputCause(err error) domain.RuntimeDiagnosticCause {
 	var failure *providerOutputFailure
 	if errors.As(err, &failure) && failure.Cause().Valid() {
-		return failure.Cause()
+		switch failure.stagedRejection {
+		case ports.StagedOutputCompletionMarkerMismatch, ports.StagedOutputCompletionMarkerUnbound:
+			return domain.DiagnosticCauseProviderOutputStagingViolation
+		default:
+			return failure.Cause()
+		}
 	}
 	return domain.DiagnosticCauseProviderOutputStagingViolation
 }
@@ -1536,24 +1569,29 @@ func (r *Registry) drainNamespacesWithContext(ctx context.Context) (ports.Provid
 		return ports.ProviderRunTerminalReceipt{}, fmt.Errorf("provider registry: invalid terminal drain context")
 	}
 	var result error
-	for instance, namespace := range r.namespaces {
-		if _, drained := r.namespaceReceipts[instance]; drained {
-			continue
-		}
-		if nilProviderNamespaceLease(namespace) {
-			result = errors.Join(result, fmt.Errorf("provider registry: missing namespace lease for %q", instance))
-			continue
-		}
-		receipt, err := namespace.DrainTerminal(ctx)
+	pending := r.acquisitionCleanup[:0]
+	for _, owner := range r.acquisitionCleanup {
+		settled, err := owner.DrainNamespaceRollback(ctx)
 		if err != nil {
-			result = errors.Join(result, fmt.Errorf("provider registry: terminal drain namespace %q: %w", instance, err))
+			result = errors.Join(result, err)
+			pending = append(pending, owner)
 			continue
 		}
-		if !receipt.Valid() || receipt.ProviderInstance() != instance || receipt.Generation() != namespace.Generation() {
-			result = errors.Join(result, fmt.Errorf("provider registry: invalid terminal receipt for namespace %q", instance))
+		for _, receipt := range settled.NamespaceReceipts() {
+			r.namespaceReceipts[namespaceDrainKey{receipt.ProviderInstance(), receipt.Generation()}] = receipt
+		}
+	}
+	r.acquisitionCleanup = pending
+	for key, namespace := range r.namespaceOwners {
+		if _, drained := r.namespaceReceipts[key]; drained {
 			continue
 		}
-		r.namespaceReceipts[instance] = receipt
+		receipt, err := ports.VerifyProviderNamespaceDrain(ctx, namespace, key.instance, key.generation)
+		if err != nil {
+			result = errors.Join(result, fmt.Errorf("provider registry: terminal drain namespace %q: %w", key.instance, err))
+			continue
+		}
+		r.namespaceReceipts[key] = receipt
 	}
 	if result != nil {
 		return ports.ProviderRunTerminalReceipt{}, result
@@ -1561,6 +1599,9 @@ func (r *Registry) drainNamespacesWithContext(ctx context.Context) (ports.Provid
 	receipts := make([]ports.ProviderNamespaceTerminalReceipt, 0, len(r.namespaceReceipts))
 	for _, receipt := range r.namespaceReceipts {
 		receipts = append(receipts, receipt)
+	}
+	if len(receipts) == 0 {
+		return ports.NewEmptyProviderRunTerminalReceipt(), nil
 	}
 	aggregate, err := ports.NewProviderRunTerminalReceipt(receipts)
 	if err != nil {

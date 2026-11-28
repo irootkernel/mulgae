@@ -2,6 +2,10 @@ package artifactwire
 
 // Independent format axes; callers retain version selection.
 const (
+	ReviewArtifactV5                = "mulgae-review-artifact.v5"
+	ReviewArtifactV5Schema          = "https://mulgae.local/schemas/mulgae-review-artifact.v5.schema.json"
+	RunManifestV5                   = "mulgae-run-manifest.v5"
+	RunManifestV5Schema             = "https://mulgae.local/schemas/mulgae-run-manifest.v5.schema.json"
 	ReviewArtifactV4                = "mulgae-review-artifact.v4"
 	ReviewArtifactV4Schema          = "https://mulgae.local/schemas/mulgae-review-artifact.v4.schema.json"
 	RunManifestV4                   = "mulgae-run-manifest.v4"
@@ -37,3 +41,58 @@ const (
 	RunRecoveryV1                   = "mulgae-run-recovery.v1"
 	RunRecoveryV1Schema             = "https://mulgae.local/schemas/mulgae-run-recovery.v1.schema.json"
 )
+
+// LiveOrdinaryPair selects exactly the recognized matching live format pair.
+func LiveOrdinaryPair(review, manifest string) bool {
+	switch review {
+	case ReviewArtifactV3:
+		return manifest == RunManifestV3
+	case ReviewArtifactV4:
+		return manifest == RunManifestV4
+	case ReviewArtifactV5:
+		return manifest == RunManifestV5
+	default:
+		return false
+	}
+}
+
+func LiveReviewFormat(version string) bool {
+	switch version {
+	case ReviewArtifactV3, ReviewArtifactV4, ReviewArtifactV5:
+		return true
+	default:
+		return false
+	}
+}
+
+func LiveManifestFormat(version string) bool {
+	switch version {
+	case RunManifestV3, RunManifestV4, RunManifestV5:
+		return true
+	default:
+		return false
+	}
+}
+
+func ReviewHasRequirementsBinding(version string) bool {
+	switch version {
+	case ReviewArtifactV4, ReviewArtifactV5:
+		return true
+	default:
+		return false
+	}
+}
+
+func ManifestHasRequirementsBinding(version string) bool {
+	switch version {
+	case RunManifestV4, RunManifestV5:
+		return true
+	default:
+		return false
+	}
+}
+
+// QualificationPairCompatible only adds the v5 pairing constraint to historical store rules.
+func QualificationPairCompatible(review, manifest string) bool {
+	return review != ReviewArtifactV5 && manifest != RunManifestV5 || LiveOrdinaryPair(review, manifest)
+}

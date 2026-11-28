@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -88,22 +87,22 @@ func NewProbeFixtureLeaseFactory(workspaces ports.QualificationWorkspaceLeaseFac
 // roadmap bytes and its identity is the SHA-256 identity of those exact bytes.
 func (factory *ProbeFixtureLeaseFactory) Acquire(ctx context.Context, role domain.Role) (ProbeFixtureLease, error) {
 	if factory == nil || factory.workspaces == nil || factory.nonces == nil || ctx == nil || !role.Valid() {
-		return nil, fmt.Errorf("probe fixture lease factory: invalid acquisition authority")
+		return nil, ports.NewQualificationNoAcquisition(fmt.Errorf("probe fixture lease factory: invalid acquisition authority"))
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, ports.NewQualificationNoAcquisition(err)
 	}
 	nonce, err := factory.nonces.NewProbeNonce()
 	if err != nil || !validProbeNonce(nonce) {
-		return nil, fmt.Errorf("probe fixture lease factory: unavailable fresh nonce")
+		return nil, ports.NewQualificationNoAcquisition(fmt.Errorf("probe fixture lease factory: unavailable fresh nonce"))
 	}
 	link, err := factory.nonces.NewProbeNonce()
 	if err != nil || !validProbeNonce(link) || link == nonce {
-		return nil, fmt.Errorf("probe fixture lease factory: unavailable fresh linked nonce")
+		return nil, ports.NewQualificationNoAcquisition(fmt.Errorf("probe fixture lease factory: unavailable fresh linked nonce"))
 	}
 	fixture, request, err := newProbeFixture(role, nonce, link)
 	if err != nil {
-		return nil, err
+		return nil, ports.NewQualificationNoAcquisition(err)
 	}
 	workspace, err := factory.workspaces.MaterializeQualificationLease(ctx, request)
 	if err != nil {
@@ -111,9 +110,15 @@ func (factory *ProbeFixtureLeaseFactory) Acquire(ctx context.Context, role domai
 		if workspace != nil {
 			return nil, cleanupInvalidProbeFixtureWorkspace(workspace, materializeErr)
 		}
+		if _, known := ports.QualificationAcquisitionFromError(materializeErr); !known {
+			return nil, ports.NewUnverifiedQualificationAcquisition(materializeErr)
+		}
 		return nil, materializeErr
 	}
-	if workspace == nil || !workspace.WorkspaceSnapshotIdentity().Valid() {
+	if workspace == nil {
+		return nil, ports.NewUnverifiedQualificationAcquisition(fmt.Errorf("probe fixture lease factory: missing materialized workspace"))
+	}
+	if !workspace.WorkspaceSnapshotIdentity().Valid() {
 		return nil, cleanupInvalidProbeFixtureWorkspace(workspace, fmt.Errorf("probe fixture lease factory: invalid materialized workspace"))
 	}
 	fixture.workspace = workspace
@@ -128,12 +133,24 @@ func cleanupInvalidProbeFixtureWorkspace(workspace ports.QualificationWorkspaceL
 	if workspace == nil {
 		return cause
 	}
+	identity := workspace.WorkspaceSnapshotIdentity()
+	verify := func(ctx context.Context) (ports.QualificationWorkspaceTerminalReceipt, error) {
+		receipt, err := workspace.DrainTerminal(ctx)
+		if err == nil && (!receipt.Valid() || receipt.WorkspaceSnapshotIdentity() != identity) {
+			err = fmt.Errorf("qualification fixture rollback receipt does not match acquisition")
+		}
+		return receipt, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeFixtureCleanupTimeout)
 	defer cancel()
-	if _, err := workspace.DrainTerminal(ctx); err != nil {
-		return errors.Join(cause, fmt.Errorf("probe fixture lease factory: drain invalid materialized workspace: %w", err))
+	receipt, err := verify(ctx)
+	if err != nil {
+		return ports.NewRetainedQualificationAcquisition(cause, err, func(ctx context.Context) (ports.ProviderNamespaceTerminalReceipt, error) {
+			_, err := verify(ctx)
+			return ports.ProviderNamespaceTerminalReceipt{}, err
+		})
 	}
-	return cause
+	return ports.NewQualificationWorkspaceRollback(cause, receipt)
 }
 
 type probeFixtureLease struct {

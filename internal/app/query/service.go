@@ -701,6 +701,12 @@ func (service *Service) statusWithin(ctx context.Context, context *readContext, 
 		return RunStatus{}, err
 	}
 	status.roleReportURIs = roleReportURIs
+	status.roleFailures = review.roleFailures
+	if review.hasQualificationBlocks() {
+		for _, role := range review.roles {
+			status.selectedRoles = append(status.selectedRoles, role.Name())
+		}
+	}
 	return status, nil
 }
 
@@ -824,6 +830,10 @@ func (service *Service) buildSnapshotReview(
 		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV4Schema)
 		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV4Schema)
 	}
+	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV5 {
+		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV5Schema)
+		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV5Schema)
+	}
 	if schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV1 || schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV2 {
 		finalSchema, manifestSchema = compositeFinalSchemaAsset, compositeManifestSchemaAsset
 		if schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV2 {
@@ -919,8 +929,8 @@ func buildCommittedReview(
 		return CommittedReview{}, fmt.Errorf("manifest path is not canonical")
 	}
 
-	live := final.SchemaVersion == artifactwire.ReviewArtifactV3 || final.SchemaVersion == artifactwire.ReviewArtifactV4
-	if live && manifest.SchemaVersion != artifactwire.RunManifestV3 && manifest.SchemaVersion != artifactwire.RunManifestV4 || !live && (final.SchemaVersion != sourceLineageVersion(artifactwire.ReviewArtifactV1, final.ImmutableLineage.SourceRecoveryManifestSHA256) || manifest.SchemaVersion != sourceLineageVersion(artifactwire.RunManifestV1, manifest.ImmutableLineage.SourceRecoveryManifestSHA256)) {
+	live := artifactwire.LiveReviewFormat(final.SchemaVersion)
+	if live && !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) || !live && (final.SchemaVersion != sourceLineageVersion(artifactwire.ReviewArtifactV1, final.ImmutableLineage.SourceRecoveryManifestSHA256) || manifest.SchemaVersion != sourceLineageVersion(artifactwire.RunManifestV1, manifest.ImmutableLineage.SourceRecoveryManifestSHA256)) {
 		return CommittedReview{}, fmt.Errorf("schema version does not match committed contract")
 	}
 	sessionID, err := domain.ParseSessionID(final.SessionID)
@@ -1059,8 +1069,15 @@ func buildCommittedReview(
 	if err != nil {
 		return CommittedReview{}, err
 	}
-	if !sameRoles(manifest.SelectedRoles, roles, false) || !sameRoles(manifest.RequiredRoles, roles, true) {
-		return CommittedReview{}, fmt.Errorf("manifest role binding is invalid")
+	if err := coreapp.ValidatePublicationRoleRoster(final.RoleOutcomes, manifest.SelectedRoles, manifest.RequiredRoles); err != nil {
+		return CommittedReview{}, err
+	}
+	binaryCount := 0
+	if final.Target.LiveSource != nil {
+		binaryCount = len(final.Target.LiveSource.BinaryEvidence)
+	}
+	if err := coreapp.ValidateQualificationBindings(final.SchemaVersion, final.RoleOutcomes, manifest.QualificationBlocks, manifest.Attempts, final.Provenance.LiveProduction, binaryCount); err != nil {
+		return CommittedReview{}, err
 	}
 	if err := validateManifestRoleAttemptBindings(manifest.Attempts, roles); err != nil {
 		return CommittedReview{}, err
@@ -1092,9 +1109,13 @@ func buildCommittedReview(
 	if err != nil {
 		return CommittedReview{}, err
 	}
+	roleFailures, err := publicationRoleFailures(manifest, roles)
+	if err != nil {
+		return CommittedReview{}, err
+	}
 	return CommittedReview{
-		liveSource: source,
-		sessionID:  sessionID, runID: runID, reviewID: reviewID, runType: domain.RunType(final.RunType), runState: domain.RunState(manifest.State),
+		roleFailures: roleFailures, liveSource: source,
+		sessionID: sessionID, runID: runID, reviewID: reviewID, runType: domain.RunType(final.RunType), runState: domain.RunState(manifest.State),
 		finalPath: finalIdentity.Path(), finalSHA256: finalIdentity.SHA256(),
 		manifestPath: manifestArtifact.Path(), manifestSHA256: manifestArtifact.SHA256(),
 		lineageEdgePath: lineageArtifact.Path(), lineageEdgeSHA: lineageArtifact.SHA256(),
@@ -1406,7 +1427,7 @@ func buildRolesForRun(values []finalRoleDTO, _ domain.RunType, _ *string) ([]Rol
 			return nil, nil, fmt.Errorf("required role floor is missing")
 		}
 		switch value.Outcome {
-		case "completed", "degraded", "failed", "skipped", "not_applicable":
+		case "completed", "degraded", "failed", "skipped", "not_applicable", domain.QualificationBlockedOutcome:
 		default:
 			return nil, nil, fmt.Errorf("final role outcome is invalid")
 		}
@@ -1424,7 +1445,15 @@ func buildRolesForRun(values []finalRoleDTO, _ domain.RunType, _ *string) ([]Rol
 		attemptID := ""
 		providerInstance := ""
 		selectedVia := ""
-		if value.Outcome == "skipped" || value.Outcome == "not_applicable" {
+		var qualification domain.QualificationBlock
+		if value.Outcome == domain.QualificationBlockedOutcome {
+			var err error
+			qualification, err = coreapp.RoleQualificationBlock(value)
+			if err != nil {
+				return nil, nil, err
+			}
+			providerInstance = qualification.Instance()
+		} else if value.Outcome == "skipped" || value.Outcome == "not_applicable" {
 			if value.AttemptID != nil || value.ProviderInstance != nil || value.SelectedVia != nil {
 				return nil, nil, fmt.Errorf("%s role has an attempt binding", value.Outcome)
 			}
@@ -1458,7 +1487,7 @@ func buildRolesForRun(values []finalRoleDTO, _ domain.RunType, _ *string) ([]Rol
 		}
 		findingIDs[role] = ids
 		roles[index] = Role{
-			role: role, required: value.Required, outcome: value.Outcome, attemptID: attemptID,
+			role: role, required: value.Required, outcome: value.Outcome, attemptID: attemptID, qualification: qualification,
 			providerInstance: providerInstance, selectedVia: selectedVia,
 			findingIDs: ids, limitations: append([]string(nil), value.Limitations...),
 		}
@@ -1526,7 +1555,7 @@ func validateManifestRoleAttemptBindings(attempts []manifestAttemptDTO, roles []
 	}
 	for _, role := range roles {
 		roleAttempts := attemptsByRole[role.Name()]
-		if role.Outcome() == "skipped" || role.Outcome() == "not_applicable" {
+		if role.Outcome() == "skipped" || role.Outcome() == "not_applicable" || role.Outcome() == domain.QualificationBlockedOutcome {
 			if len(roleAttempts) != 0 {
 				return fmt.Errorf("%s role has a selected manifest attempt", role.Outcome())
 			}
@@ -1914,7 +1943,7 @@ func validateOutcomeProjection(
 	expectedCoverage := domain.CoverageComplete
 	for _, role := range roles {
 		switch role.Outcome() {
-		case "failed", "skipped":
+		case "failed", "skipped", domain.QualificationBlockedOutcome:
 			expectedCoverage = domain.CoverageIncomplete
 		case "degraded":
 			if expectedCoverage == domain.CoverageComplete {
@@ -1960,16 +1989,6 @@ func validateOutcomeProjection(
 	return nil
 }
 
-func sameRoles(values []string, roles []Role, requiredOnly bool) bool {
-	expected := make([]string, 0, len(roles))
-	for _, role := range roles {
-		if !requiredOnly || role.Required() {
-			expected = append(expected, string(role.Name()))
-		}
-	}
-	return sameStrings(values, expected)
-}
-
 // deriveStructuredExtractionStatus recomputes SES from committed role attempt
 // facts (ReportsOnly set during manifest attempt binding) rather than trusting
 // the stored final/manifest string alone.
@@ -1992,7 +2011,7 @@ func deriveStructuredExtractionStatus(roles []Role) domain.StructuredExtractionS
 func consistentCommittedRunState(state domain.RunState, roles []Role, coverage domain.CoverageStatus) bool {
 	failedAny := false
 	for _, role := range roles {
-		if role.Outcome() == "failed" || role.Outcome() == "skipped" {
+		if role.Outcome() == "failed" || role.Outcome() == "skipped" || role.Outcome() == domain.QualificationBlockedOutcome {
 			failedAny = true
 		}
 	}

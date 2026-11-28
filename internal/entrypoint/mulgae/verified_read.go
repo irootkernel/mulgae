@@ -246,6 +246,7 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 		return fail(err)
 	}
 	var value any
+	var failures []domain.RoleFailure
 	human := ""
 	if invocation.Command() == app.CommandReadFinding || invocation.Command() == app.CommandReadReport || invocation.Command() == app.CommandExcerpt {
 		var chunk query.ContentChunk
@@ -285,6 +286,9 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 			}
 		}
 		kind := "review_inspected"
+		if invocation.Command() == app.CommandInspect {
+			failures = page.RoleFailures
+		}
 		if invocation.Command() == app.CommandFindings {
 			kind = "findings_listed"
 		}
@@ -324,5 +328,9 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 	if err != nil {
 		return fail(err)
 	}
-	return execution{data: data, human: []byte(human)}
+	read, err := roleFailureRead(data, []byte(human), failures)
+	if err != nil {
+		return fail(err)
+	}
+	return read
 }

@@ -56,6 +56,8 @@ type InspectionRoleReport struct {
 // Inspection contains only values derived from the same verified observation.
 // Diagnostic-only observations never carry a publication receipt or content references.
 type Inspection struct {
+	RoleFailures               []domain.RoleFailure     `json:"-"`
+	SelectedRoles              []domain.Role            `json:"-"`
 	Requirements               *RequirementsRead        `json:"requirements"`
 	RequirementContentURIs     map[string]string        `json:"requirement_content_uris"`
 	FailedRunRecovery          recovery.Status          `json:"failed_run_recovery"`
@@ -181,6 +183,12 @@ func (service *Service) Inspect(ctx context.Context, run ports.PublicationRun, b
 		result.RequirementContentURIs[item.RequirementID] = RequirementContentURI(run.RunID().String(), item.RequirementID, binding.String(), identity.String(), item.ContentSHA256, 0)
 	}
 	result.SourceIdentitySHA256 = review.SourceIdentitySHA256()
+	result.RoleFailures = append([]domain.RoleFailure(nil), review.roleFailures...)
+	if review.hasQualificationBlocks() {
+		for _, role := range review.Roles() {
+			result.SelectedRoles = append(result.SelectedRoles, role.Name())
+		}
+	}
 	for _, report := range review.RoleReports() {
 		result.RoleReports = append(result.RoleReports, InspectionRoleReport{report.Role(), ReportContentURI(run.RunID().String(), report.Role(), binding.String(), identity.String(), report.SHA256(), 0), report.SHA256(), report.ByteLength()})
 	}

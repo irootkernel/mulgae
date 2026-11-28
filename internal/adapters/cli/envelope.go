@@ -113,7 +113,18 @@ func (renderer *EnvelopeRenderer) Render(ctx context.Context, commandResult app.
 
 	diagnostics := commandResult.Diagnostics()
 	reasons := make([]commandReason, 0, len(diagnostics))
-	if commandResult.CommittedOutcome() {
+	if readReasons := commandResult.ReadReasons(); len(readReasons) != 0 {
+		if !commandResult.OK() || commandResult.Command() != app.CommandStatus && commandResult.Command() != app.CommandInspect {
+			return nil, fmt.Errorf("cli envelope: invalid read reasons")
+		}
+		for _, diagnostic := range readReasons {
+			reason, err := reasonForDiagnostic(diagnostic)
+			if err != nil {
+				return nil, err
+			}
+			reasons = append(reasons, reason)
+		}
+	} else if commandResult.CommittedOutcome() {
 		if len(diagnostics) != 0 {
 			return nil, fmt.Errorf("cli envelope: committed outcome has diagnostics")
 		}

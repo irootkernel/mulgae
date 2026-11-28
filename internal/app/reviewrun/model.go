@@ -140,6 +140,8 @@ type RoleReportURI struct {
 
 // Result exposes only the coherent P2 authority returned by publication.
 type Result struct {
+	blocks         []domain.QualificationBlock
+	selectedRoles  []domain.Role
 	projectBinding domain.ProjectBinding
 	sourceIdentity string
 	guarded        bool
@@ -182,6 +184,9 @@ func (result Result) TerminalExit() domain.OperationalExitDecision { return resu
 
 // CoverageStatus reports the typed coverage of the verified live result.
 func (result Result) CoverageStatus() domain.CoverageStatus {
+	if len(result.blocks) != 0 {
+		return domain.CoverageIncomplete
+	}
 	if coverage := result.coordinator.Outcomes().CoverageStatus(); coverage.Valid() {
 		return coverage
 	}
@@ -192,8 +197,9 @@ func (result Result) CoverageStatus() domain.CoverageStatus {
 }
 
 // TerminalProviderFailures reports the role-level facts used by transport projections.
-func (result Result) TerminalProviderFailures() ([]ProviderExecutionFailure, error) {
-	return coordinatorTerminalProviderFailures(result.coordinator.RoleSummaries())
+func (result Result) TerminalProviderFailures() ([]TerminalProviderFailure, error) {
+	facts, err := coordinatorTerminalProviderFailures(result.coordinator.RoleSummaries())
+	return append(facts, qualificationTerminalFailures(result.blocks)...), err
 }
 
 func (result Result) RoleReportURIs() []RoleReportURI {

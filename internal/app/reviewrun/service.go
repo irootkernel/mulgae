@@ -62,6 +62,10 @@ func classifyCoordinatorExecutionFailure(
 // CoordinatorExecutionFailure decides whether a terminal coordinator result
 // may enter publication.
 func CoordinatorExecutionFailure(result review.CoordinatorResult) error {
+	return coordinatorTerminalFailure(result, nil)
+}
+
+func coordinatorTerminalFailure(result review.CoordinatorResult, blocks []domain.QualificationBlock) error {
 	summaries := result.RoleSummaries()
 	classes := make([]domain.FailureClass, 0, len(summaries)+1)
 	if result.RunState() == domain.RunCancelled {
@@ -82,12 +86,28 @@ func CoordinatorExecutionFailure(result review.CoordinatorResult) error {
 	if err != nil {
 		return err
 	}
-	return terminalExecutionFailure(protected, accepted, facts)
+	facts = append(facts, qualificationTerminalFailures(blocks)...)
+	if err := terminalExecutionFailure(protected, accepted, facts); err != nil {
+		return err
+	}
+	if accepted == 0 && len(blocks) != 0 {
+		aggregate := newProviderExecutionFailuresError(facts)
+		winner, ok := AttemptedProviderFailureFromError(aggregate)
+		if !ok {
+			return protectedQualificationError(errors.Join(errors.New("admitted providers have no terminal execution fact"), aggregate))
+		}
+		failure, err := domain.NewFailure("reviewrun.execute", winner.class, "admitted providers could not complete the review", aggregate)
+		if err != nil {
+			return protectedQualificationError(err)
+		}
+		return failure
+	}
+	return nil
 }
 
 // terminalExecutionFailure takes typed terminal facts so qualification can
 // contribute blocked roles without creating attempts.
-func terminalExecutionFailure(protected domain.FailureClass, accepted int, facts []ProviderExecutionFailure) error {
+func terminalExecutionFailure(protected domain.FailureClass, accepted int, facts []TerminalProviderFailure) error {
 	if protected == "" {
 		providers := terminalLoginProviders(facts)
 		if accepted != 0 || len(providers) == 0 {
@@ -111,8 +131,8 @@ func terminalExecutionFailure(protected domain.FailureClass, accepted int, facts
 	return failure
 }
 
-func coordinatorTerminalProviderFailures(summaries []review.CoordinatorRoleSummary) ([]ProviderExecutionFailure, error) {
-	providerFailures := make([]ProviderExecutionFailure, 0, len(summaries))
+func coordinatorTerminalProviderFailures(summaries []review.CoordinatorRoleSummary) ([]TerminalProviderFailure, error) {
+	providerFailures := make([]TerminalProviderFailure, 0, len(summaries))
 	for _, summary := range summaries {
 		if summary.Valid() || !summary.FailureClass().Valid() {
 			continue
@@ -126,12 +146,13 @@ func coordinatorTerminalProviderFailures(summaries []review.CoordinatorRoleSumma
 		if err != nil {
 			return nil, err
 		}
+		providerFailure.attemptCount = len(attempts)
 		providerFailures = append(providerFailures, providerFailure)
 	}
 	return providerFailures, nil
 }
 
-func providerExecutionFailureFromSummary(attempt review.CoordinatorAttemptSummary, summary review.CoordinatorRoleSummary) (ProviderExecutionFailure, error) {
+func providerExecutionFailureFromSummary(attempt review.CoordinatorAttemptSummary, summary review.CoordinatorRoleSummary) (TerminalProviderFailure, error) {
 	if facts, ok := attempt.ProviderTimeoutFacts(); ok {
 		return NewProviderExecutionFailureWithTimeoutFacts(
 			attempt.Route().ProviderInstance(), summary.Role(), summary.ReasonCode(), summary.FailureClass(), facts,

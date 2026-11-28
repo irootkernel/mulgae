@@ -2219,25 +2219,36 @@ func (store *PublicationStore) acquireLock(ctx context.Context, root ports.Ancho
 		_ = lock.Release()
 		return nil, fmt.Errorf("acquire publication lock: namespace changed: %w", err)
 	}
+	contended := false
+	interrupted := func(cause error) error {
+		releaseErr := lock.Release()
+		if !contended && releaseErr == nil {
+			return cause
+		}
+		return &publicationStoreClassifiedError{
+			class: domain.FailureArtifact,
+			cause: errors.Join(cause, releaseErr),
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
-			_ = lock.Release()
-			return nil, err
+			return nil, interrupted(err)
 		}
 		err := unix.Flock(file, unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EINTR) {
+		busy := errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN)
+		if !busy && !errors.Is(err, unix.EINTR) {
 			_ = lock.Release()
 			return nil, fmt.Errorf("acquire publication lock: flock: %w", err)
 		}
+		contended = contended || busy
 		timer := time.NewTimer(10 * time.Millisecond)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			_ = lock.Release()
-			return nil, ctx.Err()
+			return nil, interrupted(ctx.Err())
 		case <-timer.C:
 		}
 		if err := lock.validate(); err != nil {
@@ -2851,11 +2862,11 @@ func (store *PublicationStore) validatePublicationSchema(
 		finalFamily := schema == store.finalSchema || schema == store.compositeFinalSchema
 		selected := ""
 		switch envelope.SchemaVersion {
-		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.CompositeRunManifestV2:
+		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.RunManifestV5, artifactwire.CompositeRunManifestV2:
 			if manifestFamily {
 				selected = envelope.SchemaVersion
 			}
-		case artifactwire.ReviewArtifactV2, artifactwire.ReviewArtifactV3, artifactwire.ReviewArtifactV4, artifactwire.CompositeReviewArtifactV2:
+		case artifactwire.ReviewArtifactV2, artifactwire.ReviewArtifactV3, artifactwire.ReviewArtifactV4, artifactwire.ReviewArtifactV5, artifactwire.CompositeReviewArtifactV2:
 			if finalFamily {
 				selected = envelope.SchemaVersion
 			}
@@ -4301,6 +4312,12 @@ func (store *PublicationStore) validateCommittedSnapshot(
 	if err != nil {
 		return ports.CommittedPublicationSnapshot{}, err
 	}
+	if !artifactwire.QualificationPairCompatible(finalFacts.schemaVersion, manifestFacts.schemaVersion) {
+		return ports.CommittedPublicationSnapshot{}, errors.New("committed review and manifest schema versions do not match")
+	}
+	if err := validatePublicationQualificationBindings(finalFacts.schemaVersion, finalFile.bytes, manifestFile.bytes); err != nil {
+		return ports.CommittedPublicationSnapshot{}, err
+	}
 	lineage, err := parsePublicationLineage(edgeFile.bytes)
 	if err != nil {
 		return ports.CommittedPublicationSnapshot{}, err
@@ -4363,6 +4380,12 @@ func (store *PublicationStore) validateCompositePayload(ctx context.Context, req
 	manifestFacts, err := parsePublicationManifestFacts(request.Manifest().Bytes())
 	if err != nil {
 		return fmt.Errorf("commit composite: manifest wire: %w", err)
+	}
+	if !artifactwire.QualificationPairCompatible(finalFacts.schemaVersion, manifestFacts.schemaVersion) {
+		return errors.New("commit composite: review and manifest schema versions do not match")
+	}
+	if err := validatePublicationQualificationBindings(finalFacts.schemaVersion, finalBytes, request.Manifest().Bytes()); err != nil {
+		return fmt.Errorf("commit composite: %w", err)
 	}
 	lineage, err := parsePublicationLineage(request.LineageEdge().Bytes())
 	if err != nil {

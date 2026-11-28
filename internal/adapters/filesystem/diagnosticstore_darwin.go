@@ -96,6 +96,9 @@ func (store *DiagnosticStore) validateExistingRunStatus() (bool, error) {
 	if err := rejectLegacyDiagnosticStatus(data); err != nil {
 		return false, err
 	}
+	if err := rejectDuplicatePublicationJSONKeys(data); err != nil {
+		return false, err
+	}
 	var wire runtimeDiagnosticRunStatusWire
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -113,7 +116,11 @@ func (store *DiagnosticStore) validateExistingRunStatus() (bool, error) {
 	if wire.State != domain.RunRunning {
 		return false, fmt.Errorf("existing diagnostic run is terminal")
 	}
-	if _, err := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{SessionID: store.request.SessionID(), RunID: store.request.RunID(), State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt, SelectedRoles: wire.SelectedRoles, RolePathTotal: wire.RolePathTotal, RolePathCompleted: wire.RolePathCompleted, RolePathFailed: wire.RolePathFailed, LastSequence: wire.LastSequence, TerminalCause: wire.TerminalCause, TerminalPhase: wire.TerminalPhase, DroppedEvents: wire.DroppedEvents}); err != nil || wire.CompletedAt != "" || wire.P2URI != "" {
+	rows, err := diagnosticRoleFailures(wire)
+	if err != nil {
+		return false, err
+	}
+	if _, err := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{RoleFailures: rows, SessionID: store.request.SessionID(), RunID: store.request.RunID(), State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt, SelectedRoles: wire.SelectedRoles, RolePathTotal: wire.RolePathTotal, RolePathCompleted: wire.RolePathCompleted, RolePathFailed: wire.RolePathFailed, LastSequence: wire.LastSequence, TerminalCause: wire.TerminalCause, TerminalPhase: wire.TerminalPhase, DroppedEvents: wire.DroppedEvents}); err != nil || wire.CompletedAt != "" || wire.P2URI != "" {
 		return false, fmt.Errorf("existing run status is invalid")
 	}
 	store.droppedEvents = wire.DroppedEvents

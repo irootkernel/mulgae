@@ -258,6 +258,13 @@ func TestServeRegistersBoundedToolSurfaceAndReturnsCommonEnvelope(t *testing.T) 
 			t.Fatalf("tool output schema = %#v", tool["outputSchema"])
 		}
 
+		switch tool["name"] {
+		case "preflight_review", toolRunReview, toolStartReview:
+			input, err := json.Marshal(tool["inputSchema"])
+			if err != nil || strings.Contains(string(input), "resume_run_id") {
+				t.Fatalf("unexpected recovery discovery in %s: %s", tool["name"], input)
+			}
+		}
 	}
 	if strings.Join(names, ",") != "await_review,cancel_review,get_context,get_run,inspect_review,list_findings,list_runs,preflight_review,run_review,start_review" {
 		t.Fatalf("tool names = %v", names)
@@ -595,7 +602,7 @@ func TestServeReviewExecutionLoginProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for index, facts := range [][]reviewrun.ProviderExecutionFailure{{login, quota}, {quota, login}} {
+	for index, facts := range [][]reviewrun.TerminalProviderFailure{{login, quota}, {quota, login}} {
 		auth, err := domain.NewFailure("reviewrun.execute", domain.FailureAuthentication, "provider login required", reviewrun.NewProviderExecutionFailuresError(facts))
 		if err != nil {
 			t.Fatal(err)
@@ -1252,7 +1259,7 @@ func TestPublicToolErrorProviderReasonDoesNotOverrideArtifactPrecedence(t *testi
 	}
 	providerFailure, err := domain.NewFailure(
 		"reviewrun.execute", domain.FailureInvalidOutput, "private provider failure",
-		reviewrun.NewProviderExecutionFailuresError([]reviewrun.ProviderExecutionFailure{fact}),
+		reviewrun.NewProviderExecutionFailuresError([]reviewrun.TerminalProviderFailure{fact}),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -1597,5 +1604,31 @@ func TestServeRunPageBoundsAndCursor(t *testing.T) {
 				t.Fatalf("page = %+v, calls=%d response=%#v", backend.listRunsInput, backend.listRunsCalls, response)
 			}
 		})
+	}
+}
+
+func TestMCPReviewProjectsProtectedQualificationFailureBeforeSecondaryErrors(t *testing.T) {
+	for _, tc := range []struct {
+		primary, secondary domain.FailureClass
+		class, code        string
+	}{
+		{domain.FailureInternal, domain.FailureSecurityPolicy, "internal", "internal_failure"},
+		{domain.FailureInternal, domain.FailureArtifact, "internal", "internal_failure"},
+		{domain.FailureSecurityPolicy, domain.FailureArtifact, "security", "security_rejected"},
+	} {
+		first, err := domain.NewFailure("reviewrun.qualification", tc.primary, "qualification refused", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := domain.NewFailure("reviewrun.qualification.boundary", tc.secondary, "independent qualification boundary failed", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range []string{toolRunReview, toolAwaitReview} {
+			projected := publicToolError(errors.Join(first, second), tool)
+			if projected.Class != tc.class || projected.Code != tc.code || projected.Retryable {
+				t.Fatalf("%s qualification %s with secondary %s projected as %+v", tool, tc.primary, tc.secondary, projected)
+			}
+		}
 	}
 }

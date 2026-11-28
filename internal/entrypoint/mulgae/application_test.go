@@ -497,6 +497,12 @@ func TestApplicationHelpAndUsageOutput(t *testing.T) {
 		t.Fatal("no-argument help did not render the embedded help asset")
 	}
 
+	for _, args := range [][]string{{"help", "workflows"}, {"schema", "show", "https://mulgae.local/schemas/mulgae-command-result.v26.schema.json"}} {
+		discovery := fixture.application.Run(ctx, args, root)
+		if discovery.ExitCode() != app.ExitCodeSuccess || bytes.Contains(discovery.Stdout(), []byte("--resume-run")) {
+			t.Fatalf("unexpected review recovery discovery in %v: %s", args, discovery.Stdout())
+		}
+	}
 	machine := fixture.application.Run(ctx, []string{"help", "security", "--output", "json"}, root)
 	assertFoundationEnvelope(t, fixture, machine, app.ExitCodeSuccess)
 	if len(machine.Stderr()) != 0 {
@@ -2689,7 +2695,7 @@ func TestApplicationReviewExecutionLoginProjection(t *testing.T) {
 			t.Fatalf("wrong remediation for %s: %q", code, wire.Reasons[0].Message)
 		}
 	}
-	for _, order := range [][]reviewrun.ProviderExecutionFailure{{login, quota}, {quota, login}} {
+	for _, order := range [][]reviewrun.TerminalProviderFailure{{login, quota}, {quota, login}} {
 		facts := reviewrun.NewProviderExecutionFailuresError(order)
 		auth, err := domain.NewFailure("reviewrun.execute", domain.FailureAuthentication, "provider login required", facts)
 		if err != nil {
@@ -2707,7 +2713,7 @@ func TestApplicationReviewExecutionLoginProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancelled, err := domain.NewFailure("reviewrun.execute", domain.FailureCancelled, "review cancelled",
-		reviewrun.NewProviderExecutionFailuresError([]reviewrun.ProviderExecutionFailure{login, peerCancelled}))
+		reviewrun.NewProviderExecutionFailuresError([]reviewrun.TerminalProviderFailure{login, peerCancelled}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2723,7 +2729,7 @@ func TestApplicationReviewExecutionLoginProjection(t *testing.T) {
 	finalURI := prefix + "review_test.json"
 	partialResult := testRunResult(g006SessionID, testRunID, prefix+"manifest.json", finalURI,
 		g008CommittedTerminalExit(t, domain.ExitIncompleteCoverage), domain.CoverageIncomplete,
-		[]reviewrun.ProviderExecutionFailure{login},
+		[]reviewrun.TerminalProviderFailure{login},
 		[]reviewrun.RoleReportURI{{Role: "logic", URI: prefix + "role-reports/logic.md"}},
 	)
 
@@ -2802,7 +2808,7 @@ func TestApplicationReviewReportsAttributedProviderExecutionFailure(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	aggregate := reviewrun.NewProviderExecutionFailuresError([]reviewrun.ProviderExecutionFailure{execution})
+	aggregate := reviewrun.NewProviderExecutionFailuresError([]reviewrun.TerminalProviderFailure{execution})
 	executionErr, err := domain.NewFailure(
 		"reviewrun.execute",
 		domain.FailureSecurityPolicy,
@@ -2896,7 +2902,7 @@ func TestApplicationReviewFailureTaxonomyReportsTheActualPipelineStage(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		aggregate := reviewrun.NewProviderExecutionFailuresError([]reviewrun.ProviderExecutionFailure{fact})
+		aggregate := reviewrun.NewProviderExecutionFailuresError([]reviewrun.TerminalProviderFailure{fact})
 		failure, err := domain.NewFailure("reviewrun.execute", class, "provider execution failed", aggregate)
 		if err != nil {
 			t.Fatal(err)
@@ -2961,7 +2967,7 @@ func TestCommittedProviderTimeoutReasonIncludesConfiguredAndElapsedFacts(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	reasons, err := committedProviderFailureReasons([]reviewrun.ProviderExecutionFailure{failure})
+	reasons, err := committedProviderFailureReasons([]reviewrun.TerminalProviderFailure{failure})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5238,7 +5244,7 @@ func TestApplicationReviewPreservesPrimaryFailureWithRecoveryDescription(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			failure, err := domain.NewFailure("reviewrun.execute", test.class, "provider execution failed", reviewrun.NewProviderExecutionFailuresError([]reviewrun.ProviderExecutionFailure{fact}))
+			failure, err := domain.NewFailure("reviewrun.execute", test.class, "provider execution failed", reviewrun.NewProviderExecutionFailuresError([]reviewrun.TerminalProviderFailure{fact}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -5497,7 +5503,7 @@ func TestSharedFoundationAssetsConcurrentReuseAndIsolation(t *testing.T) {
 	}
 }
 
-func testRunResult(session, run, manifest, final string, decision domain.OperationalExitDecision, coverage domain.CoverageStatus, failures []reviewrun.ProviderExecutionFailure, reports []reviewrun.RoleReportURI) reviewrun.RunResult {
+func testRunResult(session, run, manifest, final string, decision domain.OperationalExitDecision, coverage domain.CoverageStatus, failures []reviewrun.TerminalProviderFailure, reports []reviewrun.RoleReportURI) reviewrun.RunResult {
 	sessionID, _ := domain.ParseSessionID(session)
 	runID, _ := domain.ParseRunID(run)
 	manifestURI, _ := ports.NewSafeRelativePath(manifest)
@@ -5508,4 +5514,29 @@ func testRunResult(session, run, manifest, final string, decision domain.Operati
 		TerminalExit: decision, Coverage: coverage, TerminalFailures: failures, RoleReports: reports,
 		Binding: binding, SourceIdentitySHA256: testCurrentTargetSHA256,
 	})
+}
+
+func TestReviewProjectsProtectedQualificationFailureBeforeSecondaryErrors(t *testing.T) {
+	for _, tc := range []struct {
+		primary, secondary domain.FailureClass
+		code               string
+		exit               app.ExitCode
+	}{
+		{domain.FailureInternal, domain.FailureSecurityPolicy, "internal_failure", app.ExitCodeInternal},
+		{domain.FailureInternal, domain.FailureArtifact, "internal_failure", app.ExitCodeInternal},
+		{domain.FailureSecurityPolicy, domain.FailureArtifact, "security_rejected", app.ExitCodeSecurity},
+	} {
+		first, err := domain.NewFailure("reviewrun.qualification", tc.primary, "qualification refused", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := domain.NewFailure("reviewrun.qualification.boundary", tc.secondary, "independent qualification boundary failed", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projected := executionFailureFor(app.CommandReview, errors.Join(first, second), domain.FailureProviderUnavailable)
+		if projected.class != tc.primary || projected.code != tc.code || projected.exit != tc.exit {
+			t.Fatalf("qualification %s with secondary %s projected as %+v", tc.primary, tc.secondary, projected)
+		}
+	}
 }

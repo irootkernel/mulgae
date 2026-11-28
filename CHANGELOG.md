@@ -21,6 +21,9 @@ This file records concise shipped outcomes and the planned next stable release.
 
 ### Fixed
 
+- Continue with qualified providers when a peer fails qualification and its
+  namespace drains successfully. Verified partial reviews record the full
+  selected roster, including the provider and reason for each blocked role.
 - Preserve verified peer results after provider login failures and report the
   affected providers with sign-in guidance in CLI and MCP.
 

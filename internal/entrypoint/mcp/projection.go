@@ -21,6 +21,8 @@ type RoleReportProjection struct {
 
 // RunStatusProjection is the typed input to the MCP public run-status shape.
 type RunStatusProjection struct {
+	SelectedRoles        []domain.Role
+	RoleFailures         []domain.RoleFailure
 	FailedRunRecovery    recovery.Status
 	SessionID            string
 	RunID                string
@@ -107,6 +109,12 @@ func ProjectRunStatus(status RunStatusProjection, expectedSessionID domain.Sessi
 		data["ci_decision"] = string(status.CIDecision)
 	} else {
 		data["content_verdict"], data["coverage_status"], data["ci_decision"] = nil, nil, nil
+	}
+	if len(status.RoleFailures) != 0 {
+		data["role_failures"] = status.RoleFailures
+	}
+	if len(status.SelectedRoles) != 0 {
+		data["selected_roles"] = status.SelectedRoles
 	}
 	roleReports := make([]any, 0, len(status.RoleReports))
 	rolePrefix := ".mulgae/" + sessionID.String() + "/" + runID.String() + "/role-reports/"
@@ -199,6 +207,9 @@ func ProjectDiagnosticRunStatus(status ports.RuntimeDiagnosticRunStatus, expecte
 		"last_seq": status.LastSequence(), "terminal_cause": terminalCause, "terminal_phase": terminalPhase,
 		"dropped_events": status.DroppedEvents(), "diagnostic_only": true, "publication_authority": false,
 	}
+	if failures := status.RoleFailures(); len(failures) != 0 {
+		data["role_failures"] = failures
+	}
 	if summary, ok := status.DiagnosticSummary(); ok {
 		data["diagnostic_summary"] = projectRuntimeDiagnosticSummary(summary)
 	}
@@ -228,6 +239,12 @@ func ProjectInspection(page query.Inspection, runID, minimum, kind string) (map[
 	}
 	data["finding_count"], data["returned_count"] = page.FindingCount, page.ReturnedCount
 	data["kind"] = "review_inspected"
+	if kind == "inspect" && len(page.RoleFailures) != 0 {
+		data["role_failures"] = page.RoleFailures
+	}
+	if kind == "inspect" && len(page.SelectedRoles) != 0 {
+		data["selected_roles"] = page.SelectedRoles
+	}
 	if kind == "findings" {
 		data["kind"] = "findings_listed"
 	}

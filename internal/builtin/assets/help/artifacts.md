@@ -19,8 +19,10 @@ A new live review uses this logical layout:
   review_<uuidv7>.json
 ```
 
-The v3 artifact and manifest bind live source selection, attempt/provider
-identity, complete reports, verified excerpts and selected raster observations.
+New live reviews use a v5 artifact and manifest with a v4 support index. They
+bind live source selection, attempt and provider identity, complete reports,
+verified excerpts and selected raster observations. Earlier v3 live roots
+remain readable.
 They contain no target capture manifest, copied source tree or full-source
 replay archive. Source identity is selection metadata, not an atomic content
 fingerprint. Source closure and provider drain are separate trusted provenance.
@@ -49,3 +51,8 @@ sidecar. They exclude native paths, credentials, raw provider streams and full
 private source archives. Cleanup uses native dry-run eligibility and retains
 active, incomplete, corrupt and required-ancestor state. Never delete runtime
 files to simulate recovery or bypass cleanup protection.
+
+Ordinary live reviews use final and manifest v5. Qualification blocks remain in
+the selected roster with a provider and reason, and have no attempt or role
+report. Diagnostic-only status records can identify the same blocked roles
+even when no publication was created.

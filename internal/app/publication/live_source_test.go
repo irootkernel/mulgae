@@ -59,7 +59,7 @@ func TestLiveNoChangeBuildUsesSourceMetadataWithoutCapturedContent(t *testing.T)
 	if err := unmarshalCanonicalPublicationRecord(bundle.Manifest().Bytes(), &manifest, "manifest"); err != nil {
 		t.Fatal(err)
 	}
-	if final.SchemaVersion != "mulgae-review-artifact.v4" || manifest.SchemaVersion != "mulgae-run-manifest.v4" || final.Target.ContentSHA256 != "" || manifest.Target.ContentSHA256 != "" || final.Target.LiveSource == nil || !final.Target.LiveSource.NoChange {
+	if final.SchemaVersion != "mulgae-review-artifact.v5" || manifest.SchemaVersion != "mulgae-run-manifest.v5" || manifest.QualificationBlocks == nil || len(*manifest.QualificationBlocks) != 0 || final.Target.ContentSHA256 != "" || manifest.Target.ContentSHA256 != "" || final.Target.LiveSource == nil || !final.Target.LiveSource.NoChange {
 		t.Fatal("live no-change publication claimed captured contents")
 	}
 	if final.Provenance.Production != nil || final.Provenance.LiveProduction == nil || len(final.Provenance.LiveProduction.Providers) != 0 || len(manifest.Attempts) != 0 || len(manifest.RoleReports) != 0 || len(final.Findings) != 0 {
@@ -74,7 +74,7 @@ func TestLiveNoChangeBuildUsesSourceMetadataWithoutCapturedContent(t *testing.T)
 			t.Fatal("live result contained an immutable-source claim")
 		}
 	}
-	if len(validator.ids) != 2 || validator.ids[0].String() != strings.Replace(finalReviewSchemaAsset, ".v1.", ".v4.", 1) || validator.ids[1].String() != strings.Replace(runManifestSchemaAsset, ".v1.", ".v4.", 1) {
+	if len(validator.ids) != 2 || validator.ids[0].String() != strings.Replace(finalReviewSchemaAsset, ".v1.", ".v5.", 1) || validator.ids[1].String() != strings.Replace(runManifestSchemaAsset, ".v1.", ".v5.", 1) {
 		t.Fatal("live format validated against a historical schema")
 	}
 	if len(bundle.Excerpts()) != 2 {

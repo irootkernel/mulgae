@@ -904,7 +904,7 @@ retained DTO and historical live v3 wire bytes, including live omission/order,
 lifecycle journal/status variants, corruption diagnostics and composite DTO
 serialization. At the TASK-029 cutover, legacy version-bound records round-trip
 through their retained DTO encoders while unchanged support bytes remain exact.
-Current Build checks require v4, explicit-null requirements support without input
+Current Build checks require v5 final/manifest, v4 support index, explicit empty qualification blocks without a block, and explicit-null requirements support without input
 and index v4; no legacy production emitter is retained.
 Historical captured/followup/composite creation rows remain fixed and explicitly
 classified; actual reader/recovery tests carry their retained properties.
@@ -1100,10 +1100,11 @@ Run focused owning tests, `make test-prepare`, scoped owning-package race units 
 `make test`, exact release binary, actual-client and live provider evidence remain
 TASK-033 obligations. No synthetic provider fixture establishes live certification.
 
-TASK-029 verifies the public cutover with command-result v23/preflight v11 and
-v4 final/manifest/support-index producers, including explicit-null no-input
-records. Preserve substantive old schemas/examples and extend only generated
-aggregate inventory. Requirements execution needs the existing verified Git
+TASK-029 verified the public cutover to command-result v23, preflight v11,
+artifact and manifest v4, and support index v4, including explicit-null
+no-input records. TASK-102 advances the review artifact and manifest to v5
+to record qualification blocks. Preserve released schemas and examples when
+extending the generated inventory. Requirements execution needs the existing verified Git
 binding; test non-Git CLI/MCP rejection before writer/qualification effects,
 honest unavailable preflight and objective-only non-Git compatibility.
 

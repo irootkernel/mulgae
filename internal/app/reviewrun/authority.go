@@ -276,6 +276,10 @@ func (authority *runAuthority) BuildIdentity() BuildIdentity {
 	return authority.build
 }
 
+func (authority *runAuthority) QualificationBlocks() []domain.QualificationBlock {
+	return append([]domain.QualificationBlock(nil), authority.run.qualificationBlocks...)
+}
+
 func (authority *runAuthority) QualificationObservations() []ProviderQualificationObservation {
 	if authority == nil || authority.run == nil {
 		return nil

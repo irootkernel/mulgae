@@ -53,7 +53,7 @@ func TestProviderExecutionFailuresAreSafeAndCanonical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aggregate := NewProviderExecutionFailuresError([]ProviderExecutionFailure{security, logic})
+	aggregate := NewProviderExecutionFailuresError([]TerminalProviderFailure{security, logic})
 	failures, ok := ProviderExecutionFailuresFromError(aggregate)
 	if !ok || len(failures) != 2 || failures[0].ProviderInstance() != "zcode-default" ||
 		failures[0].Role() != domain.RoleLogic || failures[0].FailureClass() != domain.FailureInternal ||
@@ -102,14 +102,14 @@ func TestProviderLoginRequiredProvidersIncludeTerminalExecutionFacts(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	providers, ok := ProviderLoginRequiredProvidersFromError(NewProviderExecutionFailuresError([]ProviderExecutionFailure{cancelled, login}))
+	providers, ok := ProviderLoginRequiredProvidersFromError(NewProviderExecutionFailuresError([]TerminalProviderFailure{cancelled, login}))
 	if !ok || len(providers) != 1 || providers[0] != "zcode-default" {
 		t.Fatalf("execution login providers = %v, present=%t", providers, ok)
 	}
 }
 
 func TestCoordinatorExecutionFailureWithLogin(t *testing.T) {
-	fact := func(provider string, role domain.Role, reason review.AttemptCondition, class domain.FailureClass) ProviderExecutionFailure {
+	fact := func(provider string, role domain.Role, reason review.AttemptCondition, class domain.FailureClass) TerminalProviderFailure {
 		t.Helper()
 		failure, err := NewProviderExecutionFailure(provider, role, string(reason), class)
 		if err != nil {
@@ -120,7 +120,7 @@ func TestCoordinatorExecutionFailureWithLogin(t *testing.T) {
 	login := fact("zcode-security", domain.RoleSecurity, review.AttemptConditionLoginRequired, domain.FailureAuthentication)
 	secondLogin := fact("grok-logic", domain.RoleLogic, review.AttemptConditionLoginRequired, domain.FailureAuthentication)
 	duplicateLogin := fact("zcode-security", domain.RoleTesting, review.AttemptConditionLoginRequired, domain.FailureAuthentication)
-	err := terminalExecutionFailure("", 0, []ProviderExecutionFailure{login, duplicateLogin, secondLogin})
+	err := terminalExecutionFailure("", 0, []TerminalProviderFailure{login, duplicateLogin, secondLogin})
 	providers, ok := ProviderLoginRequiredProvidersFromError(err)
 	if !ok || !slices.Equal(providers, []string{"grok-logic", "zcode-security"}) {
 		t.Fatalf("multi-provider login = %v / %v", providers, err)
@@ -135,26 +135,26 @@ func TestCoordinatorExecutionFailureWithLogin(t *testing.T) {
 		{review.AttemptConditionProviderTimeout, domain.FailureTimeout},
 	} {
 		other := fact("grok-logic", domain.RoleLogic, local.reason, local.class)
-		for _, order := range [][]ProviderExecutionFailure{{login, other}, {other, login}} {
+		for _, order := range [][]TerminalProviderFailure{{login, other}, {other, login}} {
 			err := terminalExecutionFailure("", 0, order)
 			facts, _ := ProviderExecutionFailuresFromError(err)
 			providers, ok := ProviderLoginRequiredProvidersFromError(err)
 			if !ok || !errors.Is(err, ports.ErrProviderLoginRequired) || !slices.Equal(providers, []string{"zcode-security"}) ||
-				!slices.Equal(facts, []ProviderExecutionFailure{other, login}) || runtimeDiagnosticFailureClass(err) != domain.FailureAuthentication {
+				!slices.Equal(facts, []TerminalProviderFailure{other, login}) || runtimeDiagnosticFailureClass(err) != domain.FailureAuthentication {
 				t.Fatalf("mixed %s outcome = %v / %v / %v", local.class, err, providers, facts)
 			}
 		}
 	}
-	if err := terminalExecutionFailure("", 1, []ProviderExecutionFailure{login}); err != nil {
+	if err := terminalExecutionFailure("", 1, []TerminalProviderFailure{login}); err != nil {
 		t.Fatalf("accepted peer blocked: %v", err)
 	}
 	mismatched := fact("grok-logic", domain.RoleLogic, review.AttemptConditionLoginRequired, domain.FailureProviderUnavailable)
-	if err := terminalExecutionFailure("", 0, []ProviderExecutionFailure{mismatched}); err != nil {
+	if err := terminalExecutionFailure("", 0, []TerminalProviderFailure{mismatched}); err != nil {
 		t.Fatalf("untrusted login fact was accepted: %v", err)
 	}
 	for _, protected := range []domain.FailureClass{domain.FailureInternal, domain.FailureSecurityPolicy, domain.FailureArtifact, domain.FailureCancelled, domain.FailureConfiguration} {
 		for _, accepted := range []int{0, 1} {
-			err := terminalExecutionFailure(reduceNonPublishableCoordinatorFailures(login.FailureClass(), protected), accepted, []ProviderExecutionFailure{login})
+			err := terminalExecutionFailure(reduceNonPublishableCoordinatorFailures(login.FailureClass(), protected), accepted, []TerminalProviderFailure{login})
 			if runtimeDiagnosticFailureClass(err) != protected || errors.Is(err, ports.ErrProviderLoginRequired) {
 				t.Fatalf("protected class %s was hidden: %v", protected, err)
 			}
@@ -250,7 +250,7 @@ func TestCoordinatorExecutionFailureRetainsRunCancellationWithTerminalLogin(t *t
 			providers, login := ProviderLoginRequiredProvidersFromError(err)
 			if runtimeDiagnosticFailureClass(err) != domain.FailureCancelled || errors.Is(err, ports.ErrProviderLoginRequired) ||
 				!login || !slices.Equal(providers, []string{"provider.security"}) ||
-				!slices.ContainsFunc(facts, func(fact ProviderExecutionFailure) bool {
+				!slices.ContainsFunc(facts, func(fact TerminalProviderFailure) bool {
 					return fact.Role() == domain.RoleSecurity && fact.LoginRequired()
 				}) {
 				t.Fatalf("reducer lost cancellation precedence or login facts: %v / %+v", err, facts)

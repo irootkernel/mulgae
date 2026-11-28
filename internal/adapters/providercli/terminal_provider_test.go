@@ -599,8 +599,8 @@ func TestTerminalProviderStagedOutputAndNonceNegatives(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			wantCause:  domain.DiagnosticCauseProviderOutputFileInvalid,
-			wantStatus: ports.ProviderExecutionStatusArtifactFailure,
+			wantCause:  domain.DiagnosticCauseProviderOutputStagingViolation,
+			wantStatus: ports.ProviderExecutionStatusSecurityViolation,
 		},
 		{
 			name: "empty body before completion nonce",
@@ -1430,5 +1430,12 @@ func TestTerminalProviderPreStartOutcomesAndStartedPaneResidualSecurity(t *testi
 				t.Fatalf("staged output was read despite !ProcessGroupAbsent(): %q", res.OutputBytes)
 			}
 		})
+	}
+}
+
+func TestUnboundCompletionNonceIsProtected(t *testing.T) {
+	_, err := verifyAndStripCompletionNonce([]byte("report\nMULGAE_COMPLETE:fixture"), "")
+	if cause := stagedOutputCause(err); cause != domain.DiagnosticCauseProviderOutputStagingViolation {
+		t.Fatalf("unbound completion nonce cause = %q, error = %v", cause, err)
 	}
 }

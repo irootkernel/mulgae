@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -30,10 +31,17 @@ type pane struct {
 }
 
 type daemon struct {
-	mu       sync.Mutex
-	listener net.Listener
-	panes    map[string]*pane
-	next     int
+	mu                 sync.Mutex
+	listener           net.Listener
+	panes              map[string]*pane
+	next               int
+	qualificationDrain qualificationDrain
+}
+
+type qualificationDrain struct {
+	Pane, NamespaceRoot, RuntimeRoot, Socket string
+	PID                                      int
+	paneRemoved                              bool
 }
 
 type request struct {
@@ -179,6 +187,9 @@ func (d *daemon) call(req request) (any, error) {
 		}
 		d.mu.Lock()
 		delete(d.panes, terminal.Address)
+		if d.qualificationDrain.Pane == terminal.Address {
+			d.qualificationDrain.paneRemoved = true
+		}
 		d.mu.Unlock()
 		recordPaneLifecycle("removed", terminal.Argv)
 		return herdr.RemoveResult{Removed: terminal.Address}, nil
@@ -193,10 +204,17 @@ func (d *daemon) run(params herdr.RunParams) (herdr.Terminal, error) {
 	if len(params.Argv) == 0 {
 		return herdr.Terminal{}, fmt.Errorf("missing terminal argv")
 	}
+	if err := d.observeQualificationDrainBeforeLaunch(params.Argv); err != nil {
+		return herdr.Terminal{}, reportQualificationWitnessError(err)
+	}
 	d.mu.Lock()
 	d.next++
 	id := "fixture-" + strconv.Itoa(d.next)
 	d.mu.Unlock()
+	witness, err := prepareQualificationDrainWitness(params.Argv)
+	if err != nil {
+		return herdr.Terminal{}, reportQualificationWitnessError(err)
+	}
 	cmd := exec.Command(params.Argv[0], params.Argv[1:]...)
 	cmd.Env = append(os.Environ(), "HC_TERMINAL_ID="+id)
 	cmd.Dir = params.CWD
@@ -218,6 +236,10 @@ func (d *daemon) run(params herdr.RunParams) (herdr.Terminal, error) {
 	terminal := herdr.Terminal{Address: id, Argv: params.Argv, CWD: params.CWD, State: "running", Labels: params.Labels, PID: &pid, CreatedMS: started}
 	p := &pane{terminal: terminal, stdin: master, done: make(chan struct{})}
 	d.panes[id] = p
+	if witness.Socket != "" {
+		witness.Pane, witness.PID = id, int(pid)
+		d.qualificationDrain = witness
+	}
 	d.mu.Unlock()
 	recordPaneLifecycle("started", terminal.Argv)
 
@@ -303,6 +325,12 @@ func (d *daemon) ingest(p *pane, line string) {
 		status.State, status.Kind = "blocked", "auth"
 	case "MULGAE_FIXTURE_BLOCKED_QUOTA":
 		status.State, status.Kind = "blocked", "quota"
+	case "MULGAE_FIXTURE_BLOCKED_RATE_LIMIT":
+		status.State, status.Kind = "blocked", "rate_limit"
+	case "MULGAE_FIXTURE_BLOCKED_PERMISSION":
+		status.State, status.Kind = "blocked", "permission"
+	case "MULGAE_FIXTURE_ERROR":
+		status.State = "error"
 	default:
 		p.terminal.Screen += line + "\n"
 		return
@@ -312,7 +340,7 @@ func (d *daemon) ingest(p *pane, line string) {
 }
 
 func recordPaneLifecycle(event string, argv []string) {
-	if observePaneLifecycle != "1" {
+	if observePaneLifecycle == "" {
 		return
 	}
 	for index, arg := range argv[:len(argv)-1] {
@@ -363,4 +391,97 @@ func (d *daemon) stopPanes() {
 	for _, p := range panes {
 		<-p.done
 	}
+}
+
+func fixtureArgValue(argv []string, flag string) string {
+	for index, arg := range argv[:len(argv)-1] {
+		if arg == flag {
+			return argv[index+1]
+		}
+	}
+	return ""
+}
+
+func prepareQualificationDrainWitness(argv []string) (qualificationDrain, error) {
+	if observePaneLifecycle != "drain" {
+		return qualificationDrain{}, nil
+	}
+	auth := fixtureArgValue(argv, "--auth-file")
+	if auth == "" {
+		return qualificationDrain{}, nil
+	}
+	namespace := filepath.Dir(filepath.Dir(filepath.Dir(auth)))
+	_, generation, ok := strings.Cut(filepath.Base(namespace), "provider-zcode-security-")
+	if !ok || len(generation) != 32 {
+		return qualificationDrain{}, fmt.Errorf("unexpected rejected namespace: %q", namespace)
+	}
+	if len(argv) < 3 || argv[1] != "__mulgae_paneexec_v1" {
+		return qualificationDrain{}, errors.New("missing pane launch environment authority")
+	}
+	raw, err := os.ReadFile(argv[2])
+	if err != nil {
+		return qualificationDrain{}, err
+	}
+	var environment struct {
+		Entries []struct {
+			Name, Value string
+		}
+	}
+	if err := json.Unmarshal(raw, &environment); err != nil {
+		return qualificationDrain{}, err
+	}
+	var runtime string
+	for _, entry := range environment.Entries {
+		if entry.Name == "TMPDIR" && filepath.Base(entry.Value) == generation[:16] {
+			runtime = entry.Value
+			break
+		}
+	}
+	if runtime == "" {
+		return qualificationDrain{}, errors.New("missing generation-bound ZCode TMPDIR")
+	}
+	socket := filepath.Join(runtime, "fixture.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		return qualificationDrain{}, fmt.Errorf("create rejected namespace socket witness: %w", err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		return qualificationDrain{}, err
+	}
+	return qualificationDrain{NamespaceRoot: namespace, RuntimeRoot: runtime, Socket: socket}, nil
+}
+
+func (d *daemon) observeQualificationDrainBeforeLaunch(argv []string) error {
+	if observePaneLifecycle != "drain" || fixtureArgValue(argv, "--tools") != "read_file,grep,list_dir,Write" {
+		return nil
+	}
+	d.mu.Lock()
+	witness := d.qualificationDrain
+	d.mu.Unlock()
+	if !witness.paneRemoved || witness.PID <= 0 || !errors.Is(unix.Kill(-witness.PID, 0), unix.ESRCH) {
+		return fmt.Errorf("peer review reached dispatch while rejected pane %q was still owned", witness.Pane)
+	}
+	for _, path := range []string{witness.Socket, witness.RuntimeRoot, witness.NamespaceRoot} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("peer review reached dispatch before rejected path drained: %q: %v", path, err)
+		}
+	}
+	proof, err := json.Marshal(map[string]any{
+		"pane_event": "qualification_drained_before_review",
+		"namespace":  filepath.Base(witness.NamespaceRoot),
+		"drain":      witness,
+	})
+	if err != nil {
+		return err
+	}
+	return relayObservation(proof)
+}
+
+func reportQualificationWitnessError(err error) error {
+	proof, marshalErr := json.Marshal(map[string]string{"pane_event": "qualification_drain_witness_error", "namespace": err.Error()})
+	if marshalErr == nil {
+		return errors.Join(err, relayObservation(proof))
+	}
+	return errors.Join(err, marshalErr)
 }

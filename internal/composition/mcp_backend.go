@@ -367,6 +367,7 @@ func (backend *mcpBackend) preflight(ctx context.Context) error {
 
 func projectMCPRunStatus(status runstatus.PublicationStatus, expectedSessionID domain.SessionID, expectedRunID domain.RunID) (map[string]any, error) {
 	projection := mcpentry.RunStatusProjection{
+		SelectedRoles: status.SelectedRoles, RoleFailures: status.RoleFailures,
 		FailedRunRecovery: status.FailedRunRecovery,
 		SessionID:         status.SessionID, RunID: status.RunID,
 		RunState: status.RunState, HasRunState: status.HasRunState,

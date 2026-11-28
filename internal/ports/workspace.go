@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -346,6 +347,8 @@ type QualificationWorkspaceTerminalReceipt struct {
 type QualificationWorkspaceTerminalDrain func(context.Context) (QualificationWorkspaceTerminalReceipt, error)
 
 type qualificationWorkspaceTerminalBindingState struct {
+	drainMu   sync.Mutex
+	effects   func(context.Context) error
 	mu        sync.Mutex
 	open      bool
 	bound     bool
@@ -367,28 +370,60 @@ type QualificationWorkspaceAcquisition func(context.Context, QualificationWorksp
 // AcquireQualificationWorkspaceLease binds terminal proof to lease acquisition.
 func AcquireQualificationWorkspaceLease(ctx context.Context, acquire QualificationWorkspaceAcquisition) (QualificationWorkspaceLease, error) {
 	if ctx == nil || acquire == nil {
-		return nil, fmt.Errorf("qualification workspace acquisition: invalid context or callback")
+		return nil, NewQualificationNoAcquisition(fmt.Errorf("qualification workspace acquisition: invalid context or callback"))
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, NewQualificationNoAcquisition(err)
 	}
 	state := &qualificationWorkspaceTerminalBindingState{open: true}
 	lease, err := acquire(ctx, QualificationWorkspaceTerminalBinding{state: state})
 	state.mu.Lock()
 	state.open = false
 	bound := state.bound
-	workspace := state.workspace
+	matched := lease != nil && bound && lease.WorkspaceSnapshotIdentity() == state.workspace
+	state.acquired = err == nil && matched
 	state.mu.Unlock()
-	if err != nil {
-		return nil, err
+	if err == nil && matched {
+		return lease, nil
 	}
-	if lease == nil || !bound || lease.WorkspaceSnapshotIdentity() != workspace {
-		return nil, fmt.Errorf("qualification workspace acquisition: lease is not bound to terminal cleanup")
+	if err == nil {
+		err = fmt.Errorf("qualification workspace acquisition: lease is not bound to terminal cleanup")
 	}
-	state.mu.Lock()
-	state.acquired = true
-	state.mu.Unlock()
-	return lease, nil
+	if !bound && lease == nil {
+		if _, known := QualificationAcquisitionFromError(err); known {
+			return nil, err
+		}
+		return nil, NewUnverifiedQualificationAcquisition(err)
+	}
+	verify := func(ctx context.Context) (QualificationWorkspaceTerminalReceipt, error) {
+		var returned QualificationWorkspaceTerminalReceipt
+		var returnedErr error
+		if !matched && lease != nil {
+			identity := lease.WorkspaceSnapshotIdentity()
+			returned, returnedErr = lease.DrainTerminal(ctx)
+			if returnedErr == nil && (!returned.Valid() || returned.WorkspaceSnapshotIdentity() != identity) {
+				returnedErr = errors.New("qualification workspace: invalid returned rollback receipt")
+			}
+		}
+		if !bound {
+			return returned, returnedErr
+		}
+		receipt, err := state.drain(ctx, true)
+		if err == nil && (!receipt.Valid() || receipt.WorkspaceSnapshotIdentity() != state.workspace) {
+			err = errors.New("qualification workspace: invalid bound rollback receipt")
+		}
+		return receipt, errors.Join(err, returnedErr)
+	}
+	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	receipt, rollbackErr := verify(drainCtx)
+	if rollbackErr != nil {
+		return nil, NewRetainedQualificationAcquisition(err, rollbackErr, func(ctx context.Context) (ProviderNamespaceTerminalReceipt, error) {
+			_, retryErr := verify(ctx)
+			return ProviderNamespaceTerminalReceipt{}, retryErr
+		})
+	}
+	return nil, NewQualificationWorkspaceRollback(err, receipt)
 }
 
 // Bind retains a verified terminal operation and makes its receipt unavailable
@@ -405,25 +440,36 @@ func (binding QualificationWorkspaceTerminalBinding) Bind(workspace WorkspaceSna
 	}
 	state.bound = true
 	state.workspace = workspace
+	state.effects = drainAndVerify
 	return func(ctx context.Context) (QualificationWorkspaceTerminalReceipt, error) {
-		if ctx == nil {
-			return QualificationWorkspaceTerminalReceipt{}, fmt.Errorf("qualification workspace drain: invalid context")
-		}
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		if !state.acquired || !state.bound {
-			return QualificationWorkspaceTerminalReceipt{}, fmt.Errorf("qualification workspace drain: unavailable")
-		}
-		if state.drained {
-			return state.terminal, nil
-		}
-		if err := drainAndVerify(ctx); err != nil {
-			return QualificationWorkspaceTerminalReceipt{}, err
-		}
-		state.terminal = QualificationWorkspaceTerminalReceipt{workspace: state.workspace}
-		state.drained = true
-		return state.terminal, nil
+		return state.drain(ctx, false)
 	}, nil
+}
+
+func (state *qualificationWorkspaceTerminalBindingState) drain(ctx context.Context, rollback bool) (QualificationWorkspaceTerminalReceipt, error) {
+	if ctx == nil {
+		return QualificationWorkspaceTerminalReceipt{}, fmt.Errorf("qualification workspace drain: invalid context")
+	}
+	state.drainMu.Lock()
+	defer state.drainMu.Unlock()
+	state.mu.Lock()
+	allowed := state.bound && (state.acquired || rollback && !state.open)
+	drained, receipt := state.drained, state.terminal
+	state.mu.Unlock()
+	if !allowed {
+		return QualificationWorkspaceTerminalReceipt{}, fmt.Errorf("qualification workspace drain: unavailable")
+	}
+	if drained {
+		return receipt, nil
+	}
+	if err := state.effects(ctx); err != nil {
+		return QualificationWorkspaceTerminalReceipt{}, err
+	}
+	receipt = QualificationWorkspaceTerminalReceipt{workspace: state.workspace}
+	state.mu.Lock()
+	state.drained, state.terminal = true, receipt
+	state.mu.Unlock()
+	return receipt, nil
 }
 
 func (receipt QualificationWorkspaceTerminalReceipt) WorkspaceSnapshotIdentity() WorkspaceSnapshotIdentity {

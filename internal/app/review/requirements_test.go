@@ -92,7 +92,7 @@ func TestRequirementsRuntimePreservesIndependentInitialSections(t *testing.T) {
 			if !ok || !outcome.Succeeded() || output.ReportsOnly() != test.reportsOnly {
 				t.Fatalf("independent section output: %+v", outcome)
 			}
-			result, err := runtime.RequirementsResult(false)
+			result, err := runtime.RequirementsResult(false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +118,7 @@ func TestRequirementsRuntimeExtractionRetainsValidPeerAndPrimaryReport(t *testin
 	if !ok || output.ReportsOnly() || string(output.ReportMarkdown()) != string(prior.ReportMarkdown()) {
 		t.Fatal("ordinary extraction peer failure erased initial findings/report")
 	}
-	result, err := runtime.RequirementsResult(true)
+	result, err := runtime.RequirementsResult(true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestRequirementsMarkdownExtractionPreservesEveryVerdict(t *testing.T) {
 			if !ok || string(output.ReportMarkdown()) != string(report) {
 				t.Fatal("extraction replaced the original report")
 			}
-			result, err := runtime.RequirementsResult(true)
+			result, err := runtime.RequirementsResult(true, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -195,7 +195,7 @@ func TestRequirementsRuntimeExtractionInvalidAssessmentRetainsAcceptedFindings(t
 		!sameCoordinatorFinding(output.Findings()[0], prior.Findings()[0]) || string(output.ReportMarkdown()) != string(prior.ReportMarkdown()) {
 		t.Fatal("ordinary invalid extraction assessment replaced accepted findings/report or left another extraction pending")
 	}
-	result, err := runtime.RequirementsResult(true)
+	result, err := runtime.RequirementsResult(true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestRequirementsRuntimeSpentAllowanceAndProtectedFailure(t *testing.T) {
 	if !outcome.Succeeded() {
 		t.Fatal("retry report was lost")
 	}
-	result, err := runtime.RequirementsResult(true)
+	result, err := runtime.RequirementsResult(true, nil)
 	if err != nil || result.Evaluation().Assessments()[0].Reason() != domain.AssessmentExtractionAllowanceSpent || len(provider.invocations) != 1 {
 		t.Fatal("spent reason/count")
 	}
@@ -314,7 +314,7 @@ func TestRequirementsRuntimeAvailableSectionReasonPriority(t *testing.T) {
 			if !runtime.Invoke(context.Background(), job).Succeeded() {
 				t.Fatal("accepted primary report lost")
 			}
-			result, err := runtime.RequirementsResult(test.extraction)
+			result, err := runtime.RequirementsResult(test.extraction, nil)
 			if err != nil || result.Evaluation().Assessments()[2].Reason() != test.reason {
 				t.Fatalf("reason priority: %v / %v", result.Evaluation().Assessments(), err)
 			}
@@ -396,7 +396,7 @@ func TestRequirementsRuntimeReportsHonestExtractionStates(t *testing.T) {
 	if !ok || !output.ReportsOnly() || output.ParseState() != domain.ParseInvalidJSON || output.ValidationState() != domain.ValidationRepairExhausted || len(provider.invocations) != 2 {
 		t.Fatalf("malformed/repair axes: parse=%s validation=%s", output.ParseState(), output.ValidationState())
 	}
-	result, err := runtime.RequirementsResult(true)
+	result, err := runtime.RequirementsResult(true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,7 +534,7 @@ func TestRequirementsRuntimeSerializesUnboundedNormalizedV3(t *testing.T) {
 	if err != nil || len(raw) <= 8<<20 {
 		t.Fatalf("large v3 serialization clipped or bounded: %v", err)
 	}
-	result, err := runtime.RequirementsResult(false)
+	result, err := runtime.RequirementsResult(false, nil)
 	if err != nil || len(result.Contents()[0]) <= 8<<20 {
 		t.Fatal("large normalized support content lost")
 	}
@@ -636,7 +636,7 @@ func TestRequirementsRuntime2COwnershipAndOrdinaryUnknownKeys(t *testing.T) {
 		if sink.rawPersistCalls != 1 {
 			t.Fatalf("rawPersistCalls = %d, want 1 (non-security persists streams normally)", sink.rawPersistCalls)
 		}
-		result, err := runtime.RequirementsResult(false)
+		result, err := runtime.RequirementsResult(false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -720,7 +720,7 @@ func TestRequirementsRuntimeM1CitationFaultVsRealSourceDrift(t *testing.T) {
 				if sink.rawPersistCalls != 1 {
 					t.Fatalf("citation fault %q rawPersistCalls = %d, want 1", code, sink.rawPersistCalls)
 				}
-				result, err := runtime.RequirementsResult(false)
+				result, err := runtime.RequirementsResult(false, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1139,7 +1139,7 @@ func TestRequirementsRuntimeOmittedFindingsExtractionSeam(t *testing.T) {
 		if sink.rawPersistCalls != 2 || string(sink.streams[domain.DiagnosticStdout]) != string(extractResp) {
 			t.Fatalf("omitted-findings extract did not preserve complete stdout.raw (calls=%d)", sink.rawPersistCalls)
 		}
-		result, err := runtime.RequirementsResult(true)
+		result, err := runtime.RequirementsResult(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1218,7 +1218,7 @@ func TestRequirementsRuntimeOmittedFindingsExtractionSeam(t *testing.T) {
 		if sink.rawPersistCalls != 1 {
 			t.Fatalf("initial omitted-findings rawPersistCalls = %d, want 1", sink.rawPersistCalls)
 		}
-		result, err := runtime.RequirementsResult(false)
+		result, err := runtime.RequirementsResult(false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1334,7 +1334,7 @@ func TestRequirementsRuntimePerItemIsolationOptionAAndMonotoneMerge(t *testing.T
 		if _, p, v := sink.statuses[0].States(); p != domain.ParseValid || v != domain.ValidationInvalid {
 			t.Fatalf("partial-invalid status = %s/%s, want valid/invalid", p, v)
 		}
-		result, err := runtime.RequirementsResult(false)
+		result, err := runtime.RequirementsResult(false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1377,7 +1377,7 @@ func TestRequirementsRuntimePerItemIsolationOptionAAndMonotoneMerge(t *testing.T
 		if !second.Succeeded() {
 			t.Fatalf("extract recovery failed: %+v", second)
 		}
-		result, err := runtime.RequirementsResult(true)
+		result, err := runtime.RequirementsResult(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1403,7 +1403,7 @@ func TestRequirementsRuntimePerItemIsolationOptionAAndMonotoneMerge(t *testing.T
 		if !second.Succeeded() {
 			t.Fatalf("extract merge failed: %+v", second)
 		}
-		result, err := runtime.RequirementsResult(true)
+		result, err := runtime.RequirementsResult(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1449,7 +1449,7 @@ func TestRequirementsRuntimePerItemIsolationOptionAAndMonotoneMerge(t *testing.T
 		if !runtime.Invoke(context.Background(), extractJob).Succeeded() {
 			t.Fatal("extract failed")
 		}
-		result, err := runtime.RequirementsResult(true)
+		result, err := runtime.RequirementsResult(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1482,7 +1482,7 @@ func TestRequirementsRuntimePerItemIsolationOptionAAndMonotoneMerge(t *testing.T
 				if !runtime.Invoke(context.Background(), extractJob).Succeeded() {
 					t.Fatalf("extract fallback failed: %s", tc.name)
 				}
-				result, err := runtime.RequirementsResult(true)
+				result, err := runtime.RequirementsResult(true, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1511,7 +1511,7 @@ func TestRequirementsRuntimePerItemIsolationOptionAAndMonotoneMerge(t *testing.T
 		if !runtime.Invoke(context.Background(), extractJob).Succeeded() {
 			t.Fatal("extract failed")
 		}
-		result, err := runtime.RequirementsResult(true)
+		result, err := runtime.RequirementsResult(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1728,7 +1728,7 @@ func TestRequirementsRuntimeJoinedCitationAndOpaqueFailsClosed(t *testing.T) {
 		if outcome.Succeeded() || !ok || cond != AttemptConditionInternalInvariant {
 			t.Fatalf("initial joined citation+opaque = succeeded:%t cond:%q, want false/internal_invariant", outcome.Succeeded(), cond)
 		}
-		res, err := runtime.RequirementsResult(false)
+		res, err := runtime.RequirementsResult(false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1764,7 +1764,7 @@ func TestRequirementsRuntimeJoinedCitationAndOpaqueFailsClosed(t *testing.T) {
 		if second.Succeeded() || !ok || cond != AttemptConditionInternalInvariant {
 			t.Fatalf("extract joined citation+opaque = succeeded:%t cond:%q, want false/internal_invariant", second.Succeeded(), cond)
 		}
-		res, err := runtime.RequirementsResult(true)
+		res, err := runtime.RequirementsResult(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1797,7 +1797,7 @@ func TestRequirementsRuntimeJoinedCitationAndOpaqueFailsClosed(t *testing.T) {
 			t.Fatalf("findings joined citation+opaque = succeeded:%t cond:%q, want false/internal_invariant", outcome.Succeeded(), cond)
 		}
 		// Transactional commit: requirement A from the failed invocation must NOT leak.
-		res, err := runtime.RequirementsResult(false)
+		res, err := runtime.RequirementsResult(false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1899,7 +1899,7 @@ func TestRequirementsRuntimeTransactionalCommitPreservesPreInvocationStateOnFail
 			if outcome.Succeeded() || !ok || cond != mode.wantCond {
 				t.Fatalf("initial %s = succeeded:%t cond:%q, want false/%s", mode.name, outcome.Succeeded(), cond, mode.wantCond)
 			}
-			res, resErr := runtime.RequirementsResult(false)
+			res, resErr := runtime.RequirementsResult(false, nil)
 			if resErr != nil {
 				t.Fatal(resErr)
 			}
@@ -1932,7 +1932,7 @@ func TestRequirementsRuntimeTransactionalCommitPreservesPreInvocationStateOnFail
 			if second.Succeeded() || !ok || cond != mode.wantCond {
 				t.Fatalf("extract %s = succeeded:%t cond:%q, want false/%s", mode.name, second.Succeeded(), cond, mode.wantCond)
 			}
-			res, resErr := runtime.RequirementsResult(true)
+			res, resErr := runtime.RequirementsResult(true, nil)
 			if resErr != nil {
 				t.Fatal(resErr)
 			}
@@ -1991,7 +1991,7 @@ func TestRequirementsRuntimeTransactionalCommitPreservesPreInvocationStateOnFail
 			if _, hasOut := runtime.requirementOutputs[job.Role()]; hasOut {
 				t.Fatalf("initial-structured %s leaked requirementOutputs", pMode.name)
 			}
-			res, resErr := runtime.RequirementsResult(false)
+			res, resErr := runtime.RequirementsResult(false, nil)
 			if resErr != nil {
 				t.Fatal(resErr)
 			}
@@ -2034,7 +2034,7 @@ func TestRequirementsRuntimeTransactionalCommitPreservesPreInvocationStateOnFail
 			if _, hasNorm := runtime.NormalizedRequirementsOutput(job.Role()); hasNorm {
 				t.Fatalf("extract %s leaked NormalizedRequirementsOutput", pMode.name)
 			}
-			res, resErr := runtime.RequirementsResult(true)
+			res, resErr := runtime.RequirementsResult(true, nil)
 			if resErr != nil {
 				t.Fatal(resErr)
 			}
@@ -2093,7 +2093,7 @@ func TestRequirementsCoordinatorEndToEndOmittedFindingsAndOptionAMerge(t *testin
 		if len(provider.invocations) != 2 {
 			t.Fatalf("expected 2 invocations (initial + extract), got %d", len(provider.invocations))
 		}
-		reqRes, err := runtime.RequirementsResult(true)
+		reqRes, err := runtime.RequirementsResult(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2140,7 +2140,7 @@ func TestRequirementsCoordinatorEndToEndOmittedFindingsAndOptionAMerge(t *testin
 		if len(provider.invocations) != 2 {
 			t.Fatalf("Option A did not schedule extract through coordinator: invocations=%d", len(provider.invocations))
 		}
-		reqRes, err := runtime.RequirementsResult(true)
+		reqRes, err := runtime.RequirementsResult(true, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2197,7 +2197,7 @@ func TestRequirementsCoordinatorEndToEndOmittedFindingsAndOptionAMerge(t *testin
 		if _, hasNorm := runtime.NormalizedRequirementsOutput(job.Role()); hasNorm {
 			t.Fatal("reports_only mixed findings falsely populated NormalizedRequirementsOutput")
 		}
-		reqRes, err := runtime.RequirementsResult(false)
+		reqRes, err := runtime.RequirementsResult(false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2206,4 +2206,26 @@ func TestRequirementsCoordinatorEndToEndOmittedFindingsAndOptionAMerge(t *testin
 			t.Fatalf("requirements-mode mixed findings dropped valid requirement A: %+v", rows)
 		}
 	})
+}
+
+func TestRequirementsRuntimeNormalizesQualificationBlockedOwner(t *testing.T) {
+	runtime, _, provider := requirementsRuntimeFixture(t)
+	block, err := domain.NewQualificationBlock(domain.RoleLogic, "zcode-logic", "zcode", domain.FailureAuthentication, "login_required")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, extraction := range []bool{true, false} {
+		result, err := runtime.RequirementsResult(extraction, []domain.QualificationBlock{block})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, assessment := range result.Evaluation().Assessments() {
+			if !assessment.QualificationOmitted() {
+				t.Fatalf("extraction=%t: invalid blocked owner assessment %+v", extraction, assessment)
+			}
+		}
+	}
+	if len(provider.invocations) != 0 {
+		t.Fatal("blocked requirement owner was dispatched")
+	}
 }

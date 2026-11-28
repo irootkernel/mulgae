@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -16,7 +17,7 @@ const (
 	RuntimeDiagnosticLogMaxBytes            int64 = 8 << 20
 	RuntimeDiagnosticTailReserveBytes       int64 = 256 << 10
 	RuntimeDiagnosticStatusMaxBytes         int64 = 256 << 10
-	RuntimeDiagnosticRunStatusSchema              = "mulgae-runtime-run-status.v3"
+	RuntimeDiagnosticRunStatusSchema              = "mulgae-runtime-run-status.v4"
 	RuntimeDiagnosticAttemptStatusSchema          = "mulgae-runtime-attempt-status.v1"
 	RuntimeDiagnosticInvocationStatusSchema       = "mulgae-runtime-invocation-status.v2"
 )
@@ -71,6 +72,7 @@ func (selection RuntimeDiagnosticSelection) Valid() bool {
 }
 
 type RuntimeDiagnosticRunStatus struct {
+	roleFailures                                     []domain.RoleFailure
 	sessionID                                        domain.SessionID
 	runID                                            domain.RunID
 	state                                            domain.RunState
@@ -163,6 +165,7 @@ func (summary RuntimeDiagnosticSummary) ProviderTurnFingerprint() string {
 }
 
 type RuntimeDiagnosticRunStatusInput struct {
+	RoleFailures                                     []domain.RoleFailure
 	SessionID                                        domain.SessionID
 	RunID                                            domain.RunID
 	State                                            domain.RunState
@@ -206,7 +209,18 @@ func NewRuntimeDiagnosticRunStatus(input RuntimeDiagnosticRunStatusInput) (Runti
 	if input.HasDiagnosticSummary != input.DiagnosticSummary.Valid() {
 		return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: inconsistent diagnostic summary")
 	}
-	return RuntimeDiagnosticRunStatus{sessionID: input.SessionID, runID: input.RunID, state: input.State, startedAt: input.StartedAt, updatedAt: input.UpdatedAt,
+	if len(input.RoleFailures) > input.RolePathFailed || len(input.RoleFailures) != 0 && (!input.HasCompletedAt || input.State == domain.RunPending || input.State == domain.RunRunning) {
+		return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: invalid role failures")
+	}
+	previous := -1
+	for _, row := range input.RoleFailures {
+		ordinal := slices.Index(domain.FixedRoleOrder(), row.Role)
+		if !row.ValidRuntimeDiagnostic() || !slices.Contains(roles, row.Role) || ordinal <= previous {
+			return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: invalid role failure binding")
+		}
+		previous = ordinal
+	}
+	return RuntimeDiagnosticRunStatus{roleFailures: slices.Clone(input.RoleFailures), sessionID: input.SessionID, runID: input.RunID, state: input.State, startedAt: input.StartedAt, updatedAt: input.UpdatedAt,
 		completedAt: input.CompletedAt, hasCompletedAt: input.HasCompletedAt, selectedRoles: roles, rolePathTotal: input.RolePathTotal, rolePathCompleted: input.RolePathCompleted,
 		rolePathFailed: input.RolePathFailed, lastSequence: input.LastSequence, terminalCause: input.TerminalCause, terminalPhase: input.TerminalPhase,
 		p2URI: input.P2URI, hasP2URI: input.HasP2URI, droppedEvents: input.DroppedEvents,
@@ -227,6 +241,10 @@ func (status RuntimeDiagnosticRunStatus) CompletedAt() (time.Time, bool) {
 func (status RuntimeDiagnosticRunStatus) SelectedRoles() []domain.Role {
 	return append([]domain.Role(nil), status.selectedRoles...)
 }
+func (status RuntimeDiagnosticRunStatus) RoleFailures() []domain.RoleFailure {
+	return slices.Clone(status.roleFailures)
+}
+
 func (status RuntimeDiagnosticRunStatus) RolePathCounts() (int, int, int) {
 	return status.rolePathTotal, status.rolePathCompleted, status.rolePathFailed
 }
@@ -250,7 +268,7 @@ func WithRuntimeDiagnosticSummary(status RuntimeDiagnosticRunStatus, summary Run
 		return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: invalid diagnostic summary")
 	}
 	input := RuntimeDiagnosticRunStatusInput{SessionID: status.SessionID(), RunID: status.RunID(), State: status.State(),
-		StartedAt: status.StartedAt(), UpdatedAt: status.UpdatedAt(), SelectedRoles: status.SelectedRoles(),
+		StartedAt: status.StartedAt(), UpdatedAt: status.UpdatedAt(), SelectedRoles: status.SelectedRoles(), RoleFailures: status.RoleFailures(),
 		LastSequence: status.LastSequence(), TerminalCause: status.TerminalCause(), TerminalPhase: status.TerminalPhase(),
 		DroppedEvents: status.DroppedEvents(), DiagnosticSummary: summary, HasDiagnosticSummary: true}
 	input.RolePathTotal, input.RolePathCompleted, input.RolePathFailed = status.RolePathCounts()

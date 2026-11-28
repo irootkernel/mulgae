@@ -47,6 +47,7 @@ func (adapter publicationQueryAdapter) ReadRunStatus(
 		return PublicationStatus{}, err
 	}
 	view := PublicationStatus{
+		SelectedRoles: status.SelectedRoles(), RoleFailures: status.RoleFailures(),
 		FailedRunRecovery: status.FailedRunRecovery(),
 		SessionID:         status.SessionID().String(),
 		RunID:             status.RunID().String(),

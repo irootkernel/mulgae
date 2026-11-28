@@ -242,6 +242,7 @@ func (diagnostic Diagnostic) Retryable() bool {
 
 // CommandResult is the immutable application result consumed by a CLI adapter.
 type CommandResult struct {
+	readReasons      []Diagnostic
 	command          CommandName
 	ok               bool
 	exitCode         ExitCode
@@ -322,6 +323,25 @@ func NewCommandResult(command CommandName, ok bool, exitCode ExitCode, data []by
 // contains exactly one non-null JSON object.
 func NewCommandSuccess(command CommandName, data []byte) (CommandResult, error) {
 	return NewCommandResult(command, true, ExitCodeSuccess, data, nil)
+}
+
+// NewCommandReadSuccess attaches verified observations to status or inspect.
+func NewCommandReadSuccess(command CommandName, data []byte, reasons []Diagnostic) (CommandResult, error) {
+	if command != CommandStatus && command != CommandInspect {
+		return CommandResult{}, invalidCommandResult("read reasons are restricted to status and inspect")
+	}
+	for _, reason := range reasons {
+		if err := reason.validate(); err != nil {
+			return CommandResult{}, err
+		}
+	}
+	result, err := NewCommandSuccess(command, data)
+	result.readReasons = cloneDiagnostics(reasons)
+	return result, err
+}
+
+func (result CommandResult) ReadReasons() []Diagnostic {
+	return cloneDiagnostics(result.readReasons)
 }
 
 // NewCommandFailure creates a typed failed command result. Every diagnostic is

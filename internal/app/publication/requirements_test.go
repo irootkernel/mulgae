@@ -47,7 +47,7 @@ func TestRequirementsPublicationBindsExactInputAndNoChangeRows(t *testing.T) {
 	var manifest runManifestWire
 	_ = json.Unmarshal(bundle.Final().Bytes(), &final)
 	_ = json.Unmarshal(bundle.Manifest().Bytes(), &manifest)
-	if final.SchemaVersion != artifactwire.ReviewArtifactV4 || manifest.SchemaVersion != artifactwire.RunManifestV4 || final.RequirementsSupport == nil || *final.RequirementsSupport != *manifest.RequirementsSupport || len(manifest.Attempts) != 0 || len(manifest.RoleReports) != 0 || len(final.Findings) != 0 {
+	if final.SchemaVersion != artifactwire.ReviewArtifactV5 || manifest.SchemaVersion != artifactwire.RunManifestV5 || final.RequirementsSupport == nil || *final.RequirementsSupport != *manifest.RequirementsSupport || len(manifest.Attempts) != 0 || len(manifest.RoleReports) != 0 || len(final.Findings) != 0 {
 		t.Fatal("invalid v4 no-change projection")
 	}
 	if err := validatePublicationBundleSize(bundle, 8<<20); err != nil {

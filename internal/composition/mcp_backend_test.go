@@ -298,7 +298,7 @@ func TestMCPBackendRunReviewPreservesCommittedProviderReasons(t *testing.T) {
 	final, _ := ports.NewSafeRelativePath(prefix + "review_test.json")
 	reviewRuns := &mcpReviewRunFake{result: reviewrun.NewRunResult(reviewrun.RunResultInput{
 		SessionID: mustMCPSessionID(t, sessionID), RunID: mustMCPRunID(t, runID), RunManifestURI: manifest, ReviewArtifactURI: final,
-		TerminalExit: decision, Coverage: domain.CoverageIncomplete, TerminalFailures: []reviewrun.ProviderExecutionFailure{logic, security},
+		TerminalExit: decision, Coverage: domain.CoverageIncomplete, TerminalFailures: []reviewrun.TerminalProviderFailure{logic, security},
 	})}
 	backend, err := newMCPBoundTestBackend(
 		projectRoot, artifactRoot, reviewRuns, &mcpQueryFake{}, &mcpDiagnosticQueryFake{}, &mcpReportFake{}, filesystem.NewRunSelector(),
@@ -328,8 +328,8 @@ func TestMCPBackendRunReviewPreservesCommittedProviderReasons(t *testing.T) {
 	}
 
 	wantRows := []any{
-		map[string]any{"role": "logic", "provider_instance": "grok-logic", "reason_code": "provider_protocol_event_decode_failed"},
-		map[string]any{"role": "security", "provider_instance": "zcode-security", "reason_code": "login_required", "login_guidance": "Authenticate outside Mulgae, then rerun."},
+		map[string]any{"role": "logic", "provider_instance": "grok-logic", "reason_code": "provider_protocol_event_decode_failed", "stage": "execution", "class": domain.FailureInvalidOutput, "attempt_count": 1},
+		map[string]any{"role": "security", "provider_instance": "zcode-security", "reason_code": "login_required", "stage": "execution", "class": domain.FailureAuthentication, "attempt_count": 1, "login_guidance": "Authenticate outside Mulgae, then rerun."},
 	}
 	if !reflect.DeepEqual(result.Data["role_failures"], wantRows) || !reflect.DeepEqual(result.Data["reasons"], projected) {
 		t.Fatalf("MCP attributed role failures = %#v", result.Data)

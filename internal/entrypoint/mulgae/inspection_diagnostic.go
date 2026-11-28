@@ -55,5 +55,5 @@ func (application *Application) inspectDiagnostic(ctx context.Context, request V
 	if _, _, err = application.resolvePublicationRun(ctx, root, request.RunID); !solelyMissingPublication(err) {
 		return execution{}, typedHandlerFailure("query.inspect", domain.FailureArtifact, "publication changed during diagnostic inspection", errors.New("observation changed"))
 	}
-	return execution{data: data, human: diagnosticStatusHumanOutput(status)}, nil
+	return roleFailureRead(data, diagnosticStatusHumanOutput(status), status.RoleFailures())
 }

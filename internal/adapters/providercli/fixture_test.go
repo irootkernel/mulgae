@@ -253,3 +253,33 @@ func TestSecureProbeNonceGeneratorCreatesDistinctValidValues(t *testing.T) {
 }
 
 var _ ports.QualificationWorkspaceLease = (*fixtureTestWorkspaceLease)(nil)
+
+func TestProbeFixtureRollbackRejectsInvalidReceiptAndRetainsOwner(t *testing.T) {
+	lease := fixtureTestLease(t)
+	validDrain := lease.terminalDrain
+	lease.terminalDrain = func(context.Context) (ports.QualificationWorkspaceTerminalReceipt, error) {
+		return ports.QualificationWorkspaceTerminalReceipt{}, nil
+	}
+	primary := errors.New("fixture validation failed")
+	err := cleanupInvalidProbeFixtureWorkspace(lease, primary)
+	owners := ports.RetainedQualificationAcquisitions(err)
+	if !errors.Is(err, primary) || len(owners) != 1 {
+		t.Fatalf("invalid rollback receipt dropped custody: %v; owners=%d", err, len(owners))
+	}
+	if _, err := owners[0].Drain(t.Context()); err == nil {
+		t.Fatal("owner accepted an empty rollback receipt")
+	}
+	lease.terminalDrain = validDrain
+	if _, err := owners[0].Drain(t.Context()); err != nil || lease.drains != 1 {
+		t.Fatalf("exact fixture cleanup could not be reverified: %v, drains=%d", err, lease.drains)
+	}
+	settled := cleanupInvalidProbeFixtureWorkspace(lease, primary)
+	proof, ok := ports.QualificationAcquisitionFromError(settled)
+	if !ok || proof.NoAcquisition() {
+		t.Fatalf("fixture returned no acquisition proof after rollback: %v", settled)
+	}
+	receipt, ok := proof.WorkspaceReceipt()
+	if !ok || receipt.WorkspaceSnapshotIdentity() != lease.identity {
+		t.Fatalf("verified workspace receipt lost: %#v", receipt)
+	}
+}

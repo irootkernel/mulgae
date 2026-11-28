@@ -79,12 +79,14 @@ func (candidate PreparedLiveCandidate) Build(ctx context.Context, validator Sche
 // LiveCandidateInput contains trusted coordination output and verifier-owned
 // selected evidence. Provider transcripts remain in their attempt locations.
 type LiveCandidateInput struct {
-	Result            review.CoordinatorResult
-	Target            ports.LiveSourceTarget
-	SeverityThreshold domain.Severity
-	Provenance        LiveProductionProvenance
-	AttemptArtifacts  []AttemptArtifactInput
-	BinaryEvidence    []evidence.LiveBinaryReceipt
+	ConfiguredAssignments []review.Assignment
+	QualificationBlocks   []domain.QualificationBlock
+	Result                review.CoordinatorResult
+	Target                ports.LiveSourceTarget
+	SeverityThreshold     domain.Severity
+	Provenance            LiveProductionProvenance
+	AttemptArtifacts      []AttemptArtifactInput
+	BinaryEvidence        []evidence.LiveBinaryReceipt
 }
 
 func PrepareLiveCandidate(input LiveCandidateInput) (PreparedLiveCandidate, error) {
@@ -103,6 +105,11 @@ func PrepareLiveCandidate(input LiveCandidateInput) (PreparedLiveCandidate, erro
 	}, publicationEvidenceTarget{source: source.identity}, input.SeverityThreshold, input.Provenance.BuildVersion, input.Provenance.BuildCommit, rootPublicationContext())
 	if err != nil {
 		return PreparedLiveCandidate{}, err
+	}
+	if len(input.QualificationBlocks) != 0 {
+		if err := candidate.applyQualificationBlocks(input.ConfiguredAssignments, input.QualificationBlocks, input.Result.Findings()); err != nil {
+			return PreparedLiveCandidate{}, err
+		}
 	}
 	if err := candidate.bindAttemptArtifacts(input.AttemptArtifacts); err != nil {
 		return PreparedLiveCandidate{}, err

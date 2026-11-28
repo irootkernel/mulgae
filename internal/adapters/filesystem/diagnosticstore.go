@@ -3,6 +3,7 @@ package filesystem
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -127,6 +128,7 @@ func encodeRuntimeDiagnosticEvent(event domain.RuntimeDiagnosticEvent) ([]byte, 
 }
 
 type runtimeDiagnosticRunStatusWire struct {
+	RoleFailures         json.RawMessage               `json:"role_failures,omitempty"`
 	SchemaVersion        string                        `json:"schema_version"`
 	SessionID            string                        `json:"session_id"`
 	RunID                string                        `json:"run_id"`
@@ -161,7 +163,51 @@ type runtimeDiagnosticSummaryWire struct {
 }
 
 func acceptedDiagnosticRunStatusSchema(version string) bool {
-	return version == ports.RuntimeDiagnosticRunStatusSchema || version == "mulgae-runtime-run-status.v2"
+	return version == ports.RuntimeDiagnosticRunStatusSchema || version == "mulgae-runtime-run-status.v3" || version == "mulgae-runtime-run-status.v2"
+}
+
+func diagnosticRoleFailures(wire runtimeDiagnosticRunStatusWire) ([]domain.RoleFailure, error) {
+	if wire.SchemaVersion != ports.RuntimeDiagnosticRunStatusSchema {
+		if wire.RoleFailures != nil {
+			return nil, errors.New("legacy run status contains role failures")
+		}
+		return nil, nil
+	}
+	if wire.SelectedRoles == nil {
+		return nil, errors.New("invalid diagnostic selected role array")
+	}
+	var fields []struct {
+		domain.RoleFailure
+		AttemptCount   *int            `json:"attempt_count"`
+		ProviderFamily json.RawMessage `json:"provider_family"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(wire.RoleFailures))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&fields); err != nil || fields == nil {
+		return nil, errors.New("invalid diagnostic role failure array")
+	}
+	rows := make([]domain.RoleFailure, 0, len(fields))
+	for _, field := range fields {
+		if field.AttemptCount == nil {
+			return nil, errors.New("missing diagnostic role failure attempt count")
+		}
+		if field.ProviderFamily != nil {
+			if field.Stage != domain.FailureStageQualification {
+				return nil, errors.New("diagnostic execution role failure contains provider family")
+			}
+			if err := json.Unmarshal(field.ProviderFamily, &field.RoleFailure.ProviderFamily); err != nil {
+				return nil, err
+			}
+		}
+		field.RoleFailure.AttemptCount = *field.AttemptCount
+		rows = append(rows, field.RoleFailure)
+	}
+	for index := 1; index < len(wire.SelectedRoles); index++ {
+		if wire.SelectedRoles[index-1] >= wire.SelectedRoles[index] {
+			return nil, errors.New("invalid diagnostic selected role order")
+		}
+	}
+	return rows, nil
 }
 
 func rejectLegacyDiagnosticStatus(data []byte) error {
@@ -193,6 +239,12 @@ func encodeRuntimeDiagnosticRunStatusAt(status ports.RuntimeDiagnosticRunStatus,
 	completedAt, hasCompletedAt := status.CompletedAt()
 	p2, hasP2 := status.P2URI()
 	wire := runtimeDiagnosticRunStatusWire{SchemaVersion: status.SchemaVersion(), SessionID: status.SessionID().String(), RunID: status.RunID().String(), State: status.State(), StartedAt: status.StartedAt().Format(time.RFC3339Nano), UpdatedAt: status.UpdatedAt().Format(time.RFC3339Nano), SelectedRoles: status.SelectedRoles(), RolePathTotal: total, RolePathCompleted: completed, RolePathFailed: failed, LastSequence: lastSequence, TerminalCause: status.TerminalCause(), TerminalPhase: status.TerminalPhase(), DroppedEvents: droppedEvents, DiagnosticOnly: true, PublicationAuthority: false}
+	rows, err := json.Marshal(append([]domain.RoleFailure{}, status.RoleFailures()...))
+	if err != nil {
+		return nil, err
+	}
+	wire.RoleFailures = rows
+	wire.SelectedRoles = append([]domain.Role{}, wire.SelectedRoles...)
 	if hasCompletedAt {
 		wire.CompletedAt = completedAt.Format(time.RFC3339Nano)
 	}

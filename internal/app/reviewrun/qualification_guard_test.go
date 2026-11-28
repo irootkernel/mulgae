@@ -246,7 +246,8 @@ func TestQualifiedRunOperationalInvalidOutputObservationKeepsRemainingRoutes(t *
 		if err != nil {
 			t.Fatal(err)
 		}
-		return withQualificationObservations(failure, []ProviderQualificationObservation{
+		local := &ports.ProviderQualificationRejection{Class: domain.FailureInvalidOutput, Reason: "qualification_output_rejected", Cause: failure}
+		return withQualificationObservations(local, []ProviderQualificationObservation{
 			rejectedQualificationObservation(instance, failure, false),
 		})
 	}

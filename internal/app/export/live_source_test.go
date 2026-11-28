@@ -154,3 +154,23 @@ func TestRequirementsV4ExportPreservesPortableAllowlist(t *testing.T) {
 		t.Fatalf("mixed v4/v3 accepted: %v", err)
 	}
 }
+
+func TestExportV5QualificationBlockedReview(t *testing.T) {
+	source := liveExportProjection(t, nil, "", "")
+	source.Review = Review{SchemaVersion: "mulgae-review-artifact.v5", ContentVerdict: "findings_present", CoverageStatus: "incomplete"}
+	source.Run = Run{SchemaVersion: "mulgae-run-manifest.v5", State: "failed"}
+	source.SchemaVersions = []string{source.Review.SchemaVersion, source.Run.SchemaVersion}
+	bundle, _, err := BuildRedactedBundle(source, validOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range bundle.Members {
+		if bytes.HasPrefix([]byte(member.Path), []byte("evidence/images/")) {
+			t.Fatalf("portable v5 export introduced raster evidence: %s", member.Path)
+		}
+	}
+	source.Run.SchemaVersion = "mulgae-run-manifest.v4"
+	if _, _, err := BuildRedactedBundle(source, validOptions()); !errors.Is(err, ErrMalformedProjection) {
+		t.Fatalf("mixed v5/v4 export: %v", err)
+	}
+}

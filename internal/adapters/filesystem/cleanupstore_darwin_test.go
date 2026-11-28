@@ -668,6 +668,7 @@ func writeCleanupDiagnosticFixture(t *testing.T, root, session, run string, stat
 	t.Helper()
 	status := runtimeDiagnosticRunStatusWire{
 		SchemaVersion:        ports.RuntimeDiagnosticRunStatusSchema,
+		RoleFailures:         json.RawMessage("[]"),
 		SessionID:            session,
 		RunID:                run,
 		State:                state,

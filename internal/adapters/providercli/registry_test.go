@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
 	"sort"
 	"sync"
 	"testing"
@@ -391,15 +393,19 @@ func testStdinDigest(stdin []byte) string {
 }
 
 type scriptedNamespaceFactory struct {
-	leases  map[string]*scriptedNamespace
-	capture func(context.Context, string)
+	leases           map[string]*scriptedNamespace
+	capture          func(context.Context, string)
+	acquisitionError error
 }
 
 func (factory scriptedNamespaceFactory) AcquireProviderNamespace(ctx context.Context, instance, family string) (ports.ProviderNamespaceLease, error) {
 	if factory.capture != nil {
 		factory.capture(ctx, instance)
 	}
-	return ports.AcquireProviderNamespaceLease(ctx, instance, func(_ context.Context, _ string, binding ports.ProviderNamespaceTerminalBinding) (ports.ProviderNamespaceLease, error) {
+	if factory.acquisitionError != nil && factory.leases[instance] == nil {
+		return nil, factory.acquisitionError
+	}
+	lease, err := ports.AcquireProviderNamespaceLease(ctx, instance, func(_ context.Context, _ string, binding ports.ProviderNamespaceTerminalBinding) (ports.ProviderNamespaceLease, error) {
 		lease := factory.leases[instance]
 		if lease == nil {
 			return nil, errors.New("missing scripted namespace")
@@ -411,6 +417,7 @@ func (factory scriptedNamespaceFactory) AcquireProviderNamespace(ctx context.Con
 		lease.terminalDrain = drain
 		return lease, nil
 	})
+	return lease, errors.Join(err, factory.acquisitionError)
 }
 
 type scriptedNamespace struct {
@@ -731,8 +738,9 @@ func TestNewProductionRegistryConstructionUsesCallerContextForAcquireAndCleanup(
 			t.Fatalf("%s context value = %#v", name, captured)
 		}
 		gotDeadline, ok := captured.Deadline()
-		if !ok || !gotDeadline.Equal(deadline) {
-			t.Fatalf("%s deadline = %v, present=%t; want %v", name, gotDeadline, ok, deadline)
+		if !ok || name == "acquisition" && !gotDeadline.Equal(deadline) ||
+			name == "cleanup" && (captured.Err() == nil || gotDeadline.After(time.Now().Add(time.Minute))) {
+			t.Fatalf("%s deadline = %v, present=%t; caller deadline %v", name, gotDeadline, ok, deadline)
 		}
 	}
 }
@@ -930,4 +938,90 @@ func protocolInterruptedObservation(t *testing.T, termination ports.ProcessTermi
 		t.Fatal(err)
 	}
 	return observation
+}
+
+func TestRegistryRollbackSettlesEachGeneration(t *testing.T) {
+	for _, failures := range []int{0, 1} {
+		t.Run(fmt.Sprint(failures), func(t *testing.T) {
+			def := testDefinition(t, FamilyGrok, "grok_default")
+			earlier := &scriptedNamespace{instance: def.instance, generation: "generation-1"}
+			returned := &scriptedNamespace{instance: def.instance, generation: "generation-2", failCalls: failures}
+			initial := scriptedNamespaceFactory{leases: map[string]*scriptedNamespace{def.instance: earlier}}
+			if _, err := initial.AcquireProviderNamespace(t.Context(), def.instance, FamilyGrok); err != nil {
+				t.Fatal(err)
+			}
+			cause := errors.New("fixture acquisition failed")
+			factory := scriptedNamespaceFactory{
+				leases:           map[string]*scriptedNamespace{def.instance: returned},
+				acquisitionError: ports.NewRetainedQualificationAcquisition(cause, errors.New("earlier rollback pending"), earlier.DrainTerminal),
+			}
+			registry, err := newRegistryWithNamespaces(t.Context(), &countingRunner{}, factory, def)
+			owner, ok := RegistryFromConstructionError(err)
+			if registry != nil || !errors.Is(err, cause) || !ok || earlier.drainCalls != 1 || returned.drainCalls != 1 {
+				t.Fatalf("rollback custody or initial drains lost: owner=%v earlier=%d returned=%d err=%v", ok, earlier.drainCalls, returned.drainCalls, err)
+			}
+			receipt, err := owner.Close(t.Context())
+			rows := receipt.NamespaceReceipts()
+			if err != nil || !receipt.Valid() || len(rows) != 2 || rows[0].Generation() != earlier.generation || rows[1].Generation() != returned.generation ||
+				rows[0].ProviderInstance() != def.instance || rows[1].ProviderInstance() != def.instance || earlier.drainCalls != 1 || returned.drainCalls != 1+failures {
+				t.Fatalf("aggregate rollback receipts=%v earlier=%d returned=%d err=%v", rows, earlier.drainCalls, returned.drainCalls, err)
+			}
+		})
+	}
+}
+
+func TestRegistrySettlesRetainedPreBindingDescriptorRollback(t *testing.T) {
+	parent, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = parent.Close() })
+	closeAttempts := 0
+	closeFailed := errors.New("fixture descriptor close failed")
+	owner := &namespaceLease{
+		parentDirectory: parent,
+		cleanupStage:    namespaceCleanupDetached,
+		closeParentDirectory: func(file *os.File) error {
+			closeAttempts++
+			if closeAttempts == 1 {
+				return closeFailed
+			}
+			return file.Close()
+		},
+	}
+	cause := securityProbeFailure("namespace", "fixture acquisition refused", nil)
+	acquisition := ports.NewRetainedPreBindingNamespaceRollback(cause, closeFailed, func(context.Context) error {
+		return owner.RetryConstructionCleanup()
+	})
+	def := testDefinition(t, FamilyGrok, "grok_default")
+	registry, err := newRegistryWithNamespaces(t.Context(), &countingRunner{}, scriptedNamespaceFactory{acquisitionError: acquisition}, def)
+	retained, ok := RegistryFromConstructionError(err)
+	if registry != nil || !ok || !errors.Is(err, cause) || !errors.Is(err, closeFailed) ||
+		closeAttempts != 1 || len(retained.acquisitionCleanup) != 1 {
+		t.Fatalf("unsettled descriptor did not retain custody and failure: %v", err)
+	}
+	receipt, err := retained.Close(t.Context())
+	if err != nil || !receipt.NoNamespaces() || closeAttempts != 2 || len(retained.acquisitionCleanup) != 0 ||
+		owner.parentDirectory != nil || owner.cleanupStage != namespaceCleanupDescriptorsClosed {
+		t.Fatalf("pre-binding rollback did not settle: receipt=%+v, close attempts=%d, err=%v", receipt, closeAttempts, err)
+	}
+	if _, err := retained.Close(t.Context()); err != nil || closeAttempts != 2 {
+		t.Fatalf("settled descriptor was retried: calls=%d, err=%v", closeAttempts, err)
+	}
+}
+
+func TestRegistryRejectsEmptyGenerationRollbackReceipt(t *testing.T) {
+	cause := errors.New("fixture generation acquisition failed")
+	acquisition := ports.NewRetainedQualificationAcquisition(cause, cause, func(context.Context) (ports.ProviderNamespaceTerminalReceipt, error) {
+		return ports.ProviderNamespaceTerminalReceipt{}, nil
+	})
+	def := testDefinition(t, FamilyGrok, "grok_default")
+	_, err := newRegistryWithNamespaces(t.Context(), &countingRunner{}, scriptedNamespaceFactory{acquisitionError: acquisition}, def)
+	owner, ok := RegistryFromConstructionError(err)
+	if !ok || !errors.Is(err, cause) {
+		t.Fatalf("invalid receipt lost cleanup custody: %v", err)
+	}
+	if receipt, err := owner.Close(t.Context()); err == nil || receipt.Valid() || len(owner.acquisitionCleanup) != 1 {
+		t.Fatalf("empty generation receipt settled an acquired lease: %+v, %v", receipt, err)
+	}
 }

@@ -146,7 +146,7 @@ func (runtime *ProviderInvocationRuntime) ownsRequirements(role domain.Role) boo
 	return false
 }
 
-func (runtime *ProviderInvocationRuntime) RequirementsResult(extraction bool) (validation.RequirementResults, error) {
+func (runtime *ProviderInvocationRuntime) RequirementsResult(extraction bool, blocks []domain.QualificationBlock) (validation.RequirementResults, error) {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	if runtime.requirements == nil {
@@ -157,7 +157,18 @@ func (runtime *ProviderInvocationRuntime) RequirementsResult(extraction bool) (v
 		return runtime.requirementSections[role]
 	}, "")
 	reasons := make(map[string]domain.AssessmentReason, len(selected))
+	blocked := make(map[domain.Role]bool, len(blocks))
+	for _, block := range blocks {
+		blocked[block.Role()] = true
+	}
 	for _, r := range selected {
+		if blocked[r.OwnerRole()] {
+			if _, exists := runtime.requirementSections[r.OwnerRole()].answers[r.ID()]; exists {
+				return validation.RequirementResults{}, fmt.Errorf("requirements runtime: qualification-blocked owner returned an answer")
+			}
+			reasons[r.ID()] = domain.AssessmentAnswerOmitted
+			continue
+		}
 		state := runtime.requirementSections[r.OwnerRole()]
 		if _, ok := state.answers[r.ID()]; ok {
 			continue

@@ -10,12 +10,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
+	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -263,6 +266,7 @@ func TestDiagnosticStatusDecoderReadsV2WithSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire.SchemaVersion = "mulgae-runtime-run-status.v2"
+	wire.RoleFailures = nil
 	wire.DiagnosticSummary = &runtimeDiagnosticSummaryWire{
 		InvariantID: ports.ProviderObservationInvariantRejected, Component: "provider_registry", Phase: "provider_observation",
 		ProtocolTerminal: "failed", ProviderSessionFingerprint: "sha256:" + strings.Repeat("a", 64),
@@ -961,5 +965,244 @@ func TestQualificationDiagnosticStreamsUsePrivateScannerAndSeparatePaths(t *test
 				t.Fatalf("probe permissions: %v %v", info, err)
 			}
 		}
+	}
+}
+
+func TestRuntimeDiagnosticRunStatusV4SchemaConformance(t *testing.T) {
+	fixture := newDiagnosticStoreFixture(t)
+	sessionID, runID := fixture.request.SessionID(), fixture.request.RunID()
+	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v4.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := domain.NewQualificationBlock(domain.RoleSecurity, "zcode-security", "zcode", domain.FailureAuthentication, "login_required")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := domain.RoleFailure{Role: domain.RoleLogic, ProviderInstance: "grok-logic", Stage: domain.FailureStageExecution, Class: domain.FailureQuota, ReasonCode: "quota", AttemptCount: 1}
+	summary, err := ports.NewRuntimeDiagnosticSummary(ports.RuntimeDiagnosticSummaryInput{
+		InvariantID: "provider_execution_observation_rejected", Component: "provider_registry", Phase: "provider_observation",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		rows []domain.RoleFailure
+	}{
+		{name: "initial"},
+		{name: "terminal"},
+		{name: "qualification", rows: []domain.RoleFailure{block.RoleFailure()}},
+		{name: "execution", rows: []domain.RoleFailure{peer}},
+		{name: "mixed", rows: []domain.RoleFailure{peer, block.RoleFailure()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := fixture.request.StartedAt()
+			input := ports.RuntimeDiagnosticRunStatusInput{SessionID: sessionID, RunID: runID, State: domain.RunRunning, StartedAt: now, UpdatedAt: now}
+			if tc.name != "initial" {
+				input.State, input.HasCompletedAt, input.CompletedAt = domain.RunFailed, true, now
+				input.SelectedRoles = []domain.Role{domain.RoleSecurity, domain.RoleLogic}
+				input.RolePathTotal, input.RolePathFailed = 2, len(tc.rows)
+				input.TerminalCause = domain.DiagnosticCauseLoginRequired
+				input.RoleFailures = tc.rows
+			}
+			status, err := ports.NewRuntimeDiagnosticRunStatus(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "mixed" {
+				status, err = ports.WithRuntimeDiagnosticSummary(status, summary)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, err := encodeRuntimeDiagnosticRunStatus(status)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validator.Validate(t.Context(), id, raw); err != nil {
+				t.Fatalf("encoded status rejected: %v\n%s", err, raw)
+			}
+			query, err := decodeDiagnosticRunStatus(raw, sessionID, runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clean, err := decodeCleanupDiagnosticStatus(raw, sessionID, runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(query.RoleFailures(), status.RoleFailures()) || !slices.Equal(clean.RoleFailures(), status.RoleFailures()) {
+				t.Fatalf("role facts lost in round trip: status=%v query=%v clean=%v", status.RoleFailures(), query.RoleFailures(), clean.RoleFailures())
+			}
+			if tc.name == "mixed" {
+				if got, ok := query.DiagnosticSummary(); !ok || got != summary {
+					t.Fatalf("mixed status summary = %+v, present=%t", got, ok)
+				}
+			}
+			if tc.name == "initial" && !bytes.Contains(raw, []byte(`"role_failures":[]`)) {
+				t.Fatalf("missing explicit empty initial role failures: %s", raw)
+			}
+			var legacy map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &legacy); err != nil {
+				t.Fatal(err)
+			}
+			originalRows := legacy["role_failures"]
+			legacy["schema_version"] = json.RawMessage(`"mulgae-runtime-run-status.v3"`)
+			delete(legacy, "role_failures")
+			original, err := json.Marshal(legacy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := decodeDiagnosticRunStatus(original, sessionID, runID); err != nil {
+				t.Fatalf("original v3 query status rejected: %v", err)
+			}
+			if _, err := decodeCleanupDiagnosticStatus(original, sessionID, runID); err != nil {
+				t.Fatalf("original v3 clean status rejected: %v", err)
+			}
+			for _, rows := range []json.RawMessage{json.RawMessage("null"), json.RawMessage("[]"), originalRows} {
+				legacy["role_failures"] = rows
+				injected, err := json.Marshal(legacy)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if validator.Validate(t.Context(), id, injected) == nil {
+					t.Fatal("v4 schema accepted v3 field injection")
+				}
+				if _, err := decodeDiagnosticRunStatus(injected, sessionID, runID); err == nil {
+					t.Fatal("query decoder accepted v3 role failures")
+				}
+				if _, err := decodeCleanupDiagnosticStatus(injected, sessionID, runID); err == nil {
+					t.Fatal("clean decoder accepted v3 role failures")
+				}
+				if tc.name == "initial" {
+					path := diagnosticStorePath(fixture, "status.json")
+					if err := os.WriteFile(path, injected, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := fixture.store.(*DiagnosticStore).validateExistingRunStatus(); err == nil {
+						t.Fatal("restart decoder accepted v3 role failures")
+					}
+				}
+			}
+			for _, field := range []string{`"lane_total":0`, `"lane_completed":0`, `"lane_failed":0`, `"legacy_only":true`} {
+				injected := append([]byte("{"+field+","), raw[1:]...)
+				if validator.Validate(t.Context(), id, injected) == nil {
+					t.Fatalf("embedded schema accepted %s", field)
+				}
+				if _, err := decodeDiagnosticRunStatus(injected, sessionID, runID); err == nil {
+					t.Fatalf("query decoder accepted %s", field)
+				}
+				if _, err := decodeCleanupDiagnosticStatus(injected, sessionID, runID); err == nil {
+					t.Fatalf("cleanup decoder accepted %s", field)
+				}
+				if tc.name == "initial" {
+					path := diagnosticStorePath(fixture, "status.json")
+					if err := os.WriteFile(path, injected, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := fixture.store.(*DiagnosticStore).validateExistingRunStatus(); err == nil {
+						t.Fatalf("resume decoder accepted %s", field)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestDiagnosticV4RejectsMalformedRoleFailures(t *testing.T) {
+	fixture := newDiagnosticStoreFixture(t)
+	session, run, now := fixture.request.SessionID(), fixture.request.RunID(), fixture.request.StartedAt()
+	block, err := domain.NewQualificationBlock(domain.RoleSecurity, "zcode-security", "zcode", domain.FailureAuthentication, "login_required")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := ports.RuntimeDiagnosticRunStatusInput{
+		SessionID: session, RunID: run, State: domain.RunFailed, StartedAt: now, UpdatedAt: now,
+		CompletedAt: now, HasCompletedAt: true, SelectedRoles: []domain.Role{domain.RoleSecurity},
+		RolePathTotal: 1, RolePathFailed: 1, RoleFailures: []domain.RoleFailure{block.RoleFailure()},
+	}
+	terminal, err := ports.NewRuntimeDiagnosticRunStatus(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []domain.RunState{domain.RunPending, domain.RunRunning} {
+		input.State = state
+		if _, err := ports.NewRuntimeDiagnosticRunStatus(input); err == nil {
+			t.Fatalf("constructor accepted %s with failure rows and completed_at", state)
+		}
+	}
+	data, err := encodeRuntimeDiagnosticRunStatus(terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v4.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.State = domain.RunFailed
+	input.RoleFailures = []domain.RoleFailure{{Role: domain.RoleSecurity, ProviderInstance: "provider.security", Stage: domain.FailureStageExecution,
+		Class: domain.FailureTimeout, ReasonCode: "provider_timeout", AttemptCount: 1}}
+	if _, err := ports.NewRuntimeDiagnosticRunStatus(input); err == nil {
+		t.Fatal("diagnostic writer accepted a publication-only provider identity")
+	}
+	input.RoleFailures[0].ProviderInstance = "zcode-security"
+	executed, err := ports.NewRuntimeDiagnosticRunStatus(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	executionData, err := encodeRuntimeDiagnosticRunStatus(executed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		raw                                   []byte
+		name, original, replacement, rowError string
+	}{
+		{data, "omitted attempt count", `,"attempt_count":0`, "", "missing diagnostic role failure attempt count"},
+		{data, "null attempt count", `"attempt_count":0`, `"attempt_count":null`, "missing diagnostic role failure attempt count"},
+		{data, "running with failures", `"state":"failed"`, `"state":"running"`, ""},
+		{data, "pending with failures", `"state":"failed"`, `"state":"pending"`, ""},
+		{executionData, "execution empty provider family", `"attempt_count":1`, `"attempt_count":1,"provider_family":""`, "diagnostic execution role failure contains provider family"},
+		{executionData, "execution null provider family", `"attempt_count":1`, `"attempt_count":1,"provider_family":null`, "diagnostic execution role failure contains provider family"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mutate := func(raw []byte) []byte {
+				t.Helper()
+				if !bytes.Contains(raw, []byte(tc.original)) {
+					t.Fatalf("mutation anchor %q missing from %s", tc.original, raw)
+				}
+				return bytes.Replace(raw, []byte(tc.original), []byte(tc.replacement), 1)
+			}
+			malformed := mutate(tc.raw)
+			if err := validator.Validate(t.Context(), schema, malformed); err == nil {
+				t.Fatal("embedded schema accepted malformed v4 status")
+			}
+			if _, err := decodeDiagnosticRunStatus(malformed, session, run); err == nil {
+				t.Fatal("query accepted malformed v4 status")
+			}
+			if _, err := decodeCleanupDiagnosticStatus(malformed, session, run); err == nil {
+				t.Fatal("clean accepted malformed v4 status")
+			}
+			if tc.rowError != "" {
+				// Ensure resume reaches row decoding, rather than rejecting the
+				// record because it is already terminal.
+				malformed = bytes.Replace(malformed, []byte(`"state":"failed"`), []byte(`"state":"running"`), 1)
+			}
+			if err := os.WriteFile(diagnosticStorePath(fixture, "status.json"), malformed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fixture.store.(*DiagnosticStore).validateExistingRunStatus(); err == nil ||
+				tc.rowError != "" && !strings.Contains(err.Error(), tc.rowError) {
+				t.Fatalf("restart rejected malformed v4 status incorrectly: %v", err)
+			}
+		})
 	}
 }

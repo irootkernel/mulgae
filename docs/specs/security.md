@@ -313,6 +313,12 @@ regular descriptor on the namespace device with the expected owner. Unsafe
 replacement paths are removed without writing through them. User settings,
 history, logs and caches are not projected.
 
+A qualification rejection can leave peers runnable only after verified
+teardown of every rejected namespace and probe fixture. Acquisition failures
+retain rollback ownership until verification, including failures before a lease
+can reach the registry. A protected cleanup or identity failure blocks review
+dispatch and publication.
+
 Runtime diagnostics and exports must not disclose secrets or native paths.
 Exports reject credential-shaped fixed-prefix GitHub, Slack and secret-key tokens
 before packaging, including bare tokens without assignment or bearer labels. A
