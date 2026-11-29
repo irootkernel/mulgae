@@ -39,7 +39,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-017](#epic-017-herdr-core-terminal-runtime-and-grok-migration) | Completed | Build a reusable isolated `herdr-core` terminal runtime with shared outer macOS Seatbelt and scratch-file delivery, and migrate Grok CLI (`FamilyGrok`) onto it first. |
 | [EPIC-018](#epic-018-live-review-reliability-extraction-fidelity-and-zcode-efficiency) | Completed | Eliminate live-review timeout/requirements run-loss crashes, align extraction prompts and lossless read-plan compaction, enable same-profile ZCode qualification sharing and Git-scope tool hygiene, harden readiness probe wording, and remove the coordinator wave barrier. |
 | [EPIC-019](#epic-019-zcode-herdr-core-terminal-runtime-migration-via-herdr-zcode) | Completed | Migrate ZCode (`FamilyZcode`) onto Mulgae's shared isolated `herdr-core` terminal runtime via `herdr-zcode`'s `core` runtime, retiring Go-side ZCode Desktop coupling while defaulting new projects to `GLM-5.4` / `max` and preserving ZCode's current model when omitted. |
-| [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | In Progress | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
+| [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | Completed | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
 
 ## Adopted execution order
 
@@ -1437,9 +1437,15 @@ copied checkouts; no Mulgae-specific prompt/staging/output logic inside
 
 ## EPIC-020: Review failure isolation, selective recovery, and maintenance
 
-Status: In Progress
+Status: Completed
 
-Detailed SOT: [Review failure isolation, selective recovery, and maintenance](../todo/EPIC-020-review-failure-isolation-and-selective-recovery.md)
+Canonical Outcomes: [contracts](../specs/contracts.md),
+[security](../specs/security.md),
+[requirements assessment](../specs/review-completeness-and-iteration.md),
+[live workspace and Git review](../specs/live-workspace-and-git-review.md),
+[architecture](../architecture/README.md), [implementation guidance](../implementation-tips/README.md),
+[accepted live selective recovery ADR](../architecture-decision-records/live-selective-composite-recovery.md),
+[use-mulgae](../../skills/use-mulgae/SKILL.md), and [release notes](../../CHANGELOG.md).
 
 Depends on the live-source, contract ownership, native coordination, and
 active-provider baselines delivered by EPIC-009, EPIC-014, EPIC-016, and
@@ -1466,6 +1472,47 @@ object IDs. Provider execution continues to use original sources.
 | TASK-108 | Completed | Replaced brittle Make source-order and substring assertions in `internal/architecture/architecture_test.go` with shared `FAKE_STAGE_TRACE` behavior tests covering offline/full gate ordering, failure short-circuiting, release install vs fixture isolation, ZCode and Grok ordinary/failure traces with real macOS `mktemp -d` observation and zero-leak cleanup, `PATH`-prepended fake-Go interception, backslash-continuation recipe parsing, and multi-target retired-target detection while preserving prerequisite-free sealed-input headers, `RELEASE_VERSION` linker wiring, import/trust guards, and historical compatibility corpus checks; trimmed duplicate completed-epic narratives in `docs/README.md` to current ownership and links (recording the one unrecorded `TASK-029` detail in `docs/roadmap/README.md`), removed obsolete `TASK-066` file-relocation instructions in `docs/implementation-tips/README.md` (`#ownership-checks`), updated inbound links in `docs/architecture/README.md` and `docs/roadmap/README.md`, and left `Makefile`, `internal/app/publication`, and the historical corpus untouched. | Temporary-clone red-check controls for all 7 mutations (`extra-child`, `zcode-late-work`, `grok-late-work`, `install-override`, `direct-go`, `unindented-continuation`, `retired-multi-target`), unsandboxed host `make fmt-check` before `make test-prepare` (`golangci-lint` 0 issues, 0 prepare churn, full `internal/architecture` `-race`), focused `-race` across `architecture`, `historical`, `query`, and `mulgae`, 367/367 local Markdown links resolved, `./dev go vet -tags live_e2e ./test/e2e`, `git diff --check`, and 3/3 unanimous Squad PASS (`TE`, `RO-TO1`, `EE`, 0 findings). |
 | TASK-109 | Completed | Added exact-binary Darwin/arm64 `TestIntegrationSelectiveRecoveryRequirements` (sequential `cli` and attached `mcp` 4+2 staged recovery with untracked 6-item requirements, sentinel-mutated provider-free preflight proving zero companion/core invocations and unchanged Haepari HTTP request count, exact 2-role resume, independent CLI `context` / MCP `get_context` binding parity, parent & child receipt-bound `inspect`/`inspect_review`, and byte-for-byte CLI `read-report --run --requirement` vs MCP `resources/read` parity) wired with `-v` into `make test-release` and resilient compiled `-run` regex checks in `TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces`; raised `TestIntegrationSelectiveRecoveryCheckpoint`'s attached MCP context timeout to 5 minutes; aligned active schema/envelope version references across `docs/architecture/README.md`, `docs/implementation-tips/README.md`, `docs/specs/contracts.md`, `docs/specs/review-completeness-and-iteration.md` (distinguishing ordinary live receipt v2 vs live composite v3), `docs/architecture-decision-records/final-provider-portfolio.md`, and `skills/use-mulgae/references/authoring.md` (`mulgae-command-result.v27`); and resolved the live-discovered `TASK-102` pre-start timeout regression (`internal/ports/terminal_runtime.go`, `internal/adapters/herdr/runner_darwin.go`, `internal/adapters/providercli/{qualifier.go,terminal_provider.go}`) so only positively proven pre-RPC launch-not-attempted aborts or verified process-group absence permit ordinary timeout/cancellation handling while unanswered post-RPC `terminal.run` timeouts and started panes without teardown proof fail closed as `FailureSecurityPolicy`. | Exact `r4` candidate: focused `-race` and full 6-package `-race -count=1` (`ports`, `herdr`, `providercli`, `reviewrun`, `review`, `composition`), `make test-prepare` (`golangci-lint` 0 issues, architecture `-race`), `make test-release` (production GOBIN install, `releasecheck`, named `TestTrackedReleaseSurface`, `TestIntegrationSelectiveRecoveryCheckpoint`, and `TestIntegrationSelectiveRecoveryRequirements/{cli,mcp}` PASS with 297/297 protected SHA-256 + `default` Herdr + `mgh` preservation), 44 canonical doc links, and `git diff --check`. Prior integrated runs on `r3`/`r2`: `test-unit`, `test-int`, `test-offline`, `make test-grok` (`test-herdr` + `TestLiveGrokCapability` + `TestE2EGrokReleaseBinaryReview`, verified `grok_runtime` cleanup), `make test-mcp-clients` (native Codex & Claude), 8/8 historical corpus checks (inherited + symlinked `TMPDIR`, unchanged tree `c2a9247fdff457fd54262faa5983b74353a93197`), 6-file paired-skill audit, and live ZCode `artist_png`/`synthetic_heartbeat`/`IndexRequirements`/`zcode-probes`; full single-pass `make test` (`test-e2e`) remained `rc=2` on unattributed live ZCode qualification timeouts (requiring a final clean live `make test` + `make test-grok` pass before claiming release readiness), AGY native discovery remained unverified (no combined auto-update + Keychain isolation boundary), optional `make test-mcp-requirements-clients` remained unexecuted, and `TASK-109` passed 4/4 unanimous Squad review (`TE`, `RO-TO1`, `RO-TO2`, `EE`, 0 blocking findings). |
 
-The Epic is ready for explicit acceptance after the integrated candidate and
-its documented guarantees are verified. Closeout promotes durable outcomes
-to their canonical owners and retires the temporary dossier.
+### Epic acceptance
+
+- [x] `TASK-099` and `TASK-102` preserve verified peer results and typed
+      execution and qualification failures, including zero-attempt blocks.
+      `TASK-100` and `TASK-101` share the CLI and MCP application pipeline
+      and narrow verified read dependencies.
+- [x] `TASK-103` binds recovery policy, inputs, and source observations to the
+      verified parent. `TASK-104` resumes pending roles and publishes a new
+      immutable composite with verified support and origin receipts.
+- [x] `TASK-105` hardens startup `PATH` discovery. `TASK-106` shares MCP request
+      validation and enforces its objective byte limit. `TASK-107` moves
+      launch details into provider adapters. `TASK-108` verifies Make gate
+      behavior and removes duplicate contributor guidance.
+- [x] The assembled-Epic remediation in `ffb8484` uses `O_NONBLOCK` and
+      regular-file checks for resume pins. It fails closed on post-RPC Herdr
+      EOF even after pane drain, requires verified process absence for drain,
+      and keeps `Session.Close` from finalizing active launches. It isolates
+      missing executables as zero-attempt `provider_unavailable` blocks.
+      Settled resumes blocked entirely by provider-local failures use exit
+      `4`. MCP returns `provider_rate_limited` when all pending roles are
+      rate-limited. Ordinary CLI and MCP preflight payloads
+      both conform to `mulgae-review-preflight.v14`. All three cold
+      validators passed the assembled Epic.
+- [x] `TASK-109` verified the integrated candidate. Earlier integrated runs
+      passed `make test-offline`. Assembled validation covered
+      `make test-prepare` and full race suites across affected packages and
+      `test/e2e`, with targeted reruns on the final fixes. The final
+      `make test-release` passed all nine offline fixtures, including CLI
+      and MCP 4+2 requirements recovery and the version-only, mixed, and
+      all-rate-limited resume checkpoints.
+- [x] Prior integrated checks passed `make test-grok`, including
+      `make test-herdr` and a live Grok review, and `make test-mcp-clients`.
+      Historical corpus checks passed 8/8, and the six-file paired-skill audit
+      passed. The host preservation check matched 297/297 protected file hashes.
+- [x] The canonical outcome links replace the detailed SOT. This closeout
+      diff retires the temporary dossier and its `docs/todo/README.md` entry.
+- [x] Master confirmed a passing single-pass `make test` run on `ffb8484` and
+      explicitly accepted `EPIC-020` and this closeout diff.
+
+Release readiness still requires a clean `make test-grok` rerun on the final
+release candidate (last passed on the prior integrated candidate). AGY 1.5.19
+native discovery remains unverified pending combined auto-update and Keychain
+isolation. The optional `make test-mcp-requirements-clients` gate remains
+unexecuted.

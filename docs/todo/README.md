@@ -11,9 +11,7 @@ the AGY review provider.)
 
 ## Adopted active dossiers
 
-- [EPIC-020](../roadmap/README.md#epic-020-review-failure-isolation-selective-recovery-and-maintenance):
-  [Review failure isolation, selective recovery, and maintenance](EPIC-020-review-failure-isolation-and-selective-recovery.md)
-  (temporary execution SOT for `TASK-099` through `TASK-109`).
+None currently active.
 
 Execute the Epics and their Tasks in the order owned by the
 [roadmap](../roadmap/README.md#adopted-execution-order). Adoption does not imply
