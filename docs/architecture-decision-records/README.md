@@ -55,3 +55,8 @@ explain why durable choices were made.
   and verified reads, preserving the earlier rationale as historical context.
   Design acceptance does not mean the new capabilities are implemented; the
   roadmap owns delivery status.
+- [Cockpit observation reads and correlation context](cockpit-observation-and-correlation.md)
+  records EPIC-021's additive observation mode beside the native envelope, the
+  version allocation, where context refs may appear, non-authoritative rows,
+  ref storage and its identity exclusions, and the rejected alternatives. The
+  roadmap owns delivery status.

@@ -23,6 +23,14 @@ scope. Its input and result extensions are unimplemented; batch rechecks and
 cross-run comparison are excluded. This planning revision changes no shipped
 schema, command or capability.
 
+[Planned cockpit observation and correlation](#planned-cockpit-observation-and-correlation-epic-021)
+holds EPIC-021's planned requirements: an explicit project root on read
+commands, `runs list`, the additive `--output aquarium-json` mode, the
+`version --json` handshake, and recorded context refs. The
+[decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)
+gives the rationale. Those requirements are unimplemented, and the sections
+below stay authoritative for current behavior until the owning Task lands.
+
 Historical ordinary, child, composite, failed and no-change artifacts retain
 their schemas and integrity rules. Historical sections below describe retained
 wire/read contracts, not supported creation or source replay operations.
@@ -1634,3 +1642,524 @@ history. Final publication confirmation rejects concurrent cleanup or changed
 receipt identity. Raw invocation requirements and private assessment content stay
 out of portable export. Cleanup removes only run-owned retained copies; the
 original project input is never a cleanup target.
+
+## Planned cockpit observation and correlation (EPIC-021)
+
+This section holds planned requirements, not current behavior. The
+[decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)
+explains them, and the
+[roadmap](../roadmap/README.md#epic-021-cockpit-observation-reads-and-correlation-context)
+owns delivery status. The governing interface is "Aquarium interface set v1",
+document revision 1.5.1, in the Gul repository (`irootkernel/gul`) at
+`docs/aquarium-interfaces/README.md`, commit
+`1e4a7107af3d485beb946280678b96ff04ea9d7e`. Section signs (§) and D numbers
+refer to that document. The
+[security specification](security.md#planned-cockpit-observation-boundary-epic-021)
+owns field sensitivity and the per-read remote allowlist.
+
+- [ ] COC-001 (`TASK-111`): `status`, `inspect`, `findings`, `read-finding`,
+      `read-report`, and `context` accept `--project-root` equal to the
+      canonical project root. Results equal those of a run from the root, and
+      no result echoes the root.
+- [ ] COC-002 (`TASK-112`): `runs list` returns one bounded page of published
+      and diagnostic-only runs, newest first, with a keyset cursor, a revision,
+      target anchors, run and parent refs, the project ref, and
+      `project_binding`.
+- [ ] COC-003 (`TASK-113`): `--output aquarium-json` returns one declared
+      document per read and one `mulgae.error/v1` document for every failure in
+      that mode.
+- [ ] COC-004 (`TASK-113`): `version --json` publishes `read_schemas` and
+      `errors`.
+- [ ] COC-005 (`TASK-114`): reviews accept, record, return, and filter context
+      refs as specified below.
+- [ ] COC-006 (`TASK-111`, `TASK-112`, `TASK-113`, `TASK-114`): the
+      byte-identical command set keeps its native JSON and human bytes.
+- [ ] COC-007 (`TASK-114`): refs stay out of every identity listed below.
+- [ ] COC-008 (`TASK-111`, `TASK-112`, `TASK-113`): observation reads run from
+      any working directory with only `PATH` in the environment.
+- [ ] COC-009 (`TASK-115`): agent-facing documentation scopes the no-polling
+      rule to the agent awaiting its own review and states the observer
+      cadence.
+
+Unchecked requirements are planned obligations, not implementation evidence.
+
+### Versions and amendment rules
+
+| Document | Planned version | Task | Change |
+|---|---|---|---|
+| Native command result | `mulgae-command-result.v27`, amended in place | `TASK-112` | Adds `runs` to `$defs/command` as one command token, as `schema` is for `schema list`, and one `allOf` variant with the `read` exit set (0, 2, 7, 8, 9, 10). The request echo holds `request_id`, `command`, `output_format`, the normalized `limit`, and `cursor` or null. It never holds `--context-ref` or `--project-root`. No other variant changes. |
+| `mulgae.runs-list/v1` | new | `TASK-113` | The `runs list` document. `runs[].context_refs` is present from the start and empty until `TASK-114`. |
+| `mulgae.run-status/v1` | new | `TASK-113` | The `status` document plus the declared members below. |
+| `mulgae.review-inspection/v1` | new | `TASK-113` | The `inspect` document for every native success branch, plus the declared members below. |
+| `mulgae.review-findings/v1`, `mulgae.finding-content/v1`, `mulgae.report-content/v1`, `mulgae.project-context/v1` | new | `TASK-113` | The native result plus `reasons`. |
+| `mulgae.error/v1` | new | `TASK-113` | Every failure in observation mode. |
+| `version --json` | unversioned; new embedded schema `mulgae-version-handshake.v1` with a paired example | `TASK-113` | Keys exactly `name`, `version`, `read_schemas`, and `errors`. Existing keys and values are unchanged, and the document has no `schema` key. |
+| Ordinary run manifest | `mulgae-run-manifest.v7` | `TASK-114` | Required `context_refs`, 0 to 16 entries set at admission. |
+| Live composite run manifest | `mulgae-composite-run-manifest.v4` | `TASK-114` | Required `context_refs`. The parent stays at `live_composition.parent`. |
+| Runtime run status | `mulgae-runtime-run-status.v5` | `TASK-114` | Required `context_refs`, nullable `parent_run_id`, and the anchors `scope`, `base_oid`, `head_oid`, and `head_state`. |
+| MCP review input (`run_review`, `start_review`, `preflight_review`; ordinary and resume) | unversioned | `TASK-114` | Optional `context_refs`: an array of at most 14 strings, each at most 256 bytes and matching the §7.1 grammar. |
+
+MCP tool result v1, review preflight v14, review artifact v6, composite
+artifact v3, support index v5 and v6, publication receipts v1 through v3,
+requirements read v1 and v2, selective recovery v2, export manifest v2, and the
+resume pin are unchanged. The file catalog and `CHECKSUMS.sha256` change only
+through their generators.
+
+The planned pairings are review artifact v6 with run manifest v7, support index
+v5, and receipt v2 for ordinary runs, and composite artifact v3 with composite
+run manifest v4, support index v6, and receipt v3 for live composites. In one
+change, `TASK-114` updates the artifact pairing helpers, the matching-version
+wording under [Versioning](#versioning), every exact-version gate, and the
+writers. It also tests that a v7 run without refs equals the equivalent v6 run
+for recovery eligibility, verified reads, and export. Readers keep every
+earlier version they accept today; runtime run status v1 stays unsupported.
+
+Amendment rules:
+
+1. A version in a tagged release is frozen. Any change allocates the next
+   version, except under rule 6.
+2. A persisted record version committed by an earlier Epic stays frozen even
+   when unreleased. This covers manifests, run status, review artifacts,
+   support indexes, receipts, and selective recovery. A member change allocates
+   the next version, and readers keep every earlier version they accept today.
+3. A stdout result version committed by an earlier Epic and not yet released
+   may be amended in place only additively: the amendment adds a variant for a
+   new command, and every existing variant keeps its schema and output bytes.
+   EPIC-021 uses this once, for the v27 `runs` variant. If any tag contains
+   `mulgae-command-result.v27` before the `TASK-112` commit, `TASK-112` stops
+   and escalates instead of choosing a version.
+4. A version first allocated in EPIC-021 may be amended in place by a later
+   EPIC-021 Task until Epic acceptance, only when a review finding requires it.
+   After the closeout commit, rules 2 and 3 apply.
+5. Every in-place amendment updates the schema, its paired example, and its
+   semantic tests in the same change. It runs both generators twice with a
+   clean second run, updates this specification, the `Unreleased` changelog
+   entry, and the decision record's allocation, and names the amendment in the
+   handoff.
+6. `version --json` is released, closed, and unversioned. Mulgae extends it
+   additively as the §6.4 default handshake carrier, because §9 names no other
+   argv for Mulgae. A strict consumer of the two-member document breaks, so
+   `TASK-113` updates the repository's own strict consumer and the
+   [Output and exits](#output-and-exits) rule in the same change.
+
+### Context ref placement
+
+§12 item 17 counts a tool result shown to a model as forwarding under D11 and
+§7.6. The rule covers caller-supplied refs: every `context_refs[]` value.
+Mulgae-owned refs (`run_ref`, `parent_run_ref`, `project_ref`) are computed
+identifiers and may appear in native `runs list` output.
+
+- Output: only `--output aquarium-json` success documents carry
+  caller-supplied refs, in `mulgae.runs-list/v1` (`runs[].context_refs`),
+  `mulgae.run-status/v1`, and `mulgae.review-inspection/v1` (`context_refs`).
+- Input: CLI `review --context-ref` (repeatable, at most 14);
+  `AQUARIUM_CONTEXT`, read only by a CLI `review` that allocates a run; MCP
+  `context_refs` on `run_review`, `start_review`, and `preflight_review`; and
+  `runs list --context-ref REF`, one exact-match filter. A second
+  `--context-ref` on `runs list` is usage exit 2.
+- Storage: run manifest v7, composite run manifest v4, and runtime run status
+  v5.
+- Never: native `--output json` of any command; human output; any MCP tool
+  result, error, or description; stderr diagnostics, usage-error text, and
+  `mulgae.error/v1`, which name a position and a reason class but never a
+  value; request echoes, cursor payloads, and computed revisions; provider
+  prompts and packets; and `mulgae export` bundles, which reference the
+  manifest only by path and digest.
+- Capability gate (§7.6): MCP callers see `context_refs` in the `tools/list`
+  input schema. A CLI caller sends `--context-ref` only to a binary whose
+  `version --json` carries `read_schemas`; EPIC-021 ships both before any
+  release. The paired skill passes refs through MCP once `tools/list` shows
+  `context_refs`.
+- Agent-facing documentation directs agents to `--output json` and MCP, and
+  states that observation output may carry caller-supplied refs and must not
+  be forwarded to a model.
+
+### Byte-identical scope
+
+These invocations keep their stdout bytes under `--output json` (v27) and
+`--output human`: `status`, `inspect`, `findings`, `read-finding`,
+`read-report`, `context`, `review` (ordinary, preflight, and resume), `version`
+human output, and the MCP `run_review`, `start_review`, and `preflight_review`
+results. The promise holds with `--project-root` added, with
+`AQUARIUM_CONTEXT` set (valid or not), with `review --context-ref`, and with
+MCP `context_refs`, each compared with the same call without the addition.
+Values derived from per-invocation or per-run identity are exempt: request,
+session, run, and review IDs; timestamps; receipts; manifest and artifact
+digests; and URIs that embed IDs.
+
+`schema list`, `schema show`, and `schema export` change, because new schemas
+are added and the bytes served under the v27 schema ID change. `help` and
+`version --json` also change. Other commands are untouched by EPIC-021 and are
+not part of the promise. Golden fixtures cover exactly the invocations above.
+The v27 `runs` variant, the observation documents, and `version --json` are
+validated against their schemas, and `version --json` keeps its `name` and
+`version` values.
+
+### Observation documents
+
+An observation document carries `schema`, `tool_version` (equal to the
+`version` value of `version --json`), `source`, and `data`. `runs list`,
+`inspect`, and `findings` also carry `page` with `next_cursor`. No document has
+a top-level `schema_version` or a `mulgae-command-result.*` value.
+
+`data` is the native `result` object plus declared members. No native member is
+removed or renamed. The declared members are:
+
+- `reasons`: the native envelope `reasons[]`, unchanged, on every success
+  document.
+- On `mulgae.run-status/v1` and `mulgae.review-inspection/v1`: `run_ref`,
+  `parent_run_id`, `parent_run_ref`, `scope`, `base_oid`, `head_oid`,
+  `head_state`, and `context_refs`.
+- On `mulgae.runs-list/v1` rows: `context_refs`.
+
+The native `request` and `exit` are not carried.
+
+Every cursor in an observation document is a non-empty token or null. On
+`inspect` and `findings`, a native `""` (no next page) becomes null in both
+`page.next_cursor` and `data.next_cursor`, and their schemas allow null at both
+paths. Native `runs list` already emits null. Otherwise `page.next_cursor`
+equals the native `next_cursor`. The `inspect` status-shaped branch has no
+native `next_cursor`, so its `page.next_cursor` is null. The requirements
+cursor stays at `data.requirements.next_cursor`; it is already a non-empty
+token or null.
+
+A success document exists only for exit 0. `mulgae.review-inspection/v1`
+admits every exit-0 branch of `inspect`: `review_inspected` and the
+status-shaped `status_read` and `diagnostic_status_read`.
+`mulgae.run-status/v1` admits the `status` branches `status_read` and
+`diagnostic_status_read`. The native failure kinds `status_failed`,
+`verified_read_failed`, and `findings_failed`, and every non-zero exit, produce
+`mulgae.error/v1`.
+
+Before full parsing, Mulgae scans the tokens after the command words.
+Observation mode is selected when a token `--output` is followed by
+`aquarium-json`. The grammar has no `=` form, so `--output=aquarium-json` is an
+unknown flag and stays a native usage error. Once the mode is selected, every
+failure of the invocation writes one `mulgae.error/v1` document to stdout. That
+includes usage failures: a duplicate or conflicting `--output`, an unknown flag
+before or after it, and a command without an observation document. Human
+detail goes to stderr. On SIGTERM, Mulgae writes `mulgae.error/v1` with exit 9
+within 3 seconds.
+
+The native `runs list` result has `project_ref`, `project_binding`, `runs[]`,
+`omitted_count`, `next_cursor`, and `revision`. `next_cursor` is a non-empty
+token, or null when there is no next page; it has no `""` form. Each row has
+`run_id`, `session_id`, `run_ref`, `kind`, `diagnostic_only`, `run_state`,
+`publication_status`, `coverage_status`, `content_verdict`, `ci_decision`,
+`run_type`, `selected_roles`, `role_path_total`, `role_path_completed`,
+`role_path_failed`, `last_seq`, `started_at`, `updated_at`, `completed_at`,
+`scope`, `base_oid`, `head_oid`, `head_state`, `parent_run_id`, and
+`parent_run_ref`.
+
+- `kind` is `status_read` for a publication row (`diagnostic_only: false`) or
+  `diagnostic_status_read` for a runtime-status row (`diagnostic_only: true`),
+  the value CLI `status` returns for that run.
+- An unknown value is null, never zero.
+- Runtime run status v1 records, and any record that cannot be read safely,
+  count in `omitted_count`.
+- Rows carry no `reasons`; an observer reads `status` for per-run causes.
+- `--limit` accepts 1 through 100 and defaults to 20.
+
+### Target anchors
+
+`head_state` takes one value from the closed set `resolved`, `unborn`,
+`not_applicable`, and `unknown`. An observer shows stage admission HEAD as
+context, not as the reviewed content, and leaves `unknown` unresolved.
+
+| `scope` | `head_oid` | `head_state` | `base_oid` | Reviewed content |
+|---|---|---|---|---|
+| `workspace` | null | `not_applicable` | null | Live worktree bytes. Workspace runs record no HEAD. |
+| `stage` | HEAD resolved at admission, as context | `resolved`, or `unborn` with `head_oid` null | null | The HEAD-to-index transition |
+| `head` | The commit HEAD resolved to at admission | `resolved` | null (whole tree) | That commit's tree |
+| `commit` | The commit | `resolved` | The first parent; null for a root commit | The first-parent-to-commit transition |
+| `diff` | B | `resolved` | A (`..`) or merge-base(A, B) (`...`) | The A-to-B transition |
+| Not recorded or unreadable | null | `unknown` | null | Unknown; `scope` is null when it is also unknown |
+
+The recorded live-source target stores a stage run's HEAD as its base. The
+anchor deliberately projects that HEAD to `head_oid` and leaves `base_oid`
+null. The workspace row follows a recorded settlement; see the
+[decision record](../architecture-decision-records/cockpit-observation-and-correlation.md#settlement-record).
+
+A published run takes its anchors from its recorded live-source target. A
+diagnostic row takes them from runtime run status v5: null with `head_state:
+unknown` until source admission, then set exactly once. A v2 through v4 status,
+a failure before admission, or a captured-era record that cannot be mapped
+reports `unknown`.
+
+### Source revision
+
+A verified publication (`status`, `inspect`, `findings`, `read-finding`,
+`read-report`) uses its recorded `publication_receipt` (v1, v2, or v3) as
+`source.revision`. Native `status` has no receipt member, so the receipt comes
+from the same verified committed snapshot the status read uses, and only a
+status read that verified a committed publication uses one. Refs are fixed at
+admission, so they never change a receipt after publication.
+
+Every other success document uses a SHA-256 digest over canonical JSON of
+three inputs:
+
+1. The document's observation `schema` ID as the domain tag. The native
+   `runs list` `revision` uses the same tag.
+2. The normalized request selectors that the command has: `--limit` with its
+   default applied, `--cursor` or null, `--run`, `--severity`,
+   `--requirements-limit`, and `--requirements-cursor`. `--project-root`,
+   `--output`, and `--context-ref` are never inputs.
+3. One canonical form of `data` that does not depend on output mode: `data` as
+   defined above, with `next_cursor` null when there is no next page (a native
+   `""` counts as null), `reasons` as listed below, and the `revision` member
+   and every `context_refs` member removed. The native `runs list` `revision`
+   hashes the same value, built from the native result plus the envelope
+   `reasons[]`, so both modes agree.
+
+For a listing page, the input is every visible row in order with all its
+members, plus `omitted_count`, `next_cursor`, `project_ref`,
+`project_binding`, and `reasons`. A change in any row, including a non-leading
+row, or in `omitted_count` alone changes the revision. An empty page hashes the
+same inputs with no rows, so its revision is stable. For `context`, the input
+is `project_binding`, `capabilities`, and `reasons`. A diagnostic or running
+single-run document, including the `inspect` status-shaped branch, hashes its
+`data`, including `updated_at` and `last_seq`.
+
+`source.sequence` appears only for a nonterminal runtime status (`status`, or
+the `inspect` diagnostic branch) and equals `last_seq`.
+
+### Runs cursor
+
+A `runs list` cursor has the form `<p>.<d>`. `p` is the unpadded strict
+base64url form of a canonical JSON object. `d` is the lowercase hex
+domain-separated SHA-256 of the decoded bytes, built like the existing finding
+cursor but with one fixed, unversioned domain tag for runs cursors. The token
+matches `^[A-Za-z0-9_-]+\.[0-9a-f]+$` and stays well below 4,096 bytes.
+
+The payload is a closed object: the integer version member `v`,
+`query_kind: "runs"`, `project_binding` (a digest or null), and the keyset
+position of the last returned row. The sort key is immutable for a row; the
+recommended key is the UUIDv7 `run_id`, newest first. The payload holds no
+path, no ref (not even the filter or a digest of it), no handle, and no error
+text. A cursor replayed with another `--limit` or `--context-ref` continues
+from the same position.
+
+After root admission, `runs list` decodes and checks the cursor before it
+reads any run record, in this order:
+
+1. Split at the single `.`, strictly decode `p` (re-encoding must give `p`),
+   and compare the digest of the decoded bytes under the fixed domain tag with
+   `d`. Any failure is `cursor_invalid`.
+2. Read only `v`. An integer `v` other than the current version, older or
+   unknown, is `cursor_mismatch`, and the caller restarts paging (§6.2). A
+   payload that is not a JSON object, or whose `v` is missing or not an
+   integer, is `cursor_invalid`.
+3. Strictly decode into the current-version payload, rejecting unknown keys.
+   Re-encode it, require byte equality with the decoded bytes, and check the
+   values. Any failure is `cursor_invalid`.
+4. A `project_binding` that differs from the admitted root's is
+   `cursor_mismatch`.
+
+The
+[decision record](../architecture-decision-records/cockpit-observation-and-correlation.md#settlement-record)
+records the version rule in step 2.
+
+### Project root and project ref
+
+`--project-root` must be absolute and clean, and it must equal the canonical
+form that the existing root resolution produces: symlinks evaluated, an
+existing directory, absolute and clean. A symlinked spelling, a spelling
+through a symlinked parent (including `/tmp/...` where `/private/tmp/...` is
+canonical), a missing root, and a non-directory root are usage exit 2. Symlink
+evaluation keeps the caller's case on a case-insensitive volume, so a
+case-mismatched spelling is admitted. `mulgae mcp --project-root` keeps its
+current rule, and the default remains the working directory.
+
+The [project binding](#read-only-project-context) already resolves the root,
+Git directory, and common directory through `F_GETPATH`, so two spellings of
+one root give the same binding and the same reads. The D12 project ref is
+`aq:git:repo:` followed by the SHA-256 of the `F_GETPATH`-resolved Git common
+directory from that same binding observation, which is a realpath(3)
+equivalent under §7.3. The ref never feeds admission, cursor binding, or
+`.mulgae/` resolution.
+
+At a root outside a Git worktree, `runs list` succeeds with `project_ref` and
+`project_binding` null (§7.3). `status`, `inspect`, `findings`, `read-finding`,
+and `read-report` keep their current behavior. `context` keeps its fail-closed
+security exit 8, which is a `mulgae.error/v1` document in observation mode.
+
+### Handshake and error table
+
+`version --json` has exactly the keys `name`, `version`, `read_schemas`, and
+`errors`. Each `read_schemas[]` entry has exactly `command`, `schema` (one
+string), `class: "read"`, `target: "project"`, and `remote`, plus
+`local_effects` only where `TASK-113` finds a tool-private lock or cache in that
+read path, as a subset of `cache` and `lock`. Mulgae uses no `route`,
+`schemas`, `variants`, `selector`, `local_flags`, `network_flags`, or `effects`
+key. `runs list`, `status`, `inspect`, `findings`, and `context` have
+`remote: true`; `read-finding` and `read-report` have `remote: false`. These are
+all the commands that emit a declared envelope, and the four reads Gul requires
+ship in one binary.
+
+`errors[]` is static for each binary. Each entry has exactly `code`,
+`exit_code`, `action_class`, and `retryable`, and the table lists exactly the
+codes that `mulgae.error/v1` can carry from the seven observation reads.
+`exit_code` comes from the command's permitted failure exits: 2, 7, 8, 9, and
+10 for `runs list`, `status`, `inspect`, `findings`, `read-finding`, and
+`read-report`, and 2, 8, 9, and 10 for `context`. No entry has exit 0, 1, or 4.
+Review and MCP outcomes such as `provider_login_required`,
+`provider_rate_limited`, and `review_unavailable` are not entries; where a read
+reports them, they are `reasons[].code` values in a success document. MCP
+errors carry no exit code, so they cannot form an entry. `TASK-113` assigns
+every other code from the code, not from prose; `project_binding_mismatch` is
+reachable through `--expected-project-binding` and must be listed.
+
+| `code` | `exit_code` | `action_class` | `retryable` |
+|---|---|---|---|
+| `cursor_invalid` | 2 | `fix_request` | false |
+| `cursor_mismatch` | 2 | `refresh` | false |
+
+What each cursor code covers depends on the cursor family; the action class
+holds for both:
+
+- Runs cursor: the decoding order above. `cursor_invalid` covers a token that
+  fails the split, base64url, or digest check; a missing or non-integer
+  version; and unknown keys, a non-canonical form, or invalid values in a
+  current-version payload. `cursor_mismatch` covers an integer payload version
+  other than the current one, or a `project_binding` that differs from the
+  admitted root's.
+- Finding and requirements cursors (`inspect`, `findings`), whose behavior is
+  unchanged: the version is the digest domain tag, so a cursor of another
+  version fails the digest and is `cursor_invalid`, as are malformed,
+  non-canonical, and invalid-value tokens. `cursor_mismatch` covers a valid
+  cursor whose scope differs from the request: project binding, publication
+  receipt, run, query kind, minimum severity, or limit.
+
+### Read environment
+
+The target mode is `flag` (`--project-root <canonical root>`). Mulgae keeps no
+cross-project index and never echoes the root. The declared environment is
+exactly `PATH`. Every observation read and `version --json` works without
+`HOME`, `TMPDIR`, `USER`, `LANG`, `AQUARIUM_CONTEXT`, `HAEPARI_*`, or
+`MULGAE_*`, from any working directory. Each Task verifies its reads with
+`env -i PATH=/usr/bin:/bin <binary> <read> --project-root <canonical root>`
+from a new temporary directory, extending `PATH` only by a directory the
+fixture's Git needs. Stdout must equal the run from the project root, apart from
+exempt values. A removable dependency on another variable is removed. A
+genuine need is escalated as an interface-set amendment, not documented
+locally.
+
+### Context ref admission
+
+Merge explicit refs first in the order given, then ambient refs, keeping the
+first occurrence of each ref. A record holds at most 16 refs.
+
+Explicit refs (CLI and MCP):
+
+- At most 14 refs, counted as given before duplicates are removed.
+- Each ref matches the §7.1 grammar and is at most 256 bytes. A ref that
+  Mulgae's redaction would alter is rejected.
+- A failure is usage exit 2, or the MCP input-validation error, raised before a
+  run is allocated. Its message names the position, not the value.
+- Preflight validates refs and records nothing. Preflight never reads
+  `AQUARIUM_CONTEXT`; a resume review allocates a run and does read it.
+
+Ambient refs (a CLI `review` that allocates a run):
+
+- Raw bytes are counted before parsing. Over 4,096 bytes, the whole value is
+  ignored.
+- The whole value is also ignored for invalid UTF-8; invalid JSON, including an
+  empty string; a non-object; a `v` other than the JSON number token `1`; and a
+  `refs` member that is missing, null, or not an array. Unknown top-level keys
+  are ignored.
+- Non-string elements, grammar or length failures, refs that redaction would
+  alter, and unique refs beyond the 16th merged slot are dropped. Duplicates
+  are merged, not dropped.
+- If the value is ignored or any entry is dropped, exactly one stderr
+  diagnostic names the reason class (`too_large`, `invalid_utf8`,
+  `invalid_json`, `invalid_shape`, `entries_dropped`) and the dropped count. It
+  never names a ref or raw bytes. The review proceeds with its usual exit code
+  and stdout bytes. stderr is used in every output mode, rather than a
+  `warnings[]` entry, to keep v27 bytes.
+
+No Mulgae child process receives `AQUARIUM_CONTEXT`, under CLI `review` or
+`mulgae mcp`. That covers Git, provider, terminal-runtime, and environment
+probes, and the descriptor-sanitizing exec path. `mulgae mcp` never reads the
+variable. §7.5's rule to reject explicit input whose encoded carrier exceeds
+the byte limit cannot trigger: the 4,096-byte carrier limit applies to
+`AQUARIUM_CONTEXT` and the `Aquarium-Context` header, and D37 caps a JSON-array
+serialization of explicit refs at 3,627 bytes (14 × 258 + 13 + 2). The
+[decision record](../architecture-decision-records/cockpit-observation-and-correlation.md#interpretations-of-75)
+records the version-token and counting interpretations.
+
+Ambient vectors, where "1" means exactly one stderr diagnostic:
+
+| ID | `AQUARIUM_CONTEXT` | Recorded | Diagnostics |
+|---|---|---|---|
+| A1 | Valid, padded with spaces to exactly 4,096 raw bytes | Its refs | 0 |
+| A2 | The same, 4,097 bytes | None | 1 `too_large` |
+| A3 | Valid, with an unknown key whose string holds one 2-byte UTF-8 character, padded to 4,096 characters (4,097 bytes) | None | 1 `too_large` |
+| A4 | Byte `0xFF` inside a ref string | None | 1 `invalid_utf8` |
+| A5 | `{"v":1,"refs":[` | None | 1 `invalid_json` |
+| A6 | `[]`, `"x"`, `null`, `1` (each) | None | 1 each |
+| A7 | `v` as `"1"`, `2`, `1.5`, `1.0`, `true`, or missing (each) | None | 1 each `invalid_shape` |
+| A8 | `refs` missing, `null`, `"aq:a:b:c"`, or `{}` (each) | None | 1 each |
+| A9 | `{"v":1,"refs":["aq:a:b:c"],"x":true}` | `aq:a:b:c` | 0 |
+| A10 | refs `[1,null,{"a":1},"aq:a:b:c"]` | `aq:a:b:c` | 1 (3 dropped) |
+| A11 | refs `["aq:A:b:c", <257-byte ref>, "aq:a:b:c"]` | `aq:a:b:c` | 1 (2 dropped) |
+| A12 | refs `["aq:a:b:1","aq:a:b:1"]` | `aq:a:b:1` | 0 |
+| A13 | 17 unique refs | The first 16 | 1 |
+| A14 | 14 explicit refs and 3 unique ambient refs | 14 explicit and the first 2 ambient | 1 |
+| A15 | An ambient ref equal to an explicit ref | Merged once | 0 |
+| A16 | A non-string, a grammar failure, and an overflow in one value | The survivors | 1, not 3 |
+| A17 | A ref that Mulgae's redaction would alter; `TASK-114` names the redactor or records the vector as not applicable with evidence | Dropped | 1 |
+| A18 | An empty string | None | 1 `invalid_json` |
+
+For every ambient vector, the exit and stdout match the same review without
+the variable. A command other than `review` never diagnoses the variable.
+`mulgae mcp` started with the variable records only explicit `context_refs`.
+No child environment contains it.
+
+Explicit vectors:
+
+| ID | Input | Outcome |
+|---|---|---|
+| E1 | 14 valid refs (CLI and MCP) | Accepted and recorded in order |
+| E2 | 15 distinct refs; also 15 refs with two equal | Usage exit 2 or the MCP validation error; no run ID and no `.mulgae/` write |
+| E3 | A malformed ref; a 257-byte ref; a ref that redaction would alter | Rejected as in E2; the position is named, the value is not |
+| E4 | MCP `context_refs`: `[]`, absent, `null`, `[1]` | `[]` and absent are equivalent; `null` and `[1]` fail the input schema |
+| E5 | `preflight_review` or CLI preflight with refs | Validated; nothing recorded; bytes equal to the call without refs |
+| E6 | `runs list --context-ref` given twice | Usage exit 2 |
+| E7 | The explicit refs `X, X` | Recorded once |
+
+### Non-authoritative rows
+
+`diagnostic_only` is the declared marker (§6.6). A diagnostic row carries its
+last recorded native `run_state` and a null `publication_status`. `pending` and
+`running` are nonterminal. Every other value is terminal for an observer and
+grants no publication authority. Staleness is judged from `updated_at`; there
+is no liveness marker. `omitted_count` is always shown.
+
+### Ref storage, identity exclusions, and polling
+
+Refs are recorded once at admission, in run manifest v7 or composite run
+manifest v4 and in runtime run status v5. Restart, reconciliation, lock replay,
+and MCP replay keep the first recorded value. Runtime run status v5 records a
+selective resume's `parent_run_id` at admission; it is null for an ordinary run
+and never changes. A diagnostic-only resume row takes its parent from that
+member, a committed live composite takes it from `live_composition.parent`, and
+rows from v2 through v4 report null.
+
+Refs never enter provider prompts or packets, `source_identity_sha256`, the
+target digest, `project_binding`, finding fingerprints, selective-recovery
+eligibility or its private records, the Haepari request key or payload digest,
+a computed revision, or a request echo. `TASK-114` tests each for equality with
+and without refs. The publication receipt is the integrity identity of one
+stored record, not an idempotency, deduplication, content, or source identity.
+
+The agent that started a review waits on `await_review` and polls nothing for
+it. A separate same-user observer follows §6.8:
+
+- `status --run` for one visible running review, every 10 seconds or slower.
+- `runs list` every 30 seconds or slower, backing off to 60 seconds, for
+  visible views only.
+- `inspect` and `findings` once after the terminal transition, cached by
+  `publication_receipt`, with `findings --limit` at most 100.
+- `read-finding` and `read-report` only for a Mac-local view.
+
+`TASK-112` measures the cost of these reads.

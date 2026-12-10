@@ -1529,14 +1529,14 @@ unexecuted.
 
 ## EPIC-021: Cockpit observation reads and correlation context
 
-Status: Planned
+Status: In Progress
 
 Detailed SOT: [Cockpit observation reads and correlation context](../todo/EPIC-021-cockpit-observation-reads-and-correlation-context.md)
 
 Depends on EPIC-020, which Master accepted on 2026-11-29, and on "Aquarium
-interface set v1" in the Gul repository (`irootkernel/gul`),
-`docs/aquarium-interfaces/README.md`, commit
-`a53dd0f35e14e687559f7a7f0cc8e32e719ea712`.
+interface set v1", document revision 1.5.1, in the Gul repository
+(`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, commit
+`1e4a7107af3d485beb946280678b96ff04ea9d7e`.
 
 Goal: let a same-user local observer such as Gul list a project's reviews,
 follow a running review, and read finding summaries from any working
@@ -1547,10 +1547,10 @@ write, or cross-project index.
 
 | Task | Status | Outcome | Verification |
 |---|---|---|---|
-| TASK-110 | Planned | Record the decision and the planned requirements for cockpit observation and correlation: the declared native envelope, the mapping onto the interface set, the field sensitivity table, remote eligibility, ref storage and identity exclusions, and a no-polling rule scoped to an agent awaiting its own review. | Document readback against the interface set, link and command-claim checks, ADR index entry, and `git diff --check`. No runtime change. |
+| TASK-110 | Completed | Record the decision and the planned requirements for cockpit observation and correlation: the declared native envelope, the mapping onto the interface set, the field sensitivity table, remote eligibility, ref storage and identity exclusions, and a no-polling rule scoped to an agent awaiting its own review. | Document readback against the interface set, link and command-claim checks, ADR index entry, and `git diff --check`. No runtime change. |
 | TASK-111 | Planned | Accept `--project-root` on `status`, `inspect`, `findings`, `read-finding`, `read-report`, and `context` without echoing the root. | Equal results from the root and from another directory; relative, non-canonical, symlinked, and missing roots; a run from another project; unchanged `mulgae mcp --project-root`. |
 | TASK-112 | Planned | Add `runs list` over published and diagnostic-only runs with non-authoritative rows, target anchors, the project ref, a bounded keyset page, and a change marker. Confirm the observer cadence by measurement. | Every publication and diagnostic state, a run in both namespaces, omitted rows, a missing artifact root, the captured-era corpus, concurrent paging and writes, a byte-identical artifact tree after the read, project-ref conformance with the interface set, and recorded read-cost measurements. |
-| TASK-113 | Planned | Add the additive `--output aquarium-json` mode with one schema per document, `mulgae.error/v1` on stdout for every failure in that mode, a static per-code error table, and `read_schemas` in `version --json`. | Golden proof that existing human and JSON bytes are unchanged, schema validation of every new document and example, one error document for every exit class including usage, idempotent generators, `make test-offline`, and `make test-release`. |
+| TASK-113 | Planned | Add the additive `--output aquarium-json` mode with one schema per document, `mulgae.error/v1` on stdout for every failure in that mode, a static per-code error table, and `read_schemas` in `version --json`. | Golden proof that the byte-identical command set keeps its human and JSON bytes, schema validation of every new document and example, one error document for every exit class including usage, idempotent generators, `make test-offline`, and `make test-release`. |
 | TASK-114 | Planned | Accept at most 14 explicit context refs per review from CLI `--context-ref`, CLI-only `AQUARIUM_CONTEXT`, and MCP `context_refs`; record them once at admission in new ordinary and live composite run-manifest versions and a new run-status version; return and filter them. | Grammar, limits, and merge order; fail-closed explicit and dropped ambient refs; an MCP server that ignores the ambient variable; equal source, target, binding, fingerprint, prompt, and lock-payload identities with and without refs; older-version reads; restart and resume behavior. |
 | TASK-115 | Planned | Document the listing, explicit root, observation mode, context refs, and scoped polling rule in the README, embedded help, and `skills/use-mulgae/`. | Idempotent help checksums, paired-skill validation under its discovery policy, and link and command-claim checks against the built binary. |
 | TASK-116 | Planned | Verify the integrated candidate and record canonical outcomes for Epic acceptance. | Exact-binary observation of a scripted review from another directory through CLI and attached MCP, `make test`, `make test-grok`, `make test-mcp-clients`, and applicable paired-skill, asset, and document checks. |

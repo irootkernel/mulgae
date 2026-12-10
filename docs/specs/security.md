@@ -595,3 +595,139 @@ linked tree. Provider-free requests retain their existing boundaries. Public
 causes and summaries contain owned bounded tokens; native paths and response
 text remain private.
 Existing isolation and failure precedence remain authoritative.
+
+## Planned cockpit observation boundary (EPIC-021)
+
+This section holds planned requirements, not current behavior. The
+[decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)
+explains them, and the
+[contract specification](contracts.md#planned-cockpit-observation-and-correlation-epic-021)
+defines the commands, documents, and interface-set citation they apply to.
+Section signs (§) refer to that interface set.
+
+- [ ] COC-S01 (`TASK-114`): caller-supplied context refs reach no
+      model-facing surface: no native JSON, human output, MCP result or error,
+      stderr text, error document, request echo, cursor, revision, prompt, or
+      export.
+- [ ] COC-S02 (`TASK-113`): each remote-eligible read publishes the allowlist
+      below, and a two-way classification test fails on any member that the
+      list neither allows nor excludes.
+- [ ] COC-S03 (`TASK-113`): `read-finding` and `read-report` declare
+      `remote: false`.
+- [ ] COC-S04 (`TASK-111`, `TASK-112`, `TASK-113`): observation reads need
+      only `PATH` and no Haepari state or variable.
+- [ ] COC-S05 (`TASK-114`): no Mulgae child process receives
+      `AQUARIUM_CONTEXT`.
+
+Unchecked requirements are planned obligations, not implementation evidence.
+
+### Context refs and model-facing output
+
+§12 item 17 counts a tool result shown to a model as forwarding. Only
+`--output aquarium-json` success documents carry caller-supplied refs. Native
+JSON and MCP results never do, because agents read them. Observation output
+may carry caller-supplied refs and must not be forwarded to a model.
+
+### Field sensitivity
+
+| Class | Fields | Remote display |
+|---|---|---|
+| Mulgae-owned identifiers, closed vocabularies, digests, counts, and timestamps | Run, session, and review IDs; `run_state`; `publication_status`; the coverage, content, and CI axes; `run_type`; role and provider-family IDs; `role_path_*`; `last_seq`; finding `id`, `severity`, `confidence`, `lifecycle`, and `fingerprint`; terminal cause and phase; diagnostic-summary tokens; requirement verdicts; receipts | Safe |
+| Mulgae-owned refs | `run_ref` (`aq:mulgae:run:<run-id>`), `parent_run_ref`, `project_ref` | Safe; computed from Mulgae IDs and §7.3 |
+| Caller-supplied refs | Every `context_refs[]` element, of any tool or kind, including a caller-supplied `aq:mulgae:*` ref | Unverified hints. Mulgae checks grammar and bounds only, so a ref can hold a handle that the interface set keeps on the Mac (§7.8, §11). Gul applies its handle exclusion to every ref Mulgae returns |
+| Reason codes | `reasons[].code`, `reasons[].category`, `reasons[].retryable` | Safe (closed tokens) |
+| Provider-authored titles | Finding `title` | Untrusted. Shown escaped and inert |
+| Provider-authored content | `read-finding`, `read-report`, and excerpt content; requirement content | Untrusted and unredacted, and it quotes private source. Inert text on the Mac-local view only |
+| Project-relative `.mulgae/` URIs | `final_artifact_uri`, `role_report_uris[]`, `review_artifact_uri`, `role_reports[].uri`, `findings[].detail_uri`, `findings[].evidence[].uri`, `findings[].evidence_resource_uri`, `requirement_content_uris`, `requirements.items[].content_path`, `reasons[].artifact_uri` | Not for display. An observer never opens them as files |
+| Reason text | `reasons[].message`, which can name a role, a provider instance, and login guidance | Mac-local view only, never remote (§11) |
+| Private runtime state | Everything under `.mulgae/diagnostics/`, attempts, exports, `local.yaml`, and raster bodies | Never read by an observer |
+
+`ci_decision` is advisory. An observer must not present `pass` as an approval.
+
+### Per-read remote allowlist
+
+For each remote-eligible read, Mulgae declares which `data` members a consumer
+may send to a remote browser, nested members included. Everything else is
+denied by default until a contract change classifies it. The lists are exact
+for command-result v27 and the new observation schemas, with no open wildcard.
+Gul's remote DTO implements them (§11), and a missing DTO denies the read's
+remote output. Mulgae does not strip its own output.
+
+Shared groups:
+
+- Envelope, for every remote read: `schema`, `tool_version`,
+  `source.revision`, `source.sequence`, and `page.next_cursor`. An error
+  document sends only `schema`, `tool_version`, `error.code`, and
+  `error.retryable`; Gul adds the class.
+- Reasons, for every remote read: `reasons[].code`, `reasons[].category`, and
+  `reasons[].retryable`.
+- Status group: `kind`, `session_id`, `run_id`, `run_state`,
+  `publication_status`, `publication_authority`, `diagnostic_only`,
+  `recovery_action`, `coverage_status`, `content_verdict`, `ci_decision`,
+  `selected_roles[]`, `role_path_total`, `role_path_completed`,
+  `role_path_failed`, `last_seq`, `dropped_events`, `started_at`,
+  `updated_at`, `completed_at`, `terminal_cause`, and `terminal_phase`, plus:
+  - `diagnostic_summary.{invariant_id, component, phase, protocol_terminal,
+    provider_instance, attempt_id, invocation_id,
+    provider_session_fingerprint, provider_turn_fingerprint}`
+  - `failed_run_recovery.{available, source_kind, run_id, manifest_sha256,
+    unavailable_reason, accepted_roles[], retry_attempts[].role,
+    retry_attempts[].attempt_id}`
+  - `composite_attempts[].{role, session_id, run_id, review_id, attempt_id,
+    publication_receipt, source_identity_sha256, reused, availability}`
+- EPIC-021 group: `run_ref`, `parent_run_id`, `parent_run_ref`, `scope`,
+  `base_oid`, `head_oid`, `head_state`, and `context_refs[]` (classified in the
+  sensitivity table above).
+- Inspection group: `kind`, `session_id`, `run_id`, `review_id`, `run_type`,
+  `run_state`, `publication_state`, `publication_authority`,
+  `recovery_action`, `diagnostic_only`, `coverage_status`, `content_verdict`,
+  `ci_decision`, `structured_extraction_status`, `capture_availability`,
+  `capture_identity`, `target_sha256`, `source_identity_sha256`,
+  `publication_receipt`, `minimum_severity`, `finding_count`,
+  `returned_count`, and `next_cursor`, plus:
+  - `receipt.{schema_version, session_id, run_id, review_id, run_type, epoch,
+    project_binding, capture_availability, capture_identity, target_sha256,
+    source_identity_sha256, manifest_sha256, final_sha256, support_sha256,
+    lineage_sha256}`, the union of receipt v1 through v3
+  - `capabilities.{capture_identity, composite_evidence, execution_guard,
+    finding_details, finding_pages, indexed_evidence, inspection, live_source,
+    project_binding, report_content, requirements_assessment,
+    selective_recovery, source_evidence}`
+  - `failed_run_recovery` as in the status group. `composite_attempts[]` is not
+    in this group, because the v27 `findings` result has no such member.
+  - `findings[].{id, fingerprint, role, provider, severity, confidence,
+    lifecycle}`, where `provider` is the Mulgae-derived `<family>-<role>`
+    instance ID, and `findings[].title` as untrusted escaped text
+  - `findings[].evidence[].{index, availability}`
+  - `role_reports[].{role, sha256, byte_length}`
+  - `requirements.{schema_version, availability, input_sha256, selected_count,
+    evaluated_count, next_cursor}` and `requirements.receipt`, with the same
+    members as `receipt`
+  - `requirements.items[].{requirement_id, owner_role, origin, verdict,
+    reason, content_sha256, content_byte_length}`, where `requirement_id` is
+    escaped text
+
+Per read:
+
+- `runs list`: the page members `project_ref`, `project_binding`,
+  `omitted_count`, `revision`, and `next_cursor`; every `runs[]` row member,
+  plus `context_refs[]`; and reasons.
+- `status`: the status group, the EPIC-021 group, and reasons.
+- `inspect`: the status and inspection groups, the EPIC-021 group, and
+  reasons. This covers the `review_inspected` branch and the status-shaped
+  branch.
+- `findings`: the inspection group and reasons, without the EPIC-021 group.
+- `context`: `project_binding`, the `capabilities` members, and reasons.
+
+Every project-relative `.mulgae/` URI in the sensitivity table and
+`reasons[].message` are excluded from every remote read. `read-finding` and
+`read-report` declare `remote: false` and have no allowlist; Gul rejects their
+remote use even when a remote DTO exists (§11), and they appear in a Mac-local
+view only.
+
+### Observation read environment
+
+Observation reads and `version --json` need only `PATH`, from any working
+directory. They need no Haepari state or variable, no provider, and no grant.
+Ambient `AQUARIUM_CONTEXT` is read only by a CLI
+`review` that allocates a run and never reaches a Mulgae child process.
