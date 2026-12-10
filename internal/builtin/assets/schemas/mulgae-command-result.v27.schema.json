@@ -83,7 +83,8 @@
         "context",
         "inspect",
         "read-finding",
-        "read-report"
+        "read-report",
+        "runs"
       ],
       "type": "string"
     },
@@ -4792,6 +4793,39 @@
           "output_format"
         ],
         "type": "object"
+      },
+      "runs": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "const": "runs"
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "output_format": {
+            "$ref": "#/$defs/output_format"
+          },
+          "request_id": {
+            "$ref": "#/$defs/request_id"
+          }
+        },
+        "required": [
+          "request_id",
+          "command",
+          "output_format",
+          "limit",
+          "cursor"
+        ],
+        "type": "object"
       }
     },
     "requirements_read": {
@@ -8485,6 +8519,90 @@
           "final_artifact_uri"
         ],
         "type": "object"
+      },
+      "runs": {
+        "additionalProperties": false,
+        "properties": {
+          "next_cursor": {
+            "oneOf": [
+              {
+                "maxLength": 4096,
+                "pattern": "^[A-Za-z0-9_-]+\\.[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "omitted_count": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_binding": {
+            "oneOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_ref": {
+            "oneOf": [
+              {
+                "pattern": "^aq:git:repo:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "oneOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runs": {
+            "oneOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/runs_row"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "project_ref",
+          "project_binding",
+          "runs",
+          "omitted_count",
+          "next_cursor",
+          "revision"
+        ],
+        "type": "object"
       }
     },
     "review_id": {
@@ -10527,6 +10645,456 @@
           "$ref": "#/$defs/requirements_read_v2"
         }
       ]
+    },
+    "runs_row": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "diagnostic_only": {
+                "const": false
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "diagnostic_status_read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "ci_decision": {
+                "type": "null"
+              },
+              "content_verdict": {
+                "type": "null"
+              },
+              "coverage_status": {
+                "type": "null"
+              },
+              "diagnostic_only": {
+                "const": true
+              },
+              "publication_status": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "parent_run_ref": {
+                "type": "string"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "parent_run_id": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parent_run_ref": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "workspace"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_state": {
+                "const": "not_applicable"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "not_applicable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scope": {
+                "const": "workspace"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "unborn"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              },
+              "head_oid": {
+                "type": "null"
+              },
+              "scope": {
+                "const": "stage"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "unknown"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              },
+              "head_oid": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_state": {
+                "const": "unknown"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "resolved"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_oid": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "enum": [
+                  "stage",
+                  "head"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "base_oid": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ci_decision": {
+          "enum": [
+            "pass",
+            "fail",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_verdict": {
+          "enum": [
+            "no_findings",
+            "findings_present",
+            "request_changes",
+            "reports_only",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "coverage_status": {
+          "enum": [
+            "complete",
+            "degraded",
+            "incomplete",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diagnostic_only": {
+          "type": "boolean"
+        },
+        "head_oid": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_state": {
+          "enum": [
+            "resolved",
+            "unborn",
+            "not_applicable",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "status_read",
+            "diagnostic_status_read"
+          ],
+          "type": "string"
+        },
+        "last_seq": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "parent_run_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/run_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent_run_ref": {
+          "oneOf": [
+            {
+              "pattern": "^aq:mulgae:run:r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publication_status": {
+          "enum": [
+            "not_published",
+            "staged",
+            "installed",
+            "committed",
+            "corrupt",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role_path_completed": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "role_path_failed": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "role_path_total": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "run_ref": {
+          "pattern": "^aq:mulgae:run:r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "run_state": {
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "degraded",
+            "failed",
+            "cancelled",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_type": {
+          "enum": [
+            "review",
+            "followup",
+            "delta",
+            "rerun",
+            "composite",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "workspace",
+            "stage",
+            "head",
+            "commit",
+            "diff",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected_roles": {
+          "items": {
+            "enum": [
+              "logic",
+              "security",
+              "maintainability",
+              "product",
+              "documentation",
+              "testing",
+              "artist"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "session_id",
+        "run_ref",
+        "kind",
+        "diagnostic_only",
+        "run_state",
+        "publication_status",
+        "coverage_status",
+        "content_verdict",
+        "ci_decision",
+        "run_type",
+        "selected_roles",
+        "role_path_total",
+        "role_path_completed",
+        "role_path_failed",
+        "last_seq",
+        "started_at",
+        "updated_at",
+        "completed_at",
+        "scope",
+        "base_oid",
+        "head_oid",
+        "head_state",
+        "parent_run_id",
+        "parent_run_ref"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://mulgae.local/schemas/mulgae-command-result.v27.schema.json",
@@ -11682,6 +12250,89 @@
           "exit"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "runs"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "allOf": [
+          {
+            "else": {
+              "properties": {
+                "result": {
+                  "properties": {
+                    "next_cursor": {
+                      "type": "null"
+                    },
+                    "omitted_count": {
+                      "type": "null"
+                    },
+                    "project_binding": {
+                      "type": "null"
+                    },
+                    "project_ref": {
+                      "type": "null"
+                    },
+                    "revision": {
+                      "type": "null"
+                    },
+                    "runs": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            },
+            "if": {
+              "properties": {
+                "exit": {
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "result": {
+                  "properties": {
+                    "omitted_count": {
+                      "type": "integer"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "runs": {
+                      "type": "array"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "exit": {
+            "$ref": "#/$defs/exits/read"
+          },
+          "request": {
+            "$ref": "#/$defs/requests/runs"
+          },
+          "result": {
+            "$ref": "#/$defs/results/runs"
+          }
+        }
+      }
     }
   ],
   "description": "The common envelope for 19 live-review and verified historical-read commands. Provider-owned output schemas are not request variants.",
@@ -11762,6 +12413,9 @@
         },
         {
           "$ref": "#/$defs/requests/read-report"
+        },
+        {
+          "$ref": "#/$defs/requests/runs"
         }
       ]
     },
@@ -11823,6 +12477,9 @@
         },
         {
           "$ref": "#/$defs/results/read-report"
+        },
+        {
+          "$ref": "#/$defs/results/runs"
         }
       ]
     },

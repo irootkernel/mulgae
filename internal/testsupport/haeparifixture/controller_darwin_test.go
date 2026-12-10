@@ -120,3 +120,43 @@ func TestControllerListLocksAndBorrowedGrantParity(t *testing.T) {
 		t.Fatal("expected Renew on expired grant to fail with LOCK_EXPIRED")
 	}
 }
+
+func TestControllerRequestsReturnsCorrelationCopies(t *testing.T) {
+	controller := haeparifixture.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	first, second := haepari.NewClient(haepari.Config{RawHome: controller.Home}), haepari.NewClient(haepari.Config{RawHome: controller.Home})
+	session, _ := domain.ParseSessionID("s_019f596a-cf80-7c67-b265-f37053d51ccf")
+	run1, _ := domain.ParseRunID("r_019f596a-cfe4-7c9c-b82e-7149158243ba")
+	run2, _ := domain.ParseRunID("r_019f596a-cf80-7c67-b265-f37053d51ccf")
+	payload1, _ := ports.NewReviewLockRequestPayload(session, run1, nil)
+	payload2, _ := ports.NewReviewLockRequestPayload(session, run2, nil)
+	if requests := controller.Requests(); len(requests) != 0 {
+		t.Fatalf("new controller requests = %+v", requests)
+	}
+	grant, err := first.Acquire(ctx, payload1.CanonicalJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Acquire(ctx, payload2.CanonicalJSON); err != nil {
+		t.Fatal(err)
+	}
+	requests := controller.Requests()
+	want := []haeparifixture.Request{
+		{RequestKey: "mulgae-" + run1.String(), Holder: "mulgae:" + session.String() + ":" + run1.String(), State: "granted"},
+		{RequestKey: "mulgae-" + run2.String(), Holder: "mulgae:" + session.String() + ":" + run2.String(), State: "queued"},
+	}
+	if len(requests) != len(want) || requests[0] != want[0] || requests[1] != want[1] {
+		t.Fatalf("requests = %+v, want %+v", requests, want)
+	}
+	requests[0].Holder = "mutated"
+	if controller.Requests()[0].Holder != want[0].Holder {
+		t.Fatal("Requests returned shared state")
+	}
+	if _, err := first.Release(ctx, grant.Current.GrantID); err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.Requests()[0].State; got != "released" {
+		t.Fatalf("released request state = %q", got)
+	}
+}

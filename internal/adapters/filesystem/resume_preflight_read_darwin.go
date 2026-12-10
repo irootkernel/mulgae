@@ -15,6 +15,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// errPublicationLockAppeared reports that a writer created the store lock
+// during a lockless read, so the read must be repeated under that lock.
+var errPublicationLockAppeared = errors.New("publication lock appeared during preflight")
+
 // ResumePreflightStore exposes only verified reads under one existing lock or
 // a confirmed lockless observation. It never invokes publication repair.
 type ResumePreflightStore struct {
@@ -60,7 +64,7 @@ func (store *PublicationStore) WithResumePreflightStore(ctx context.Context, roo
 	}
 	appeared, err := openExistingResumeLock(ctx, root)
 	if appeared != nil {
-		return errors.Join(appeared.Release(), errors.New("publication lock appeared during preflight"))
+		return errors.Join(appeared.Release(), errPublicationLockAppeared)
 	}
 	if err != nil {
 		return err

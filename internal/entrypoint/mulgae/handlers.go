@@ -57,6 +57,9 @@ func applicationCommandHandlers() map[app.CommandName]applicationCommandHandler 
 		app.CommandContext: func(application *Application, ctx context.Context, invocation Invocation, root string) execution {
 			return application.handleContext(ctx, invocation, root)
 		},
+		app.CommandRuns: func(application *Application, ctx context.Context, invocation Invocation, root string) execution {
+			return application.handleRuns(ctx, invocation, root)
+		},
 		app.CommandHelp: func(application *Application, ctx context.Context, invocation Invocation, _ string) execution {
 			return application.handleHelp(ctx, invocation)
 		},

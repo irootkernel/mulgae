@@ -4,9 +4,11 @@ package gittarget
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -35,6 +37,93 @@ func (ProjectBindingObserver) ObserveProjectBinding(ctx context.Context, root po
 		return nil, err
 	}
 	return lease, nil
+}
+
+// ObserveEnclosingCommonDirectory serves a root that has no Git entry of its
+// own, such as a directory nested in a worktree. It pins the root as a non-Git
+// directory, then walks the root's ancestors in process. The walk runs no Git
+// process and reads no Git configuration or environment. At each ancestor it
+// checks for a .git entry without following links, and it stops at the first
+// one, at "/", or where the device changes, as Git's default discovery does.
+// The canonical opener then validates that ancestor exactly as a bound root.
+// A root inside a .git directory, a missing repository, and an unsafe or
+// invalid one all report false: unknown, never a wrong repository.
+func (ProjectBindingObserver) ObserveEnclosingCommonDirectory(ctx context.Context, root ports.AnchoredRoot) (ports.AnchoredRoot, bool, error) {
+	if ctx == nil || !root.Valid() {
+		return ports.AnchoredRoot{}, false, fmt.Errorf("project identity: invalid request")
+	}
+	if err := ctx.Err(); err != nil {
+		return ports.AnchoredRoot{}, false, err
+	}
+	lease, err := OpenUnboundWorkspaceRoot(ctx, root)
+	if err != nil {
+		return ports.AnchoredRoot{}, false, err
+	}
+	common, found, walkErr := enclosingCommonDirectory(ctx, root.String())
+	if err := errors.Join(walkErr, lease.Revalidate(ctx), lease.Close()); err != nil {
+		return ports.AnchoredRoot{}, false, err
+	}
+	return common, found, nil
+}
+
+func enclosingCommonDirectory(ctx context.Context, root string) (ports.AnchoredRoot, bool, error) {
+	var rootStat unix.Stat_t
+	if err := unix.Lstat(root, &rootStat); err != nil {
+		return ports.AnchoredRoot{}, false, nil
+	}
+	// A root with its own .git entry is a worktree root whose binding
+	// failed validation: that is unsafe metadata, never a nested root.
+	var own unix.Stat_t
+	if err := unix.Fstatat(unix.AT_FDCWD, filepath.Join(root, ".git"), &own, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+		return ports.AnchoredRoot{}, false, fmt.Errorf("project identity: root Git metadata is unsafe")
+	} else if !errors.Is(err, unix.ENOENT) {
+		return ports.AnchoredRoot{}, false, fmt.Errorf("project identity: root Git metadata: %w", err)
+	}
+	for current := root; current != "/"; {
+		if err := ctx.Err(); err != nil {
+			return ports.AnchoredRoot{}, false, err
+		}
+		ancestor := filepath.Dir(current)
+		var stat unix.Stat_t
+		if err := unix.Lstat(ancestor, &stat); err != nil || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Dev != rootStat.Dev {
+			return ports.AnchoredRoot{}, false, nil
+		}
+		var entry unix.Stat_t
+		err := unix.Fstatat(unix.AT_FDCWD, filepath.Join(ancestor, ".git"), &entry, unix.AT_SYMLINK_NOFOLLOW)
+		if errors.Is(err, unix.ENOENT) {
+			current = ancestor
+			continue
+		}
+		if err != nil {
+			return ports.AnchoredRoot{}, false, nil
+		}
+		return enclosingRepositoryAt(ancestor, root, stat)
+	}
+	return ports.AnchoredRoot{}, false, nil
+}
+
+func enclosingRepositoryAt(ancestor, root string, expected unix.Stat_t) (ports.AnchoredRoot, bool, error) {
+	relative, err := filepath.Rel(ancestor, root)
+	if err != nil {
+		return ports.AnchoredRoot{}, false, nil
+	}
+	for _, component := range strings.Split(relative, string(filepath.Separator)) {
+		if strings.EqualFold(component, ".git") {
+			return ports.AnchoredRoot{}, false, nil
+		}
+	}
+	lease, err := openProjectBinding(ancestor)
+	if err != nil {
+		return ports.AnchoredRoot{}, false, nil
+	}
+	observation := lease.observation
+	if err := lease.Close(); err != nil {
+		return ports.AnchoredRoot{}, false, nil
+	}
+	if observation.RootIdentity.Device != uint64(expected.Dev) || observation.RootIdentity.Inode != expected.Ino {
+		return ports.AnchoredRoot{}, false, nil
+	}
+	return observation.CommonDirectory, true, nil
 }
 
 type projectBindingLease struct {

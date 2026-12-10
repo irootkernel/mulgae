@@ -14,6 +14,12 @@ This file records concise shipped outcomes and the planned next stable release.
   `--project-root` with the canonical absolute root. A relative, non-canonical,
   symlinked (alias spelling), missing, or non-directory root is a usage error
   (exit 2). Output is unchanged and never contains the root.
+- List a project's published and diagnostic-only runs, newest first, with
+  `mulgae runs list`. Each page carries target anchors, run and parent refs, the
+  project ref and binding, `omitted_count` for entries it cannot read, a keyset
+  cursor, and a revision. It needs only `PATH` and writes nothing. Command-result
+  v27 gains an additive `runs` variant; existing commands and MCP `list_runs`
+  are unchanged.
 
 ### Changed
 

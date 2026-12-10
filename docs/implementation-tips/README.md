@@ -462,6 +462,94 @@ OS dependencies. Current architecture tests complement this inspection; they
 do not replace it. Keep both shared-leaf import allowlists and the historical
 corpus unchanged.
 
+## Cockpit observation read cost
+
+`TASK-112` measured the reads that a cockpit observer polls. The harness is
+`test/e2e/read_cost_measure_test.go` (build tag `readcost`):
+
+```bash
+env -u HAEPARI_HOME -u HAEPARI_LOCK_GRANT -u HAEPARI_PARENT_CONTEXT \
+  PATH="<isolated haepari dir>:$PATH" \
+  ./dev go test -tags readcost -timeout 60m -count=1 \
+  -run '^TestReadCostMeasurement$' -v ./test/e2e
+```
+
+Each invocation runs the built binary under `env -i PATH=/usr/bin:/bin` from a
+new temporary directory with `--project-root`. Each gets five warm-up runs and
+thirty measured runs. CPU is the child's `ru_utime + ru_stime`. Percentiles are
+nearest-rank.
+
+- Population A: 120 offline reviews through the fake ZCode provider and the
+  Haepari fixture. It has 95 committed runs across every target kind (5 of them
+  incomplete), 5 live composites, and 10 failed, 5 cancelled, and 5 stale
+  running diagnostic-only runs.
+- Population B: A plus 1,000 older failed diagnostic-only runs written through
+  the production runtime-diagnostics writer.
+- Population C0: the `composite-legacy-v1` corpus case, which has a historical
+  composite, a rerun child, and their source.
+- Population C: C0 plus 1,000 empty valid publication sessions.
+
+Context: Apple M5 Pro, macOS 27.0.1, APFS on an internal case-insensitive
+volume, and the binary built from the `TASK-112` candidate. The machine was
+shared, with load averages of about 9 to 13 before and after each population.
+Fake-provider artifacts average 42,833 bytes per row. Verification cost grows
+with artifact bytes, so real reviews cost more per row.
+
+| Invocation | A CPU p50 / p95 ms | B CPU p50 / p95 ms | A wall p50 / p95 ms |
+|---|---|---|---|
+| `runs list`, project without `.mulgae` (fixed cost) | 1,227 / 1,749 | n/a | 898 / 1,568 |
+| `status --run`, committed | 1,435 / 1,551 | 1,307 / 1,427 | 1,041 / 1,259 |
+| `status --run`, live composite (exit 10, see below) | 1,366 / 1,493 | 1,365 / 1,477 | 973 / 1,107 |
+| `status --run`, running diagnostic | 1,335 / 1,409 | 1,375 / 1,485 | 935 / 1,068 |
+| `runs list --limit 20`, first page | 1,389 / 1,561 | 1,456 / 1,641 | 1,003 / 1,229 |
+| `runs list --limit 20`, cursor page | 1,558 / 1,689 | 1,787 / 1,937 | 1,162 / 1,362 |
+| `runs list --limit 100` | 2,295 / 2,423 | 2,591 / 2,987 | 1,801 / 1,946 |
+| `runs list --context-ref` (no match, reads every candidate) | 2,692 / 3,104 | 2,925 / 3,224 | 2,206 / 2,760 |
+
+- Every Mulgae read process spends about 1.2 seconds of CPU before it reads a
+  run. `context` on an empty Git root costs the same, and `version` costs 12
+  ms, so the cost lies in the read commands' shared setup, not in the listing.
+- Above that fixed cost, one verified publication row costs 11.3 ms (A,
+  `--limit 100` minus `--limit 20`, p50). Enumeration costs 66.8 ms per 1,000
+  entries (B minus A, first page, p50). A non-matching `--context-ref` filter
+  reads every candidate.
+- On C, a `status` lineage hop scans every session. One hop costs 8.4 ms of CPU
+  per 1,000 sessions (the source run, C minus C0, p50). The historical
+  composite's `status` gained 203 ms (about 24 hops) and the rerun child's 152
+  ms (about 18 hops). `runs list --limit 100` on C gained 101 ms for its three
+  rows, and its p95 was 1,303 ms wall and 1,618 ms CPU.
+- `status --run` on a live composite exits 10 both before this change and
+  after it. The v27 `status` result has `additionalProperties: false`, and
+  only the committed branch declares `composite_attempts`, so output validation
+  rejects every live-composite status. The read runs in full before
+  validation, so its cost stands.
+
+The budget allows one poll at most 2% of one core at its cadence: `status` at
+most 200 ms at 10 seconds, and `runs list` at most 600 ms at 30 seconds. Every
+measured read exceeds its budget at A (N = 120), because the fixed cost alone
+exceeds both. No run count meets the budget, so no crossing N exists. Without
+the fixed cost, the unfiltered first page would grow by 0.067 ms per entry,
+and the filtered page would already exceed 600 ms at A.
+
+The observer cadence stays as the Aquarium interface set defines it. The
+excess comes from the fixed read-command setup cost that every read shares, so
+reducing that cost is separate work.
+
+### Haepari queue and holder join
+
+A review allocates its run and opens runtime diagnostics with `running` before
+it requests the Haepari review lock. While it is queued, `runs list` shows it
+as a diagnostic row with `run_state: running`, `role_path_total`,
+`role_path_completed`, and `role_path_failed` of 0, and `last_seq` 0. The row
+cannot tell a queued review from an executing one. Only the holder join can:
+Gul matches a queued Haepari request to a row by
+`holder == "mulgae:" + session_id + ":" + run_id`. The holder is fixed when
+the request is created and kept through replay and controller restart.
+`TestIntegrationIsolatedReleaseFixtureRunsListHaepariQueue` checks it with the
+Haepari fixture, and the `haepari_evidence` harness
+(`TestHaepariQueueEvidence`) records it against an isolated Haepari v0.1.1
+controller.
+
 ## Ownership checks
 
 The architecture checks cover dependency direction, the canonical request

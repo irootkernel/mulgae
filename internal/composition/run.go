@@ -205,6 +205,11 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		writeDiagnostic(stderr, "mulgae: project context is unavailable\n")
 		return 10
 	}
+	runsLister, err := runstatus.NewLister(projectContexts, filesystem.NewRunListing(), publicationStore, runstatus.NewPublicationListingQueries(queryService), diagnosticQueries)
+	if err != nil {
+		writeDiagnostic(stderr, "mulgae: runs listing is unavailable\n")
+		return 10
+	}
 	application, err := mulgae.NewApplication(mulgae.Dependencies{
 		NewLocalDoctor:          doctor.NewLocalService,
 		DoctorPlatform:          doctor.LocalPlatformEvidence{Cell: runtime.GOOS + "-" + runtime.GOARCH, Native: runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"},
@@ -233,6 +238,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		ReviewRuns:         reviewRuns,
 		PublicationQueries: publicationQueries,
 		DiagnosticQueries:  diagnosticQueries,
+		RunsLister:         runsLister,
 		PublicationReports: publicationReports,
 		Retention:          g008Dependencies.Retention,
 		Exports:            g008Dependencies.Exports,

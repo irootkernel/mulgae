@@ -30,9 +30,10 @@ commands, `runs list`, the additive `--output aquarium-json` mode, the
 [decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)
 gives the rationale. The explicit project root on `status`, `inspect`,
 `findings`, `read-finding`, `read-report`, and `context` is implemented as
-[Read-only project context](#read-only-project-context) describes. The other
-requirements are unimplemented, and the sections below stay authoritative for
-current behavior until the owning Task lands.
+[Read-only project context](#read-only-project-context) describes, and
+`runs list` as [Run listing](#run-listing) describes. The other requirements
+are unimplemented, and the sections below stay authoritative for current
+behavior until the owning Task lands.
 
 Historical ordinary, child, composite, failed and no-change artifacts retain
 their schemas and integrity rules. Historical sections below describe retained
@@ -1435,6 +1436,165 @@ binding remains unavailable for that server; creating a repository afterward
 does not retarget it. Lookup reads only directory and Git-location metadata,
 without configuration, credentials, provider discovery, capture, or writes.
 
+## Run listing
+
+`mulgae runs list [--project-root ROOT] [--limit N] [--cursor CURSOR]
+[--context-ref REF] [--output human|json]` returns one page of the project's
+published and diagnostic-only runs, newest first. `--limit` accepts 1 through
+100 and defaults to 20. `--context-ref` is given at most once. It must match
+`^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$`,
+the interface set's §7.1 grammar, within 256 bytes. A malformed limit or ref, an unknown or repeated flag, and a rejected
+`--project-root` are usage failures before any request is created: exit 2, the
+human usage message on stderr, and no command-result document. No output
+repeats the ref. `--project-root` follows
+[Read-only project context](#read-only-project-context). The command needs only
+`PATH`, runs from any working directory, starts no provider or Haepari process,
+and writes nothing. MCP `list_runs` is unchanged.
+
+The command-result v27 `runs` variant echoes `request_id`, `command`,
+`output_format`, the normalized `limit`, and `cursor` as received, or null when
+absent. The echo is the JSON encoding of the received argument, so invalid
+UTF-8 becomes U+FFFD and two different invalid values can echo alike; every such
+value fails as `cursor_invalid`. The echo never holds `--context-ref` or
+`--project-root`. The result holds `project_ref`, `project_binding`, `runs[]`,
+`omitted_count`, `next_cursor`, and `revision`. A failure sets all six to null
+and exits 2 (cursor), 7 (artifact), 8 (security), 9 (cancellation), or 10
+(internal).
+
+**Sources.** The listing reads publication sessions (`.mulgae/s_*/r_*`) and
+runtime diagnostics (`.mulgae/diagnostics/s_*/r_*`) and ignores every other
+name. A missing `.mulgae` gives an empty page and creates nothing. An unsafe or
+non-directory `.mulgae` fails with exit 7. Candidates are grouped by `run_id`
+and classified with the presence rule that `status` uses. In each session, a
+valid, identity-matching `manifest.json`, or else `recovery/manifest.json`, is a
+present record.
+
+- Exactly one present record gives a publication row (`kind: status_read`,
+  `diagnostic_only: false`).
+- No present record and exactly one diagnostic record give a diagnostic row
+  (`kind: diagnostic_status_read`, `diagnostic_only: true`). A run whose
+  publication has not committed its manifest is in this case, as for
+  `status`.
+- A present publication beside a diagnostic record of the same run in another
+  session gives the publication row; the other record counts as omitted.
+
+**Rows.** Every row carries the 25 members listed under
+[Observation documents](#observation-documents). An unknown value is null,
+never zero or `""`.
+
+| Members | Publication row | Diagnostic row |
+|---|---|---|
+| `run_id`, `session_id`, `run_ref` | The run; `run_ref` is `aq:mulgae:run:<run_id>` | Same |
+| `run_state`, `publication_status` | As `status` returns them | The recorded runtime `state`; null |
+| `coverage_status`, `content_verdict`, `ci_decision` | `status`'s values for a committed run; otherwise null | null |
+| `run_type`, `selected_roles` | The verified review, or a verified recovery document; otherwise null | null; the recorded roles |
+| `started_at`, `completed_at` | The committed manifest's values when recorded; otherwise companion values | The recorded runtime values |
+| `updated_at`, `last_seq`, `role_path_*` | Companion values | The recorded runtime values |
+| `scope`, `base_oid`, `head_oid`, `head_state` | [Target anchors](#target-anchors) from a verified live source; otherwise null and `unknown` | null and `unknown` |
+| `parent_run_id`, `parent_run_ref` | A committed live composite's `live_composition.parent`; otherwise null | null |
+
+Companion values come from the run's runtime status in the publication's own
+session. They are non-authoritative and listing-owned: `status` does not report
+them for a publication. When that status is absent, unreadable, a v1 record, or
+held by another session, the companion members are null and the row stays.
+Runtime run status v2 through v4 records no anchors or parent, so diagnostic
+rows report `unknown` and null until `TASK-114` adds them. A diagnostic
+`run_state` is passed through: Mulgae records `running` at diagnostic open and
+`failed` or `cancelled` at a terminal transition.
+
+**Omitted entries.** `omitted_count` counts entries the listing cannot show:
+
+- a malformed or unsafe `s_` or `r_` name, or a session directory that cannot
+  be listed (counted on the first page only);
+- a run with a presence error under any session, two or more present
+  publication records, or two or more diagnostic records;
+- a run directory with no record in either namespace, and a diagnostic run
+  directory without a readable v2 through v4 `status.json`;
+- a publication that fails its verified read: corrupt, verification failure,
+  retired provider artifacts, directly or through a lineage source, and a live
+  composite whose resume settlement is pending (see below).
+
+A run counts once however many sessions hold it. A positioned entry counts on
+the page whose scanned range covers it, so a full paging of a static tree
+counts each entry once. A record that disappears between enumeration and its
+read is dropped, not counted. Unreadable entries still count under
+`--context-ref`, because their refs cannot be known.
+
+**Where the listing differs from `status`.** Each `run_id` is read through a
+read-only run view. It takes a shared lock only when `store/locks/store.lock`
+already exists, and otherwise reads without a lock and revalidates the root. It
+never creates a lock file, `.mulgae`, or a diagnostic file, and it never adopts
+an in-flight publication. As a result:
+
+- During an in-flight publication, a row can show the state before adoption
+  that a later `status` adopts.
+- A resume that exits between installing its publication and settling it
+  leaves a live composite that `status` adopts once the pin owner is gone. The
+  listing counts it as omitted, and this persists with no process running
+  until a resume settles it. The same holds for a v6 run that `status` adopts
+  without a parsable journal witness.
+- One session directory that cannot be listed makes `status` fail for every
+  run. The listing counts that session once and still reads the others. Lineage
+  retirement checks still resolve sources in the readable sessions; only a
+  lineage source stored inside the unlistable session goes unresolved, as for
+  any source `status` cannot resolve.
+
+**Paging.** Rows sort by `run_id` descending across both namespaces. With
+`--context-ref`, only rows whose recorded refs contain the value exactly are
+kept. No record version readable today records refs, so no row matches until
+`TASK-114`, and a non-matching filter reads every candidate. `next_cursor` is
+the last row's keyset position when the page is full and a candidate remains;
+otherwise it is null. A run created during paging sorts first and appears only
+on a fresh first page; later pages neither repeat nor skip rows. A run whose
+writer's clock lags can sort below a returned position and be missed by that
+pass.
+
+The cursor implements [Runs cursor](#runs-cursor). Its payload is
+`{"v":1,"query_kind":"runs","project_binding":…,"last_run_id":…}`, and its
+digest is the SHA-256 of `mulgae-runs-cursor`, a zero byte, and the payload.
+After root admission and before any run record is read, the decoder checks
+length (at most 4,096 bytes), structure, version, payload, and then binding, as
+that section orders them. An empty, malformed, or tampered cursor is
+`cursor_invalid` ("The runs cursor is not valid; omit --cursor to start from
+the first page."). Another integer version or another project's binding is
+`cursor_mismatch` ("The runs cursor belongs to another project or version;
+restart paging without --cursor."). Both exit 2 with a v27 envelope that quotes
+no value. Two roots whose binding is null accept each other's cursors; only a
+position transfers. The `revision` implements
+[Source revision](#source-revision) with the domain tag
+`mulgae.runs-list/v1` and the selectors `limit` and `cursor`.
+
+**Project identity.** At a Git worktree root, `project_binding` is the
+`context` binding and `project_ref` is `aq:git:repo:` followed by the SHA-256 of
+the `F_GETPATH`-resolved common Git directory from the same observation. At a
+root without its own `.git` entry, the listing walks the root's ancestors in
+process, without running Git or reading Git configuration, and stops at the
+first `.git` entry, at `/`, or at a device boundary. When it finds a valid,
+safe repository there, `project_ref` names that repository's common directory
+and `project_binding` is null, because the root is not a worktree root. This
+refines the planned rule that the ref comes "from that same binding
+observation" ([Project root and project ref](#project-root-and-project-ref)),
+as §7.3 allows. A submodule is its own project. Outside any worktree, or when
+the enclosing repository is unsafe or invalid, both are null. A `.git` entry at
+the root that fails validation is security exit 8. A linked worktree has the
+same `project_ref` as its main worktree and a different `project_binding`.
+
+**Human output.** The first line is `project: <project_ref>` or
+`project: unknown`. Each row prints `<run_id> <run_state|-> <publication_status|diagnostic> <scope|-> <updated_at|->`,
+with ` diagnostic-only` appended for a diagnostic row. The last lines are
+`omitted: <n>` and, when present, `next cursor: <token>`. Human output prints
+no path, no `project_binding`, and no ref other than `project_ref`. The
+`next cursor` token is the opaque `next_cursor` value.
+
+**Queued reviews.** A review allocates its run and records runtime status
+`running` before it requests the Haepari review lock. While it waits in the
+queue, it is a diagnostic row with `run_state: running`, `role_path_total`,
+`role_path_completed`, and `role_path_failed` of 0, and `last_seq` 0. The row
+alone cannot tell a queued review from an executing one. An observer joins a
+queued Haepari request to its row by
+`holder == "mulgae:" + session_id + ":" + run_id`. The holder is fixed when the
+request is created and kept through lock replay and controller restart.
+
 ## Preflight-bound review admission
 
 Ordinary preflight reports project binding, configuration and source identity,
@@ -2182,4 +2342,6 @@ it. A separate same-user observer follows §6.8:
   `publication_receipt`, with `findings --limit` at most 100.
 - `read-finding` and `read-report` only for a Mac-local view.
 
-`TASK-112` measures the cost of these reads.
+`TASK-112` measured these reads against a budget of 2% of one core per poll;
+[Cockpit observation read cost](../implementation-tips/README.md#cockpit-observation-read-cost)
+records the results.

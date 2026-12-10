@@ -220,47 +220,13 @@ func (store *PublicationStore) resolveRunLocked(ctx context.Context, request por
 			if err != nil {
 				return ports.PublicationRun{}, fmt.Errorf("resolve publication run: scope: %w", err)
 			}
-			manifest, err := readPublicationFile(request.Root(), publicationManifestPath(run), request.MaxReadBytes())
-			if errors.Is(err, errPublicationAbsent) {
-				path := mustPublicationSafePath(artifactwire.RunPath(sessionName, runName, artifactwire.RecoveryManifestPath))
-				recovery, recoveryErr := readPublicationFile(request.Root(), path, request.MaxReadBytes())
-				if errors.Is(recoveryErr, errPublicationAbsent) {
-					continue
-				}
-				if recoveryErr != nil {
-					return ports.PublicationRun{}, fmt.Errorf("resolve recovery run: manifest: %w", recoveryErr)
-				}
-				schema, schemaErr := ports.ParseAssetID(artifactwire.RunRecoveryV1Schema)
-				if schemaErr != nil {
-					return ports.PublicationRun{}, schemaErr
-				}
-				if schemaErr := store.validatePublicationSchema(ctx, schema, recovery.bytes); schemaErr != nil {
-					return ports.PublicationRun{}, fmt.Errorf("resolve recovery run: manifest schema: %w", schemaErr)
-				}
-				var identity struct {
-					SessionID string `json:"session_id"`
-					RunID     string `json:"run_id"`
-				}
-				if json.Unmarshal(recovery.bytes, &identity) != nil || identity.SessionID != sessionName || identity.RunID != runName {
-					return ports.PublicationRun{}, errors.New("resolve recovery run: manifest identity mismatch")
-				}
+			present, err := store.publicationRunPresence(ctx, run, request.MaxReadBytes())
+			if err != nil {
+				return ports.PublicationRun{}, err
+			}
+			if present {
 				matches = append(matches, run)
-				continue
 			}
-			if err != nil {
-				return ports.PublicationRun{}, fmt.Errorf("resolve publication run: manifest: %w", err)
-			}
-			if err := store.validatePublicationSchema(ctx, store.manifestSchema, manifest.bytes); err != nil {
-				return ports.PublicationRun{}, fmt.Errorf("resolve publication run: manifest schema: %w", err)
-			}
-			facts, err := parsePublicationManifestFacts(manifest.bytes)
-			if err != nil {
-				return ports.PublicationRun{}, fmt.Errorf("resolve publication run: manifest wire: %w", err)
-			}
-			if facts.sessionID != sessionID.String() || facts.runID != request.RunID().String() {
-				return ports.PublicationRun{}, errors.New("resolve publication run: manifest identity mismatch")
-			}
-			matches = append(matches, run)
 		}
 	}
 	if len(matches) == 0 {
@@ -270,6 +236,54 @@ func (store *PublicationStore) resolveRunLocked(ctx context.Context, request por
 		return ports.PublicationRun{}, errors.New("resolve publication run: multiple matching runs")
 	}
 	return matches[0], nil
+}
+
+// publicationRunPresence applies resolveRunLocked's per-run rule to one session
+// directory of run: a schema-valid, identity-matching manifest.json, or else a
+// schema-valid, identity-matching recovery/manifest.json, makes it a present
+// record. With neither file it is absent. Any other read is a presence error.
+func (store *PublicationStore) publicationRunPresence(ctx context.Context, run ports.PublicationRun, maxReadBytes int64) (bool, error) {
+	sessionName, runName := run.SessionID().String(), run.RunID().String()
+	manifest, err := readPublicationFile(run.Root(), publicationManifestPath(run), maxReadBytes)
+	if errors.Is(err, errPublicationAbsent) {
+		path := mustPublicationSafePath(artifactwire.RunPath(sessionName, runName, artifactwire.RecoveryManifestPath))
+		recovery, recoveryErr := readPublicationFile(run.Root(), path, maxReadBytes)
+		if errors.Is(recoveryErr, errPublicationAbsent) {
+			return false, nil
+		}
+		if recoveryErr != nil {
+			return false, fmt.Errorf("resolve recovery run: manifest: %w", recoveryErr)
+		}
+		schema, schemaErr := ports.ParseAssetID(artifactwire.RunRecoveryV1Schema)
+		if schemaErr != nil {
+			return false, schemaErr
+		}
+		if schemaErr := store.validatePublicationSchema(ctx, schema, recovery.bytes); schemaErr != nil {
+			return false, fmt.Errorf("resolve recovery run: manifest schema: %w", schemaErr)
+		}
+		var identity struct {
+			SessionID string `json:"session_id"`
+			RunID     string `json:"run_id"`
+		}
+		if json.Unmarshal(recovery.bytes, &identity) != nil || identity.SessionID != sessionName || identity.RunID != runName {
+			return false, errors.New("resolve recovery run: manifest identity mismatch")
+		}
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("resolve publication run: manifest: %w", err)
+	}
+	if err := store.validatePublicationSchema(ctx, store.manifestSchema, manifest.bytes); err != nil {
+		return false, fmt.Errorf("resolve publication run: manifest schema: %w", err)
+	}
+	facts, err := parsePublicationManifestFacts(manifest.bytes)
+	if err != nil {
+		return false, fmt.Errorf("resolve publication run: manifest wire: %w", err)
+	}
+	if facts.sessionID != sessionName || facts.runID != runName {
+		return false, errors.New("resolve publication run: manifest identity mismatch")
+	}
+	return true, nil
 }
 
 func (store *PublicationStore) ObserveRun(ctx context.Context, request ports.ObserveRunRequest) (ports.PublicationObservation, error) {

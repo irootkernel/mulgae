@@ -13,7 +13,7 @@ import (
 const commandResultContractURI = "https://mulgae.local/schemas/" + commandResultSchemaVersion + ".schema.json"
 
 const commandRequestPointerPrefix = commandResultContractURI + "#/$defs/requests/"
-const fixedCommandSpecCount = 19
+const fixedCommandSpecCount = 20
 
 const (
 	failedRunRecoveryContractURI        = artifactwire.RunRecoveryV1Schema
@@ -119,6 +119,7 @@ func canonicalCommandSpecs() []CommandSpec {
 		newCommandSpec(app.CommandExport, "internal/app/export", "ExportRedactedRun", []string{exportManifestContractURI, commandResultContractURI}, []app.ExitCode{app.ExitCodeUsage, app.ExitCodeArtifact, app.ExitCodeSecurity}),
 		newCommandSpec(app.CommandHelp, "internal/app/help", "RenderHelp", []string{commandResultContractURI}, []app.ExitCode{app.ExitCodeUsage}),
 		newCommandSpec(app.CommandContext, "internal/app/query", "ReadProjectContext", []string{commandResultContractURI}, []app.ExitCode{app.ExitCodeUsage, app.ExitCodeSecurity, app.ExitCodeCancellation, app.ExitCodeInternal}),
+		newCommandSpec(app.CommandRuns, "internal/app/runstatus", "ListRuns", []string{commandResultContractURI}, []app.ExitCode{app.ExitCodeUsage, app.ExitCodeArtifact, app.ExitCodeSecurity, app.ExitCodeCancellation, app.ExitCodeInternal}),
 	}
 }
 

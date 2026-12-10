@@ -115,6 +115,17 @@ symlinked alias spelling, including one through a symlinked parent such as
 volume is admitted. These reads never output the root, and
 `mulgae mcp --project-root` keeps alias canonicalization.
 
+`runs list` needs only `PATH`. It reads no Haepari state or variable, starts no
+provider, and creates nothing: no `.mulgae`, lock file, or diagnostic file. It
+reads each run through a read-only run view that takes a shared lock only on an
+existing lock file and never adopts an in-flight publication. For a root
+without its own `.git` entry, it reads ancestor Git-location metadata only to
+name the enclosing repository in `project_ref`. That walk runs in process,
+reads no Git configuration or environment, and applies the binding observer's
+descriptor, owner, and mode checks; an unsafe or invalid repository leaves the
+ref null. Native output, stderr, cursors, and revisions never contain the root,
+a path, or the `--context-ref` value.
+
 ## Provider isolation
 
 Default setup and inspection are non-live. `doctor` may execute only the exact

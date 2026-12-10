@@ -131,6 +131,7 @@ type Dependencies struct {
 	Heartbeats              HeartbeatService
 	PublicationQueries      runstatus.PublicationQueries
 	DiagnosticQueries       ports.RuntimeDiagnosticQuery
+	RunsLister              *runstatus.Lister
 	PublicationReports      appreport.PublicationReportService
 	ReviewRuns              reviewrun.RunService
 	Retention               RetentionService
@@ -164,6 +165,7 @@ type Application struct {
 	heartbeats              HeartbeatService
 	publicationQueries      runstatus.PublicationQueries
 	diagnosticQueries       ports.RuntimeDiagnosticQuery
+	runsLister              *runstatus.Lister
 	publicationReports      appreport.PublicationReportService
 	reviewRuns              reviewrun.RunService
 	retention               RetentionService
@@ -338,6 +340,7 @@ func newApplication(
 		heartbeats:              dependencies.Heartbeats,
 		publicationQueries:      dependencies.PublicationQueries,
 		diagnosticQueries:       dependencies.DiagnosticQueries,
+		runsLister:              dependencies.RunsLister,
 		publicationReports:      dependencies.PublicationReports,
 		reviewRuns:              dependencies.ReviewRuns,
 		retention:               dependencies.Retention,
@@ -756,6 +759,8 @@ func failureResultJSON(invocation Invocation) ([]byte, error) {
 	switch invocation.Command() {
 	case app.CommandContext:
 		return []byte(`{"project_binding":null,"capabilities":null}`), nil
+	case app.CommandRuns:
+		return []byte(`{"project_ref":null,"project_binding":null,"runs":null,"omitted_count":null,"next_cursor":null,"revision":null}`), nil
 	case app.CommandHelp:
 		request, available := invocation.Help()
 		if !available {
@@ -919,6 +924,11 @@ func executionFailureFor(command app.CommandName, err error, fallback domain.Fai
 		return &executionFailure{class: domain.FailureConfiguration, code: code, message: "Review admission rejected the request.", humanMessage: "mulgae: " + code, stage: "review.admission", exit: app.ExitCodeUsage, retryable: false, hasRetryable: true, recommendedNextCommand: "repeat preflight for the intended project and request"}
 	}
 	var readError appquery.ReadContractError
+	if command == app.CommandRuns && errors.As(err, &readError) && reducedFailureClass(err, domain.FailureConfiguration) == domain.FailureConfiguration {
+		if failure := runsCursorFailure(readError); failure != nil {
+			return failure
+		}
+	}
 	if errors.As(err, &readError) && reducedFailureClass(err, domain.FailureConfiguration) == domain.FailureConfiguration {
 		return &executionFailure{class: domain.FailureConfiguration, code: readError.Error(), message: "The verified read selectors no longer match the publication.", humanMessage: "mulgae: " + readError.Error(), stage: "query", exit: app.ExitCodeUsage, retryable: false, hasRetryable: true}
 	}
@@ -1238,6 +1248,7 @@ func requestedExit(class domain.FailureClass) app.ExitCode {
 func permittedFailureExit(command app.CommandName, requested app.ExitCode) bool {
 	allowed := map[app.CommandName]map[app.ExitCode]bool{
 		app.CommandContext:     {app.ExitCodeUsage: true, app.ExitCodeSecurity: true, app.ExitCodeCancellation: true, app.ExitCodeInternal: true},
+		app.CommandRuns:        {app.ExitCodeUsage: true, app.ExitCodeArtifact: true, app.ExitCodeSecurity: true, app.ExitCodeCancellation: true, app.ExitCodeInternal: true},
 		app.CommandInit:        {app.ExitCodeUsage: true, app.ExitCodeReadiness: true, app.ExitCodeArtifact: true, app.ExitCodeSecurity: true, app.ExitCodeCancellation: true, app.ExitCodeInternal: true},
 		app.CommandDoctor:      {app.ExitCodeUsage: true, app.ExitCodeReadiness: true, app.ExitCodeArtifact: true, app.ExitCodeSecurity: true, app.ExitCodeCancellation: true},
 		app.CommandStatus:      {app.ExitCodeUsage: true, app.ExitCodeArtifact: true, app.ExitCodeSecurity: true, app.ExitCodeCancellation: true, app.ExitCodeInternal: true},

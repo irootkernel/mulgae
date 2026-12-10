@@ -76,6 +76,8 @@ func Parse(arguments []string, defaultProjectRoot, requestID string) (Invocation
 	switch command {
 	case app.CommandContext:
 		return parseContext(remaining, requestID)
+	case app.CommandRuns:
+		return parseRuns(remaining, requestID)
 	case app.CommandHelp:
 		return parseHelp(remaining, requestID)
 	case app.CommandInit:
@@ -228,7 +230,8 @@ func parseCommand(value string) (app.CommandName, error) {
 		app.CommandSchema,
 		app.CommandClean,
 		app.CommandExport,
-		app.CommandHelp:
+		app.CommandHelp,
+		app.CommandRuns:
 		return command, nil
 	default:
 		return "", usageError("unknown command")

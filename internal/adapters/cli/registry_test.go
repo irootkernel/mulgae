@@ -38,11 +38,12 @@ func TestCommandSpecsMatchCompleteSOTContract(t *testing.T) {
 		{app.CommandExport, "internal/app/export", "ExportRedactedRun", testCommandResultContractURI + "#/$defs/requests/export", []string{"https://mulgae.local/schemas/mulgae-export-manifest.v2.schema.json", testCommandResultContractURI}, []app.ExitCode{app.ExitCodeUsage, app.ExitCodeArtifact, app.ExitCodeSecurity}},
 		{app.CommandHelp, "internal/app/help", "RenderHelp", testCommandResultContractURI + "#/$defs/requests/help", []string{testCommandResultContractURI}, []app.ExitCode{app.ExitCodeUsage}},
 		{app.CommandContext, "internal/app/query", "ReadProjectContext", testCommandResultContractURI + "#/$defs/requests/context", []string{testCommandResultContractURI}, []app.ExitCode{app.ExitCodeUsage, app.ExitCodeSecurity, app.ExitCodeCancellation, app.ExitCodeInternal}},
+		{app.CommandRuns, "internal/app/runstatus", "ListRuns", testCommandResultContractURI + "#/$defs/requests/runs", []string{testCommandResultContractURI}, []app.ExitCode{app.ExitCodeUsage, app.ExitCodeArtifact, app.ExitCodeSecurity, app.ExitCodeCancellation, app.ExitCodeInternal}},
 	}
 
 	got := CommandSpecs()
-	if len(got) != 19 {
-		t.Fatalf("CommandSpecs length = %d, want 19", len(got))
+	if len(got) != 20 {
+		t.Fatalf("CommandSpecs length = %d, want 20", len(got))
 	}
 	if len(got) != len(want) {
 		t.Fatalf("CommandSpecs length = %d, want %d", len(got), len(want))

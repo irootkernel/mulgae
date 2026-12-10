@@ -383,3 +383,37 @@ func newQualificationDiagnosticTestContext(t *testing.T) (context.Context, *qual
 	prepared.lifecycle.sink = sink
 	return ctx, sink
 }
+
+// TestRuntimeDiagnosticTerminalStates confirms the run_state values a run
+// that never publishes can record: the store installs running first, and every
+// failure decides failed or cancelled. pending, completed and degraded are
+// never recorded for such a run; readers still pass them through.
+func TestRuntimeDiagnosticTerminalStates(t *testing.T) {
+	recorded := map[domain.RunState]bool{}
+	for _, class := range []domain.FailureClass{
+		domain.FailureConfiguration, domain.FailureArtifact, domain.FailureSecurityPolicy, domain.FailureCancelled,
+		domain.FailureProviderUnavailable, domain.FailureInvalidOutput, domain.FailureTimeout, domain.FailureAuthentication,
+		domain.FailureQuota, domain.FailureRateLimit, domain.FailureInternal,
+	} {
+		failure, err := domain.NewFailure("reviewrun.test", class, "terminal", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, parent := range []context.Context{context.Background(), nil} {
+			state, _, _ := runtimeDiagnosticTerminalDecision(parent, Result{}, failure)
+			recorded[state] = true
+		}
+	}
+	state, _, _ := runtimeDiagnosticTerminalDecision(context.Background(), Result{}, errors.New("unclassified"))
+	recorded[state] = true
+	state, _, _ = runtimeDiagnosticTerminalDecision(context.Background(), Result{}, context.Canceled)
+	recorded[state] = true
+	for state := range recorded {
+		if state != domain.RunFailed && state != domain.RunCancelled {
+			t.Fatalf("a failed run recorded %q", state)
+		}
+	}
+	if !recorded[domain.RunFailed] || !recorded[domain.RunCancelled] {
+		t.Fatalf("recorded states = %v, want failed and cancelled", recorded)
+	}
+}

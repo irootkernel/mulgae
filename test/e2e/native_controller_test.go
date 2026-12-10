@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && (vm_qualification || live_e2e)
+//go:build darwin && arm64 && (vm_qualification || live_e2e || haepari_evidence)
 
 package e2e
 

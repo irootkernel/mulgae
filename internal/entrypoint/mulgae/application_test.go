@@ -408,8 +408,8 @@ func TestApplicationCommandHandlersMatchCanonicalRegistry(t *testing.T) {
 	specs := cli.CommandSpecs()
 	handlers := applicationCommandHandlers()
 
-	if len(specs) != 19 {
-		t.Fatalf("canonical registry has %d commands, want 19", len(specs))
+	if len(specs) != 20 {
+		t.Fatalf("canonical registry has %d commands, want 20", len(specs))
 	}
 	if err := validateApplicationCommandHandlers(specs, handlers); err != nil {
 		t.Fatalf("application handler map is not complete: %v", err)

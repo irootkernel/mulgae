@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	"github.com/irootkernel/mulgae/internal/app"
+	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -464,4 +466,221 @@ func equalReason(left, right commandReason) bool {
 		return left.ArtifactURI == nil && right.ArtifactURI == nil
 	}
 	return *left.ArtifactURI == *right.ArtifactURI
+}
+
+const runsSemanticDocument = `{
+  "schema_version": "mulgae-command-result.v27",
+  "command": "runs",
+  "request": {"request_id": "i_019f596a-e201-7a4b-8d76-1cf503a1849e", "command": "runs", "output_format": "json", "limit": 20, "cursor": null},
+  "completed_at": "2026-07-13T03:10:00.123Z",
+  "exit": {"code": 0, "kind": "success"},
+  "reasons": [],
+  "result": {
+    "project_ref": "aq:git:repo:def1d916aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "project_binding": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "runs": [
+      {"run_id": "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2e", "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf", "run_ref": "aq:mulgae:run:r_019f596a-e254-7b6f-93cd-4c67cf3d4b2e",
+       "kind": "status_read", "diagnostic_only": false, "run_state": "completed", "publication_status": "committed", "coverage_status": "complete", "content_verdict": "no_findings", "ci_decision": "pass",
+       "run_type": "rerun", "selected_roles": ["logic"], "role_path_total": 1, "role_path_completed": 1, "role_path_failed": 0, "last_seq": 4,
+       "started_at": "2026-07-13T03:00:00Z", "updated_at": "2026-07-13T03:05:00Z", "completed_at": "2026-07-13T03:05:00Z",
+       "scope": "diff", "base_oid": "1111111111111111111111111111111111111111", "head_oid": "2222222222222222222222222222222222222222", "head_state": "resolved",
+       "parent_run_id": "r_019f596a-cfe4-7c9c-b82e-7149158243ba", "parent_run_ref": "aq:mulgae:run:r_019f596a-cfe4-7c9c-b82e-7149158243ba"},
+      {"run_id": "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2d", "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf", "run_ref": "aq:mulgae:run:r_019f596a-e254-7b6f-93cd-4c67cf3d4b2d",
+       "kind": "diagnostic_status_read", "diagnostic_only": true, "run_state": "failed", "publication_status": null, "coverage_status": null, "content_verdict": null, "ci_decision": null,
+       "run_type": null, "selected_roles": null, "role_path_total": null, "role_path_completed": null, "role_path_failed": null, "last_seq": 2,
+       "started_at": "2026-07-13T02:00:00Z", "updated_at": "2026-07-13T02:01:00Z", "completed_at": null,
+       "scope": null, "base_oid": null, "head_oid": null, "head_state": "unknown", "parent_run_id": null, "parent_run_ref": null},
+      {"run_id": "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2c", "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf", "run_ref": "aq:mulgae:run:r_019f596a-e254-7b6f-93cd-4c67cf3d4b2c",
+       "kind": "status_read", "diagnostic_only": false, "run_state": "degraded", "publication_status": "committed", "coverage_status": "degraded", "content_verdict": "findings_present", "ci_decision": "fail",
+       "run_type": "review", "selected_roles": ["logic", "security"], "role_path_total": 2, "role_path_completed": 1, "role_path_failed": 1, "last_seq": null,
+       "started_at": null, "updated_at": null, "completed_at": "2026-07-13T01:05:00Z",
+       "scope": "workspace", "base_oid": null, "head_oid": null, "head_state": "not_applicable", "parent_run_id": null, "parent_run_ref": null},
+      {"run_id": "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2b", "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf", "run_ref": "aq:mulgae:run:r_019f596a-e254-7b6f-93cd-4c67cf3d4b2b",
+       "kind": "status_read", "diagnostic_only": false, "run_state": "running", "publication_status": "not_published", "coverage_status": null, "content_verdict": null, "ci_decision": null,
+       "run_type": "review", "selected_roles": ["logic"], "role_path_total": null, "role_path_completed": null, "role_path_failed": null, "last_seq": 1,
+       "started_at": "2026-07-13T00:00:00Z", "updated_at": "2026-07-13T00:00:01Z", "completed_at": null,
+       "scope": "stage", "base_oid": null, "head_oid": null, "head_state": "unborn", "parent_run_id": null, "parent_run_ref": null},
+      {"run_id": "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2a", "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf", "run_ref": "aq:mulgae:run:r_019f596a-e254-7b6f-93cd-4c67cf3d4b2a",
+       "kind": "status_read", "diagnostic_only": false, "run_state": null, "publication_status": "committed", "coverage_status": "incomplete", "content_verdict": "reports_only", "ci_decision": null,
+       "run_type": "composite", "selected_roles": ["logic"], "role_path_total": 1, "role_path_completed": 0, "role_path_failed": 1, "last_seq": null,
+       "started_at": null, "updated_at": null, "completed_at": "2026-07-12T23:00:00Z",
+       "scope": "commit", "base_oid": null, "head_oid": null, "head_state": "unknown", "parent_run_id": null, "parent_run_ref": null}
+    ],
+    "omitted_count": 0,
+    "next_cursor": "eyJ2IjoxfQ.0123456789abcdef",
+    "revision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  }
+}`
+
+func runsSemanticValidator(t *testing.T) (*jsonschema.Validator, ports.AssetID) {
+	t.Helper()
+	validator, err := jsonschema.New(context.Background(), builtin.NewCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaID, err := ports.ParseAssetID(commandResultContractURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return validator, schemaID
+}
+
+func runsDocument(t *testing.T) map[string]any {
+	t.Helper()
+	var document map[string]any
+	if err := json.Unmarshal([]byte(runsSemanticDocument), &document); err != nil {
+		t.Fatal(err)
+	}
+	return document
+}
+
+func runsResult(document map[string]any) map[string]any {
+	return document["result"].(map[string]any)
+}
+
+func runsRow(document map[string]any, index int) map[string]any {
+	return runsResult(document)["runs"].([]any)[index].(map[string]any)
+}
+
+func runsFailure(document map[string]any, code int, kind string) {
+	document["exit"] = map[string]any{"code": code, "kind": kind}
+	document["reasons"] = []any{map[string]any{"category": kind, "code": "runs_failure", "message": "The runs listing failed.", "retryable": false, "artifact_uri": nil}}
+	for _, member := range []string{"project_ref", "project_binding", "runs", "omitted_count", "next_cursor", "revision"} {
+		runsResult(document)[member] = nil
+	}
+}
+
+func TestCommandResultV27RunsVariant(t *testing.T) {
+	validator, schemaID := runsSemanticValidator(t)
+	validate := func(t *testing.T, document map[string]any) error {
+		t.Helper()
+		raw, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return validator.Validate(context.Background(), schemaID, raw)
+	}
+	accepted := map[string]func(map[string]any){
+		"success": func(map[string]any) {},
+		"empty page": func(document map[string]any) {
+			runsResult(document)["runs"] = []any{}
+			runsResult(document)["next_cursor"] = nil
+		},
+		"nested root": func(document map[string]any) { runsResult(document)["project_binding"] = nil },
+		"outside any repository": func(document map[string]any) {
+			runsResult(document)["project_binding"] = nil
+			runsResult(document)["project_ref"] = nil
+		},
+		"cursor page with omissions": func(document map[string]any) {
+			document["request"].(map[string]any)["cursor"] = "eyJ2IjoxfQ.0123456789abcdef"
+			document["request"].(map[string]any)["limit"] = 100
+			runsResult(document)["omitted_count"] = 3
+		},
+		"failure echoes invalid UTF-8 as replacement": func(document map[string]any) {
+			runsFailure(document, 2, "usage")
+			document["request"].(map[string]any)["cursor"] = "�￾"
+		},
+		"failure echoes control bytes": func(document map[string]any) {
+			runsFailure(document, 2, "usage")
+			document["request"].(map[string]any)["cursor"] = "\x01\x7f\n" + strings.Repeat("a", 5000)
+		},
+		"empty cursor echo": func(document map[string]any) {
+			runsFailure(document, 2, "usage")
+			document["request"].(map[string]any)["cursor"] = ""
+		},
+		"artifact failure":     func(document map[string]any) { runsFailure(document, 7, "artifact") },
+		"security failure":     func(document map[string]any) { runsFailure(document, 8, "security") },
+		"cancellation failure": func(document map[string]any) { runsFailure(document, 9, "cancellation") },
+		"internal failure":     func(document map[string]any) { runsFailure(document, 10, "internal") },
+	}
+	for name, mutate := range accepted {
+		t.Run("accepts/"+name, func(t *testing.T) {
+			document := runsDocument(t)
+			mutate(document)
+			if err := validate(t, document); err != nil {
+				t.Fatalf("valid runs document rejected: %v", err)
+			}
+		})
+	}
+	const (
+		committed  = 0
+		diagnostic = 1
+		workspace  = 2
+		unborn     = 3
+		unknown    = 4
+	)
+	oid := "3333333333333333333333333333333333333333"
+	rejected := map[string]func(map[string]any){
+		"diagnostic kind marked as publication": func(d map[string]any) { runsRow(d, diagnostic)["diagnostic_only"] = false },
+		"publication kind marked as diagnostic": func(d map[string]any) { runsRow(d, committed)["diagnostic_only"] = true },
+		"diagnostic with publication status":    func(d map[string]any) { runsRow(d, diagnostic)["publication_status"] = "committed" },
+		"diagnostic with coverage status":       func(d map[string]any) { runsRow(d, diagnostic)["coverage_status"] = "complete" },
+		"diagnostic with content verdict":       func(d map[string]any) { runsRow(d, diagnostic)["content_verdict"] = "no_findings" },
+		"diagnostic with CI decision":           func(d map[string]any) { runsRow(d, diagnostic)["ci_decision"] = "pass" },
+		"parent ref without parent id":          func(d map[string]any) { runsRow(d, committed)["parent_run_id"] = nil },
+		"parent id without parent ref":          func(d map[string]any) { runsRow(d, committed)["parent_run_ref"] = nil },
+		"workspace with resolved head": func(d map[string]any) {
+			runsRow(d, workspace)["head_state"] = "resolved"
+			runsRow(d, workspace)["head_oid"] = oid
+		},
+		"not applicable outside workspace": func(d map[string]any) { runsRow(d, workspace)["scope"] = "head" },
+		"unborn outside stage":             func(d map[string]any) { runsRow(d, unborn)["scope"] = "head" },
+		"unborn with head OID":             func(d map[string]any) { runsRow(d, unborn)["head_oid"] = oid },
+		"unborn with base OID":             func(d map[string]any) { runsRow(d, unborn)["base_oid"] = oid },
+		"unknown with head OID":            func(d map[string]any) { runsRow(d, unknown)["head_oid"] = oid },
+		"unknown with base OID":            func(d map[string]any) { runsRow(d, unknown)["base_oid"] = oid },
+		"null scope with resolved head": func(d map[string]any) {
+			runsRow(d, diagnostic)["head_state"] = "resolved"
+			runsRow(d, diagnostic)["head_oid"] = oid
+		},
+		"resolved without head OID":           func(d map[string]any) { runsRow(d, committed)["head_oid"] = nil },
+		"stage with base OID":                 func(d map[string]any) { runsRow(d, committed)["scope"] = "stage" },
+		"head with base OID":                  func(d map[string]any) { runsRow(d, committed)["scope"] = "head" },
+		"extra row member":                    func(d map[string]any) { runsRow(d, committed)["context_refs"] = []any{} },
+		"missing row member":                  func(d map[string]any) { delete(runsRow(d, committed), "last_seq") },
+		"extra result member":                 func(d map[string]any) { runsResult(d)["total"] = 5 },
+		"empty next cursor":                   func(d map[string]any) { runsResult(d)["next_cursor"] = "" },
+		"empty string for unknown run type":   func(d map[string]any) { runsRow(d, diagnostic)["run_type"] = "" },
+		"empty string for unknown started at": func(d map[string]any) { runsRow(d, workspace)["started_at"] = "" },
+		"negative count":                      func(d map[string]any) { runsRow(d, committed)["role_path_failed"] = -1 },
+		"zero omitted count on failure":       func(d map[string]any) { runsFailure(d, 7, "artifact"); runsResult(d)["omitted_count"] = 0 },
+		"empty rows on failure":               func(d map[string]any) { runsFailure(d, 7, "artifact"); runsResult(d)["runs"] = []any{} },
+		"revision on failure": func(d map[string]any) {
+			runsFailure(d, 2, "usage")
+			runsResult(d)["revision"] = "sha256:" + strings.Repeat("c", 64)
+		},
+		"project ref on failure": func(d map[string]any) {
+			runsFailure(d, 8, "security")
+			runsResult(d)["project_ref"] = "aq:git:repo:" + strings.Repeat("d", 64)
+		},
+		"success without omitted count":  func(d map[string]any) { runsResult(d)["omitted_count"] = nil },
+		"success without rows":           func(d map[string]any) { runsResult(d)["runs"] = nil },
+		"success without revision":       func(d map[string]any) { runsResult(d)["revision"] = nil },
+		"request echo with context ref":  func(d map[string]any) { d["request"].(map[string]any)["context_ref"] = "aq:test:ref:x" },
+		"request echo with project root": func(d map[string]any) { d["request"].(map[string]any)["project_root"] = "/work/project" },
+		"request without cursor member":  func(d map[string]any) { delete(d["request"].(map[string]any), "cursor") },
+		"limit zero":                     func(d map[string]any) { d["request"].(map[string]any)["limit"] = 0 },
+		"limit above maximum":            func(d map[string]any) { d["request"].(map[string]any)["limit"] = 101 },
+		"policy exit":                    func(d map[string]any) { runsFailure(d, 1, "policy") },
+		"readiness exit":                 func(d map[string]any) { runsFailure(d, 4, "readiness") },
+		"run ref of another run":         func(d map[string]any) { runsRow(d, committed)["run_ref"] = "aq:mulgae:run:x" },
+		"short OID":                      func(d map[string]any) { runsRow(d, committed)["head_oid"] = "2222" },
+		"malformed project ref":          func(d map[string]any) { runsResult(d)["project_ref"] = "aq:git:repo:ABC" },
+		"more than one hundred rows": func(d map[string]any) {
+			rows := runsResult(d)["runs"].([]any)
+			for len(rows) <= 100 {
+				rows = append(rows, rows[0])
+			}
+			runsResult(d)["runs"] = rows
+		},
+	}
+	for name, mutate := range rejected {
+		t.Run("rejects/"+name, func(t *testing.T) {
+			document := runsDocument(t)
+			mutate(document)
+			if err := validate(t, document); err == nil {
+				t.Fatal("invalid runs document accepted")
+			}
+		})
+	}
 }

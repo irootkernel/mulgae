@@ -162,6 +162,27 @@ func (controller *Controller) Events() []string {
 	return append([]string(nil), controller.events...)
 }
 
+// Request is a copy of one recorded lock request's correlation members.
+type Request struct {
+	RequestKey string
+	Holder     string
+	State      string
+}
+
+// Requests returns copies of every recorded request in arrival order.
+func (controller *Controller) Requests() []Request {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	requests := make([]Request, 0, len(controller.requests))
+	for _, req := range controller.requests {
+		key, _ := req.current["request_key"].(string)
+		holder, _ := req.current["holder"].(string)
+		state, _ := req.current["state"].(string)
+		requests = append(requests, Request{RequestKey: key, Holder: holder, State: state})
+	}
+	return requests
+}
+
 // HTTPRequestCount returns the total number of requests received by the handler.
 func (controller *Controller) HTTPRequestCount() int {
 	controller.mu.Lock()

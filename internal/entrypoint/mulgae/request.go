@@ -82,6 +82,7 @@ type Invocation struct {
 	review         *ReviewRequest
 	clean          *CleanRequest
 	export         *ExportRequest
+	runs           *RunsRequest
 
 	// explicitProjectRoot is the read root named by --project-root. It never
 	// enters the request JSON.

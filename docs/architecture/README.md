@@ -100,7 +100,7 @@ composition remain supported. These guards preserve existing product contracts.
 | `internal/composition` | Executable bootstrap, build identity, and production graph |
 | `internal/entrypoint/mulgae` | CLI grammar, dispatch, output, selector resolution |
 | `internal/entrypoint/mcp` | Attached stdio MCP grammar, protocol admission, and tool projection |
-| `internal/app/runstatus` | Publication-first status acquisition, missing-only fallback, session-bound diagnostic merging |
+| `internal/app/runstatus` | Publication-first status acquisition, missing-only fallback, session-bound diagnostic merging, and the read-only run listing |
 | `internal/app` | Shared operational error-tree selection and canonical precedence |
 | `internal/app/reviewrun` | Typed review requests, role/artist selection, live source admission, planning and limits, qualification grouping and admission, prompts, orchestration |
 | `internal/app/review` | Assignments, coordination, aggregation, results |
@@ -236,6 +236,9 @@ best-effort coordination summary from the same run. The service distinguishes
 publication, diagnostic-only and unavailable status. It retains the original
 error and acquisition phase for the transport's failure projection. `RunStatusView` at the CLI boundary is
 an alias of the application-owned safe publication view.
+Its listing use case merges the publication and diagnostic namespaces that the
+filesystem enumerator returns, reading each `run_id` group through a read-only
+run view that never creates a lock file or adopts a publication.
 
 Qualification produces a configured block roster and a separately validated
 executable plan. Provider adapters own native failure identity and cleanup

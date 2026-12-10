@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/irootkernel/mulgae/internal/domain"
+	"github.com/irootkernel/mulgae/internal/strictjson"
 )
 
 const (
@@ -271,4 +272,122 @@ func readContractDigest(version string, data []byte) string {
 func readDigestValid(value string) bool {
 	_, err := domain.ParsePublicationReceipt(value)
 	return err == nil
+}
+
+// RunsCursorDomain is the fixed, unversioned domain tag of a runs cursor digest.
+const RunsCursorDomain = "mulgae-runs-cursor"
+
+// RunsCursorMaxBytes bounds a runs cursor before any decoding.
+const RunsCursorMaxBytes = 4096
+
+const runsCursorVersion = 1
+
+// runsCursorPayload is the closed v1 payload. Field order is the canonical
+// encoding order. It holds no path, ref, filter, limit, handle, or error text.
+type runsCursorPayload struct {
+	V              int     `json:"v"`
+	QueryKind      string  `json:"query_kind"`
+	ProjectBinding *string `json:"project_binding"`
+	LastRunID      string  `json:"last_run_id"`
+}
+
+// RunsCursor is a decoded runs keyset position and the binding it was issued for.
+type RunsCursor struct {
+	projectBinding *string
+	lastRunID      domain.RunID
+}
+
+// LastRunID returns the run ID of the last row of the page that issued the cursor.
+func (cursor RunsCursor) LastRunID() domain.RunID { return cursor.lastRunID }
+
+// EncodeRunsCursor is an integrity envelope, not a secret or an authorization
+// token. Every page still reads the current records.
+func EncodeRunsCursor(projectBinding *string, lastRunID domain.RunID) (string, error) {
+	if projectBinding != nil && !readDigestValid(*projectBinding) {
+		return "", ErrCursorInvalid
+	}
+	if _, err := domain.ParseRunID(lastRunID.String()); err != nil {
+		return "", ErrCursorInvalid
+	}
+	data, err := json.Marshal(runsCursorPayload{V: runsCursorVersion, QueryKind: "runs", ProjectBinding: projectBinding, LastRunID: lastRunID.String()})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(data) + "." + strings.TrimPrefix(readContractDigest(RunsCursorDomain, data), "sha256:"), nil
+}
+
+// DecodeRunsCursor performs decoder steps 1 to 3 without any I/O: structure
+// and digest, then the version alone, then the strict current payload. Step 4,
+// the binding comparison, is CheckBinding.
+func DecodeRunsCursor(value string) (RunsCursor, error) {
+	if value == "" || len(value) > RunsCursorMaxBytes || strings.Count(value, ".") != 1 {
+		return RunsCursor{}, ErrCursorInvalid
+	}
+	encoded, digest, _ := strings.Cut(value, ".")
+	data, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+	if err != nil || base64.RawURLEncoding.EncodeToString(data) != encoded || !lowerHexDigest(digest) ||
+		readContractDigest(RunsCursorDomain, data) != "sha256:"+digest {
+		return RunsCursor{}, ErrCursorInvalid
+	}
+	var members map[string]json.RawMessage
+	if err := strictjson.DecodeObject(data, &members); err != nil {
+		return RunsCursor{}, ErrCursorInvalid
+	}
+	version, present := members["v"]
+	if !present || !jsonIntegerToken(version) {
+		return RunsCursor{}, ErrCursorInvalid
+	}
+	if string(version) != "1" {
+		return RunsCursor{}, ErrCursorMismatch
+	}
+	var payload runsCursorPayload
+	if err := strictjson.DecodeObject(data, &payload); err != nil {
+		return RunsCursor{}, ErrCursorInvalid
+	}
+	canonical, err := json.Marshal(payload)
+	if err != nil || !bytes.Equal(canonical, data) || payload.QueryKind != "runs" ||
+		payload.ProjectBinding != nil && !readDigestValid(*payload.ProjectBinding) {
+		return RunsCursor{}, ErrCursorInvalid
+	}
+	lastRunID, err := domain.ParseRunID(payload.LastRunID)
+	if err != nil {
+		return RunsCursor{}, ErrCursorInvalid
+	}
+	return RunsCursor{projectBinding: payload.ProjectBinding, lastRunID: lastRunID}, nil
+}
+
+// CheckBinding is decoder step 4: a cursor issued for another binding, digest
+// against digest or null against digest, is cursor_mismatch.
+func (cursor RunsCursor) CheckBinding(projectBinding *string) error {
+	if (cursor.projectBinding == nil) != (projectBinding == nil) ||
+		cursor.projectBinding != nil && *cursor.projectBinding != *projectBinding {
+		return ErrCursorMismatch
+	}
+	return nil
+}
+
+func lowerHexDigest(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		if !(value[index] >= '0' && value[index] <= '9' || value[index] >= 'a' && value[index] <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// jsonIntegerToken accepts -?(0|[1-9][0-9]*) exactly, of any size.
+func jsonIntegerToken(raw json.RawMessage) bool {
+	value := strings.TrimPrefix(string(raw), "-")
+	if value == "" || value[0] == '0' && len(value) != 1 {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		if value[index] < '0' || value[index] > '9' {
+			return false
+		}
+	}
+	return true
 }

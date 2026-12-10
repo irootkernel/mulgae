@@ -34,6 +34,7 @@ const (
 	CommandClean       CommandName = "clean"
 	CommandExport      CommandName = "export"
 	CommandHelp        CommandName = "help"
+	CommandRuns        CommandName = "runs"
 )
 
 // ParseCommandName validates a command from the fixed command surface.
@@ -51,7 +52,7 @@ func (command CommandName) Valid() bool {
 	case CommandInspect, CommandReadFinding, CommandReadReport, CommandContext, CommandInit, CommandDoctor, CommandReview,
 		CommandStatus, CommandReport, CommandFindings, CommandExcerpt,
 		CommandProviders, CommandHeartbeat, CommandRoles, CommandConfig, CommandSchema, CommandClean,
-		CommandExport, CommandHelp:
+		CommandExport, CommandHelp, CommandRuns:
 		return true
 	default:
 		return false
