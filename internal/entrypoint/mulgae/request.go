@@ -82,6 +82,11 @@ type Invocation struct {
 	review         *ReviewRequest
 	clean          *CleanRequest
 	export         *ExportRequest
+
+	// explicitProjectRoot is the read root named by --project-root. It never
+	// enters the request JSON.
+	explicitProjectRoot    string
+	hasExplicitProjectRoot bool
 }
 
 // Command returns the exact recognized command name.
@@ -139,6 +144,12 @@ func (invocation Invocation) Heartbeat() (HeartbeatRequest, bool) {
 		return HeartbeatRequest{}, false
 	}
 	return *invocation.heartbeat, true
+}
+
+// ExplicitProjectRoot returns the lexically valid --project-root value of a
+// read command. The application still requires it to equal the canonical root.
+func (invocation Invocation) ExplicitProjectRoot() (string, bool) {
+	return invocation.explicitProjectRoot, invocation.hasExplicitProjectRoot
 }
 
 // Status returns the parsed status fields when this is a status invocation.

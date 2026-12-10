@@ -42,7 +42,7 @@ func TestApplicationProjectContext(t *testing.T) {
 	if failure.ExitCode() != 8 || !strings.Contains(string(failure.Stdout()), `"project_binding":null`) {
 		t.Fatalf("context failure: %d %s", failure.ExitCode(), failure.Stdout())
 	}
-	for _, args := range [][]string{{"context", "foreign"}, {"context", "--project-root", root}, {"context", "--run", "latest"}} {
+	for _, args := range [][]string{{"context", "foreign"}, {"context", "--run", "latest"}} {
 		if _, err := Parse(args, root, "i_019f596a-e201-7a4b-8d76-1cf503a1849e"); err == nil {
 			t.Fatalf("context accepted selectors: %v", args)
 		}

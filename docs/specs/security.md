@@ -109,6 +109,11 @@ host or grant permission to retarget the server. Execution compares the
 independently observed `expected_project_binding` before qualification.
 Preflight is advisory and does
 not reserve source state; `context` advertises only implemented capabilities.
+CLI reads accept `--project-root` only when it equals the canonical root. A
+symlinked alias spelling, including one through a symlinked parent such as
+`/tmp`, is a usage failure. A case-mismatched spelling on a case-insensitive
+volume is admitted. These reads never output the root, and
+`mulgae mcp --project-root` keeps alias canonicalization.
 
 ## Provider isolation
 

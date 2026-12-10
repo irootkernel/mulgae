@@ -1,0 +1,7 @@
+review_artifact_uri: .mulgae/s_019f596a-cfe4-7c9c-b82e-7149158243ba/r_019f596a-cf80-7c67-b265-f37053d51ccf/review_019f596a-d048-79e7-b2b7-59822f012273.json
+finding_count: 2
+requirements_availability: unavailable
+selected_requirements: unknown
+evaluated_requirements: unknown
+F002 [high] Second in query order
+F001 [critical] First in query order

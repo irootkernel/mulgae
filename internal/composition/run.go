@@ -214,6 +214,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		SelectConfigLocality:    adapterconfig.SelectLocality,
 		NewInitService:          appinit.NewService,
 		ProjectContexts:         projectContexts,
+		ResolveProjectRoot:      canonicalRoot,
 		Clock:                   clock,
 		RequestIDGenerator:      ids,
 		RequestResolver:         g008Dependencies.RequestResolver,

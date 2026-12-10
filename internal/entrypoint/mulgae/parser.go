@@ -623,7 +623,11 @@ func parseHeartbeat(arguments []string, defaultProjectRoot, requestID string) (I
 }
 
 func parseContext(arguments []string, requestID string) (Invocation, error) {
-	positionals, options, err := parseOptions(arguments, map[string]bool{"--output": true})
+	positionals, options, err := parseOptions(arguments, map[string]bool{"--output": true, "--project-root": true})
+	if err != nil {
+		return Invocation{}, err
+	}
+	projectRoot, explicit, err := optionExplicitProjectRoot(options)
 	if err != nil {
 		return Invocation{}, err
 	}
@@ -645,6 +649,7 @@ func parseContext(arguments []string, requestID string) (Invocation, error) {
 	return Invocation{
 		command: app.CommandContext, availability: AvailabilityFoundation, requestID: requestID,
 		outputFormat: outputFormat, requestJSON: requestJSON, hasRequestJSON: true,
+		explicitProjectRoot: projectRoot, hasExplicitProjectRoot: explicit,
 	}, nil
 }
 
@@ -956,14 +961,19 @@ func parseDoctor(arguments []string, defaultProjectRoot, requestID string) (Invo
 }
 func parseStatus(arguments []string, requestID string) (Invocation, error) {
 	positionals, options, err := parseOptions(arguments, map[string]bool{
-		"--run":    true,
-		"--output": true,
+		"--run":          true,
+		"--output":       true,
+		"--project-root": true,
 	})
 	if err != nil {
 		return Invocation{}, err
 	}
 	if len(positionals) != 0 {
 		return Invocation{}, usageError("status accepts no positional arguments")
+	}
+	projectRoot, explicit, err := optionExplicitProjectRoot(options)
+	if err != nil {
+		return Invocation{}, err
 	}
 	runID, err := optionRunID(options)
 	if err != nil {
@@ -996,6 +1006,9 @@ func parseStatus(arguments []string, requestID string) (Invocation, error) {
 		requestJSON:    requestJSON,
 		hasRequestJSON: true,
 		status:         &request,
+
+		explicitProjectRoot:    projectRoot,
+		hasExplicitProjectRoot: explicit,
 	}, nil
 }
 
@@ -1598,6 +1611,19 @@ func optionProjectRoot(options map[string]string, defaultProjectRoot string) (st
 		return "", usageError("project root is not canonical")
 	}
 	return projectRoot, nil
+}
+
+// optionExplicitProjectRoot reads the optional root of a read command. It
+// checks only the lexical form; admission compares it with the canonical root.
+func optionExplicitProjectRoot(options map[string]string) (string, bool, error) {
+	value, present := options["--project-root"]
+	if !present {
+		return "", false, nil
+	}
+	if !validAbsoluteRoot(value) {
+		return "", false, usageError("project root is not canonical")
+	}
+	return value, true, nil
 }
 
 func optionOutputFormat(options map[string]string) (OutputFormat, error) {

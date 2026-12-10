@@ -105,7 +105,9 @@ type InitServiceFactory func(ports.ConfigInstaller, ports.EnvironmentInspector, 
 // Dependencies are the explicit inward dependencies required by Application.
 // The G006 query/report pair is optional for source compatibility, but it must
 // be supplied as one complete pair. EvidenceReader is optional and absent
-// authority evidence remains unverified.
+// authority evidence remains unverified. ResolveProjectRoot canonicalizes an
+// explicit read root; without it an explicit --project-root fails closed as an
+// internal error.
 type Dependencies struct {
 	NewLocalDoctor          func(doctor.LocalDependencies) *doctor.LocalService
 	DoctorPlatform          doctor.LocalPlatformEvidence
@@ -115,6 +117,7 @@ type Dependencies struct {
 	SelectConfigLocality    appconfig.LocalitySelector
 	NewInitService          InitServiceFactory
 	ProjectContexts         *appquery.ProjectContextService
+	ResolveProjectRoot      func(string) (ports.AnchoredRoot, error)
 	Clock                   ports.Clock
 	RequestIDGenerator      RequestIDGenerator
 	RequestResolver         RequestResolver
@@ -147,6 +150,7 @@ type Application struct {
 	selectConfigLocality    appconfig.LocalitySelector
 	newInitService          InitServiceFactory
 	projectContexts         *appquery.ProjectContextService
+	resolveProjectRoot      func(string) (ports.AnchoredRoot, error)
 	clock                   ports.Clock
 	requestIDs              RequestIDGenerator
 	requestResolver         RequestResolver
@@ -320,6 +324,7 @@ func newApplication(
 		selectConfigLocality:    dependencies.SelectConfigLocality,
 		newInitService:          dependencies.NewInitService,
 		projectContexts:         dependencies.ProjectContexts,
+		resolveProjectRoot:      dependencies.ResolveProjectRoot,
 		clock:                   dependencies.Clock,
 		requestIDs:              dependencies.RequestIDGenerator,
 		requestResolver:         dependencies.RequestResolver,
@@ -362,6 +367,9 @@ func (application *Application) Run(ctx context.Context, argv []string, canonica
 		invocation, err = ParseResolved(ctx, cloneApplicationStrings(argv), canonicalDefaultRoot, requestID, application.requestResolver)
 	} else {
 		invocation, err = Parse(cloneApplicationStrings(argv), canonicalDefaultRoot, requestID)
+	}
+	if err == nil {
+		err = application.admitExplicitProjectRoot(invocation)
 	}
 	if err != nil {
 		var readError appquery.ReadContractError
@@ -416,7 +424,11 @@ func (application *Application) Run(ctx context.Context, argv []string, canonica
 		})
 	}
 
-	execution := application.execute(ctx, invocation, canonicalDefaultRoot)
+	root := canonicalDefaultRoot
+	if explicit, present := invocation.ExplicitProjectRoot(); present {
+		root = explicit
+	}
+	execution := application.execute(ctx, invocation, root)
 	if execution.direct != nil {
 		return newResult(execution.direct.Stdout(), execution.direct.Stderr(), execution.direct.ExitCode())
 	}
@@ -424,6 +436,24 @@ func (application *Application) Run(ctx context.Context, argv []string, canonica
 		return application.renderFailure(ctx, invocation, execution)
 	}
 	return application.renderSuccess(ctx, invocation, execution)
+}
+
+// admitExplicitProjectRoot accepts a read command's --project-root only when it
+// equals the canonical root. A rejection is a usage failure before any request
+// is frozen, and the resolver's error, which may name the path, is dropped.
+func (application *Application) admitExplicitProjectRoot(invocation Invocation) error {
+	root, explicit := invocation.ExplicitProjectRoot()
+	if !explicit {
+		return nil
+	}
+	if application.resolveProjectRoot == nil {
+		return errors.New("project root resolver is unavailable")
+	}
+	canonical, err := application.resolveProjectRoot(root)
+	if err != nil || canonical.String() != root {
+		return usageError("project root is not canonical")
+	}
+	return nil
 }
 
 func selectorFailure(command app.CommandName, requestID string, err error) *executionFailure {

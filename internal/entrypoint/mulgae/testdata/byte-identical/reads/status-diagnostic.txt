@@ -1,0 +1,1 @@
+diagnostic run r_019f596a-cf80-7c67-b265-f37053d51ccf: state=failed role_paths=0/1 failed=1 recovery_action=none publication_authority=false diagnostic_component=provider_registry diagnostic_phase=provider_observation invariant_id=provider_execution_observation_rejected provider_session_fingerprint=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

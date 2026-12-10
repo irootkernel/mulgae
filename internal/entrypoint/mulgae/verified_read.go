@@ -46,6 +46,9 @@ func parseVerifiedRead(command app.CommandName, arguments []string, requestID st
 		allowed["--role"] = true
 		allowed["--requirement"] = true
 	}
+	if command != app.CommandExcerpt {
+		allowed["--project-root"] = true
+	}
 	if command == app.CommandExcerpt {
 		allowed["--current-target-sha256"] = true
 		allowed["--source-identity-sha256"] = true
@@ -66,6 +69,10 @@ func parseVerifiedRead(command app.CommandName, arguments []string, requestID st
 	if err != nil {
 		return Invocation{}, err
 	}
+	projectRoot, explicit, err := optionExplicitProjectRoot(options)
+	if err != nil {
+		return Invocation{}, err
+	}
 	request := VerifiedReadRequest{RunID: run, ExpectedProjectBinding: options["--expected-project-binding"]}
 	for flag := range map[string]string{"--expected-project-binding": "expected_project_binding", "--expected-publication-receipt": "expected_publication_receipt", "--expected-content-sha256": "expected_content_sha256"} {
 		if value, ok := options[flag]; ok {
@@ -74,7 +81,8 @@ func parseVerifiedRead(command app.CommandName, arguments []string, requestID st
 			}
 		}
 	}
-	invocation := Invocation{command: command, availability: AvailabilityFoundation, requestID: requestID, outputFormat: output, hasRequestJSON: true}
+	invocation := Invocation{command: command, availability: AvailabilityFoundation, requestID: requestID, outputFormat: output, hasRequestJSON: true,
+		explicitProjectRoot: projectRoot, hasExplicitProjectRoot: explicit}
 	if command == app.CommandReadFinding || command == app.CommandReadReport || command == app.CommandExcerpt {
 		request.FindingID = options["--finding"]
 		if command != app.CommandReadReport && !queryFindingID(request.FindingID) {

@@ -9,6 +9,11 @@ This file records concise shipped outcomes and the planned next stable release.
 - Resume an exact partial live review from the CLI or MCP. Mulgae keeps verified
   results for completed roles and runs only pending roles on their configured
   providers.
+- Read a project from any working directory with only `PATH` set: `status`,
+  `inspect`, `findings`, `read-finding`, `read-report`, and `context` accept
+  `--project-root` with the canonical absolute root. A relative, non-canonical,
+  symlinked (alias spelling), missing, or non-directory root is a usage error
+  (exit 2). Output is unchanged and never contains the root.
 
 ### Changed
 

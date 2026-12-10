@@ -28,8 +28,11 @@ holds EPIC-021's planned requirements: an explicit project root on read
 commands, `runs list`, the additive `--output aquarium-json` mode, the
 `version --json` handshake, and recorded context refs. The
 [decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)
-gives the rationale. Those requirements are unimplemented, and the sections
-below stay authoritative for current behavior until the owning Task lands.
+gives the rationale. The explicit project root on `status`, `inspect`,
+`findings`, `read-finding`, `read-report`, and `context` is implemented as
+[Read-only project context](#read-only-project-context) describes. The other
+requirements are unimplemented, and the sections below stay authoritative for
+current behavior until the owning Task lands.
 
 Historical ordinary, child, composite, failed and no-change artifacts retain
 their schemas and integrity rules. Historical sections below describe retained
@@ -1397,7 +1400,8 @@ carries the extended status projection.
 
 ## Read-only project context
 
-`mulgae context [--output human|json]` accepts no selectors. MCP `get_context`
+`mulgae context [--project-root ROOT] [--output human|json]` accepts no run
+selectors. MCP `get_context`
 accepts an empty argument object. CLI command-result v27 `result` and MCP v1
 `data` contain identical `project_binding` and `capabilities` objects. The binding
 is the SHA-256 identity defined in [verified review contracts](verified-review-contracts.md#native-project-binding).
@@ -1408,8 +1412,24 @@ The `live_source`, `source_evidence`, `project_binding`, `inspection`,
 null binding and capabilities with a typed security, cancellation, or internal exit. MCP uses
 its existing error envelope. No private paths or descriptor facts are returned.
 
+`status`, `inspect`, `findings`, `read-finding`, `read-report`, and `context`
+accept `--project-root ROOT` and then read that project in place of the working
+directory. `ROOT` must equal the canonical root that
+[Project root and project ref](#project-root-and-project-ref) defines. The
+result is the same as running the read from that root, and neither the request
+echo nor any output contains the root. A rejected root is a usage failure before
+any request is created: exit 2, the human usage message on stderr, and no
+command-result document, even under `--output json`. The six commands that
+already took `--project-root` (`init`, `providers`, `heartbeat`, `doctor`,
+`config`, and `schema`) keep their lexical rule and accept any absolute, clean
+spelling, and `mulgae mcp --project-root` still canonicalizes an alias. The
+working directory must still resolve: if it is unavailable, the command fails
+with exit 10 before `--project-root` is read. `excerpt`, `report`, `review`,
+`export`, and `clean` reject the flag.
+
 The caller obtains its expectation independently by running the CLI from the
-requested worktree. The server pins descriptors at startup and revalidates them
+requested worktree, or with `--project-root` set to its canonical root.
+The server pins descriptors at startup and revalidates them
 on each context lookup. It never adopts a replacement directory. Failed startup
 binding remains unavailable for that server; creating a repository afterward
 does not retarget it. Lookup reads only directory and Git-location metadata,

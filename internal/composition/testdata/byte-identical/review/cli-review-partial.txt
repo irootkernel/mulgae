@@ -1,0 +1,3 @@
+Review r_019f596a-cfe4-7c9c-b82e-7149158243ba published with incomplete coverage.
+.mulgae/s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/review_test.json
+Role security on provider zcode-security requires login. Authenticate outside Mulgae, then rerun.

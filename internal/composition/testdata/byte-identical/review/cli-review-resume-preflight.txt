@@ -1,0 +1,3 @@
+resume preflight: r_019f596a-cfe4-7c9c-b82e-7149158243ba
+qualification: not_run
+Workspace comparison uses the count of eligible Git worktree changes and untracked paths. Equal counts can describe different paths or bytes. Recheck after coordination admission before qualification.

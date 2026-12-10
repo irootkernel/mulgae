@@ -1,0 +1,16 @@
+review preflight: eligible
+qualification: not_run
+project binding: sha256:1111111111111111111111111111111111111111111111111111111111111111
+source identity: sha256:c995cbc2f4d133ee89bab213456761a553e4ee7f0611956ab5c4d41ec33201d4
+selection: {"schema_version":"mulgae-live-source.v1","scope":"stage","operand":"","base_oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_oid":"","empty_base":false}
+candidates: 1
+requirements: 1 selected; evaluation=not_run; requirements execution available
+input digest: sha256:069a86dd6300603e51ce3d6c658a452e28d9c76756e208053093ac992d7eec8c
+source limit: selected_target_only
+requirement: RCI-001 owner=logic
+extraction policy: disabled; missing structured answers will remain unverified
+preflight does not lock requirements or source content
+read: before src/main.go
+read: index src/main.go
+route: logic zcode-logic timeout=30m permission=read_only target_channel=native_source
+budget: eligible invocations=2 run_deadline=1h0m7s max_active_lanes=2

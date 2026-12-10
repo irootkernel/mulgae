@@ -1,0 +1,9 @@
+review preflight: no_change
+qualification: not_run
+project binding: sha256:1111111111111111111111111111111111111111111111111111111111111111
+source identity: sha256:c995cbc2f4d133ee89bab213456761a553e4ee7f0611956ab5c4d41ec33201d4
+selection: {"schema_version":"mulgae-live-source.v1","scope":"stage","operand":"","base_oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_oid":"","empty_base":false}
+candidates: 0
+read: before src/main.go
+read: index src/main.go
+budget: no_change invocations=0 run_deadline=0s max_active_lanes=0

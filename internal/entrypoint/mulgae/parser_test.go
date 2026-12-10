@@ -678,7 +678,7 @@ func TestParseRejectsMalformedInput(t *testing.T) {
 		{name: "status missing run value", arguments: []string{"status", "--run"}},
 		{name: "status duplicate run", arguments: []string{"status", "--run", testRunID, "--run", testRunID}},
 		{name: "status extra positional", arguments: []string{"status", "--run", testRunID, "extra"}},
-		{name: "status extra option", arguments: []string{"status", "--run", testRunID, "--project-root", testProjectRoot}},
+		{name: "status extra option", arguments: []string{"status", "--run", testRunID, "--session", "s_019f596a-cf80-7c67-b265-f37053d51ccf"}},
 		{name: "status noncanonical run", arguments: []string{"status", "--run", "r_019f596a-cf80-6c67-b265-f37053d51ccf"}},
 		{name: "status zero-form run", arguments: []string{"status", "--run", "r_00000000-0000-7000-8000-000000000000"}},
 		{name: "report missing output path", arguments: []string{"report", "--run", testRunID}},
