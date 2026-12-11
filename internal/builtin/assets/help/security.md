@@ -73,6 +73,18 @@ Raster extension and signature must agree, and binary bodies remain binary.
 Historical capture readers verify stored manifests and blobs without current
 source fallback. Missing historical evidence is distinct from corruption.
 
+Reads given `--project-root` never print the root and need only `PATH`.
+
+Context refs are unverified attribution hints. Mulgae checks only their
+grammar, size and redaction. A path is never a ref: never pass a filesystem
+path as `--context-ref`, `context_refs` or a project ref, and never derive
+`aq:git:repo:...` from a path. Never pass a Mulgae-owned `project_ref`,
+`run_ref` or `parent_run_ref` as a context ref. Refs never appear in native
+JSON, human output, MCP results, stderr or exports. Mulgae removes
+`AQUARIUM_CONTEXT` from its environment for every command and never passes it
+to a child process. Observation output may carry caller-supplied context refs.
+Do not forward it to a model; agents use `--output json` and MCP.
+
 Commit only `.mulgae/config.yaml`. Keep `.mulgae/local.yaml` mode `0600` and
 untracked, along with credentials, provider homes, runtime artifacts, raw
 transcripts and exports. Public diagnostics and redacted exports must not leak

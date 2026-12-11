@@ -68,8 +68,12 @@ higher-priority host instructions require it. Required progress reports do not
 require a new Mulgae status call. Waiting on the same pending handle is not
 Mulgae status polling.
 
-Do not repeatedly call `get_run`, `list_runs`, `inspect_review`, CLI `status` or
-`inspect`, inspect status-file existence, or poll OS processes while waiting.
+While you await a review you started, do not repeatedly call `get_run`,
+`list_runs`, `inspect_review`, CLI `status`, `inspect` or `runs list`, inspect
+status-file existence, or poll OS processes. A separate same-user observer, such
+as a cockpit view, follows the cadence in
+[verified-reads.md](references/verified-reads.md#observer-cadence). Never turn
+yourself into that observer for your own pending review.
 Mulgae has no bounded-wait or invocation-snapshot tool: `get_run` reads publication-backed or completed
 failed/cancelled diagnostic state, not live invocation progress. If the user
 asks for progress, report the known pending state and observation limits;
@@ -101,9 +105,19 @@ identities. Cancellation never rolls back an already committed publication.
 
 ## Establish current authority
 
-1. Work from the canonical Git repository root.
+1. Work from the canonical Git repository root. The verified reads `status`,
+   `inspect`, `findings`, `read-finding`, `read-report`, `context` and
+   `runs list` may instead take `--project-root "$root"`, where `$root` is the
+   canonical root that `cd <root> && pwd -P` prints. A spelling that differs
+   only in letter case or Unicode normalization (NFC or NFD) names the same
+   directory on a case- and normalization-insensitive APFS volume and is
+   admitted; a relative, unclean or symlinked spelling fails with exit 2.
+   `review`, `excerpt`, `report`, `export` and `clean` reject the flag and must
+   run from the root.
 2. Confirm availability with `command -v mulgae` and `mulgae version --json`.
-   Do not install or upgrade Mulgae automatically.
+   Do not install or upgrade Mulgae automatically. `version --json` also
+   carries `read_schemas` and `errors`; `read_schemas` is the gate for
+   `--context-ref` (see [Pass caller context refs](#pass-caller-context-refs)).
 3. Before execution or configuration work, check for both `.mulgae/config.yaml`
    and `.mulgae/local.yaml`. If either is absent, stop that workflow unless the
    user explicitly requested initialization; then read
@@ -221,6 +235,53 @@ consume every selected item through the independent requirements pages and
 content reads in [verified-reads.md](references/verified-reads.md). A no-change
 result has zero provider assessments and explicit derived `no_change_target`
 rows; neither successful completion nor zero findings implies satisfaction.
+
+## Pass caller context refs
+
+Context refs attach the caller's attribution to a review. They are unverified
+hints, not idempotency keys, and they never change the review's source
+identity.
+
+1. Pass only refs you were given, verbatim, by the user or the invoking
+   workflow. Never invent or derive an Epic, Task, session or workflow ref, and
+   never reformat one, for example from a branch name, commit message, roadmap
+   ID or conversation. A path is never a ref: never pass a filesystem path as
+   `--context-ref`, `context_refs` or a project ref, and never derive
+   `aq:git:repo:...` from a path. Never pass Mulgae-owned refs, such as the
+   `runs list` page's `project_ref` or the rows' `run_ref` and `parent_run_ref`,
+   as context refs.
+2. MCP: send `context_refs` on `preflight_review` and on the same
+   `start_review` or `run_review` only when `tools/list` shows `context_refs` in
+   that tool's input schema.
+3. CLI: repeat `--context-ref "$given_ref"` on preflight and execution only when
+   `mulgae version --json` has `read_schemas`.
+4. Send at most 14 refs. An admission failure names a position and a reason:
+   CLI `mulgae: invalid context ref at position N: REASON` (exit 2) or MCP
+   `invalid_arguments` with `context_refs item N: REASON`. Stop and report it;
+   never edit or drop the ref to make the call succeed.
+5. A resume records only the refs passed to it. Pass the given refs again for a
+   resume.
+6. If the gate for the path you use is absent, proceed without refs and report
+   that they could not be attached. Stop instead, before starting, only when the
+   user made attribution a requirement. When MCP lacks `context_refs` but
+   `mulgae version --json` has `read_schemas`, name the likely stale
+   `mulgae mcp` server and the restart in rule 10 in your report. Never put refs
+   in the objective, roles, requirements file or any prompt input.
+7. `AQUARIUM_CONTEXT` belongs to the caller's environment. Never set, edit,
+   unset, read or print it, and never copy its refs into `context_refs` or
+   `--context-ref`. An attached `mulgae mcp` ignores it. A non-preflight CLI
+   `review` merges it, and a `mulgae: warning: AQUARIUM_CONTEXT ...` first
+   stderr line means some ambient refs were dropped: report that line and do
+   not retry.
+8. Refs are attribution only. They are not idempotency keys and do not change
+   the review's source identity, target, binding or recovery eligibility.
+9. Do not read `--output aquarium-json` output into model context: observation
+   output may carry caller-supplied context refs. Do not forward it to a model;
+   use `--output json` and MCP.
+10. Restart long-lived `mulgae mcp` servers after upgrading. A server started
+    before an upgrade lacks `context_refs`, and its older binary cannot read
+    the manifest v7, composite manifest v4 or runtime run status v5 that newer
+    runs record.
 
 ## Advise on durable artifact retention
 

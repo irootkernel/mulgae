@@ -120,6 +120,68 @@ content reads and continuations. Follow every returned cursor and content
 chunk. Reports remain authoritative when extraction is mixed or reports-only;
 zero extracted findings do not prove a clean report.
 
+Read a project from another directory by passing its canonical root to
+`status`, `inspect`, `findings`, `read-finding`, `read-report`, `context` or
+`runs list`:
+
+```bash
+root=$(cd /path/to/project && pwd -P)
+mulgae status --run r_... --project-root "$root" --output json
+```
+
+The root must be absolute and clean, with symlinks evaluated, and name an
+existing directory. A relative or unclean spelling, a symlinked spelling or
+symlinked parent, a missing root and a non-directory are usage failures (exit
+2) before any request is created. A spelling that differs only in letter case
+or Unicode normalization (NFC or NFD) names the same directory on a case- and
+normalization-insensitive APFS volume and is admitted. No output contains the
+root, and these reads need only `PATH`. The working directory must still
+resolve: an unavailable one fails with exit 10 first. `excerpt`, `report`,
+`review`, `export` and `clean` reject the flag. `init`, `providers`,
+`heartbeat`, `doctor`, `config` and `schema` have their own `--project-root`;
+there a symlinked spelling of the root is `security_rejected` (exit 8) for
+`doctor` and `providers`, not a usage failure. Pass the canonical root to every
+command. `mulgae mcp --project-root` canonicalizes an alias.
+
+List the project's published and diagnostic-only runs, newest first:
+
+```bash
+mulgae runs list --project-root "$root" --output json
+mulgae runs list --project-root "$root" --limit 50 --cursor "$next_cursor" --output json
+```
+
+`--limit` accepts 1 through 100 and defaults to 20. Follow `next_cursor` for
+the next page. `cursor_invalid` (exit 2) means an empty, malformed or tampered
+cursor: omit `--cursor`. `cursor_mismatch` (exit 2) means a cursor from another
+version or project: restart paging. `omitted_count` counts unreadable entries;
+a record that disappears between enumeration and its read is dropped, not
+counted. `revision` changes when the page changes, and running rows carry
+`last_seq`.
+
+A row with `diagnostic_only: true` is not authoritative and may be stale. Its
+`publication_status` is null. Its `run_state` is nonterminal while `pending` or
+`running`; any other value is terminal. A crashed process leaves `running`, so
+judge staleness by `updated_at`. A terminal diagnostic row, such as `failed` or
+`cancelled`, has no receipt. An interrupt that stops a running provider can be
+recorded as `failed`, because the provider failure decides the terminal state;
+an interrupt while the review waits in the Haepari queue records `cancelled`. A
+queued review is a `running` diagnostic row with zero `role_path_*` counts and
+`last_seq` 0. An observer joins it to a queued Haepari request by
+`holder == "mulgae:" + session_id + ":" + run_id`.
+
+The page carries `project_ref` (`aq:git:repo:<sha256>`) and `project_binding`.
+Outside any worktree both are null. At a directory inside a repository that is
+not a worktree root, `project_ref` names the enclosing repository and
+`project_binding` is null. Rows carry the Mulgae-owned `run_ref` and
+`parent_run_ref`. Native rows never carry caller refs; only
+`--output aquarium-json` rows return them. `runs list` writes nothing and
+starts no provider or Haepari process. MCP `list_runs` is unchanged.
+
+`runs list --context-ref REF`, given once, keeps rows whose recorded refs
+include `REF` exactly. A ref that fails the grammar, the 256-byte limit or
+Mulgae's redaction is a usage failure (exit 2) with the generic usage message.
+A filter that matches nothing reads every run.
+
 Attached MCP exposes `get_context`, `preflight_review`, `run_review`,
 `start_review`, `await_review`, `cancel_review`, `list_runs`, `get_run`,
 `inspect_review`, and `list_findings`.
@@ -129,10 +191,51 @@ The three review tools accept an optional single-line objective of at most
 An MCP objective can begin with `--`. CLI `--objective` accepts up to 12,000
 UTF-8 bytes, and its flag parser rejects a value that starts with `--`.
 
+Attach caller-supplied context refs with repeatable `review --context-ref REF`
+on CLI, or `context_refs` on MCP `preflight_review`, `run_review` and
+`start_review`: at most 14 per request, for example `aq:example:task:T-1`.
+Each ref must match
+`^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$`,
+fit in 256 bytes and stay unchanged by Mulgae's redaction. A bad ref fails
+before any request. CLI prints `mulgae: invalid context ref at position N:
+REASON` and exits 2; MCP returns `invalid_arguments` with
+`The tool arguments are invalid: context_refs item N: REASON.` Reasons are
+`too_many`, `too_long`, `invalid_grammar`, `redaction_altered` and, on MCP
+only, `not_a_string`. Preflight checks refs and records nothing. A resume
+records only the refs passed to it, and a repeated ref is recorded once.
+
+A non-preflight CLI `review` also reads `AQUARIUM_CONTEXT`, a
+`{"v":1,"refs":[...]}` value of at most 4,096 bytes. Its refs follow the
+explicit ones, the first occurrence wins, and a run records at most 16. A bad
+value never fails the review: Mulgae drops what it cannot use and writes one
+first stderr line, `mulgae: warning: AQUARIUM_CONTEXT <class>; dropped <n|all>`,
+with class `too_large`, `invalid_utf8`, `invalid_json`, `invalid_shape` or
+`entries_dropped`. Mulgae removes the variable from its environment for every
+command, so no child process receives it, and `mulgae mcp` never reads it.
+
+Refs are unverified attribution hints. They never change source identity, the
+target, the project binding, finding fingerprints, prompts or recovery
+eligibility, and they are not idempotency keys. A path is never a ref. Refs
+are returned only in `--output aquarium-json` documents; see `mulgae help ci`
+for that mode and for the capability check before passing refs.
+
 Prefer one start and one pending await on its exact returned invocation.
 An interrupted await ends only the observer.
 Explicit cancellation still requires awaiting terminal completion; a lost start
 response never authorizes another start.
+
+While you await a review you started, do not poll `get_run`, `list_runs`, CLI
+`status` or `runs list`, files or processes; wait on the pending await or the
+CLI process handle. This rule binds the agent that started the review. A
+separate same-user observer, such as a cockpit view, follows this cadence and
+only while the view is visible: `status --run` for one running review every 10
+seconds or slower; `runs list` every 30 seconds or slower, backing off to 60
+seconds; `inspect` and `findings` once after the terminal transition, cached by
+`publication_receipt`, with `findings --limit` at most 100; `read-finding` and
+`read-report` only for a Mac-local view, and never polled. Skip unchanged pages
+by `revision` and `last_seq`. Each read process spends about 1.2 seconds of CPU
+on shared setup, so poll no faster than this cadence, and slower when you can.
+A `--context-ref` filter that matches nothing reads every run.
 
 Historical ordinary, child, composite, failed and no-change records remain
 verified and unchanged. Query, report, export, cleanup ancestry protection and

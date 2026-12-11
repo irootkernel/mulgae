@@ -111,8 +111,10 @@ Preflight is advisory and does
 not reserve source state; `context` advertises only implemented capabilities.
 CLI reads accept `--project-root` only when it equals the canonical root. A
 symlinked alias spelling, including one through a symlinked parent such as
-`/tmp`, is a usage failure. A case-mismatched spelling on a case-insensitive
-volume is admitted. These reads never output the root, and
+`/tmp`, is a usage failure. A spelling that differs only in letter case or
+Unicode normalization, which names the same directory on a case- and
+normalization-insensitive volume such as APFS, is admitted. These reads never
+output the root, and
 `mulgae mcp --project-root` keeps alias canonicalization.
 
 `runs list` needs only `PATH`. It reads no Haepari state or variable, starts no

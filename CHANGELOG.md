@@ -11,9 +11,11 @@ This file records concise shipped outcomes and the planned next stable release.
   providers.
 - Read a project from any working directory with only `PATH` set: `status`,
   `inspect`, `findings`, `read-finding`, `read-report`, and `context` accept
-  `--project-root` with the canonical absolute root. A relative, non-canonical,
+  `--project-root` with the canonical absolute root. A relative, unclean,
   symlinked (alias spelling), missing, or non-directory root is a usage error
-  (exit 2). Output is unchanged and never contains the root.
+  (exit 2). A spelling that differs only in letter case or Unicode
+  normalization on a case- and normalization-insensitive volume is admitted.
+  Output is unchanged and never contains the root.
 - List a project's published and diagnostic-only runs, newest first, with
   `mulgae runs list`. Each page carries target anchors, run and parent refs, the
   project ref and binding, `omitted_count` for entries it cannot read, a keyset
@@ -59,6 +61,11 @@ This file records concise shipped outcomes and the planned next stable release.
 - Runs record manifest v7, composite manifest v4, and runtime run status v5.
   Earlier Mulgae versions cannot read them, so restart long-lived `mulgae mcp`
   servers after upgrading.
+- Document `runs list`, `--project-root`, `--output aquarium-json`, the
+  `version --json` handshake, context refs and their capability gates in the
+  README, embedded help, and the `use-mulgae` skill. The no-polling rule now
+  covers the agent awaiting its own review, and a separate observer cadence is
+  documented.
 
 ### Fixed
 

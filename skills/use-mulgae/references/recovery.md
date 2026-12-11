@@ -90,10 +90,13 @@ or refresh them automatically to bypass drift.
 ## Respect idempotency boundaries
 
 Read-only `version`, `doctor`, `config`, `providers`, `roles`, `status`,
-`context`, `inspect`, `findings`, `read-finding`, `read-report`, `excerpt`, and
-review `--preflight` calls may be repeated. Preserve expected bindings, receipts
-and content digests across continuations; a mismatch stops that read.
-`clean --dry-run` is also read-only. Repeatability does not make run queries a live polling interface.
+`context`, `runs list`, `inspect`, `findings`, `read-finding`, `read-report`,
+`excerpt`, and review `--preflight` calls may be repeated. Preserve expected
+bindings, receipts and content digests across continuations; a mismatch stops
+that read. `clean --dry-run` is also read-only. Repeatability does not make run
+queries a live polling interface. A `runs list` row never replaces a lost or
+unreturned run ID: do not adopt a listed row as the outcome of an uncertain
+start.
 
 `init`, `review`, `report`/`export` writes (both require `--run`; `report` also
 requires `--output-path`, while `export` defaults to `.mulgae/exports/<run-id>.zip`),

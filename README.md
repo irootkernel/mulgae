@@ -332,6 +332,8 @@ and exports, while artifacts with direct or transitive retired-provider lineage
 `retired_provider_artifact` (`mulgae clean` remains operational).
 
 Use `mulgae version --json` and workflow `--output json` for automation.
+`version --json` also lists the observation reads (`read_schemas`) and their
+error codes (`errors`); see [Observe runs and attach context refs](#observe-runs-and-attach-context-refs).
 From the intended root, obtain `mulgae context --output json` and compare its
 `project_binding` with attached MCP `get_context`. A binding identifies this
 local worktree, not portable authentication or matching file contents. Context
@@ -369,12 +371,15 @@ and exits when its client closes stdin. It exposes ten bounded tools:
 - `get_context` returns the startup worktree binding and implemented capability versions.
 - `preflight_review` admits and summarizes the execution-free source selection,
   transmission plan, and budget without invoking providers or publishing a run.
-  Optional `requirements_path` adds validated local requirements metadata.
+  Optional `requirements_path` adds validated local requirements metadata, and
+  optional `context_refs` (at most 14) checks caller-supplied refs.
 - `run_review` completes one foreground review for `workspace`, `stage`, `head`,
   `commit`, or `diff`; optional `requirements_path` uses the same admitted local
-  input and requires a Git binding. Stdin carries only the MCP protocol.
-- `start_review` accepts the same review arguments, admits one process-local
-  invocation, and returns its `i_...` identity before provider completion.
+  input and requires a Git binding. Optional `context_refs` (at most 14)
+  records caller-supplied refs. Stdin carries only the MCP protocol.
+- `start_review` accepts the same review arguments, including optional
+  `context_refs` (at most 14), admits one process-local invocation, and returns
+  its `i_...` identity before provider completion.
 - `await_review` waits on that exact invocation without polling or transferring
   cancellation from the wait request to the review execution.
 - `cancel_review` records the first explicit cancellation request for an active
@@ -390,6 +395,11 @@ and exits when its client closes stdin. It exposes ten bounded tools:
 - `list_findings` pages through committed finding summaries at or above a
   selected severity, with a limit from 1 through 1,000 and a receipt-bound cursor.
   It does not return report or source bodies.
+
+Restart long-lived `mulgae mcp` servers after upgrading. A server keeps the
+binary it started with: it lacks `context_refs`, and an earlier binary cannot
+read the manifest v7, composite manifest v4 or runtime run status v5 that newer
+runs record.
 
 Inspection and finding pages include `mulgae://` resource URIs for full finding
 JSON, original role reports, complete requirement items and each available
@@ -556,7 +566,8 @@ Copy this minimal project-wide template into the reviewed project's
 - Derive each action from current machine-readable configuration, preflight,
   and run status. Select exactly one review target (`--diff BASE...HEAD`,
   `--stage`, `--workspace`, `--head`, or `--commit REVISION`) and use
-  `--output json`.
+  `--output json`. Never read `--output aquarium-json` output into a model: it
+  is for observer processes and may carry caller-supplied context refs.
 - Independently select the requested canonical Git worktree root. From that
   root, run `mulgae context --output json` and compare `result.project_binding`
   with attached MCP `get_context`'s `data.project_binding`. Require matching
@@ -575,6 +586,14 @@ Copy this minimal project-wide template into the reviewed project's
   arguments on start. Keep workspace/index state unchanged until completion.
   The CLI equivalent is `--expected-project-binding`. Stop on a mismatch.
   Source identity is metadata, not a content/request drift guard or idempotency key.
+- Pass only refs you were given, verbatim. Never invent or derive an Epic, Task,
+  session or workflow ref. Send the user's or workflow's refs through MCP
+  `context_refs` only when `tools/list` shows it on the review tool, or CLI
+  `--context-ref` only when `mulgae version --json` has `read_schemas`, on both
+  preflight and execution. A path is never a ref, and a Mulgae-owned
+  `project_ref`, `run_ref` or `parent_run_ref` is never a context ref. Never put
+  refs in the objective. Never set, edit, unset, read or print
+  `AQUARIUM_CONTEXT`.
 - Prefer attached Mulgae MCP tools after those checks: only when `start_review`,
   `await_review`, and `cancel_review` are all present,
   call `start_review` once and preserve its exact invocation ID. Call
@@ -583,7 +602,10 @@ Copy this minimal project-wide template into the reviewed project's
   If the host defers the call,
   wait on the same pending handle for up to five minutes at a time, or the
   longest shorter duration the host and higher-priority instructions permit.
-  Do not poll `get_run`, `list_runs`, CLI status, files, or OS processes.
+  While you await a review you started, do not poll `get_run`, `list_runs`,
+  CLI `status` or `runs list`, files, or OS processes. This rule binds the agent
+  that started the review; a separate same-user observer follows the cadence in
+  `mulgae help workflows`.
   Required progress reports do not require another status query.
 - Check a readable host tool timeout against preflight's `budget.run_deadline`,
   the admitted run budget, without changing configuration. Do not compare against
@@ -719,8 +741,10 @@ trap - EXIT
 
 ## Review results
 
-A successful publication creates `.mulgae/{session_id}/{run_id}/` with a v6
-manifest and final review for an ordinary run or a v3 pair for a live composite.
+A successful publication creates `.mulgae/{session_id}/{run_id}/` with a v7
+manifest and v6 final review for an ordinary run, or a v4 composite manifest and
+v3 composite review for a live composite. Manifest v6 and composite manifest v3
+stay readable.
 The run directory also contains accepted role reports, attempt and validation
 records, private diagnostics, `source/source.json`, verified excerpts, and
 selected PNG, JPEG, or WebP observations. Requirements requests also retain exact
@@ -736,6 +760,7 @@ mulgae inspect --run r_... --output json
 mulgae read-report --run r_... --output json
 mulgae findings --run r_... --severity low --output json
 mulgae export --run r_... --output json
+mulgae runs list --output json
 ```
 
 Read publication authority, coverage, extraction state and CI independently.
@@ -759,6 +784,155 @@ sidecar. An explicit relative `--output-path` selects another project-local
 destination. Commit only `.mulgae/config.yaml`, and keep all other runtime
 artifacts, local paths, transcripts and exports private. Cleanup requires an
 explicit authorized native plan; never delete private artifacts manually.
+
+## Observe runs and attach context refs
+
+### Read from another directory
+
+`status`, `inspect`, `findings`, `read-finding`, `read-report`, `context`, and
+`runs list` accept `--project-root ROOT` and read that project instead of the
+working directory. Pass the canonical root, which `pwd -P` prints:
+
+```bash
+root=$(cd /path/to/project && pwd -P)
+mulgae context --project-root "$root" --output json
+```
+
+The root must be absolute and clean, with symlinks evaluated, and name an
+existing directory. A relative or unclean spelling (`ROOT/.`), a symlinked
+spelling, a spelling through a symlinked parent (such as `/tmp/...` where
+`/private/tmp/...` is canonical), a missing root, and a non-directory are usage
+failures: exit 2, the usage message on stderr, and no command-result document.
+A spelling that differs only in letter case or Unicode normalization (NFC or
+NFD) names the same directory on a case- and normalization-insensitive APFS
+volume and is admitted. No output contains the root, and the reads need only
+`PATH`. The working directory must still resolve: an unavailable one fails with
+exit 10 before the flag is read. `excerpt`, `report`, `review`, `export`, and
+`clean` reject the flag.
+
+`init`, `providers`, `heartbeat`, `doctor`, `config`, and `schema` have their own
+`--project-root`. A symlinked spelling is a usage error on the seven reads but
+`security_rejected` (exit 8) on `doctor` and `providers`. Pass the canonical
+root to every command. `mulgae mcp --project-root` canonicalizes an alias.
+
+### List runs
+
+```bash
+mulgae runs list --project-root "$root" --output json
+mulgae runs list --project-root "$root" --limit 50 --cursor "$next_cursor" --output json
+```
+
+`runs list` returns one page of the project's published and diagnostic-only
+runs, newest first. `--limit` accepts 1 through 100 and defaults to 20. Follow
+`next_cursor` for the next page. `cursor_invalid` (exit 2) covers an empty,
+malformed, or tampered cursor: omit `--cursor`. `cursor_mismatch` (exit 2)
+covers a cursor from another version or project: restart paging.
+
+- A row with `diagnostic_only: true` is not authoritative and may be stale. Its
+  `publication_status` is null. Its `run_state` is nonterminal while `pending`
+  or `running`; any other value is terminal. A crashed process leaves
+  `running`, so judge staleness by `updated_at`. A terminal diagnostic row,
+  such as `failed` or `cancelled`, has no receipt.
+- An interrupt that stops a running provider can be recorded as `failed`,
+  because the provider failure decides the terminal state. An interrupt while
+  the review waits in the Haepari queue records `cancelled`.
+- A queued review is a `running` diagnostic row with zero `role_path_*` counts
+  and `last_seq` 0. An observer joins it to a queued Haepari request by
+  `holder == "mulgae:" + session_id + ":" + run_id`.
+- `omitted_count` counts unreadable entries. A record that disappears between
+  enumeration and its read is dropped, not counted. `revision` changes when the
+  page changes, and running rows carry `last_seq`.
+- The page carries `project_ref` (`aq:git:repo:<sha256>`) and `project_binding`.
+  Outside any worktree both are null. At a directory inside a repository that is
+  not a worktree root, `project_ref` names the enclosing repository and
+  `project_binding` is null. Rows carry the Mulgae-owned `run_ref` and
+  `parent_run_ref`; native rows never carry caller refs.
+- `--context-ref REF`, given once, keeps rows whose recorded refs include `REF`
+  exactly. A ref that fails the grammar, the 256-byte limit, or Mulgae's
+  redaction is a usage failure (exit 2).
+
+`runs list` writes nothing, starts no provider or Haepari process, and needs
+only `PATH`. MCP `list_runs` is unchanged.
+
+### Observation documents
+
+The seven reads also accept `--output aquarium-json` for cockpit observers. It
+writes one document, `{schema, tool_version, source: {revision, sequence?},
+data, page?}`, or on failure one `mulgae.error/v1` document with a `code` and
+`retryable` on stdout. The document carries no message. Stderr gets a human
+line only when the native command writes one there, such as the usage message;
+a typed failure such as `cursor_invalid` leaves it empty. Native
+`--output json` and human output keep their bytes. Observation output may carry
+caller-supplied context refs. Do not forward it to a model; agents use
+`--output json` and MCP.
+
+`mulgae version --json` returns `name`, `version`, `read_schemas`, and `errors`:
+the seven reads with their schemas, and the 14 error codes with their exit
+codes, action classes, and retry flags. `status`'s `source.revision` can change
+form with the binding observation while the publication is unchanged. Use
+`inspect`'s `data.publication_receipt` as the cache key.
+
+In observation mode, a signal gives `request_cancelled` (exit 9) once the
+handler is installed. A startup failure after a signal, a read cancelled while
+it waits for the store lock, and a committed ordinary `status` whose receipt
+cannot be formed exit differently from native mode. `mulgae help exit-codes`
+lists the codes and these cases.
+
+### Polling and cadence
+
+While you await a review you started, do not poll for it: wait on `await_review`
+or on the CLI process handle. This rule binds the agent that started the
+review. A separate same-user observer, such as a cockpit view, follows this
+cadence, and only while the view is visible:
+
+- `status --run` for one running review every 10 seconds or slower;
+- `runs list` every 30 seconds or slower, backing off to 60 seconds;
+- `inspect` and `findings` once after the terminal transition, cached by
+  `publication_receipt`, with `findings --limit` at most 100;
+- `read-finding` and `read-report` only for a Mac-local view, never polled;
+- unchanged pages skipped by `revision` and `last_seq`.
+
+Each read process spends about 1.2 seconds of CPU on shared setup, so poll no
+faster than the cadence, and slower when you can. A `--context-ref` filter that
+matches nothing reads every run. See
+[Cockpit observation read cost](docs/implementation-tips/README.md#cockpit-observation-read-cost).
+
+### Context refs
+
+A review can record caller-supplied context refs for attribution:
+
+```bash
+mulgae review --stage --preflight --context-ref "$given_ref" --output json
+mulgae review --stage --context-ref "$given_ref" --output json
+```
+
+`--context-ref` repeats, up to 14 refs. MCP `preflight_review`, `run_review`,
+and `start_review` take the same refs as a `context_refs` array. Each ref must
+match `aq:<tool>:<kind>:<native-id>` under the grammar in
+`mulgae help workflows`, fit in 256 bytes, and stay unchanged by Mulgae's
+redaction. A bad ref fails before any request: the CLI prints
+`mulgae: invalid context ref at position N: REASON` and exits 2, and MCP returns
+`invalid_arguments` naming `context_refs item N`. Preflight checks refs and
+records nothing. A resume records only the refs passed to it.
+
+A non-preflight CLI `review` also reads `AQUARIUM_CONTEXT`
+(`{"v":1,"refs":[...]}`, at most 4,096 bytes) and merges its refs after the
+explicit ones, up to 16 per run. A bad value never fails the review: Mulgae
+drops what it cannot use and writes
+`mulgae: warning: AQUARIUM_CONTEXT <class>; dropped <n|all>` as the first
+stderr line. Mulgae removes the variable from its environment for every
+command, and `mulgae mcp` never reads it.
+
+Refs are recorded once at admission, in manifest v7, composite manifest v4,
+and runtime run status v5. They come back only in `--output aquarium-json`
+documents from `runs list`, `status`, and `inspect`, never in native JSON,
+human output, MCP results, exports, or stderr. They never change source
+identity, the target, the project binding, fingerprints, prompts, or recovery
+eligibility, and they are not idempotency keys. A path is never a ref.
+
+Pass `--context-ref` only when `mulgae version --json` carries `read_schemas`,
+and MCP `context_refs` only when `tools/list` shows it in the review tool's
+input schema. Restart long-lived `mulgae mcp` servers after upgrading.
 
 ## Help
 

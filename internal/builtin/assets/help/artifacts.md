@@ -19,10 +19,12 @@ A new live review uses this logical layout:
   review_<uuidv7>.json
 ```
 
-New live reviews use a v6 artifact and manifest with a v5 support index. They
-bind live source selection, attempt and provider identity, complete reports,
-verified excerpts and selected raster observations. Earlier v3 live roots
-remain readable.
+New live reviews use a v6 artifact with a v7 manifest and a v5 support index.
+They bind live source selection, attempt and provider identity, complete
+reports, verified excerpts and selected raster observations. Earlier v3 live
+roots remain readable, and manifest v6 and composite manifest v3 stay readable.
+Runtime run status v5 records caller context refs, target anchors and the
+parent run at admission.
 They contain no target capture manifest, copied source tree or full-source
 replay archive. Source identity is selection metadata, not an atomic content
 fingerprint. Source closure and provider drain are separate trusted provenance.
@@ -32,8 +34,8 @@ fail-closed integrity. A no-change run publishes with zero attempts and no
 provider identity. Interrupted publication is reconciled without provider
 execution; a read never fabricates a final result or repairs damaged support.
 
-Live selective recovery publishes a v3 composite artifact and manifest,
-support index v6, and receipt v3. The child has its own role reports and
+Live selective recovery publishes a v3 composite artifact with a v4 composite
+manifest, support index v6, and receipt v3. The child has its own role reports and
 verified evidence and requirements copies. It stores attempts only for roles
 it ran. Reused attempts refer to origins by exact receipt. If cleanup removes
 an origin, the child's verified result remains available and attempt content

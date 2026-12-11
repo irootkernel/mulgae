@@ -3,7 +3,9 @@
 Read this reference after a review terminates, or for an authorized inspection of
 an exact existing run. Establish the requested root and compare native project
 binding as described in [SKILL.md](../SKILL.md#bind-the-review-target). Reads
-invoke no provider and do not create report files.
+invoke no provider and do not create report files. CLI reads also accept
+`--project-root` with the canonical root instead of a changed working
+directory; see [SKILL.md](../SKILL.md#establish-current-authority).
 
 ## Select available contracts
 
@@ -28,6 +30,25 @@ use CLI from the independently established root with the same expected binding
 and publication receipt. Read [legacy.md](legacy.md#legacy-result-access) only
 when the needed native contract is absent. Never bypass a mismatch, corruption
 or security error by changing to an unguarded or private-file read.
+
+## List runs
+
+`mulgae runs list --output json`, optionally with `--project-root "$root"`,
+lists the project's published and diagnostic-only runs, newest first, for
+inspection and diagnosis. Follow `next_cursor` for more pages (`--limit` 1
+through 100, default 20). `cursor_invalid` means omit `--cursor`;
+`cursor_mismatch` means restart paging. `omitted_count` counts unreadable
+entries. A row with `diagnostic_only: true` is not authoritative and may be
+stale: a crashed process leaves `running`, so judge staleness by `updated_at`.
+
+A listed row is not a result. Inspect the exact run with the verified reads
+below before relying on it. Native rows never carry caller refs. The page's
+`project_ref` and the rows' `run_ref` and `parent_run_ref` are Mulgae-owned and
+are never passed as context refs. `--context-ref REF` filters rows by an exact
+recorded ref, fails with the generic usage message (exit 2) on a bad ref, and
+reads every run when nothing matches. `--output aquarium-json` is for observer
+processes, not models: observation output may carry caller-supplied context
+refs. Do not forward it to a model; use `--output json` and MCP.
 
 ## Inspect one publication
 
@@ -192,3 +213,22 @@ current code before an authorized edit and report valid, invalid or out-of-scope
 judgments with their limits. Never parse private final/role-report files as a
 substitute for these verified surfaces. Source cleanup remains governed by native
 cleanup protections, including retained failed-recovery roots.
+
+## Observer cadence
+
+This cadence is for a separate same-user observer, such as a cockpit view. The
+agent that started a review never follows it while awaiting that review; it
+waits on `await_review` or the CLI process handle instead.
+
+- Read `status --run` for one visible running review every 10 seconds or slower.
+- Read `runs list` every 30 seconds or slower, backing off to 60 seconds, only
+  while the view is visible.
+- Read `inspect` and `findings` once after the terminal transition, cache by
+  `publication_receipt`, and keep `findings --limit` at most 100.
+- Read `read-finding` and `read-report` only for a Mac-local view, and never
+  poll them.
+- Skip unchanged pages by `revision` and `last_seq`.
+
+Each read process spends about 1.2 seconds of CPU on shared setup, so poll no
+faster than the cadence, and slower when you can. A `--context-ref` filter that
+matches nothing reads every run.
