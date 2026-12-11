@@ -23,6 +23,7 @@ import (
 	apphelp "github.com/irootkernel/mulgae/internal/app/help"
 	appinit "github.com/irootkernel/mulgae/internal/app/init"
 	"github.com/irootkernel/mulgae/internal/app/providers"
+	appquery "github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
@@ -1093,7 +1094,16 @@ func (application *Application) handleStatus(ctx context.Context, invocation Inv
 	if !nilApplicationDependency(application.diagnosticQueries) {
 		diagnostics = application.diagnosticQueries
 	}
-	acquired, err := runstatus.New(cliStatusPublicationQuery{application.publicationQueries}, diagnostics).Read(ctx, artifactRoot, runID)
+	service := runstatus.New(cliStatusPublicationQuery{application.publicationQueries}, diagnostics)
+	var acquired runstatus.Result
+	var binding *statusBindingObservation
+	if invocation.Observation() {
+		binding = application.openStatusBinding(ctx, canonicalProjectRoot)
+		acquired, err = service.ReadObserved(ctx, artifactRoot, runID, binding.first)
+		binding.finish(ctx)
+	} else {
+		acquired, err = service.Read(ctx, artifactRoot, runID)
+	}
 	if err != nil {
 		fallback := domain.FailureArtifact
 		if acquired.Phase == runstatus.Resolve {
@@ -1113,6 +1123,9 @@ func (application *Application) handleStatus(ctx context.Context, invocation Inv
 		if err != nil {
 			return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureArtifact)}
 		}
+		if invocation.Observation() {
+			result.observation.declared = declaredObservationFacts(request.RunID(), appquery.UnknownRunAnchors(), nil)
+		}
 		return result
 	}
 	status := acquired.Status
@@ -1124,12 +1137,82 @@ func (application *Application) handleStatus(ctx context.Context, invocation Inv
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureArtifact)}
 	}
+	if invocation.Observation() {
+		result.observation.declared = declaredObservationFacts(request.RunID(), status.Anchors, status.ParentRunID)
+		result.observation.receipt = binding.revision(status)
+	}
 	return result
+}
+
+// statusBindingObservation observes the project binding around an observation
+// status read, exactly as verified reads observe it: open and read the lease
+// before the read, read it again and close it after. It never fails the read;
+// an unavailable or changed binding only selects another revision form.
+type statusBindingObservation struct {
+	contexts *appquery.ProjectContextService
+	lease    ports.ProjectBindingLease
+	first    *domain.ProjectBinding
+	stable   bool
+}
+
+func (application *Application) openStatusBinding(ctx context.Context, root string) *statusBindingObservation {
+	observation := &statusBindingObservation{contexts: application.projectContexts}
+	if observation.contexts == nil {
+		return observation
+	}
+	anchor, err := ports.NewAnchoredRoot(root)
+	if err != nil {
+		return observation
+	}
+	lease, err := observation.contexts.Open(ctx, anchor)
+	if err != nil || lease == nil {
+		return observation
+	}
+	observation.lease = lease
+	project, err := observation.contexts.ReadLease(ctx, lease)
+	if err != nil {
+		return observation
+	}
+	if binding, err := domain.ParseProjectBinding(project.ProjectBinding); err == nil {
+		observation.first = &binding
+	}
+	return observation
+}
+
+// finish rereads and closes the lease. The binding is stable when the second
+// read equals the first and the lease closes cleanly.
+func (observation *statusBindingObservation) finish(ctx context.Context) {
+	if observation.lease == nil {
+		return
+	}
+	project, readErr := observation.contexts.ReadLease(ctx, observation.lease)
+	closeErr := observation.lease.Close()
+	observation.stable = observation.first != nil && readErr == nil && closeErr == nil &&
+		project.ProjectBinding == observation.first.String()
+}
+
+// revision is status's source revision when it is a publication receipt:
+// the receipt Inspect reports for a stable binding, else a live composite's
+// receipt from its recorded binding. "" selects the computed revision.
+func (observation *statusBindingObservation) revision(status RunStatusView) string {
+	if observation.stable && status.PublicationReceipt != "" {
+		return status.PublicationReceipt
+	}
+	return status.RecordedPublicationReceipt
 }
 
 // CLI failure wrapping stays at the transport boundary; acquisition receives the
 // same original classified error tree that status used before extraction.
 type cliStatusPublicationQuery struct{ runstatus.PublicationQueries }
+
+// ReadRunStatusBound passes the observation status read through when the
+// wrapped queries support it, and otherwise reads status without receipts.
+func (query cliStatusPublicationQuery) ReadRunStatusBound(ctx context.Context, run ports.PublicationRun, binding *domain.ProjectBinding) (runstatus.PublicationStatus, error) {
+	if bound, ok := query.PublicationQueries.(runstatus.BoundPublicationQuery); ok {
+		return bound.ReadRunStatusBound(ctx, run, binding)
+	}
+	return query.PublicationQueries.ReadRunStatus(ctx, run)
+}
 
 func (query cliStatusPublicationQuery) ResolveRun(ctx context.Context, root ports.AnchoredRoot, runID domain.RunID) (ports.PublicationRun, error) {
 	run, err := query.PublicationQueries.ResolveRun(ctx, root, runID)

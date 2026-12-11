@@ -1,0 +1,112 @@
+{
+  "schema": "mulgae.runs-list/v1",
+  "tool_version": "(devel)",
+  "source": {
+    "revision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "data": {
+    "project_ref": "aq:git:repo:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "project_binding": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "runs": [
+      {
+        "run_id": "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2e",
+        "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf",
+        "run_ref": "aq:mulgae:run:r_019f596a-e254-7b6f-93cd-4c67cf3d4b2e",
+        "kind": "status_read",
+        "diagnostic_only": false,
+        "run_state": "completed",
+        "publication_status": "committed",
+        "coverage_status": "complete",
+        "content_verdict": "no_findings",
+        "ci_decision": "pass",
+        "run_type": "composite",
+        "selected_roles": [
+          "logic"
+        ],
+        "role_path_total": 1,
+        "role_path_completed": 1,
+        "role_path_failed": 0,
+        "last_seq": 4,
+        "started_at": "2026-07-13T03:00:00Z",
+        "updated_at": "2026-07-13T03:05:00Z",
+        "completed_at": "2026-07-13T03:05:00Z",
+        "scope": "diff",
+        "base_oid": "1111111111111111111111111111111111111111",
+        "head_oid": "2222222222222222222222222222222222222222",
+        "head_state": "resolved",
+        "parent_run_id": "r_019f596a-cfe4-7c9c-b82e-7149158243ba",
+        "parent_run_ref": "aq:mulgae:run:r_019f596a-cfe4-7c9c-b82e-7149158243ba",
+        "context_refs": []
+      },
+      {
+        "run_id": "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2d",
+        "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf",
+        "run_ref": "aq:mulgae:run:r_019f596a-e254-7b6f-93cd-4c67cf3d4b2d",
+        "kind": "diagnostic_status_read",
+        "diagnostic_only": true,
+        "run_state": "running",
+        "publication_status": null,
+        "coverage_status": null,
+        "content_verdict": null,
+        "ci_decision": null,
+        "run_type": null,
+        "selected_roles": [
+          "logic",
+          "security"
+        ],
+        "role_path_total": 2,
+        "role_path_completed": 1,
+        "role_path_failed": 0,
+        "last_seq": 7,
+        "started_at": "2026-07-13T02:00:00Z",
+        "updated_at": "2026-07-13T02:01:00Z",
+        "completed_at": null,
+        "scope": null,
+        "base_oid": null,
+        "head_oid": null,
+        "head_state": "unknown",
+        "parent_run_id": null,
+        "parent_run_ref": null,
+        "context_refs": []
+      },
+      {
+        "run_id": "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2c",
+        "session_id": "s_019f596a-cf80-7c67-b265-f37053d51ccf",
+        "run_ref": "aq:mulgae:run:r_019f596a-e254-7b6f-93cd-4c67cf3d4b2c",
+        "kind": "status_read",
+        "diagnostic_only": false,
+        "run_state": "degraded",
+        "publication_status": "committed",
+        "coverage_status": "degraded",
+        "content_verdict": "findings_present",
+        "ci_decision": "fail",
+        "run_type": "review",
+        "selected_roles": [
+          "logic",
+          "security"
+        ],
+        "role_path_total": 2,
+        "role_path_completed": 1,
+        "role_path_failed": 1,
+        "last_seq": null,
+        "started_at": null,
+        "updated_at": null,
+        "completed_at": "2026-07-13T01:05:00Z",
+        "scope": "workspace",
+        "base_oid": null,
+        "head_oid": null,
+        "head_state": "not_applicable",
+        "parent_run_id": null,
+        "parent_run_ref": null,
+        "context_refs": []
+      }
+    ],
+    "omitted_count": 0,
+    "next_cursor": "eyJ2IjoxfQ.0123456789abcdef",
+    "revision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "reasons": []
+  },
+  "page": {
+    "next_cursor": "eyJ2IjoxfQ.0123456789abcdef"
+  }
+}

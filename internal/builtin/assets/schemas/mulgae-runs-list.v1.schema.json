@@ -1,0 +1,743 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mulgae.local/schemas/mulgae-runs-list.v1.schema.json",
+  "title": "Mulgae runs list observation document v1",
+  "description": "The --output aquarium-json document of runs list: the native result, reasons, and each row's context refs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool_version",
+    "source",
+    "data",
+    "page"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mulgae.runs-list/v1"
+    },
+    "tool_version": {
+      "$ref": "#/$defs/tool_version"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "data": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/results/runs"
+        },
+        {
+          "$ref": "#/$defs/observation"
+        }
+      ]
+    },
+    "page": {
+      "$ref": "#/$defs/page"
+    }
+  },
+  "$defs": {
+    "results": {
+      "runs": {
+        "additionalProperties": false,
+        "properties": {
+          "next_cursor": {
+            "oneOf": [
+              {
+                "maxLength": 4096,
+                "pattern": "^[A-Za-z0-9_-]+\\.[0-9a-f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "omitted_count": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_binding": {
+            "oneOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_ref": {
+            "oneOf": [
+              {
+                "pattern": "^aq:git:repo:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "oneOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runs": {
+            "oneOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/runs_row"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasons": {
+            "$ref": "#/$defs/reasons"
+          }
+        },
+        "required": [
+          "project_ref",
+          "project_binding",
+          "runs",
+          "omitted_count",
+          "next_cursor",
+          "revision",
+          "reasons"
+        ],
+        "type": "object"
+      }
+    },
+    "reason": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_uri": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "enum": [
+            "policy",
+            "usage",
+            "configuration",
+            "readiness",
+            "coverage",
+            "evidence",
+            "artifact",
+            "security",
+            "cancellation",
+            "internal"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$",
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category",
+        "code",
+        "message",
+        "retryable",
+        "artifact_uri"
+      ],
+      "type": "object"
+    },
+    "run_id": {
+      "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "runs_row": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "diagnostic_only": {
+                "const": false
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "diagnostic_status_read"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "ci_decision": {
+                "type": "null"
+              },
+              "content_verdict": {
+                "type": "null"
+              },
+              "coverage_status": {
+                "type": "null"
+              },
+              "diagnostic_only": {
+                "const": true
+              },
+              "publication_status": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "parent_run_ref": {
+                "type": "string"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "parent_run_id": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parent_run_ref": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "workspace"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_state": {
+                "const": "not_applicable"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "not_applicable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scope": {
+                "const": "workspace"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "unborn"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              },
+              "head_oid": {
+                "type": "null"
+              },
+              "scope": {
+                "const": "stage"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "unknown"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              },
+              "head_oid": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_state": {
+                "const": "unknown"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "resolved"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_oid": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "enum": [
+                  "stage",
+                  "head"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "base_oid": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ci_decision": {
+          "enum": [
+            "pass",
+            "fail",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_verdict": {
+          "enum": [
+            "no_findings",
+            "findings_present",
+            "request_changes",
+            "reports_only",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "coverage_status": {
+          "enum": [
+            "complete",
+            "degraded",
+            "incomplete",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diagnostic_only": {
+          "type": "boolean"
+        },
+        "head_oid": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_state": {
+          "enum": [
+            "resolved",
+            "unborn",
+            "not_applicable",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "status_read",
+            "diagnostic_status_read"
+          ],
+          "type": "string"
+        },
+        "last_seq": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "parent_run_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/run_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent_run_ref": {
+          "oneOf": [
+            {
+              "pattern": "^aq:mulgae:run:r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publication_status": {
+          "enum": [
+            "not_published",
+            "staged",
+            "installed",
+            "committed",
+            "corrupt",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role_path_completed": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "role_path_failed": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "role_path_total": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "run_ref": {
+          "pattern": "^aq:mulgae:run:r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "run_state": {
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "degraded",
+            "failed",
+            "cancelled",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_type": {
+          "enum": [
+            "review",
+            "followup",
+            "delta",
+            "rerun",
+            "composite",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "workspace",
+            "stage",
+            "head",
+            "commit",
+            "diff",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected_roles": {
+          "items": {
+            "enum": [
+              "logic",
+              "security",
+              "maintainability",
+              "product",
+              "documentation",
+              "testing",
+              "artist"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        }
+      },
+      "required": [
+        "run_id",
+        "session_id",
+        "run_ref",
+        "kind",
+        "diagnostic_only",
+        "run_state",
+        "publication_status",
+        "coverage_status",
+        "content_verdict",
+        "ci_decision",
+        "run_type",
+        "selected_roles",
+        "role_path_total",
+        "role_path_completed",
+        "role_path_failed",
+        "last_seq",
+        "started_at",
+        "updated_at",
+        "completed_at",
+        "scope",
+        "base_oid",
+        "head_oid",
+        "head_state",
+        "parent_run_id",
+        "parent_run_ref",
+        "context_refs"
+      ],
+      "type": "object"
+    },
+    "session_id": {
+      "pattern": "^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "reasons": {
+      "items": {
+        "$ref": "#/$defs/reason"
+      },
+      "maxItems": 128,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "context_refs": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 256,
+        "pattern": "^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$"
+      }
+    },
+    "observation": {
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/observation_row"
+          }
+        },
+        "omitted_count": {
+          "not": {
+            "type": "null"
+          }
+        },
+        "revision": {
+          "not": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "observation_row": {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "workspace"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "base_oid": {
+            "type": "null"
+          },
+          "head_oid": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000\\r\\n]+$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "next_cursor"
+      ],
+      "properties": {
+        "next_cursor": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

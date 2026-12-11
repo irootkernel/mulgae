@@ -65,7 +65,7 @@ func parseVerifiedRead(command app.CommandName, arguments []string, requestID st
 	if err != nil {
 		return Invocation{}, err
 	}
-	output, err := optionOutputFormat(options)
+	output, observation, err := readOutputFormat(command, options)
 	if err != nil {
 		return Invocation{}, err
 	}
@@ -81,7 +81,7 @@ func parseVerifiedRead(command app.CommandName, arguments []string, requestID st
 			}
 		}
 	}
-	invocation := Invocation{command: command, availability: AvailabilityFoundation, requestID: requestID, outputFormat: output, hasRequestJSON: true,
+	invocation := Invocation{command: command, availability: AvailabilityFoundation, requestID: requestID, outputFormat: output, hasRequestJSON: true, observation: observation,
 		explicitProjectRoot: projectRoot, hasExplicitProjectRoot: explicit}
 	if command == app.CommandReadFinding || command == app.CommandReadReport || command == app.CommandExcerpt {
 		request.FindingID = options["--finding"]
@@ -249,11 +249,15 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 			if _, e = application.projectContexts.ReadLease(ctx, lease); e != nil {
 				return fail(e)
 			}
+			if invocation.Observation() {
+				diagnostic.observation.declared = declaredObservationFacts(request.RunID, query.UnknownRunAnchors(), nil)
+			}
 			return diagnostic
 		}
 		return fail(err)
 	}
 	var value any
+	var facts observationFacts
 	var failures []domain.RoleFailure
 	human := ""
 	if invocation.Command() == app.CommandReadFinding || invocation.Command() == app.CommandReadReport || invocation.Command() == app.CommandExcerpt {
@@ -304,6 +308,9 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 			Kind string `json:"kind"`
 			query.Inspection
 		}{kind, page}
+		if invocation.Observation() && invocation.Command() == app.CommandInspect {
+			facts.declared = declaredObservationFacts(page.RunID, page.Anchors, page.ParentRunID)
+		}
 		human = fmt.Sprintf("review_artifact_uri: %s\nfinding_count: %d", page.ReviewArtifactURI, page.FindingCount)
 		if requirements := page.Requirements; requirements != nil {
 			human += "\nrequirements_availability: " + string(requirements.Availability)
@@ -340,5 +347,6 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 	if err != nil {
 		return fail(err)
 	}
+	read.observation = facts
 	return read
 }

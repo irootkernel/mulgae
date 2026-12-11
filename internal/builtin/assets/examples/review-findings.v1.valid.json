@@ -1,0 +1,131 @@
+{
+  "schema": "mulgae.review-findings/v1",
+  "tool_version": "(devel)",
+  "source": {
+    "revision": "sha256:0bf73ec91bdc290e747be5244ce4a84706948e62c204f0134a8369e1587f8a57"
+  },
+  "data": {
+    "capabilities": {
+      "capture_identity": "",
+      "composite_evidence": "v1",
+      "execution_guard": "",
+      "finding_details": "v1",
+      "finding_pages": "v1",
+      "indexed_evidence": "v1",
+      "inspection": "v1",
+      "live_source": "v1",
+      "project_binding": "v1",
+      "report_content": "v1",
+      "requirements_assessment": "v1",
+      "selective_recovery": "v1",
+      "source_evidence": "v1"
+    },
+    "capture_availability": "capture_identity_unavailable",
+    "capture_identity": "",
+    "ci_decision": "fail",
+    "content_verdict": "request_changes",
+    "coverage_status": "complete",
+    "diagnostic_only": false,
+    "failed_run_recovery": {
+      "accepted_roles": [],
+      "available": false,
+      "manifest_sha256": null,
+      "retry_attempts": [],
+      "run_id": null,
+      "source_kind": null,
+      "unavailable_reason": "published_review"
+    },
+    "finding_count": 2,
+    "findings": [
+      {
+        "confidence": "",
+        "detail_uri": "",
+        "evidence": [],
+        "evidence_resource_uri": null,
+        "fingerprint": "",
+        "id": "F002",
+        "lifecycle": "",
+        "provider": "",
+        "role": "",
+        "severity": "high",
+        "title": "Second in query order"
+      },
+      {
+        "confidence": "",
+        "detail_uri": "",
+        "evidence": [],
+        "evidence_resource_uri": null,
+        "fingerprint": "",
+        "id": "F001",
+        "lifecycle": "",
+        "provider": "",
+        "role": "",
+        "severity": "critical",
+        "title": "First in query order"
+      }
+    ],
+    "kind": "findings_listed",
+    "minimum_severity": "low",
+    "next_cursor": null,
+    "publication_authority": "p2",
+    "publication_receipt": "sha256:0bf73ec91bdc290e747be5244ce4a84706948e62c204f0134a8369e1587f8a57",
+    "publication_state": "committed",
+    "receipt": {
+      "capture_availability": "capture_identity_unavailable",
+      "capture_identity": "",
+      "epoch": 1,
+      "final_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "lineage_sha256": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "manifest_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "project_binding": "sha256:48b253cd1fa0d23ef5bfdc091e5b8a3d45d09eafccbe8634b79a8292aa35ff69",
+      "review_id": "019f596a-d048-79e7-b2b7-59822f012273",
+      "run_id": "r_019f596a-cf80-7c67-b265-f37053d51ccf",
+      "run_type": "review",
+      "schema_version": "mulgae-publication-receipt.v1",
+      "session_id": "s_019f596a-cfe4-7c9c-b82e-7149158243ba",
+      "support_sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "target_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "recovery_action": "",
+    "requirement_content_uris": {},
+    "requirements": {
+      "availability": "unavailable",
+      "evaluated_count": null,
+      "input_sha256": null,
+      "items": [],
+      "next_cursor": null,
+      "receipt": {
+        "capture_availability": "capture_identity_unavailable",
+        "capture_identity": "",
+        "epoch": 1,
+        "final_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "lineage_sha256": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "manifest_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "project_binding": "sha256:48b253cd1fa0d23ef5bfdc091e5b8a3d45d09eafccbe8634b79a8292aa35ff69",
+        "review_id": "019f596a-d048-79e7-b2b7-59822f012273",
+        "run_id": "r_019f596a-cf80-7c67-b265-f37053d51ccf",
+        "run_type": "review",
+        "schema_version": "mulgae-publication-receipt.v1",
+        "session_id": "s_019f596a-cfe4-7c9c-b82e-7149158243ba",
+        "support_sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "target_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "schema_version": "mulgae-requirements-read.v1",
+      "selected_count": null
+    },
+    "returned_count": 2,
+    "review_artifact_uri": ".mulgae/s_019f596a-cfe4-7c9c-b82e-7149158243ba/r_019f596a-cf80-7c67-b265-f37053d51ccf/review_019f596a-d048-79e7-b2b7-59822f012273.json",
+    "review_id": "019f596a-d048-79e7-b2b7-59822f012273",
+    "role_reports": [],
+    "run_id": "r_019f596a-cf80-7c67-b265-f37053d51ccf",
+    "run_state": "",
+    "run_type": "review",
+    "session_id": "s_019f596a-cfe4-7c9c-b82e-7149158243ba",
+    "structured_extraction_status": "",
+    "target_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reasons": []
+  },
+  "page": {
+    "next_cursor": null
+  }
+}

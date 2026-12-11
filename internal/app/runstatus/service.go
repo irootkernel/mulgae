@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -41,12 +42,29 @@ type PublicationStatus struct {
 	RoleReportURIs       []RoleReportURI
 	DiagnosticSummary    ports.RuntimeDiagnosticSummary
 	HasDiagnosticSummary bool
+
+	// Observation facts. Only observation output reads them, and no transport
+	// serializes this struct. Anchors and ParentRunID are a committed run's
+	// declared facts. PublicationReceipt is the receipt formed for an observed
+	// project binding, and RecordedPublicationReceipt is a live composite's
+	// receipt formed from its recorded binding; both are "" when not formed.
+	Anchors                    query.RunAnchors
+	ParentRunID                *domain.RunID
+	PublicationReceipt         string
+	RecordedPublicationReceipt string
 }
 
 // PublicationQuery supplies only run resolution and safe status reads.
 type PublicationQuery interface {
 	ResolveRun(context.Context, ports.AnchoredRoot, domain.RunID) (ports.PublicationRun, error)
 	ReadRunStatus(context.Context, ports.PublicationRun) (PublicationStatus, error)
+}
+
+// BoundPublicationQuery is the optional observation-output status read. With a
+// binding it also forms the publication receipt of a committed run for that
+// binding; with nil it equals ReadRunStatus.
+type BoundPublicationQuery interface {
+	ReadRunStatusBound(context.Context, ports.PublicationRun, *domain.ProjectBinding) (PublicationStatus, error)
 }
 
 // Kind distinguishes publication, diagnostic-only and unavailable acquisition.
@@ -95,6 +113,17 @@ func New(publication PublicationQuery, diagnostics ports.RuntimeDiagnosticQuery)
 
 // Read preserves original query errors; it adds no operational failure wrapper.
 func (service *Service) Read(ctx context.Context, root ports.AnchoredRoot, runID domain.RunID) (Result, error) {
+	return service.read(ctx, root, runID, false, nil)
+}
+
+// ReadObserved is Read for observation output. The publication read goes
+// through BoundPublicationQuery when the query supports it, with binding nil
+// when the caller observed no stable project binding.
+func (service *Service) ReadObserved(ctx context.Context, root ports.AnchoredRoot, runID domain.RunID, binding *domain.ProjectBinding) (Result, error) {
+	return service.read(ctx, root, runID, true, binding)
+}
+
+func (service *Service) read(ctx context.Context, root ports.AnchoredRoot, runID domain.RunID, observed bool, binding *domain.ProjectBinding) (Result, error) {
 	run, err := service.publication.ResolveRun(ctx, root, runID)
 	if err != nil {
 		result := Result{Phase: Resolve}
@@ -115,7 +144,12 @@ func (service *Service) Read(ctx context.Context, root ports.AnchoredRoot, runID
 	if !run.Valid() || run.Root() != root || run.RunID() != runID {
 		return Result{Phase: ResolveScope}, ErrInvalidScope
 	}
-	status, err := service.publication.ReadRunStatus(ctx, run)
+	var status PublicationStatus
+	if bound, ok := service.publication.(BoundPublicationQuery); observed && ok {
+		status, err = bound.ReadRunStatusBound(ctx, run, binding)
+	} else {
+		status, err = service.publication.ReadRunStatus(ctx, run)
+	}
 	result := Result{Kind: Publication, Phase: PublicationRead, Run: run, Status: status}
 	if err != nil {
 		return result, err

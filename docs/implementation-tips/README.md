@@ -499,7 +499,7 @@ with artifact bytes, so real reviews cost more per row.
 |---|---|---|---|
 | `runs list`, project without `.mulgae` (fixed cost) | 1,227 / 1,749 | n/a | 898 / 1,568 |
 | `status --run`, committed | 1,435 / 1,551 | 1,307 / 1,427 | 1,041 / 1,259 |
-| `status --run`, live composite (exit 10, see below) | 1,366 / 1,493 | 1,365 / 1,477 | 973 / 1,107 |
+| `status --run`, live composite | 1,366 / 1,493 | 1,365 / 1,477 | 973 / 1,107 |
 | `status --run`, running diagnostic | 1,335 / 1,409 | 1,375 / 1,485 | 935 / 1,068 |
 | `runs list --limit 20`, first page | 1,389 / 1,561 | 1,456 / 1,641 | 1,003 / 1,229 |
 | `runs list --limit 20`, cursor page | 1,558 / 1,689 | 1,787 / 1,937 | 1,162 / 1,362 |
@@ -518,11 +518,11 @@ with artifact bytes, so real reviews cost more per row.
   composite's `status` gained 203 ms (about 24 hops) and the rerun child's 152
   ms (about 18 hops). `runs list --limit 100` on C gained 101 ms for its three
   rows, and its p95 was 1,303 ms wall and 1,618 ms CPU.
-- `status --run` on a live composite exits 10 both before this change and
-  after it. The v27 `status` result has `additionalProperties: false`, and
-  only the committed branch declares `composite_attempts`, so output validation
-  rejects every live-composite status. The read runs in full before
-  validation, so its cost stands.
+- `status --run` on a live composite exited 10 when these figures were
+  measured, because output validation rejected the `composite_attempts` member
+  that only the committed v27 branch declared. Since `TASK-113` the read exits
+  0, as a recorded defect correction. The read ran in full before validation,
+  so its cost stands.
 
 The budget allows one poll at most 2% of one core at its cadence: `status` at
 most 200 ms at 10 seconds, and `runs list` at most 600 ms at 30 seconds. Every
@@ -549,6 +549,34 @@ the request is created and kept through replay and controller restart.
 Haepari fixture, and the `haepari_evidence` harness
 (`TestHaepariQueueEvidence`) records it against an isolated Haepari v0.1.1
 controller.
+
+### Observation output mode
+
+`TestIntegrationIsolatedReleaseFixtureObservationMode` builds the binary and
+runs every observation read as Gul runs it:
+`env -i PATH=/usr/bin:/bin <binary> <read> --output aquarium-json --project-root <root>`
+from a new temporary directory. It validates each document against its schema
+and compares stdout with the run from the root. It replays Gul's 12 consumer
+requests, and checks the verified-read order, usage failures, an unavailable
+working directory, and `unsafe_source` at a non-Git root with mode 0311. For
+SIGTERM, the test holds `LOCK_EX` on `.mulgae/store/locks/store.lock`, waits
+until `lsof -p` shows the child holding the file open, and sends the signal.
+`status`, `inspect`, `findings`, and `runs list` must write `request_cancelled`
+and exit 9 within 3 seconds, while native `--output json` under the same
+contention exits 7. The same lock shows each read that declares `["lock"]`
+waiting and `context` completing.
+
+```bash
+env -u HAEPARI_HOME -u HAEPARI_LOCK_GRANT -u HAEPARI_PARENT_CONTEXT \
+  PATH="<isolated haepari dir>:$PATH" \
+  ./dev go test -count=1 \
+  -run '^TestIntegrationIsolatedReleaseFixtureObservationMode$' ./test/e2e
+```
+
+`TestIntegrationObservationCorpus` and `TestIntegrationObservationCursors` in
+`internal/composition` compare both output modes in process over the
+historical corpus. The schema drift and allowlist walk tests are in
+`internal/adapters/cli`.
 
 ## Ownership checks
 

@@ -137,6 +137,9 @@ type Dependencies struct {
 	Retention               RetentionService
 	Exports                 RedactedExportService
 	EvidenceReader          doctor.EvidenceReader
+	// ToolVersion is the executable version that observation documents carry
+	// as tool_version.
+	ToolVersion string
 }
 
 // Application is the executable foundation command surface. It owns no mutable
@@ -173,6 +176,7 @@ type Application struct {
 	evidenceReader          doctor.EvidenceReader
 	renderer                *cli.EnvelopeRenderer
 	handlers                map[app.CommandName]applicationCommandHandler
+	toolVersion             string
 }
 
 // Result is the complete process projection of one invocation. Stdout and
@@ -182,6 +186,9 @@ type Result struct {
 	stdout []byte
 	stderr []byte
 	exit   app.ExitCode
+	// observation is the outcome a selected observation read recorded for
+	// the final conversion in Run. It is never set in native mode.
+	observation *observationOutcome
 }
 
 // ResultStream identifies the process stream whose delivery failed.
@@ -348,6 +355,7 @@ func newApplication(
 		evidenceReader:          evidenceReader,
 		renderer:                renderer,
 		handlers:                cloneApplicationHandlers(handlers),
+		toolVersion:             dependencies.ToolVersion,
 	}
 	return application, nil
 }
@@ -355,7 +363,90 @@ func newApplication(
 // Run parses and executes argv against canonicalDefaultRoot. It never returns
 // raw adapter errors: machine output contains a validated envelope when the
 // parser supplied a contract-valid request, while human failures use stderr.
+// With --output aquarium-json, an observation read runs as a JSON read, and
+// its outcome is then converted to one observation or error document; the
+// mode on any other command is invalid usage before anything runs.
 func (application *Application) Run(ctx context.Context, argv []string, canonicalDefaultRoot string) Result {
+	selected, read := ObservationRequest(argv)
+	if selected && !read {
+		return ObservationRejection(application.observationVersion())
+	}
+	result := application.run(ctx, argv, canonicalDefaultRoot, selected)
+	if !selected {
+		return result
+	}
+	return application.observe(ctx, result)
+}
+
+func (application *Application) observationVersion() string {
+	if application == nil {
+		return ""
+	}
+	return application.toolVersion
+}
+
+// observe is the final conversion of a selected observation read. A signal
+// seen on the incoming context wins over every outcome, including a completed
+// success that is not yet written. Stderr keeps the native line.
+func (application *Application) observe(ctx context.Context, result Result) Result {
+	version := application.observationVersion()
+	cancelled := func() bool { return ctx != nil && ctx.Err() != nil }
+	if cancelled() {
+		row, _ := observationErrorRow(observationCancelledCode)
+		return observationErrorResult(version, row, result.stderr)
+	}
+	outcome := result.observation
+	switch {
+	case outcome != nil && outcome.success:
+		var document []byte
+		err := errObservationProjection
+		if result.exit == app.ExitCodeSuccess {
+			document, err = application.observationSuccess(ctx, outcome, result.stdout)
+		}
+		if err != nil {
+			row, _ := observationErrorRow(observationInternalFailureCode)
+			return observationErrorResult(version, row, result.stderr)
+		}
+		if cancelled() {
+			row, _ := observationErrorRow(observationCancelledCode)
+			return observationErrorResult(version, row, result.stderr)
+		}
+		return newResult(document, result.stderr, app.ExitCodeSuccess)
+	case outcome != nil:
+		return observationErrorResult(version, projectObservationFailure(outcome.invocation.Command(), outcome.code, result.exit), result.stderr)
+	case result.exit == app.ExitCodeUsage:
+		row, _ := observationErrorRow(observationInvalidUsageCode)
+		return observationErrorResult(version, row, result.stderr)
+	default:
+		row, _ := observationErrorRow(observationInternalFailureCode)
+		return observationErrorResult(version, row, result.stderr)
+	}
+}
+
+// observedResult records an observation read's outcome on its result.
+func observedResult(invocation Invocation, result Result, outcome observationOutcome) Result {
+	if invocation.Observation() {
+		outcome.invocation = invocation
+		result.observation = &outcome
+	}
+	return result
+}
+
+// preFreezeObservation records the failure code of a read that failed before
+// its request was frozen.
+func preFreezeObservation(selected bool, argv []string, result Result, code string) Result {
+	if !selected {
+		return result
+	}
+	command := app.CommandName("")
+	if len(argv) != 0 {
+		command = app.CommandName(argv[0])
+	}
+	result.observation = &observationOutcome{invocation: Invocation{command: command}, code: code}
+	return result
+}
+
+func (application *Application) run(ctx context.Context, argv []string, canonicalDefaultRoot string, selected bool) Result {
 	if application == nil || application.renderer == nil {
 		return errorResult(app.ExitCodeInternal, "mulgae: application is unavailable")
 	}
@@ -377,7 +468,7 @@ func (application *Application) Run(ctx context.Context, argv []string, canonica
 	if err != nil {
 		var readError appquery.ReadContractError
 		if errors.As(err, &readError) {
-			return errorResult(app.ExitCodeUsage, "mulgae: "+readError.Error())
+			return preFreezeObservation(selected, argv, errorResult(app.ExitCodeUsage, "mulgae: "+readError.Error()), readError.Error())
 		}
 		if code, ok := reviewrun.GuardReason(err); ok {
 			return errorResult(app.ExitCodeUsage, "mulgae: "+code)
@@ -402,9 +493,14 @@ func (application *Application) Run(ctx context.Context, argv []string, canonica
 			}
 			failure := normalizeExecutionFailure(command, *executionFailureFor(command, err, domain.FailureArtifact))
 			human := appendHumanFailureDetails([]byte(failure.humanMessage), failure)
-			return errorResult(projectedFailureExit(command, failure.exit), string(human))
+			return preFreezeObservation(selected, argv, errorResult(projectedFailureExit(command, failure.exit), string(human)), failure.code)
 		}
-		return errorResult(requestedExit(class), humanFailureMessage(class))
+		result := errorResult(requestedExit(class), humanFailureMessage(class))
+		if selected && len(argv) != 0 {
+			failure := normalizeExecutionFailure(app.CommandName(argv[0]), *executionFailureFor(app.CommandName(argv[0]), err, class))
+			result = preFreezeObservation(selected, argv, result, failure.code)
+		}
+		return result
 	}
 	if invocation.FutureMilestone() {
 		return errorResult(app.ExitCodeUsage, "mulgae: command is unavailable in this foundation milestone")
@@ -574,6 +670,9 @@ func (application *Application) newRequestID() (requestID string, err error) {
 }
 
 type execution struct {
+	// observation holds the facts an observation read records for its
+	// document; native rendering ignores it.
+	observation            observationFacts
 	readReasons            []app.Diagnostic
 	human                  []byte
 	data                   []byte
@@ -643,7 +742,7 @@ func (application *Application) renderSuccess(ctx context.Context, invocation In
 			failure:     executionFailureFor(invocation.Command(), err, domain.FailureInternal),
 		})
 	}
-	return newResult(output, nil, run.exit)
+	return observedResult(invocation, newResult(output, nil, run.exit), observationOutcome{success: true, facts: run.observation})
 }
 
 func mapPostCommitFailure(run execution, err error) error {
@@ -713,7 +812,7 @@ func (application *Application) renderFailure(ctx context.Context, invocation In
 	if err != nil {
 		return errorResult(app.ExitCodeInternal, "mulgae: command result could not be rendered")
 	}
-	return newResult(output, nil, exit)
+	return observedResult(invocation, newResult(output, nil, exit), observationOutcome{code: failure.code})
 }
 
 func normalizeExecutionFailure(command app.CommandName, failure executionFailure) executionFailure {

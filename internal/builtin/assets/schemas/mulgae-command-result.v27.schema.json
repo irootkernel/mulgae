@@ -8026,6 +8026,11 @@
                   "required": [
                     "role_report_uris"
                   ]
+                },
+                {
+                  "required": [
+                    "composite_attempts"
+                  ]
                 }
               ]
             },
@@ -8090,6 +8095,11 @@
                 {
                   "required": [
                     "role_report_uris"
+                  ]
+                },
+                {
+                  "required": [
+                    "composite_attempts"
                   ]
                 }
               ]
@@ -8168,6 +8178,11 @@
                 {
                   "required": [
                     "role_report_uris"
+                  ]
+                },
+                {
+                  "required": [
+                    "composite_attempts"
                   ]
                 }
               ]
@@ -8286,6 +8301,14 @@
               "string",
               "null"
             ]
+          },
+          "composite_attempts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 7,
+            "items": {
+              "$ref": "#/$defs/composite_attempt"
+            }
           },
           "content_verdict": {
             "enum": [
@@ -12335,7 +12358,7 @@
       }
     }
   ],
-  "description": "The common envelope for 19 live-review and verified historical-read commands. Provider-owned output schemas are not request variants.",
+  "description": "The common envelope for 20 live-review and verified historical-read commands. Provider-owned output schemas are not request variants.",
   "properties": {
     "command": {
       "$ref": "#/$defs/command"

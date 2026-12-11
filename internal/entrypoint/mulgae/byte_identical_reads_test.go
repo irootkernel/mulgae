@@ -22,6 +22,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/doctor"
 	appinit "github.com/irootkernel/mulgae/internal/app/init"
 	"github.com/irootkernel/mulgae/internal/app/query"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -29,6 +30,9 @@ import (
 // This file is a byte-identical baseline (EPIC-021). It must compile and pass
 // against production code at 522dbbc, so it uses no API added by EPIC-021.
 // Committed goldens change only by copying a capture made at that commit.
+// The sole exception is status-live-composite.json, a recorded defect
+// correction (decision record settlement "Status live-composite correction"):
+// before TASK-113 that read exited 10; its human golden is unchanged.
 
 // byteIdenticalCaptureEnv names an absolute directory. When it is set, the
 // baseline tests write observed stdout there instead of comparing it.
@@ -198,9 +202,10 @@ func (fake *byteIdenticalDiagnostics) record(root ports.AnchoredRoot) {
 type byteIdenticalReadVariant string
 
 const (
-	byteIdenticalPublished  byteIdenticalReadVariant = "published"
-	byteIdenticalDiagnostic byteIdenticalReadVariant = "diagnostic"
-	byteIdenticalUnbound    byteIdenticalReadVariant = "unbound"
+	byteIdenticalPublished     byteIdenticalReadVariant = "published"
+	byteIdenticalDiagnostic    byteIdenticalReadVariant = "diagnostic"
+	byteIdenticalUnbound       byteIdenticalReadVariant = "unbound"
+	byteIdenticalLiveComposite byteIdenticalReadVariant = "live-composite"
 )
 
 type byteIdenticalReadFixture struct {
@@ -238,6 +243,10 @@ func byteIdenticalReadApplication(t *testing.T, variant byteIdenticalReadVariant
 		t.Fatal(err)
 	}
 	queries := newG006QueryFake()
+	if variant == byteIdenticalLiveComposite {
+		queries.status.SelectedRoles = []domain.Role{domain.RoleLogic, domain.RoleSecurity}
+		queries.status.CompositeAttempts = byteIdenticalCompositeAttempts()
+	}
 	var diagnostics *byteIdenticalDiagnostics
 	if variant == byteIdenticalDiagnostic {
 		queries = &g006QueryFake{resolveErr: ports.ErrPublicationRunNotFound}
@@ -307,6 +316,7 @@ func byteIdenticalReadCases() []byteIdenticalReadCase {
 	}{
 		{"status", byteIdenticalPublished, []string{"status", "--run", testRunID}},
 		{"status-diagnostic", byteIdenticalDiagnostic, []string{"status", "--run", testRunID}},
+		{"status-live-composite", byteIdenticalLiveComposite, []string{"status", "--run", testRunID}},
 		{"inspect", byteIdenticalPublished, []string{"inspect", "--run", testRunID}},
 		{"findings", byteIdenticalPublished, []string{"findings", "--run", testRunID, "--severity", "low"}},
 		{"read-finding", byteIdenticalPublished, []string{"read-finding", "--run", testRunID, "--finding", "F001"}},
@@ -319,6 +329,22 @@ func byteIdenticalReadCases() []byteIdenticalReadCase {
 		}
 	}
 	return append(cases, byteIdenticalReadCase{"context-unbound.json", byteIdenticalUnbound, []string{"context", "--output", "json"}, app.ExitCodeSecurity})
+}
+
+// byteIdenticalCompositeAttempts is the attempt list of a committed live
+// composite: one verified attempt per selected role.
+func byteIdenticalCompositeAttempts() []artifactwire.CompositeAttempt {
+	digest := func(fill byte) string {
+		return "sha256:" + hex.EncodeToString(bytes.Repeat([]byte{fill}, 32))
+	}
+	return []artifactwire.CompositeAttempt{
+		{Role: "logic", SessionID: "s_019f596a-cfe4-7c9c-b82e-7149158243b1", RunID: "r_019f596a-cf80-7c67-b265-f37053d51cc1",
+			ReviewID: "019f596a-d048-79e7-b2b7-59822f012271", AttemptID: "a_019f596a-d0a0-7d11-8a11-3c1f0e2d4b51",
+			PublicationReceipt: digest(0x11), SourceSHA256: digest(0x21), Reused: true, Availability: "verified"},
+		{Role: "security", SessionID: g006SessionID, RunID: testRunID,
+			ReviewID: "019f596a-d048-79e7-b2b7-59822f012272", AttemptID: "a_019f596a-d0a0-7d11-8a11-3c1f0e2d4b52",
+			PublicationReceipt: digest(0x12), SourceSHA256: digest(0x21), Reused: false, Availability: "verified"},
+	}
 }
 
 func byteIdenticalTempRoot(t *testing.T) string {
@@ -363,4 +389,19 @@ func TestByteIdenticalReadGoldens(t *testing.T) {
 		})
 	}
 	goldens.complete(t)
+}
+
+// TestStatusLiveCompositeJSONRegression is the entrypoint regression for the
+// recorded status live-composite correction: the committed live-composite
+// status read returns its composite_attempts under v27 instead of exiting 10.
+func TestStatusLiveCompositeJSONRegression(t *testing.T) {
+	root := byteIdenticalTempRoot(t)
+	fixture := byteIdenticalReadApplication(t, byteIdenticalLiveComposite, nil)
+	result := fixture.application.Run(context.Background(), []string{"status", "--run", testRunID, "--output", "json"}, root)
+	if result.ExitCode() != app.ExitCodeSuccess {
+		t.Fatalf("exit = %d, want 0; stdout %q stderr %q", result.ExitCode(), result.Stdout(), result.Stderr())
+	}
+	if !bytes.Contains(result.Stdout(), []byte(`"composite_attempts":[`)) || len(result.Stderr()) != 0 {
+		t.Fatalf("stdout %q stderr %q", result.Stdout(), result.Stderr())
+	}
 }

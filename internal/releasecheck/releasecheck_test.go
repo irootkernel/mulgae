@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -27,9 +28,56 @@ const (
 	expectedReadmeInstall = "go install github.com/irootkernel/mulgae@latest"
 )
 
+// versionDocument is the closed version --json handshake. Its read_schemas
+// and errors are static for every binary.
 type versionDocument struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name        string               `json:"name"`
+	Version     string               `json:"version"`
+	ReadSchemas []versionReadSchema  `json:"read_schemas"`
+	Errors      []versionErrorRecord `json:"errors"`
+}
+
+type versionReadSchema struct {
+	Command      string   `json:"command"`
+	Schema       string   `json:"schema"`
+	Class        string   `json:"class"`
+	Target       string   `json:"target"`
+	Remote       bool     `json:"remote"`
+	LocalEffects []string `json:"local_effects,omitempty"`
+}
+
+type versionErrorRecord struct {
+	Code        string `json:"code"`
+	ExitCode    int    `json:"exit_code"`
+	ActionClass string `json:"action_class"`
+	Retryable   bool   `json:"retryable"`
+}
+
+var expectedReadSchemas = []versionReadSchema{
+	{"runs list", "mulgae.runs-list/v1", "read", "project", true, []string{"lock"}},
+	{"status", "mulgae.run-status/v1", "read", "project", true, []string{"lock"}},
+	{"inspect", "mulgae.review-inspection/v1", "read", "project", true, []string{"lock"}},
+	{"findings", "mulgae.review-findings/v1", "read", "project", true, []string{"lock"}},
+	{"read-finding", "mulgae.finding-content/v1", "read", "project", false, []string{"lock"}},
+	{"read-report", "mulgae.report-content/v1", "read", "project", false, []string{"lock"}},
+	{"context", "mulgae.project-context/v1", "read", "project", true, nil},
+}
+
+var expectedErrors = []versionErrorRecord{
+	{"invalid_command_usage", 2, "fix_request", false},
+	{"cursor_invalid", 2, "fix_request", false},
+	{"cursor_mismatch", 2, "refresh", false},
+	{"read_continuation_incomplete", 2, "fix_request", false},
+	{"publication_receipt_mismatch", 2, "refresh", false},
+	{"content_digest_mismatch", 2, "refresh", false},
+	{"project_binding_mismatch", 2, "refresh", false},
+	{"configuration_rejected", 2, "fix_request", false},
+	{"artifact_unavailable", 7, "unavailable", false},
+	{"retired_provider_artifact", 7, "operator_repair", false},
+	{"unsafe_source", 8, "operator_repair", false},
+	{"security_rejected", 8, "operator_repair", false},
+	{"request_cancelled", 9, "retry", true},
+	{"internal_failure", 10, "operator_repair", false},
 }
 
 func TestInstalledRootModuleContract(t *testing.T) {
@@ -62,7 +110,8 @@ func TestInstalledRootModuleContract(t *testing.T) {
 	if err := requireJSONEOF(decoder); err != nil {
 		t.Fatalf("JSON version trailing data: %v", err)
 	}
-	if document.Name != expectedProduct || document.Version != version {
+	if document.Name != expectedProduct || document.Version != version ||
+		!reflect.DeepEqual(document.ReadSchemas, expectedReadSchemas) || !reflect.DeepEqual(document.Errors, expectedErrors) {
 		t.Fatalf("JSON version document = %#v", document)
 	}
 

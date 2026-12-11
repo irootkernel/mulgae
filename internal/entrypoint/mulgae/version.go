@@ -8,9 +8,13 @@ import (
 	"io"
 )
 
+// versionOutput is the version --json handshake: the name and version, the
+// observation reads with their document schemas, and the static error table.
 type versionOutput struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name        string                  `json:"name"`
+	Version     string                  `json:"version"`
+	ReadSchemas []observationReadSchema `json:"read_schemas"`
+	Errors      []observationError      `json:"errors"`
 }
 
 // HandleVersion handles the project-independent executable version command.
@@ -37,7 +41,10 @@ func HandleVersion(
 	if jsonOutput {
 		encoder := json.NewEncoder(stdout)
 		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(versionOutput{Name: product, Version: version}); err != nil {
+		if err := encoder.Encode(versionOutput{
+			Name: product, Version: version,
+			ReadSchemas: observationReadSchemas(), Errors: append([]observationError(nil), observationErrors...),
+		}); err != nil {
 			_, _ = io.WriteString(stderr, "mulgae: version output failed\n")
 			return true, 10
 		}

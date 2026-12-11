@@ -1,0 +1,21 @@
+{
+  "schema": "mulgae.finding-content/v1",
+  "tool_version": "(devel)",
+  "source": {
+    "revision": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+  },
+  "data": {
+    "content": "{\"id\":\"F001\",\"severity\":\"critical\",\"title\":\"First in query order\"}",
+    "content_sha256": "sha256:6138aea665f949e0a9e2cf407d76e1a5b82ea622adee8cce4d8afafdc8442a9c",
+    "encoding": "utf8",
+    "finding_id": "F001",
+    "media_type": "application/json",
+    "next_offset": null,
+    "offset": 0,
+    "publication_receipt": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "returned_bytes": 66,
+    "run_id": "r_019f596a-cf80-7c67-b265-f37053d51ccf",
+    "total_bytes": 66,
+    "reasons": []
+  }
+}

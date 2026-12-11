@@ -115,6 +115,15 @@ Draft 2020-12 and a canonical
 | `mulgae-provider-heartbeat-result.v6` | `../examples/provider-heartbeat-result.v6.valid.json` |
 | `mulgae-review-preflight.v13` | `../examples/review-preflight.v13.valid.json` |
 | `mulgae-review-preflight.v14` | `../examples/review-preflight.v14.valid.json` |
+| `mulgae-runs-list.v1` | `../examples/runs-list.v1.valid.json` |
+| `mulgae-run-status.v1` | `../examples/run-status.v1.valid.json` |
+| `mulgae-review-inspection.v1` | `../examples/review-inspection.v1.valid.json` |
+| `mulgae-review-findings.v1` | `../examples/review-findings.v1.valid.json` |
+| `mulgae-finding-content.v1` | `../examples/finding-content.v1.valid.json` |
+| `mulgae-report-content.v1` | `../examples/report-content.v1.valid.json` |
+| `mulgae-project-context.v1` | `../examples/project-context.v1.valid.json` |
+| `mulgae-error.v1` | `../examples/error.v1.valid.json` |
+| `mulgae-version-handshake.v1` | `../examples/version-handshake.v1.valid.json` |
 
 Examples are structural fixtures, not evidence that a provider or platform
 contract has passed. Semantic validation, filesystem checks, cryptographic
@@ -138,3 +147,9 @@ files and verified content chunks under the canonical requirements specification
 Live selective recovery selects the composite v3 pair, support index v6,
 selective recovery v2, receipt v3, and requirements-read v2. Redacted exports
 continue to use export manifest v2.
+
+The seven observation reads emit one document of their v1 observation schema
+under `--output aquarium-json`, and every failure in that mode emits
+`mulgae-error.v1`. Each observation schema copies its v27 result definition and
+adds only declared members and tightenings. `mulgae-version-handshake.v1` is the
+`version --json` document, which has no `schema` member.

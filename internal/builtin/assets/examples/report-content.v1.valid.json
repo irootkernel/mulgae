@@ -1,0 +1,21 @@
+{
+  "schema": "mulgae.report-content/v1",
+  "tool_version": "(devel)",
+  "source": {
+    "revision": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+  },
+  "data": {
+    "content": "# Logic report\n\nNo blocking issues.\n",
+    "content_sha256": "sha256:0b005fccd0cc342e5b1447393da8f6ce7c2008f3e38661fd67a4d9a62755eaed",
+    "encoding": "utf8",
+    "media_type": "text/markdown",
+    "next_offset": null,
+    "offset": 0,
+    "publication_receipt": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "returned_bytes": 36,
+    "role": "logic",
+    "run_id": "r_019f596a-cf80-7c67-b265-f37053d51ccf",
+    "total_bytes": 36,
+    "reasons": []
+  }
+}

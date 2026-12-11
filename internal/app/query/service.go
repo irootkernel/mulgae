@@ -626,12 +626,29 @@ func (service *Service) ResolveCommittedAttempt(ctx context.Context, run ports.P
 // durable or semantic result returns a safe corrupt status with an artifact
 // failure so callers can still render the non-sensitive status projection.
 func (service *Service) ReadRunStatus(ctx context.Context, run ports.PublicationRun) (RunStatus, error) {
+	return service.readRunStatus(ctx, run, false, nil)
+}
+
+// ReadRunStatusBound is ReadRunStatus for observation output. For a committed
+// P2 publication it also forms, inside the same read context, the publication
+// receipt that Inspect reports for binding, when binding is non-nil. A live
+// composite reuses the receipt status already forms from its recorded binding,
+// which it also returns, so the bound read adds no artifact read for it. A
+// formation failure fails the read closed.
+func (service *Service) ReadRunStatusBound(ctx context.Context, run ports.PublicationRun, binding *domain.ProjectBinding) (RunStatus, error) {
+	return service.readRunStatus(ctx, run, true, binding)
+}
+
+func (service *Service) readRunStatus(ctx context.Context, run ports.PublicationRun, observe bool, binding *domain.ProjectBinding) (RunStatus, error) {
 	context := service.newReadContext()
 	node, err := context.ensureRun(ctx, run, readStatusStage)
 	if err != nil {
 		return RunStatus{}, err
 	}
 	status, err := service.statusWithin(ctx, context, node)
+	if err == nil && observe {
+		err = service.formObservedReceipt(ctx, context, node, binding, &status)
+	}
 	if err != nil {
 		return failedReadStatus(ctx, run, err), err
 	}
@@ -728,8 +745,54 @@ func (service *Service) statusWithin(ctx context.Context, context *readContext, 
 		if err != nil {
 			return RunStatus{}, err
 		}
+		status.recordedInspection = &receipt
 	}
+	status.anchors, status.parentRunID = committedRunFacts(review)
+	status.hasAnchors = true
 	return status, nil
+}
+
+// formObservedReceipt forms the receipt identity Inspect reports for binding,
+// inside the read context that produced status. It acts only on a committed P2
+// publication. A live composite copies the receipt statusWithin formed from its
+// recorded binding and replaces only the binding, the one member Inspect takes
+// from its binding argument; its recorded receipt is returned even without a
+// binding.
+func (service *Service) formObservedReceipt(ctx context.Context, context *readContext, node *contextRun, binding *domain.ProjectBinding, status *RunStatus) error {
+	if !status.hasFinalPath {
+		return nil
+	}
+	if recorded := status.recordedInspection; recorded != nil {
+		identity, err := recorded.Identity()
+		if err != nil {
+			return typedFailure(readStatusStage, domain.FailureArtifact, "publication receipt is invalid", err)
+		}
+		status.recordedReceipt = identity.String()
+		if binding == nil || !binding.Valid() {
+			return nil
+		}
+		observed := *recorded
+		observed.ProjectBinding = binding.String()
+		identity, err = observed.Identity()
+		if err != nil {
+			return typedFailure(readStatusStage, domain.FailureArtifact, "publication receipt is invalid", err)
+		}
+		status.observedReceipt = identity.String()
+		return nil
+	}
+	if binding == nil || !binding.Valid() {
+		return nil
+	}
+	_, receipt, _, err := service.inspectCommitted(ctx, context, node, *binding)
+	if err != nil {
+		return err
+	}
+	identity, err := receipt.Identity()
+	if err != nil {
+		return typedFailure(readStatusStage, domain.FailureArtifact, "publication receipt is invalid", err)
+	}
+	status.observedReceipt = identity.String()
+	return nil
 }
 
 // ListFindings returns final-order findings at or above minimum severity. An

@@ -637,7 +637,7 @@ func parseContext(arguments []string, requestID string) (Invocation, error) {
 	if len(positionals) != 0 {
 		return Invocation{}, usageError("context accepts no positional arguments")
 	}
-	outputFormat, err := optionOutputFormat(options)
+	outputFormat, observation, err := readOutputFormat(app.CommandContext, options)
 	if err != nil {
 		return Invocation{}, err
 	}
@@ -652,7 +652,7 @@ func parseContext(arguments []string, requestID string) (Invocation, error) {
 	return Invocation{
 		command: app.CommandContext, availability: AvailabilityFoundation, requestID: requestID,
 		outputFormat: outputFormat, requestJSON: requestJSON, hasRequestJSON: true,
-		explicitProjectRoot: projectRoot, hasExplicitProjectRoot: explicit,
+		explicitProjectRoot: projectRoot, hasExplicitProjectRoot: explicit, observation: observation,
 	}, nil
 }
 
@@ -982,7 +982,7 @@ func parseStatus(arguments []string, requestID string) (Invocation, error) {
 	if err != nil {
 		return Invocation{}, err
 	}
-	outputFormat, err := optionOutputFormat(options)
+	outputFormat, observation, err := readOutputFormat(app.CommandStatus, options)
 	if err != nil {
 		return Invocation{}, err
 	}
@@ -1012,6 +1012,7 @@ func parseStatus(arguments []string, requestID string) (Invocation, error) {
 
 		explicitProjectRoot:    projectRoot,
 		hasExplicitProjectRoot: explicit,
+		observation:            observation,
 	}, nil
 }
 

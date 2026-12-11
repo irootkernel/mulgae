@@ -18,8 +18,17 @@ This file records concise shipped outcomes and the planned next stable release.
   `mulgae runs list`. Each page carries target anchors, run and parent refs, the
   project ref and binding, `omitted_count` for entries it cannot read, a keyset
   cursor, and a revision. It needs only `PATH` and writes nothing. Command-result
-  v27 gains an additive `runs` variant; existing commands and MCP `list_runs`
-  are unchanged.
+  v27 gains an additive `runs` variant. Native JSON and human output of the
+  commands in the byte-identical scope, and MCP `list_runs`, are unchanged,
+  apart from the `status` live-composite fix listed under Fixed.
+- Read `runs list`, `status`, `inspect`, `findings`, `read-finding`,
+  `read-report`, and `context` as declared observation documents with
+  `--output aquarium-json`. Each success writes one `mulgae.*/v1` document with
+  a source revision; every failure in the mode writes one `mulgae.error/v1`
+  document with a closed code, its exit, and no message, path, or echoed input.
+  SIGINT and SIGTERM give `request_cancelled` at exit 9. `version --json` adds
+  `read_schemas` and the static `errors` table; `name` and `version` keep their
+  values.
 
 ### Changed
 
@@ -41,6 +50,10 @@ This file records concise shipped outcomes and the planned next stable release.
 
 ### Fixed
 
+- Return the result of `status --run` on a committed live composite under
+  `--output json`. It exited 10, because command-result v27 rejected the
+  `composite_attempts` member that its committed branch declares; v27 is
+  corrected in place. Human output is unchanged.
 - Continue with qualified providers when a peer fails qualification and its
   namespace drains successfully. Verified partial reviews record the full
   selected roster, including the provider and reason for each blocked role.

@@ -151,6 +151,12 @@ type ListRow struct {
 	contextRefs []domain.ContextRef
 }
 
+// ContextRefs returns a copy of the record's admission refs, empty for every
+// record version readable today. Only observation output carries them.
+func (row ListRow) ContextRefs() []domain.ContextRef {
+	return append([]domain.ContextRef{}, row.contextRefs...)
+}
+
 // Lister owns the runs listing use case: merge, keyset paging, omitted count,
 // filter, and row assembly. It writes nothing.
 type Lister struct {

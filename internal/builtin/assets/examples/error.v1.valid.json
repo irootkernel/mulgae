@@ -1,0 +1,8 @@
+{
+  "schema": "mulgae.error/v1",
+  "tool_version": "(devel)",
+  "error": {
+    "code": "artifact_unavailable",
+    "retryable": false
+  }
+}

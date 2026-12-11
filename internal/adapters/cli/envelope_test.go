@@ -684,3 +684,75 @@ func TestCommandResultV27RunsVariant(t *testing.T) {
 		})
 	}
 }
+
+// statusSemanticDocuments are one valid v27 status document per oneOf branch
+// of $defs/results/status: diagnostic (0), failed (1), unpublished (2), and a
+// committed live composite (3), the only branch that carries composite_attempts.
+var statusSemanticDocuments = map[string]string{
+	"diagnostic":  `{"schema_version":"mulgae-command-result.v27","command":"status","request":{"command":"status","output_format":"json","request_id":"i_019f596a-cf80-7c67-b265-f37053d51ccf","run_id":"r_019f596a-cf80-7c67-b265-f37053d51ccf"},"completed_at":"2026-07-14T12:00:00.000Z","exit":{"code":0,"kind":"success"},"reasons":[],"result":{"completed_at":"2026-07-23T06:00:01Z","diagnostic_only":true,"dropped_events":0,"failed_run_recovery":{"accepted_roles":[],"available":false,"manifest_sha256":null,"retry_attempts":[],"run_id":null,"source_kind":null,"unavailable_reason":"source_not_retained"},"final_artifact_uri":null,"kind":"diagnostic_status_read","last_seq":12,"publication_authority":false,"publication_status":null,"recovery_action":"none","role_path_completed":0,"role_path_failed":1,"role_path_total":1,"run_id":"r_019f596a-cf80-7c67-b265-f37053d51ccf","run_state":"failed","selected_roles":["testing"],"session_id":"s_019f596a-cfe4-7c9c-b82e-7149158243ba","started_at":"2026-07-23T06:00:00Z","terminal_cause":"provider_spawn_failed","terminal_phase":null,"updated_at":"2026-07-23T06:00:01Z"}}`,
+	"failed":      `{"schema_version":"mulgae-command-result.v27","command":"status","request":{"command":"status","output_format":"json","request_id":"i_019f596a-cf80-7c67-b265-f37053d51ccf","run_id":"r_019f596a-cf80-7c67-b265-f37053d51ccf"},"completed_at":"2026-07-14T12:00:00.000Z","exit":{"code":10,"kind":"internal"},"reasons":[{"category":"internal","code":"internal_failure","message":"The command could not be completed.","retryable":false,"artifact_uri":null}],"result":{"final_artifact_uri":null,"kind":"status_failed","publication_status":null,"recovery_action":null,"run_id":"r_019f596a-cf80-7c67-b265-f37053d51ccf","run_state":null}}`,
+	"unpublished": `{"schema_version":"mulgae-command-result.v27","command":"status","request":{"command":"status","output_format":"json","request_id":"i_019f596a-cf80-7c67-b265-f37053d51ccf","run_id":"r_019f596a-cf80-7c67-b265-f37053d51ccf"},"completed_at":"2026-07-14T12:00:00.000Z","exit":{"code":0,"kind":"success"},"reasons":[],"result":{"failed_run_recovery":{"accepted_roles":[],"available":false,"manifest_sha256":null,"retry_attempts":[],"run_id":null,"source_kind":null,"unavailable_reason":"publication_in_progress"},"final_artifact_uri":null,"kind":"status_read","publication_status":"staged","recovery_action":"install_staged_final","run_id":"r_019f596a-cf80-7c67-b265-f37053d51ccf","run_state":null}}`,
+	"committed":   `{"schema_version":"mulgae-command-result.v27","command":"status","request":{"command":"status","output_format":"json","request_id":"i_019f596a-cf80-7c67-b265-f37053d51ccf","run_id":"r_019f596a-cf80-7c67-b265-f37053d51ccf"},"completed_at":"2026-07-14T12:00:00.000Z","exit":{"code":0,"kind":"success"},"reasons":[],"result":{"ci_decision":"fail","composite_attempts":[{"attempt_id":"a_019f596a-d0a0-7d11-8a11-3c1f0e2d4b51","availability":"verified","publication_receipt":"sha256:1111111111111111111111111111111111111111111111111111111111111111","reused":true,"review_id":"019f596a-d048-79e7-b2b7-59822f012271","role":"logic","run_id":"r_019f596a-cf80-7c67-b265-f37053d51cc1","session_id":"s_019f596a-cfe4-7c9c-b82e-7149158243b1","source_identity_sha256":"sha256:2121212121212121212121212121212121212121212121212121212121212121"}],"content_verdict":"request_changes","coverage_status":"complete","failed_run_recovery":{"accepted_roles":[],"available":false,"manifest_sha256":null,"retry_attempts":[],"run_id":null,"source_kind":null,"unavailable_reason":"published_review"},"final_artifact_uri":".mulgae/s_019f596a-cfe4-7c9c-b82e-7149158243ba/r_019f596a-cf80-7c67-b265-f37053d51ccf/review_019f596a-d048-79e7-b2b7-59822f012273.json","kind":"status_read","publication_status":"committed","recovery_action":"reconstruct_completed_status","role_report_uris":[],"run_id":"r_019f596a-cf80-7c67-b265-f37053d51ccf","run_state":"completed","selected_roles":["logic","security"]}}`,
+}
+
+// TestCommandResultV27StatusCompositeAttempts covers the in-place status
+// correction recorded in the decision record settlement "Status live-composite
+// correction": the committed branch admits composite_attempts at the top level,
+// and the other branches still reject it.
+func TestCommandResultV27StatusCompositeAttempts(t *testing.T) {
+	validator, schemaID := runsSemanticValidator(t)
+	decode := func(t *testing.T, name string) map[string]any {
+		t.Helper()
+		var document map[string]any
+		if err := json.Unmarshal([]byte(statusSemanticDocuments[name]), &document); err != nil {
+			t.Fatal(err)
+		}
+		return document
+	}
+	validate := func(t *testing.T, document map[string]any) error {
+		t.Helper()
+		raw, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return validator.Validate(context.Background(), schemaID, raw)
+	}
+	for name := range statusSemanticDocuments {
+		t.Run("accepts/"+name, func(t *testing.T) {
+			if err := validate(t, decode(t, name)); err != nil {
+				t.Fatalf("valid status document rejected: %v", err)
+			}
+		})
+	}
+	t.Run("accepts/committed without composite attempts", func(t *testing.T) {
+		document := decode(t, "committed")
+		delete(document["result"].(map[string]any), "composite_attempts")
+		if err := validate(t, document); err != nil {
+			t.Fatalf("ordinary committed status rejected: %v", err)
+		}
+	})
+	committedAttempts := decode(t, "committed")["result"].(map[string]any)["composite_attempts"]
+	for _, name := range []string{"diagnostic", "failed", "unpublished"} {
+		t.Run("rejects/composite attempts on "+name, func(t *testing.T) {
+			document := decode(t, name)
+			document["result"].(map[string]any)["composite_attempts"] = committedAttempts
+			if err := validate(t, document); err == nil {
+				t.Fatal("composite_attempts accepted outside the committed branch")
+			}
+		})
+	}
+	for name, attempts := range map[string]any{"empty": []any{}, "eight": make([]any, 8)} {
+		t.Run("rejects/"+name+" composite attempts", func(t *testing.T) {
+			document := decode(t, "committed")
+			if name == "eight" {
+				for i := range attempts.([]any) {
+					attempts.([]any)[i] = committedAttempts.([]any)[0]
+				}
+			}
+			document["result"].(map[string]any)["composite_attempts"] = attempts
+			if err := validate(t, document); err == nil {
+				t.Fatal("out-of-bounds composite_attempts accepted")
+			}
+		})
+	}
+}

@@ -57,9 +57,6 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 	}
 	info, _ := debug.ReadBuildInfo()
 	version := versionInfoFrom(info, overrides.Version, overrides.Revision)
-	if handled, exitCode := mulgae.HandleVersion(arguments, stdout, stderr, version.Product, version.Version); handled {
-		return exitCode
-	}
 	handled, err := processadapter.ExecInheritedDirectory(argv)
 	if handled {
 		writeDiagnostic(stderr, "mulgae: provider launch boundary failed\n")
@@ -74,9 +71,21 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		}
 		return 0
 	}
+	// Observation output is selected by an argv scan before any startup work.
+	// The hidden launch and watchdog modes above never take this path.
+	observation, read := mulgae.ObservationRequest(arguments)
+	if observation && !read {
+		return deliverResult(stdout, stderr, mulgae.ObservationRejection(version.Version), arguments)
+	}
+	if handled, exitCode := mulgae.HandleVersion(arguments, stdout, stderr, version.Product, version.Version); handled {
+		return exitCode
+	}
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	startupFailure := func(line string) int {
+		return observationStartupFailure(ctx, stdout, stderr, observation, version.Version, line)
+	}
 	mcpMode := len(arguments) > 0 && arguments[0] == "mcp"
 	root, err := currentRoot()
 	if mcpMode {
@@ -94,69 +103,57 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 			writeDiagnostic(stderr, "mulgae: MCP project root is unavailable\n")
 			return 2
 		}
-		writeDiagnostic(stderr, "mulgae: current directory is unavailable\n")
-		return 10
+		return startupFailure("mulgae: current directory is unavailable\n")
 	}
 	if err := ports.ValidateResourceLimits(); err != nil {
-		writeDiagnostic(stderr, "mulgae: runtime resource limits are incompatible\n")
-		return 10
+		return startupFailure("mulgae: runtime resource limits are incompatible\n")
 	}
 
 	catalog := builtin.NewCatalog()
 	validator, err := jsonschema.New(ctx, catalog)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: embedded contract catalog is unavailable\n")
-		return 10
+		return startupFailure("mulgae: embedded contract catalog is unavailable\n")
 	}
 	gitAdapter, err := gittarget.New(gittarget.NewExecRunner())
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: trusted project reader is unavailable\n")
-		return 10
+		return startupFailure("mulgae: trusted project reader is unavailable\n")
 	}
 	clock := runtimeadapter.SystemClock{}
 	ids := runtimeadapter.NewUUIDv7Generator()
 	writer := filesystem.NewSecureWriter()
 	publicationStore, err := filesystem.NewPublicationStore(validator, clock, ids, writer)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: publication store is unavailable\n")
-		return 10
+		return startupFailure("mulgae: publication store is unavailable\n")
 	}
 	publicationStore.SetResumeParentVerifier(resumeParentReader{publicationStore, validator}.readProtectedMaterial)
 	queryService, err := appquery.NewService(publicationStore, validator, ports.PublicationStructuredMemberMaxBytes)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: publication query service is unavailable\n")
-		return 10
+		return startupFailure("mulgae: publication query service is unavailable\n")
 	}
 	reportService, err := appreport.NewService(queryService)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: publication report service is unavailable\n")
-		return 10
+		return startupFailure("mulgae: publication report service is unavailable\n")
 	}
 	exportInstaller, err := filesystem.NewExportInstaller(writer)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: export installer is unavailable\n")
-		return 10
+		return startupFailure("mulgae: export installer is unavailable\n")
 	}
 	artifactRoot, err := publicationArtifactRoot(root)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: artifact root is unavailable\n")
-		return 10
+		return startupFailure("mulgae: artifact root is unavailable\n")
 	}
 	runSelector := filesystem.NewRunSelector(artifactRoot)
 	requestResolver, err := mulgae.NewG008RequestResolver(artifactRoot, queryService, runSelector)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: G008 request resolver is unavailable\n")
-		return 10
+		return startupFailure("mulgae: G008 request resolver is unavailable\n")
 	}
 	cleanupStore, err := filesystem.NewCleanupStore(artifactRoot, publicationStore, clock)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: cleanup store is unavailable\n")
-		return 10
+		return startupFailure("mulgae: cleanup store is unavailable\n")
 	}
 	publicationService, err := publication.NewService(publicationStore, validator, clock, ports.PublicationStructuredMemberMaxBytes)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: publication recovery service is unavailable\n")
-		return 10
+		return startupFailure("mulgae: publication recovery service is unavailable\n")
 	}
 	cleanupStore.SetResumeRecovery(func(ctx context.Context, run ports.PublicationRun) error {
 		_, err := publicationService.Recover(ctx, run)
@@ -173,15 +170,13 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		CleanValidator:  validator,
 	})
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: G008 offline services are unavailable\n")
-		return 10
+		return startupFailure("mulgae: G008 offline services are unavailable\n")
 	}
 	build, buildErr := buildIdentityFrom(info, overrides.Version, overrides.Revision)
 	startupInspector := environment.NewStartupDiscoveryInspector(os.Getenv("PATH"), root)
 	resumeAdmission, err := composeResumeAdmission(publicationStore, validator, catalog, gitAdapter)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: recovery admission is unavailable\n")
-		return 10
+		return startupFailure("mulgae: recovery admission is unavailable\n")
 	}
 	reviewRuns := reviewrun.NewDeferredRunServiceWithPreflight(func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.RunService, error) {
 		if buildErr != nil {
@@ -202,15 +197,14 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 	diagnosticQueries := filesystem.NewDiagnosticStatusReader()
 	projectContexts, err := appquery.NewProjectContextService(gittarget.ProjectBindingObserver{})
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: project context is unavailable\n")
-		return 10
+		return startupFailure("mulgae: project context is unavailable\n")
 	}
 	runsLister, err := runstatus.NewLister(projectContexts, filesystem.NewRunListing(), publicationStore, runstatus.NewPublicationListingQueries(queryService), diagnosticQueries)
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: runs listing is unavailable\n")
-		return 10
+		return startupFailure("mulgae: runs listing is unavailable\n")
 	}
 	application, err := mulgae.NewApplication(mulgae.Dependencies{
+		ToolVersion:             version.Version,
 		NewLocalDoctor:          doctor.NewLocalService,
 		DoctorPlatform:          doctor.LocalPlatformEvidence{Cell: runtime.GOOS + "-" + runtime.GOARCH, Native: runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"},
 		ConfigSources:           adapterconfig.SourceFactory{},
@@ -244,8 +238,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		Exports:            g008Dependencies.Exports,
 	})
 	if err != nil {
-		writeDiagnostic(stderr, "mulgae: application is unavailable\n")
-		return 10
+		return startupFailure("mulgae: application is unavailable\n")
 	}
 	if mcpMode {
 		backend, err := newMCPBackend(root, artifactRoot, reviewRuns, publicationQueries, diagnosticQueries, publicationReports, runSelector)
@@ -310,6 +303,24 @@ func runMCP(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, conf
 		return 10
 	}
 	return 0
+}
+
+// observationStartupFailure keeps the native stderr line of a startup failure.
+// For an observation read it also writes one error document: request_cancelled
+// when SIGINT or SIGTERM arrived, internal_failure otherwise. A failed stdout
+// write leaves the native exit.
+func observationStartupFailure(ctx context.Context, stdout, stderr io.Writer, observation bool, toolVersion, line string) int {
+	if !observation {
+		writeDiagnostic(stderr, line)
+		return 10
+	}
+	document, exit := mulgae.ObservationStartupFailure(toolVersion, ctx.Err() != nil)
+	if written, err := stdout.Write(document); err != nil || written != len(document) {
+		writeDiagnostic(stderr, line)
+		return 10
+	}
+	writeDiagnostic(stderr, line)
+	return exit
 }
 
 func writeDiagnostic(stderr io.Writer, message string) {

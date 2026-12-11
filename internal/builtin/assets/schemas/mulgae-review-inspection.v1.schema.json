@@ -1,0 +1,3085 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mulgae.local/schemas/mulgae-review-inspection.v1.schema.json",
+  "title": "Mulgae review inspection observation document v1",
+  "description": "The --output aquarium-json document of inspect for every native success branch: the native result, reasons, and the run's declared refs and target anchors.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool_version",
+    "source",
+    "data",
+    "page"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mulgae.review-inspection/v1"
+    },
+    "tool_version": {
+      "$ref": "#/$defs/tool_version"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "data": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/results/inspect"
+        },
+        {
+          "$ref": "#/$defs/observation"
+        }
+      ]
+    },
+    "page": {
+      "$ref": "#/$defs/page"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "properties": {
+              "kind": {
+                "const": "diagnostic_status_read"
+              },
+              "run_state": {
+                "enum": [
+                  "pending",
+                  "running"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "run_state"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "required": [
+              "sequence"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "source": {
+            "not": {
+              "required": [
+                "sequence"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "results": {
+      "inspect": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "diagnostic_only": {
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "diagnostic_only"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "requirement_content_uris": {
+                      "type": "object"
+                    },
+                    "requirements": {
+                      "$ref": "#/$defs/requirements_read_either"
+                    }
+                  }
+                }
+              }
+            ],
+            "properties": {
+              "capabilities": {
+                "$ref": "#/$defs/context_capabilities"
+              },
+              "capture_availability": {
+                "type": "string"
+              },
+              "capture_identity": {
+                "pattern": "^(sha256:[0-9a-f]{64})?$",
+                "type": "string"
+              },
+              "ci_decision": {
+                "type": "string"
+              },
+              "content_verdict": {
+                "type": "string"
+              },
+              "coverage_status": {
+                "type": "string"
+              },
+              "diagnostic_only": {
+                "type": "boolean"
+              },
+              "failed_run_recovery": {
+                "$ref": "#/$defs/failed_run_recovery"
+              },
+              "finding_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "findings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "confidence": {
+                      "type": "string"
+                    },
+                    "detail_uri": {
+                      "type": "string"
+                    },
+                    "evidence": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "availability": {
+                            "enum": [
+                              "verified",
+                              "evidence_unavailable"
+                            ]
+                          },
+                          "index": {
+                            "maximum": 19,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "uri": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "uri",
+                          "availability"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 20,
+                      "type": "array"
+                    },
+                    "evidence_resource_uri": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "lifecycle": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "severity": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "fingerprint",
+                    "role",
+                    "provider",
+                    "severity",
+                    "title",
+                    "confidence",
+                    "lifecycle",
+                    "detail_uri",
+                    "evidence",
+                    "evidence_resource_uri"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              "kind": {
+                "const": "review_inspected"
+              },
+              "minimum_severity": {
+                "type": "string"
+              },
+              "next_cursor": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "publication_authority": {
+                "type": "string"
+              },
+              "publication_receipt": {
+                "pattern": "^(sha256:[0-9a-f]{64})?$",
+                "type": "string"
+              },
+              "publication_state": {
+                "type": "string"
+              },
+              "receipt": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/publication_receipt"
+                  },
+                  {
+                    "$ref": "#/$defs/live_publication_receipt"
+                  },
+                  {
+                    "$ref": "#/$defs/live_composite_publication_receipt"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "recovery_action": {
+                "type": "string"
+              },
+              "requirement_content_uris": {
+                "additionalProperties": {
+                  "maxLength": 8192,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxProperties": 100,
+                "propertyNames": {
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "requirements": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/requirements_read_either"
+                  }
+                ]
+              },
+              "returned_count": {
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "review_artifact_uri": {
+                "type": "string"
+              },
+              "review_id": {
+                "type": "string"
+              },
+              "role_reports": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "byte_length": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "$ref": "#/$defs/sha256"
+                    },
+                    "uri": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "uri",
+                    "sha256",
+                    "byte_length"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              "run_id": {
+                "type": "string"
+              },
+              "run_state": {
+                "type": "string"
+              },
+              "run_type": {
+                "type": "string"
+              },
+              "session_id": {
+                "type": "string"
+              },
+              "source_identity_sha256": {
+                "$ref": "#/$defs/sha256"
+              },
+              "structured_extraction_status": {
+                "type": "string"
+              },
+              "target_sha256": {
+                "type": "string"
+              },
+              "composite_attempts": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 7,
+                "items": {
+                  "$ref": "#/$defs/composite_attempt"
+                }
+              },
+              "reasons": {
+                "$ref": "#/$defs/reasons"
+              },
+              "run_ref": {
+                "pattern": "^aq:mulgae:run:r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "parent_run_id": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/run_id"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "parent_run_ref": {
+                "oneOf": [
+                  {
+                    "pattern": "^aq:mulgae:run:r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "scope": {
+                "enum": [
+                  "workspace",
+                  "stage",
+                  "head",
+                  "commit",
+                  "diff",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "base_oid": {
+                "oneOf": [
+                  {
+                    "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "head_oid": {
+                "oneOf": [
+                  {
+                    "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "head_state": {
+                "enum": [
+                  "resolved",
+                  "unborn",
+                  "not_applicable",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "context_refs": {
+                "$ref": "#/$defs/context_refs"
+              }
+            },
+            "required": [
+              "session_id",
+              "run_id",
+              "review_id",
+              "run_type",
+              "run_state",
+              "publication_state",
+              "publication_authority",
+              "recovery_action",
+              "content_verdict",
+              "coverage_status",
+              "structured_extraction_status",
+              "ci_decision",
+              "target_sha256",
+              "review_artifact_uri",
+              "capture_availability",
+              "minimum_severity",
+              "kind",
+              "publication_receipt",
+              "receipt",
+              "capture_identity",
+              "capabilities",
+              "role_reports",
+              "finding_count",
+              "returned_count",
+              "findings",
+              "next_cursor",
+              "diagnostic_only",
+              "failed_run_recovery",
+              "requirements",
+              "requirement_content_uris",
+              "reasons",
+              "run_ref",
+              "parent_run_id",
+              "parent_run_ref",
+              "scope",
+              "base_oid",
+              "head_oid",
+              "head_state",
+              "context_refs"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "verified_read_failed"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "status_read",
+                        "diagnostic_status_read"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "failed_run_recovery"
+                  ]
+                }
+              }
+            ],
+            "oneOf": [
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "content_verdict"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "coverage_status"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "ci_decision"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "role_report_uris"
+                      ]
+                    }
+                  ]
+                },
+                "properties": {
+                  "diagnostic_only": {
+                    "const": true
+                  },
+                  "final_artifact_uri": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "const": "diagnostic_status_read"
+                  },
+                  "publication_authority": {
+                    "const": false
+                  },
+                  "publication_status": {
+                    "type": "null"
+                  },
+                  "recovery_action": {
+                    "const": "none"
+                  },
+                  "run_state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "session_id",
+                  "started_at",
+                  "updated_at",
+                  "completed_at",
+                  "selected_roles",
+                  "role_path_total",
+                  "role_path_completed",
+                  "role_path_failed",
+                  "last_seq",
+                  "terminal_cause",
+                  "terminal_phase",
+                  "dropped_events",
+                  "diagnostic_only",
+                  "publication_authority"
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "content_verdict"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "coverage_status"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "ci_decision"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "role_report_uris"
+                      ]
+                    }
+                  ]
+                },
+                "properties": {
+                  "final_artifact_uri": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "const": "status_failed"
+                  },
+                  "publication_status": {
+                    "type": "null"
+                  },
+                  "recovery_action": {
+                    "type": "null"
+                  },
+                  "run_state": {
+                    "type": "null"
+                  }
+                }
+              },
+              {
+                "allOf": [
+                  {
+                    "else": {
+                      "properties": {
+                        "run_state": {
+                          "type": "null"
+                        }
+                      }
+                    },
+                    "if": {
+                      "properties": {
+                        "failed_run_recovery": {
+                          "properties": {
+                            "available": {
+                              "const": true
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "publication_status": {
+                          "const": "not_published"
+                        },
+                        "run_state": {
+                          "enum": [
+                            "failed",
+                            "cancelled"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "content_verdict"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "coverage_status"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "ci_decision"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "role_report_uris"
+                      ]
+                    }
+                  ]
+                },
+                "oneOf": [
+                  {
+                    "properties": {
+                      "publication_status": {
+                        "const": "not_published"
+                      },
+                      "recovery_action": {
+                        "enum": [
+                          "resume_collection",
+                          "restage_validated_candidate"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "publication_status": {
+                        "const": "staged"
+                      },
+                      "recovery_action": {
+                        "const": "install_staged_final"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "publication_status": {
+                        "const": "installed"
+                      },
+                      "recovery_action": {
+                        "const": "commit_composite_epoch"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "final_artifact_uri": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "const": "status_read"
+                  },
+                  "publication_status": {
+                    "enum": [
+                      "not_published",
+                      "staged",
+                      "installed"
+                    ]
+                  },
+                  "run_state": {
+                    "enum": [
+                      null,
+                      "failed",
+                      "cancelled"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "final_artifact_uri": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "status_read"
+                  },
+                  "publication_status": {
+                    "const": "committed"
+                  },
+                  "recovery_action": {
+                    "const": "reconstruct_completed_status"
+                  },
+                  "role_report_uris": {
+                    "$ref": "#/$defs/role_report_uris"
+                  },
+                  "run_state": {
+                    "enum": [
+                      "completed",
+                      "degraded",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "composite_attempts": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 7,
+                    "items": {
+                      "$ref": "#/$defs/composite_attempt"
+                    }
+                  }
+                },
+                "required": [
+                  "content_verdict",
+                  "coverage_status",
+                  "ci_decision",
+                  "role_report_uris"
+                ]
+              }
+            ],
+            "properties": {
+              "ci_decision": {
+                "enum": [
+                  "pass",
+                  "fail"
+                ],
+                "type": "string"
+              },
+              "completed_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "content_verdict": {
+                "enum": [
+                  "no_findings",
+                  "findings_present",
+                  "request_changes",
+                  "reports_only"
+                ],
+                "type": "string"
+              },
+              "coverage_status": {
+                "enum": [
+                  "complete",
+                  "degraded",
+                  "incomplete"
+                ],
+                "type": "string"
+              },
+              "diagnostic_only": {
+                "type": "boolean"
+              },
+              "diagnostic_summary": {
+                "additionalProperties": false,
+                "properties": {
+                  "attempt_id": {
+                    "$ref": "#/$defs/attempt_id"
+                  },
+                  "component": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "pattern": "^[a-z0-9_]+$",
+                    "type": "string"
+                  },
+                  "invariant_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "pattern": "^[a-z0-9_]+$",
+                    "type": "string"
+                  },
+                  "invocation_id": {
+                    "pattern": "^i_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  "phase": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "pattern": "^[a-z0-9_]+$",
+                    "type": "string"
+                  },
+                  "protocol_terminal": {
+                    "enum": [
+                      "completed",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "provider_instance": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "pattern": "^[a-z][a-z0-9._-]*$",
+                    "type": "string"
+                  },
+                  "provider_session_fingerprint": {
+                    "$ref": "#/$defs/sha256"
+                  },
+                  "provider_turn_fingerprint": {
+                    "$ref": "#/$defs/sha256"
+                  }
+                },
+                "required": [
+                  "component",
+                  "phase"
+                ],
+                "type": "object"
+              },
+              "dropped_events": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "failed_run_recovery": {
+                "$ref": "#/$defs/failed_run_recovery"
+              },
+              "final_artifact_uri": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "^[^\\u0000\\r\\n]+$",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "status_read",
+                  "diagnostic_status_read",
+                  "status_failed"
+                ],
+                "type": "string"
+              },
+              "last_seq": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "publication_authority": {
+                "type": "boolean"
+              },
+              "publication_status": {
+                "enum": [
+                  "not_published",
+                  "staged",
+                  "installed",
+                  "committed",
+                  "corrupt",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recovery_action": {
+                "enum": [
+                  "none",
+                  "resume_collection",
+                  "restage_validated_candidate",
+                  "install_staged_final",
+                  "commit_composite_epoch",
+                  "reconstruct_completed_status",
+                  "emit_immutable_corruption_diagnostic",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "role_path_completed": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "role_path_failed": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "role_path_total": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "role_report_uris": {
+                "$ref": "#/$defs/role_report_uris"
+              },
+              "run_id": {
+                "$ref": "#/$defs/run_id"
+              },
+              "run_state": {
+                "enum": [
+                  "pending",
+                  "running",
+                  "completed",
+                  "degraded",
+                  "failed",
+                  "cancelled",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "selected_roles": {
+                "items": {
+                  "enum": [
+                    "logic",
+                    "security",
+                    "maintainability",
+                    "product",
+                    "documentation",
+                    "testing",
+                    "artist"
+                  ],
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "session_id": {
+                "$ref": "#/$defs/session_id"
+              },
+              "started_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "terminal_cause": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[a-z0-9_]+$",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "terminal_phase": {
+                "enum": [
+                  "publication_candidate",
+                  "publication_final_review",
+                  "publication_manifest",
+                  "publication_store_lock",
+                  "publication_persistence",
+                  "publication_staging",
+                  "publication_installation",
+                  "publication_commit",
+                  "diagnostics",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "updated_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "reasons": {
+                "$ref": "#/$defs/reasons"
+              },
+              "run_ref": {
+                "pattern": "^aq:mulgae:run:r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "parent_run_id": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/run_id"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "parent_run_ref": {
+                "oneOf": [
+                  {
+                    "pattern": "^aq:mulgae:run:r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "scope": {
+                "enum": [
+                  "workspace",
+                  "stage",
+                  "head",
+                  "commit",
+                  "diff",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "base_oid": {
+                "oneOf": [
+                  {
+                    "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "head_oid": {
+                "oneOf": [
+                  {
+                    "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "head_state": {
+                "enum": [
+                  "resolved",
+                  "unborn",
+                  "not_applicable",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "context_refs": {
+                "$ref": "#/$defs/context_refs"
+              }
+            },
+            "required": [
+              "kind",
+              "run_id",
+              "run_state",
+              "publication_status",
+              "recovery_action",
+              "final_artifact_uri",
+              "reasons",
+              "run_ref",
+              "parent_run_id",
+              "parent_run_ref",
+              "scope",
+              "base_oid",
+              "head_oid",
+              "head_state",
+              "context_refs"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "attempt_id": {
+      "pattern": "^a_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "composite_attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/role"
+        },
+        "session_id": {
+          "$ref": "#/$defs/session_id"
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "review_id": {
+          "$ref": "#/$defs/review_id"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/attempt_id"
+        },
+        "publication_receipt": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_identity_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "reused": {
+          "type": "boolean"
+        },
+        "availability": {
+          "enum": [
+            "verified",
+            "attempt_unavailable"
+          ]
+        }
+      },
+      "required": [
+        "role",
+        "session_id",
+        "run_id",
+        "review_id",
+        "attempt_id",
+        "publication_receipt",
+        "source_identity_sha256",
+        "reused",
+        "availability"
+      ]
+    },
+    "context_capabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_identity": {
+          "const": ""
+        },
+        "composite_evidence": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "execution_guard": {
+          "const": ""
+        },
+        "finding_details": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "finding_pages": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "indexed_evidence": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "inspection": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "live_source": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "project_binding": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "report_content": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "requirements_assessment": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "source_evidence": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "selective_recovery": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        }
+      },
+      "required": [
+        "project_binding",
+        "execution_guard",
+        "capture_identity",
+        "inspection",
+        "finding_pages",
+        "finding_details",
+        "report_content",
+        "indexed_evidence",
+        "composite_evidence",
+        "live_source",
+        "source_evidence",
+        "requirements_assessment"
+      ],
+      "type": "object"
+    },
+    "failed_run_recovery": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "available": {
+              "const": true
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "retry_attempts": {
+              "minItems": 1
+            },
+            "run_id": {
+              "$ref": "#/$defs/run_id"
+            },
+            "source_kind": {
+              "const": "failed_run_recovery"
+            },
+            "unavailable_reason": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "accepted_roles": {
+              "maxItems": 0
+            },
+            "available": {
+              "const": false
+            },
+            "manifest_sha256": {
+              "type": "null"
+            },
+            "retry_attempts": {
+              "maxItems": 0
+            },
+            "run_id": {
+              "type": "null"
+            },
+            "source_kind": {
+              "type": "null"
+            },
+            "unavailable_reason": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "properties": {
+        "accepted_roles": {
+          "items": {
+            "$ref": "#/$defs/role"
+          },
+          "maxItems": 7,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "manifest_sha256": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retry_attempts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "attempt_id": {
+                "$ref": "#/$defs/attempt_id"
+              },
+              "role": {
+                "$ref": "#/$defs/role"
+              }
+            },
+            "required": [
+              "role",
+              "attempt_id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 7,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "run_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/run_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_kind": {
+          "enum": [
+            "failed_run_recovery",
+            null
+          ]
+        },
+        "unavailable_reason": {
+          "enum": [
+            "source_not_retained",
+            "source_invalid",
+            "publication_in_progress",
+            "published_review",
+            null
+          ]
+        }
+      },
+      "required": [
+        "available",
+        "source_kind",
+        "run_id",
+        "manifest_sha256",
+        "accepted_roles",
+        "retry_attempts",
+        "unavailable_reason"
+      ],
+      "type": "object"
+    },
+    "live_composite_publication_receipt": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_availability": {
+          "const": "not_captured"
+        },
+        "capture_identity": {
+          "const": ""
+        },
+        "epoch": {
+          "maximum": 18446744073709552000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "final_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "lineage_sha256": {
+          "anyOf": [
+            {
+              "not": {
+                "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "manifest_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "project_binding": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "review_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "run_id": {
+          "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "run_type": {
+          "const": "composite"
+        },
+        "schema_version": {
+          "const": "mulgae-publication-receipt.v3"
+        },
+        "session_id": {
+          "pattern": "^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "source_identity_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "support_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "project_binding",
+        "session_id",
+        "run_id",
+        "review_id",
+        "run_type",
+        "source_identity_sha256",
+        "final_sha256",
+        "manifest_sha256",
+        "support_sha256",
+        "lineage_sha256",
+        "epoch",
+        "capture_identity",
+        "capture_availability"
+      ],
+      "type": "object"
+    },
+    "live_publication_receipt": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_availability": {
+          "const": "not_captured"
+        },
+        "capture_identity": {
+          "const": ""
+        },
+        "epoch": {
+          "maximum": 18446744073709552000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "final_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "lineage_sha256": {
+          "anyOf": [
+            {
+              "not": {
+                "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "manifest_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "project_binding": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "review_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "run_id": {
+          "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "run_type": {
+          "const": "review"
+        },
+        "schema_version": {
+          "const": "mulgae-publication-receipt.v2"
+        },
+        "session_id": {
+          "pattern": "^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "source_identity_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "support_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "project_binding",
+        "session_id",
+        "run_id",
+        "review_id",
+        "run_type",
+        "source_identity_sha256",
+        "final_sha256",
+        "manifest_sha256",
+        "support_sha256",
+        "lineage_sha256",
+        "epoch",
+        "capture_identity",
+        "capture_availability"
+      ],
+      "type": "object"
+    },
+    "publication_receipt": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "capture_identity": {
+                "const": ""
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "capture_availability": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capture_identity": {
+                "not": {
+                  "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                },
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "capture_availability": {
+          "enum": [
+            "verified",
+            "capture_identity_unavailable"
+          ],
+          "type": "string"
+        },
+        "capture_identity": {
+          "anyOf": [
+            {
+              "not": {
+                "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "epoch": {
+          "maximum": 18446744073709552000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "final_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "lineage_sha256": {
+          "anyOf": [
+            {
+              "not": {
+                "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              },
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "manifest_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "project_binding": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "review_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "run_id": {
+          "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "run_type": {
+          "enum": [
+            "review",
+            "followup",
+            "delta",
+            "rerun",
+            "composite"
+          ],
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "mulgae-publication-receipt.v1"
+        },
+        "session_id": {
+          "pattern": "^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "support_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "target_sha256": {
+          "not": {
+            "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "project_binding",
+        "session_id",
+        "run_id",
+        "review_id",
+        "run_type",
+        "target_sha256",
+        "final_sha256",
+        "manifest_sha256",
+        "support_sha256",
+        "lineage_sha256",
+        "epoch",
+        "capture_identity",
+        "capture_availability"
+      ],
+      "type": "object"
+    },
+    "reason": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_uri": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "enum": [
+            "policy",
+            "usage",
+            "configuration",
+            "readiness",
+            "coverage",
+            "evidence",
+            "artifact",
+            "security",
+            "cancellation",
+            "internal"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$",
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category",
+        "code",
+        "message",
+        "retryable",
+        "artifact_uri"
+      ],
+      "type": "object"
+    },
+    "requirements_read": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "availability": {
+                "not": {
+                  "const": "unavailable"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "receipt": {
+                "properties": {
+                  "schema_version": {
+                    "const": "mulgae-publication-receipt.v2"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "evaluated_count": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "selected_count": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "availability": {
+                "const": "unavailable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evaluated_count": {
+                "type": "null"
+              },
+              "input_sha256": {
+                "type": "null"
+              },
+              "items": {
+                "maxItems": 0
+              },
+              "next_cursor": {
+                "type": "null"
+              },
+              "selected_count": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "availability": {
+                "const": "not_requested"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evaluated_count": {
+                "const": 0
+              },
+              "input_sha256": {
+                "type": "null"
+              },
+              "items": {
+                "maxItems": 0
+              },
+              "next_cursor": {
+                "type": "null"
+              },
+              "selected_count": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "availability": {
+                "enum": [
+                  "not_run",
+                  "evaluated"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "input_sha256": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "selected_count": {
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "reason": {
+                      "not": {
+                        "const": "no_change_target"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "availability": {
+                "const": "not_run"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evaluated_count": {
+                "const": 0
+              },
+              "items": {
+                "items": {
+                  "properties": {
+                    "origin": {
+                      "const": "mulgae_derived"
+                    },
+                    "reason": {
+                      "const": "no_change_target"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "availability": {
+          "enum": [
+            "not_requested",
+            "unavailable",
+            "not_run",
+            "evaluated"
+          ]
+        },
+        "evaluated_count": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "input_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "else": {
+                  "else": {
+                    "properties": {
+                      "reason": {
+                        "const": ""
+                      }
+                    }
+                  },
+                  "if": {
+                    "properties": {
+                      "verdict": {
+                        "const": "unverified"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "reason": {
+                        "const": "insufficient_evidence"
+                      }
+                    }
+                  }
+                },
+                "if": {
+                  "properties": {
+                    "origin": {
+                      "const": "mulgae_derived"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "extraction_disabled",
+                        "extraction_allowance_consumed",
+                        "answer_omitted",
+                        "invalid_assessment",
+                        "no_change_target"
+                      ]
+                    },
+                    "verdict": {
+                      "const": "unverified"
+                    }
+                  }
+                }
+              }
+            ],
+            "properties": {
+              "content_byte_length": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "content_path": {
+                "pattern": "^requirements/items/0[0-9]{2}\\.json$",
+                "type": "string"
+              },
+              "content_sha256": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "origin": {
+                "enum": [
+                  "provider",
+                  "mulgae_derived"
+                ]
+              },
+              "owner_role": {
+                "enum": [
+                  "logic",
+                  "security",
+                  "maintainability",
+                  "product",
+                  "documentation",
+                  "testing",
+                  "artist"
+                ]
+              },
+              "reason": {
+                "enum": [
+                  "",
+                  "insufficient_evidence",
+                  "extraction_disabled",
+                  "extraction_allowance_consumed",
+                  "answer_omitted",
+                  "invalid_assessment",
+                  "no_change_target"
+                ]
+              },
+              "requirement_id": {
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "verdict": {
+                "enum": [
+                  "met",
+                  "partially_met",
+                  "unmet",
+                  "unverified"
+                ]
+              }
+            },
+            "required": [
+              "requirement_id",
+              "owner_role",
+              "verdict",
+              "origin",
+              "reason",
+              "content_path",
+              "content_sha256",
+              "content_byte_length"
+            ],
+            "type": "object"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        },
+        "next_cursor": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "receipt": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "else": {
+                    "properties": {
+                      "capture_identity": {
+                        "const": ""
+                      }
+                    }
+                  },
+                  "if": {
+                    "properties": {
+                      "capture_availability": {
+                        "const": "verified"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "capture_identity": {
+                        "not": {
+                          "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                        },
+                        "pattern": "^sha256:[0-9a-f]{64}$",
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "capture_availability": {
+                  "enum": [
+                    "verified",
+                    "capture_identity_unavailable"
+                  ],
+                  "type": "string"
+                },
+                "capture_identity": {
+                  "anyOf": [
+                    {
+                      "not": {
+                        "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "pattern": "^sha256:[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "epoch": {
+                  "maximum": 18446744073709552000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "final_sha256": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "lineage_sha256": {
+                  "anyOf": [
+                    {
+                      "not": {
+                        "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "pattern": "^sha256:[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "manifest_sha256": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "project_binding": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "review_id": {
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                "run_id": {
+                  "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                "run_type": {
+                  "enum": [
+                    "review",
+                    "followup",
+                    "delta",
+                    "rerun",
+                    "composite"
+                  ],
+                  "type": "string"
+                },
+                "schema_version": {
+                  "const": "mulgae-publication-receipt.v1"
+                },
+                "session_id": {
+                  "pattern": "^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                "support_sha256": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "target_sha256": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schema_version",
+                "project_binding",
+                "session_id",
+                "run_id",
+                "review_id",
+                "run_type",
+                "target_sha256",
+                "final_sha256",
+                "manifest_sha256",
+                "support_sha256",
+                "lineage_sha256",
+                "epoch",
+                "capture_identity",
+                "capture_availability"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "capture_availability": {
+                  "const": "not_captured"
+                },
+                "capture_identity": {
+                  "const": ""
+                },
+                "epoch": {
+                  "maximum": 18446744073709552000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "final_sha256": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "lineage_sha256": {
+                  "anyOf": [
+                    {
+                      "not": {
+                        "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "pattern": "^sha256:[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "manifest_sha256": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "project_binding": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "review_id": {
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                "run_id": {
+                  "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                "run_type": {
+                  "const": "review"
+                },
+                "schema_version": {
+                  "const": "mulgae-publication-receipt.v2"
+                },
+                "session_id": {
+                  "pattern": "^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                "source_identity_sha256": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "support_sha256": {
+                  "not": {
+                    "const": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schema_version",
+                "project_binding",
+                "session_id",
+                "run_id",
+                "review_id",
+                "run_type",
+                "source_identity_sha256",
+                "final_sha256",
+                "manifest_sha256",
+                "support_sha256",
+                "lineage_sha256",
+                "epoch",
+                "capture_identity",
+                "capture_availability"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "schema_version": {
+          "const": "mulgae-requirements-read.v1"
+        },
+        "selected_count": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "receipt",
+        "availability",
+        "input_sha256",
+        "selected_count",
+        "evaluated_count",
+        "items",
+        "next_cursor"
+      ],
+      "type": "object"
+    },
+    "requirements_read_either": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/requirements_read"
+        },
+        {
+          "$ref": "#/$defs/requirements_read_v2"
+        }
+      ]
+    },
+    "requirements_read_v2": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "availability": {
+                "not": {
+                  "const": "unavailable"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "receipt": {
+                "properties": {
+                  "schema_version": {
+                    "const": "mulgae-publication-receipt.v3"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "evaluated_count": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "selected_count": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "availability": {
+                "const": "unavailable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evaluated_count": {
+                "type": "null"
+              },
+              "input_sha256": {
+                "type": "null"
+              },
+              "items": {
+                "maxItems": 0
+              },
+              "next_cursor": {
+                "type": "null"
+              },
+              "selected_count": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "availability": {
+                "const": "not_requested"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evaluated_count": {
+                "const": 0
+              },
+              "input_sha256": {
+                "type": "null"
+              },
+              "items": {
+                "maxItems": 0
+              },
+              "next_cursor": {
+                "type": "null"
+              },
+              "selected_count": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "availability": {
+                "enum": [
+                  "not_run",
+                  "evaluated"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "input_sha256": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "selected_count": {
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "reason": {
+                      "not": {
+                        "const": "no_change_target"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "availability": {
+                "const": "not_run"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evaluated_count": {
+                "const": 0
+              },
+              "items": {
+                "items": {
+                  "properties": {
+                    "origin": {
+                      "const": "mulgae_derived"
+                    },
+                    "reason": {
+                      "const": "no_change_target"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "availability": {
+          "enum": [
+            "not_requested",
+            "unavailable",
+            "not_run",
+            "evaluated"
+          ]
+        },
+        "evaluated_count": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "input_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "else": {
+                  "else": {
+                    "properties": {
+                      "reason": {
+                        "const": ""
+                      }
+                    }
+                  },
+                  "if": {
+                    "properties": {
+                      "verdict": {
+                        "const": "unverified"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "reason": {
+                        "const": "insufficient_evidence"
+                      }
+                    }
+                  }
+                },
+                "if": {
+                  "properties": {
+                    "origin": {
+                      "const": "mulgae_derived"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "extraction_disabled",
+                        "extraction_allowance_consumed",
+                        "answer_omitted",
+                        "invalid_assessment",
+                        "no_change_target"
+                      ]
+                    },
+                    "verdict": {
+                      "const": "unverified"
+                    }
+                  }
+                }
+              }
+            ],
+            "properties": {
+              "content_byte_length": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "content_path": {
+                "pattern": "^requirements/items/0[0-9]{2}\\.json$",
+                "type": "string"
+              },
+              "content_sha256": {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "origin": {
+                "enum": [
+                  "provider",
+                  "mulgae_derived"
+                ]
+              },
+              "owner_role": {
+                "enum": [
+                  "logic",
+                  "security",
+                  "maintainability",
+                  "product",
+                  "documentation",
+                  "testing",
+                  "artist"
+                ]
+              },
+              "reason": {
+                "enum": [
+                  "",
+                  "insufficient_evidence",
+                  "extraction_disabled",
+                  "extraction_allowance_consumed",
+                  "answer_omitted",
+                  "invalid_assessment",
+                  "no_change_target"
+                ]
+              },
+              "requirement_id": {
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "verdict": {
+                "enum": [
+                  "met",
+                  "partially_met",
+                  "unmet",
+                  "unverified"
+                ]
+              }
+            },
+            "required": [
+              "requirement_id",
+              "owner_role",
+              "verdict",
+              "origin",
+              "reason",
+              "content_path",
+              "content_sha256",
+              "content_byte_length"
+            ],
+            "type": "object"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        },
+        "next_cursor": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "receipt": {
+          "$ref": "#/$defs/live_composite_publication_receipt"
+        },
+        "schema_version": {
+          "const": "mulgae-requirements-read.v2"
+        },
+        "selected_count": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "receipt",
+        "availability",
+        "input_sha256",
+        "selected_count",
+        "evaluated_count",
+        "items",
+        "next_cursor"
+      ],
+      "type": "object"
+    },
+    "review_id": {
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "role": {
+      "enum": [
+        "logic",
+        "security",
+        "maintainability",
+        "product",
+        "documentation",
+        "testing",
+        "artist"
+      ],
+      "type": "string"
+    },
+    "role_report_uris": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "$ref": "#/$defs/role"
+          },
+          "uri": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "^[^\\u0000\\r\\n]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "uri"
+        ],
+        "type": "object"
+      },
+      "maxItems": 7,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "run_id": {
+      "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "session_id": {
+      "pattern": "^s_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "sha256": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "reasons": {
+      "items": {
+        "$ref": "#/$defs/reason"
+      },
+      "maxItems": 128,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "context_refs": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 256,
+        "pattern": "^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$"
+      }
+    },
+    "observation": {
+      "properties": {
+        "kind": {
+          "enum": [
+            "review_inspected",
+            "status_read",
+            "diagnostic_status_read"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/observation_anchors"
+        }
+      ]
+    },
+    "observation_anchors": {
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "parent_run_ref": {
+                "type": "string"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "parent_run_id": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parent_run_ref": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "workspace"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_state": {
+                "const": "not_applicable"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "not_applicable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scope": {
+                "const": "workspace"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "unborn"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              },
+              "head_oid": {
+                "type": "null"
+              },
+              "scope": {
+                "const": "stage"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "unknown"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              },
+              "head_oid": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_state": {
+                "const": "unknown"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "head_state": {
+                "const": "resolved"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "head_oid": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "enum": [
+                  "stage",
+                  "head"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "workspace"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "base_oid": {
+                "type": "null"
+              },
+              "head_oid": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000\\r\\n]+$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "next_cursor"
+      ],
+      "properties": {
+        "next_cursor": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mulgae.local/schemas/mulgae-project-context.v1.schema.json",
+  "title": "Mulgae project context observation document v1",
+  "description": "The --output aquarium-json document of context: the native result plus reasons.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool_version",
+    "source",
+    "data"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mulgae.project-context/v1"
+    },
+    "tool_version": {
+      "$ref": "#/$defs/tool_version"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "data": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/results/context"
+        },
+        {
+          "$ref": "#/$defs/observation"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "results": {
+      "context": {
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/context_capabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_binding": {
+            "oneOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasons": {
+            "$ref": "#/$defs/reasons"
+          }
+        },
+        "required": [
+          "project_binding",
+          "capabilities",
+          "reasons"
+        ],
+        "type": "object"
+      }
+    },
+    "context_capabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_identity": {
+          "const": ""
+        },
+        "composite_evidence": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "execution_guard": {
+          "const": ""
+        },
+        "finding_details": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "finding_pages": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "indexed_evidence": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "inspection": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "live_source": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "project_binding": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "report_content": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "requirements_assessment": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "source_evidence": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        },
+        "selective_recovery": {
+          "enum": [
+            "",
+            "v1"
+          ]
+        }
+      },
+      "required": [
+        "project_binding",
+        "execution_guard",
+        "capture_identity",
+        "inspection",
+        "finding_pages",
+        "finding_details",
+        "report_content",
+        "indexed_evidence",
+        "composite_evidence",
+        "live_source",
+        "source_evidence",
+        "requirements_assessment"
+      ],
+      "type": "object"
+    },
+    "reason": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_uri": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "enum": [
+            "policy",
+            "usage",
+            "configuration",
+            "readiness",
+            "coverage",
+            "evidence",
+            "artifact",
+            "security",
+            "cancellation",
+            "internal"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$",
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category",
+        "code",
+        "message",
+        "retryable",
+        "artifact_uri"
+      ],
+      "type": "object"
+    },
+    "reasons": {
+      "items": {
+        "$ref": "#/$defs/reason"
+      },
+      "maxItems": 128,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "observation": {
+      "properties": {
+        "project_binding": {
+          "not": {
+            "type": "null"
+          }
+        },
+        "capabilities": {
+          "not": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000\\r\\n]+$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    }
+  }
+}

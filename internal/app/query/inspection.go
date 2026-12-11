@@ -89,6 +89,10 @@ type Inspection struct {
 	Findings                   []FindingSummary         `json:"findings"`
 	NextCursor                 string                   `json:"next_cursor"`
 	DiagnosticOnly             bool                     `json:"diagnostic_only"`
+	// Anchors and ParentRunID are the declared facts of observation output,
+	// projected as the runs listing projects them.
+	Anchors     RunAnchors    `json:"-"`
+	ParentRunID *domain.RunID `json:"-"`
 }
 
 func (request InspectionRequest) validate() (InspectionRequest, error) {
@@ -142,7 +146,7 @@ func (service *Service) Inspect(ctx context.Context, run ports.PublicationRun, b
 			return Inspection{}, typedFailure("query.inspect", domain.FailureArtifact, "committed findings are unavailable", nil)
 		}
 		state, _ := status.RunState()
-		return Inspection{FailedRunRecovery: status.FailedRunRecovery(), SessionID: run.SessionID().String(), RunID: run.RunID().String(), RunState: string(state), PublicationState: string(status.PublicationStatus()), PublicationAuthority: string(status.Authority()), RecoveryAction: string(status.RecoveryAction()), DiagnosticOnly: true, Findings: []FindingSummary{}, RoleReports: []InspectionRoleReport{}, MinimumSeverity: string(request.MinimumSeverity), Capabilities: ImplementedReadCapabilities()}, nil
+		return Inspection{FailedRunRecovery: status.FailedRunRecovery(), SessionID: run.SessionID().String(), RunID: run.RunID().String(), RunState: string(state), PublicationState: string(status.PublicationStatus()), PublicationAuthority: string(status.Authority()), RecoveryAction: string(status.RecoveryAction()), DiagnosticOnly: true, Findings: []FindingSummary{}, RoleReports: []InspectionRoleReport{}, MinimumSeverity: string(request.MinimumSeverity), Capabilities: ImplementedReadCapabilities(), Anchors: UnknownRunAnchors()}, nil
 	}
 	review, receipt, support, err := service.inspectCommitted(ctx, context, node, binding)
 	if err != nil {
@@ -184,6 +188,7 @@ func (service *Service) Inspect(ctx context.Context, run ports.PublicationRun, b
 		result.RequirementContentURIs[item.RequirementID] = RequirementContentURI(run.RunID().String(), item.RequirementID, binding.String(), identity.String(), item.ContentSHA256, 0)
 	}
 	result.SourceIdentitySHA256 = review.SourceIdentitySHA256()
+	result.Anchors, result.ParentRunID = committedRunFacts(review)
 	result.RoleFailures = append([]domain.RoleFailure(nil), review.roleFailures...)
 	if review.hasQualificationBlocks() || review.liveComposition != nil {
 		for _, role := range review.Roles() {

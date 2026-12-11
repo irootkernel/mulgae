@@ -126,6 +126,24 @@ descriptor, owner, and mode checks; an unsafe or invalid repository leaves the
 ref null. Native output, stderr, cursors, and revisions never contain the root,
 a path, or the `--context-ref` value.
 
+Under `--output aquarium-json`, the seven observation reads need only `PATH`
+and never output the root. Every embedded observation schema closes its
+objects, and a test walks every member path of each schema. It classifies
+each path as allowed, allowed as escaped untrusted text, or excluded under the
+[per-read remote allowlist](#per-read-remote-allowlist), and it fails on an
+unclassified path, a classified path the schema lacks, or an open object.
+`read-finding` and `read-report` declare `remote: false` in the
+`version --json` handshake, so every path of their documents is excluded. A
+`mulgae.error/v1` document carries only `schema`, `tool_version`,
+`error.code`, and `error.retryable`. It holds no message text, native path, or
+echoed argument such as a run ID, cursor, or root; human detail stays on
+stderr. `run_ref`, `parent_run_ref`, and `project_ref` are Mulgae-owned
+identifiers computed from Mulgae IDs and are safe to show. `context_refs[]`
+elements are caller-supplied, unverified attribution hints (interface set
+§7.1) that appear only in observation success documents, and they stay empty
+until refs are recorded. Observation output must not be forwarded to a model;
+see [Context ref placement](contracts.md#context-ref-placement).
+
 ## Provider isolation
 
 Default setup and inspection are non-live. `doctor` may execute only the exact

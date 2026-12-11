@@ -1,0 +1,65 @@
+{
+  "schema": "mulgae.run-status/v1",
+  "tool_version": "(devel)",
+  "source": {
+    "revision": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "data": {
+    "ci_decision": "fail",
+    "composite_attempts": [
+      {
+        "attempt_id": "a_019f596a-d0a0-7d11-8a11-3c1f0e2d4b51",
+        "availability": "verified",
+        "publication_receipt": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "reused": true,
+        "review_id": "019f596a-d048-79e7-b2b7-59822f012271",
+        "role": "logic",
+        "run_id": "r_019f596a-cf80-7c67-b265-f37053d51cc1",
+        "session_id": "s_019f596a-cfe4-7c9c-b82e-7149158243b1",
+        "source_identity_sha256": "sha256:2121212121212121212121212121212121212121212121212121212121212121"
+      },
+      {
+        "attempt_id": "a_019f596a-d0a0-7d11-8a11-3c1f0e2d4b52",
+        "availability": "verified",
+        "publication_receipt": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+        "reused": false,
+        "review_id": "019f596a-d048-79e7-b2b7-59822f012272",
+        "role": "security",
+        "run_id": "r_019f596a-cf80-7c67-b265-f37053d51ccf",
+        "session_id": "s_019f596a-cfe4-7c9c-b82e-7149158243ba",
+        "source_identity_sha256": "sha256:2121212121212121212121212121212121212121212121212121212121212121"
+      }
+    ],
+    "content_verdict": "request_changes",
+    "coverage_status": "complete",
+    "failed_run_recovery": {
+      "accepted_roles": [],
+      "available": false,
+      "manifest_sha256": null,
+      "retry_attempts": [],
+      "run_id": null,
+      "source_kind": null,
+      "unavailable_reason": "published_review"
+    },
+    "final_artifact_uri": ".mulgae/s_019f596a-cfe4-7c9c-b82e-7149158243ba/r_019f596a-cf80-7c67-b265-f37053d51ccf/review_019f596a-d048-79e7-b2b7-59822f012273.json",
+    "kind": "status_read",
+    "publication_status": "committed",
+    "recovery_action": "reconstruct_completed_status",
+    "role_report_uris": [],
+    "run_id": "r_019f596a-cf80-7c67-b265-f37053d51ccf",
+    "run_state": "completed",
+    "selected_roles": [
+      "logic",
+      "security"
+    ],
+    "reasons": [],
+    "run_ref": "aq:mulgae:run:r_019f596a-cf80-7c67-b265-f37053d51ccf",
+    "parent_run_id": "r_019f596a-cfe4-7c9c-b82e-7149158243ba",
+    "parent_run_ref": "aq:mulgae:run:r_019f596a-cfe4-7c9c-b82e-7149158243ba",
+    "scope": "diff",
+    "base_oid": "1111111111111111111111111111111111111111",
+    "head_oid": "2222222222222222222222222222222222222222",
+    "head_state": "resolved",
+    "context_refs": []
+  }
+}

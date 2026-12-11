@@ -30,10 +30,12 @@ commands, `runs list`, the additive `--output aquarium-json` mode, the
 [decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)
 gives the rationale. The explicit project root on `status`, `inspect`,
 `findings`, `read-finding`, `read-report`, and `context` is implemented as
-[Read-only project context](#read-only-project-context) describes, and
-`runs list` as [Run listing](#run-listing) describes. The other requirements
-are unimplemented, and the sections below stay authoritative for current
-behavior until the owning Task lands.
+[Read-only project context](#read-only-project-context) describes,
+`runs list` as [Run listing](#run-listing) describes, and
+`--output aquarium-json` with the `version --json` handshake as
+[Observation output mode](#observation-output-mode) describes. Recorded
+context refs are unimplemented, and the sections below stay authoritative for
+current behavior until the owning Task lands.
 
 Historical ordinary, child, composite, failed and no-change artifacts retain
 their schemas and integrity rules. Historical sections below describe retained
@@ -177,7 +179,9 @@ for all core text roles, and ZCode alone for artist. Existing shared policy is
 never re-derived.
 
 Current public contracts are command-result v27, doctor v9, provider-heartbeat
-v6 and review-preflight v14. Command-result v26 and earlier schema/example pairs
+v6, review-preflight v14, and the nine observation-output v1 schemas: seven
+read documents, `mulgae-error.v1`, and `mulgae-version-handshake.v1`.
+Command-result v26 and earlier schema/example pairs
 remain frozen for backward reads.
 Provider-evidence v4 remains historical.
 
@@ -340,7 +344,7 @@ Schemas use JSON Schema Draft 2020-12 and live in
 The catalog selects one current schema for each source kind and retains the
 documented predecessors needed for backward reads. Every schema has one paired
 valid example. The catalog covers command, doctor, and MCP tool results,
-provider/platform evidence, provider review values, repair and validation
+observation documents and the version handshake, provider/platform evidence, provider review values, repair and validation
 values, run/final artifacts, clean/export values, and the embedded file catalog.
 `mulgae-mcp-tool-result.v1` is the common structured
 content envelope for MCP tools. It binds a Mulgae-issued request identity and
@@ -938,8 +942,12 @@ authorized diagnostic when no review role uses the configured provider.
 
 ## Output and exits
 
-`mulgae version --json` returns exactly `name` and `version`. Contract-valid
-workflow requests emit command-result v27. Init's rejected-request envelope
+`mulgae version --json` returns exactly `name`, `version`, `read_schemas`, and
+`errors`, in that order, as [Observation output mode](#observation-output-mode)
+describes; `name` and `version` keep their values. Contract-valid workflow
+requests emit command-result v27. Seven reads also accept
+`--output aquarium-json`, which replaces the command-result document with one
+observation document or one `mulgae.error/v1` document. Init's rejected-request envelope
 remains supported. Retired commands and capture-bound fields fail grammar before
 provider execution with usage exit 2 and human stderr, even when JSON was requested.
 Exact parent selection for live selective recovery is available. Captured-era
@@ -1595,6 +1603,154 @@ queued Haepari request to its row by
 `holder == "mulgae:" + session_id + ":" + run_id`. The holder is fixed when the
 request is created and kept through lock replay and controller restart.
 
+## Observation output mode
+
+`--output aquarium-json` selects observation mode on seven reads: `runs list`,
+`status`, `inspect`, `findings`, `read-finding`, `read-report`, and `context`.
+On success the read writes one document of its observation schema to stdout.
+Every failure in the mode writes one `mulgae.error/v1` document instead. The
+native `--output json` and human outputs are unchanged.
+[Observation documents](#observation-documents),
+[Source revision](#source-revision),
+[Handshake and error table](#handshake-and-error-table), and
+[Read environment](#read-environment) give the detailed rules. This section
+records how the implementation applies them.
+
+**Selection.** Before any parsing, Mulgae scans the arguments for a token
+`--output` directly followed by `aquarium-json`. If the first argument is
+`status`, `inspect`, `findings`, `read-finding`, `read-report`, `context`, or
+`runs`, that command's parser runs and accepts `aquarium-json` as its output
+format. On any other command, or with no command, the mode is a usage failure
+before startup: a usage line on stderr, the `invalid_command_usage` document,
+and exit 2. Mulgae does not select the mode for other spellings, which remain
+native usage errors.
+
+| Arguments | Result |
+|---|---|
+| A read with `--output aquarium-json` | The read's document, or its error document |
+| A second `--output` (either order, any value), an unknown flag before or after the mode, a missing flag value, or a rejected `--project-root` | `invalid_command_usage`, 2 |
+| A cursor or requirements cursor longer than 4,096 bytes | `cursor_invalid`, 2 |
+| `runs list --output aquarium-json`, `runs --output aquarium-json list`, `runs --limit 5 list --output aquarium-json` | `mulgae.runs-list/v1`, 0 |
+| `runs --output aquarium-json` without `list` | `invalid_command_usage`, 2, decided after startup |
+| `review`, `version`, `--version`, `mcp`, `help`, `schema`, `excerpt`, `init`, or `doctor` with the mode, or the mode alone | `invalid_command_usage`, 2, before startup |
+| `--output=aquarium-json` or `--output AQUARIUM-JSON` | Native usage error on stderr, 2 |
+
+**Documents.** A success document has the form `{schema, tool_version,
+source: {revision, sequence?}, data, page?: {next_cursor}}` and exists only for
+exit 0. `data` is the native `result` plus the declared members. Each
+observation schema copies its v27 result definition, adds only the declared
+members, and tightens only the cursor and anchor rules below.
+
+| Read | Schema | `data` kinds | Declared members | `page.next_cursor` |
+|---|---|---|---|---|
+| `runs list` | `mulgae.runs-list/v1` | The runs result | `reasons`; `runs[].context_refs` | Native, null or a token |
+| `status` | `mulgae.run-status/v1` | `status_read`, `diagnostic_status_read` | `reasons`, `run_ref`, `parent_run_id`, `parent_run_ref`, `scope`, `base_oid`, `head_oid`, `head_state`, `context_refs` | None |
+| `inspect` | `mulgae.review-inspection/v1` | `review_inspected`, `status_read`, `diagnostic_status_read` | As `status` | `review_inspected`: native, with `""` as null in both paths; status-shaped: null |
+| `findings` | `mulgae.review-findings/v1` | `findings_listed` | `reasons` | Native, with `""` as null in both paths |
+| `read-finding` | `mulgae.finding-content/v1` | The content chunk | `reasons` | None |
+| `read-report` | `mulgae.report-content/v1` | The content chunk | `reasons` | None |
+| `context` | `mulgae.project-context/v1` | The context result | `reasons` | None |
+
+The declared members of `status` and `inspect` equal the `runs list` row for
+the same run, and a workspace target carries null `base_oid` and `head_oid`.
+`context_refs` is an array of at most 16 unique refs in the §7.1 grammar,
+each at most 256 bytes. Every value is `[]` until `TASK-114` records refs.
+
+**Source revision.** `findings`, `read-finding`, `read-report`, and a
+committed `review_inspected` use the publication receipt; a success without a
+receipt fails closed with `internal_failure`. For a committed publication,
+`status` uses the same publication receipt that `inspect` reports, when it
+observes a stable project binding for the read. When the binding observation is
+unavailable or unstable, a live composite uses the receipt formed from its
+recorded binding, and any other committed run uses the computed revision. This
+holds even at a Git root: the form of `source.revision` depends on the binding
+observation, not only on the root type. A caller that keys caches on
+`source.revision` may therefore see a change marker with no change to the
+publication; `data.publication_receipt` from `inspect` stays the stable cache
+key. Observing the binding never fails a status read. A committed ordinary run
+whose receipt cannot be formed fails with `artifact_unavailable`, the failure
+`inspect` reports for that run. Native `status` and MCP never observe a
+binding.
+
+Every other document uses the computed revision: the SHA-256 digest over
+canonical JSON of the schema ID as domain tag, the selectors below, and `data`
+without `revision` and `context_refs` members and with an absent next page as
+null. Defaults are applied, and an absent value or `""` is null.
+`--project-root`, `--output`, `--context-ref`, `--expected-*`, and `--offset`
+are never inputs.
+
+| Document | Selectors |
+|---|---|
+| `mulgae.runs-list/v1` | `{"limit", "cursor"}`, the native `revision` |
+| `mulgae.run-status/v1` | `{"run"}` |
+| `mulgae.review-inspection/v1` | `{"run", "severity", "limit", "cursor", "requirements_limit", "requirements_cursor"}`, with defaults `low`, 100, and 0 |
+| `mulgae.project-context/v1` | `{}` |
+
+`source.sequence` is present only on a `diagnostic_status_read` document with
+a nonterminal `run_state`, and equals `data.last_seq`, including 0 for a queued
+review.
+
+**Errors.** The error document is exactly
+`{"schema":"mulgae.error/v1","tool_version":…,"error":{"code":…,"retryable":…}}`.
+It carries no message text, native path, or echoed argument; human detail stays
+on stderr. `action_class` and `retryable` belong to observation mode and do not
+copy the native envelope. A failure whose code and exit do not form a row
+below becomes `internal_failure`, exit 10. The table lists every code the
+seven reads can emit, and `version --json` publishes it as `errors[]`.
+Rationale gives the interface set §2.4 meaning behind each row's
+`action_class` and `retryable`.
+
+| `code` | `exit_code` | `action_class` | `retryable` | Causes | Rationale |
+|---|---|---|---|---|---|
+| `invalid_command_usage` | 2 | `fix_request` | false | Parse and usage errors, a duplicate `--output`, an unknown flag, the mode on another command, and a rejected `--project-root` | The request is invalid |
+| `cursor_invalid` | 2 | `fix_request` | false | A malformed, oversized, or tampered cursor | The request is invalid |
+| `cursor_mismatch` | 2 | `refresh` | false | A runs cursor of another version or binding, and a finding cursor of another scope | The cursor is stale |
+| `read_continuation_incomplete` | 2 | `fix_request` | false | `--offset` above 0 without the receipt and content digest | The continuation request is malformed |
+| `publication_receipt_mismatch` | 2 | `refresh` | false | `--expected-publication-receipt` differs from the committed receipt | The caller's view is stale |
+| `content_digest_mismatch` | 2 | `refresh` | false | `--expected-content-sha256` differs | The caller's view is stale |
+| `project_binding_mismatch` | 2 | `refresh` | false | `--expected-project-binding` differs | The binding is stale or rotated |
+| `configuration_rejected` | 2 | `fix_request` | false | `read-report --requirement` names a requirement the publication lacks | The request names something the publication lacks |
+| `artifact_unavailable` | 7 | `unavailable` | false | A missing run, an uncommitted publication where a committed one is required, unreadable or corrupt artifacts, store I/O, and a status receipt that cannot be formed | The run's data is not ready or readable; the project has not vanished, so a consumer's inventory keeps the target |
+| `retired_provider_artifact` | 7 | `operator_repair` | false | A run of a retired provider | It needs `mulgae clean` on the Mac, as the native hint says |
+| `unsafe_source` | 8 | `operator_repair` | false | `runs list` at a root that fails filesystem safety, such as a non-Git directory with mode 0311 | The root's permissions or metadata must be fixed on the Mac |
+| `security_rejected` | 8 | `operator_repair` | false | A project binding that cannot be opened, read, or revalidated, `context` at a non-Git root, and secret detection in the store | Every cause is local Git, filesystem, or store state that needs action on the Mac; none is a caller-permission decision |
+| `request_cancelled` | 9 | `retry` | true | SIGINT, SIGTERM, or a cancelled request | An identical read is safe to resend after backoff |
+| `internal_failure` | 10 | `operator_repair` | false | An internal failure, a render or validation failure, a startup failure without a signal, and the projection fallback | It needs Mac-side diagnosis |
+
+**Handshake.** `version --json` returns `name`, `version`, `read_schemas`, and
+`errors`, in that order, with no `schema` member; human `version` output is
+unchanged. `read_schemas[]` lists the seven reads in the order above with
+`class: "read"` and `target: "project"`. `runs list`, `status`, `inspect`,
+`findings`, and `context` have `remote: true`; `read-finding` and `read-report`
+have `remote: false`. The six publication reads declare
+`local_effects: ["lock"]`, and `context` declares none. The locks differ.
+`runs list` takes a shared lock on an existing
+`.mulgae/store/locks/store.lock` only while it reads a publication row, waiting
+for it while another process holds the lock exclusively, and never creates the
+file; otherwise it neither locks nor waits. `status`, `inspect`, `findings`,
+`read-finding`, and `read-report` take the exclusive store lock, may create
+the file, and wait while another process holds the lock. `context` neither
+locks nor waits.
+
+**Signals.** In observation mode, SIGINT and SIGTERM give `request_cancelled`
+and exit 9 at every stage after the handler is installed: startup, a wait for
+the store lock, rendering, and the moment after a successful read before its
+document is written. An internal deadline without a signal keeps its native
+classification. Native mode keeps its own classification, so these cases
+differ by mode:
+
+| Case | Native | Observation |
+|---|---|---|
+| A startup failure after a signal | Exit 10 | `request_cancelled`, 9 |
+| A read cancelled while it waits for the store lock | `artifact_unavailable`, 7 | `request_cancelled`, 9 |
+| A committed ordinary `status` whose receipt cannot be formed | Exit 0 | `artifact_unavailable`, 7 |
+
+**Residuals.** A signal that arrives before the handler is installed, during
+runtime initialization and argument checks, ends the process by signal with no
+document. A failed stdout write cannot carry a document, so Mulgae exits 10
+with its stderr line. A signal after the last check before the write leaves the
+completed success document and exit 0.
+
 ## Preflight-bound review admission
 
 Ordinary preflight reports project binding, configuration and source identity,
@@ -1867,7 +2023,7 @@ Unchecked requirements are planned obligations, not implementation evidence.
 
 | Document | Planned version | Task | Change |
 |---|---|---|---|
-| Native command result | `mulgae-command-result.v27`, amended in place | `TASK-112` | Adds `runs` to `$defs/command` as one command token, as `schema` is for `schema list`, and one `allOf` variant with the `read` exit set (0, 2, 7, 8, 9, 10). The request echo holds `request_id`, `command`, `output_format`, the normalized `limit`, and `cursor` or null. It never holds `--context-ref` or `--project-root`. No other variant changes. |
+| Native command result | `mulgae-command-result.v27`, amended in place | `TASK-112`, `TASK-113` | Adds `runs` to `$defs/command` as one command token, as `schema` is for `schema list`, and one `allOf` variant with the `read` exit set (0, 2, 7, 8, 9, 10). The request echo holds `request_id`, `command`, `output_format`, the normalized `limit`, and `cursor` or null. It never holds `--context-ref` or `--project-root`. `TASK-112` changes no other variant. `TASK-113` corrects the `status` variant in place, so that committed `status_read` admits the `composite_attempts` member its committed branch already specified (a recorded Rule 3 exception; see the decision record's settlement "Status live-composite correction"). No other variant changes. |
 | `mulgae.runs-list/v1` | new | `TASK-113` | The `runs list` document. `runs[].context_refs` is present from the start and empty until `TASK-114`. |
 | `mulgae.run-status/v1` | new | `TASK-113` | The `status` document plus the declared members below. |
 | `mulgae.review-inspection/v1` | new | `TASK-113` | The `inspect` document for every native success branch, plus the declared members below. |
@@ -1905,9 +2061,12 @@ Amendment rules:
 3. A stdout result version committed by an earlier Epic and not yet released
    may be amended in place only additively: the amendment adds a variant for a
    new command, and every existing variant keeps its schema and output bytes.
-   EPIC-021 uses this once, for the v27 `runs` variant. If any tag contains
+   EPIC-021 uses this for the v27 `runs` variant, plus one recorded
+   exception: `TASK-113`'s defect correction of the `status` variant for live
+   composites, which only enlarges the accepted set. If any tag contains
    `mulgae-command-result.v27` before the `TASK-112` commit, `TASK-112` stops
-   and escalates instead of choosing a version.
+   and escalates instead of choosing a version; the same guard applies to the
+   `TASK-113` commit.
 4. A version first allocated in EPIC-021 may be amended in place by a later
    EPIC-021 Task until Epic acceptance, only when a review finding requires it.
    After the closeout commit, rules 2 and 3 apply.
@@ -1965,7 +2124,10 @@ results. The promise holds with `--project-root` added, with
 MCP `context_refs`, each compared with the same call without the addition.
 Values derived from per-invocation or per-run identity are exempt: request,
 session, run, and review IDs; timestamps; receipts; manifest and artifact
-digests; and URIs that embed IDs.
+digests; and URIs that embed IDs. One recorded defect correction changes
+bytes: `status --run <live composite> --output json`, which exited 10 before
+`TASK-113` and now returns its result. Its golden pair is
+`status-live-composite.{json,txt}`, and the human golden is unchanged.
 
 `schema list`, `schema show`, and `schema export` change, because new schemas
 are added and the bytes served under the v27 schema ID change. `help` and

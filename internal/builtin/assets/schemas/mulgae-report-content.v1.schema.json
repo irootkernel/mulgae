@@ -1,0 +1,261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mulgae.local/schemas/mulgae-report-content.v1.schema.json",
+  "title": "Mulgae report content observation document v1",
+  "description": "The --output aquarium-json document of read-report: the native content chunk plus reasons. It is never for remote display.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool_version",
+    "source",
+    "data"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mulgae.report-content/v1"
+    },
+    "tool_version": {
+      "$ref": "#/$defs/tool_version"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "data": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/results/read-report"
+        },
+        {
+          "$ref": "#/$defs/observation"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "results": {
+      "read-report": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "else": {
+                  "properties": {
+                    "media_type": {
+                      "const": "text/markdown"
+                    }
+                  }
+                },
+                "if": {
+                  "required": [
+                    "requirement_id"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  "properties": {
+                    "media_type": {
+                      "const": "application/json"
+                    }
+                  }
+                }
+              }
+            ],
+            "properties": {
+              "content": {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              "content_sha256": {
+                "$ref": "#/$defs/sha256"
+              },
+              "encoding": {
+                "const": "utf8"
+              },
+              "media_type": {
+                "enum": [
+                  "text/markdown",
+                  "application/json"
+                ]
+              },
+              "next_offset": {
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "offset": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "publication_receipt": {
+                "$ref": "#/$defs/sha256"
+              },
+              "requirement_id": {
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "returned_bytes": {
+                "maximum": 16384,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "role": {
+                "$ref": "#/$defs/role"
+              },
+              "run_id": {
+                "$ref": "#/$defs/run_id"
+              },
+              "total_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reasons": {
+                "$ref": "#/$defs/reasons"
+              }
+            },
+            "required": [
+              "publication_receipt",
+              "content_sha256",
+              "media_type",
+              "encoding",
+              "offset",
+              "total_bytes",
+              "returned_bytes",
+              "next_offset",
+              "content",
+              "run_id",
+              "reasons"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "verified_read_failed"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "reason": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_uri": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "enum": [
+            "policy",
+            "usage",
+            "configuration",
+            "readiness",
+            "coverage",
+            "evidence",
+            "artifact",
+            "security",
+            "cancellation",
+            "internal"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$",
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category",
+        "code",
+        "message",
+        "retryable",
+        "artifact_uri"
+      ],
+      "type": "object"
+    },
+    "role": {
+      "enum": [
+        "logic",
+        "security",
+        "maintainability",
+        "product",
+        "documentation",
+        "testing",
+        "artist"
+      ],
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "sha256": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "reasons": {
+      "items": {
+        "$ref": "#/$defs/reason"
+      },
+      "maxItems": 128,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "observation": {
+      "not": {
+        "required": [
+          "kind"
+        ]
+      }
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000\\r\\n]+$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision"
+      ],
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/revision"
+        }
+      }
+    }
+  }
+}

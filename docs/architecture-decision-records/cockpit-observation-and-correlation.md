@@ -35,12 +35,16 @@ fields) and D52 (`PATH` as Mulgae's declared read environment in §9).
 `--output json` keeps `mulgae-command-result.v27`. A new
 `--output aquarium-json` wraps each read's native result in the interface
 set's CLI observation envelope, with one declared schema per document. No
-existing output is cut over. Native automation keeps its bytes, and Gul reads
-only the documents it was designed for.
+existing output is cut over. Native automation keeps its bytes, apart from one
+recorded defect correction (Settlement record, "Status live-composite
+correction"), and Gul reads only the documents it was designed for.
 
 **Versions.** Command-result v27 is unreleased, so it is amended in place
 only additively: one new `runs` variant, with every existing variant
 unchanged. Review preflight v14 was amended the same way in `ffb8484`.
+`TASK-113` records one exception (Settlement record, "Status live-composite
+correction"): the `status` variant admits the committed-only
+`composite_attempts` member that v27 already specified.
 Persisted records from earlier Epics stay frozen even while unreleased.
 Context refs therefore go into ordinary run manifest v7, live composite run
 manifest v4, and runtime run status v5. The observation documents are new
@@ -53,7 +57,7 @@ allocation:
 
 | Document | Planned version | Task |
 |---|---|---|
-| Native command result | `mulgae-command-result.v27`, amended in place | `TASK-112` |
+| Native command result | `mulgae-command-result.v27`, amended in place | `TASK-112`; `TASK-113` for the recorded `status` correction (Settlement record, "Status live-composite correction") |
 | `mulgae.runs-list/v1` | new | `TASK-113` |
 | `mulgae.run-status/v1` | new | `TASK-113` |
 | `mulgae.review-inspection/v1` | new | `TASK-113` |
@@ -76,7 +80,9 @@ computed identifiers and may appear in native `runs list` output.
 **Byte-identical scope.** An explicit command set keeps its native JSON and
 human bytes, including when the new root flag, ambient refs, explicit refs, or
 MCP `context_refs` are present. `schema`, `help`, and `version --json` change
-and are outside that promise.
+and are outside that promise. One recorded defect correction is the exception:
+`status --run` on a live composite under `--output json`, which exited 10
+before `TASK-113`.
 
 **Target anchors.** Rows and single-run documents carry `scope`, `base_oid`,
 `head_oid`, and a closed `head_state` (`resolved`, `unborn`,
@@ -163,6 +169,19 @@ separate same-user observer may read at the §6.8 cadence.
   from `context_refs`, takes none of the 16 slots, and does not count toward
   D37's 14. It is returned only by Mulgae's own reads, as lineage, and is never
   exported to another tool.
+- **Status live-composite correction.** Accepted by the Initiative CO's
+  delegated CO on 2026-12-11 under delegated plan-settlement authority.
+  `status --run` on a committed live composite exited 10 under
+  `--output json`, because v27's `status` variant rejected the
+  `composite_attempts` member that only its committed branch declared. v27 is
+  unreleased, so `TASK-113` corrects the variant in place, a recorded
+  exception to Rule 3. The accepted set only grows, by exactly the documents
+  the committed branch already specified. Every document v27 accepted before
+  is still accepted, and the only output that changes is this `status` read,
+  which now returns its result instead of the exit-10 failure envelope.
+  Dropping the member was rejected, because the status allowlist expects it.
+  A new command-result version was rejected, because it would change every
+  command's bytes.
 
 ## Interpretations of §7.5
 

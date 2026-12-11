@@ -15,7 +15,10 @@ type PublicationQueries interface {
 	query.PublicationContent
 }
 
-var _ PublicationQueries = publicationQueryAdapter{}
+var (
+	_ PublicationQueries    = publicationQueryAdapter{}
+	_ BoundPublicationQuery = publicationQueryAdapter{}
+)
 
 // NewPublicationQueryService adapts the existing query service for transport callers.
 // A nil service remains nil for optional dependency validation.
@@ -46,6 +49,26 @@ func (adapter publicationQueryAdapter) ReadRunStatus(
 	if err != nil {
 		return PublicationStatus{}, err
 	}
+	return publicationStatusView(status), nil
+}
+
+// ReadRunStatusBound adds the observation receipts to the status view.
+func (adapter publicationQueryAdapter) ReadRunStatusBound(
+	ctx context.Context,
+	run ports.PublicationRun,
+	binding *domain.ProjectBinding,
+) (PublicationStatus, error) {
+	status, err := adapter.service.ReadRunStatusBound(ctx, run, binding)
+	if err != nil {
+		return PublicationStatus{}, err
+	}
+	view := publicationStatusView(status)
+	view.PublicationReceipt = status.ObservedPublicationReceipt()
+	view.RecordedPublicationReceipt = status.RecordedPublicationReceipt()
+	return view, nil
+}
+
+func publicationStatusView(status query.RunStatus) PublicationStatus {
 	view := PublicationStatus{
 		CompositeAttempts: status.CompositeAttempts(),
 		SelectedRoles:     status.SelectedRoles(), RoleFailures: status.RoleFailures(),
@@ -77,7 +100,11 @@ func (adapter publicationQueryAdapter) ReadRunStatus(
 			view.RoleReportURIs = append(view.RoleReportURIs, RoleReportURI{Role: report.Role, URI: report.URI})
 		}
 	}
-	return view, nil
+	view.Anchors = status.Anchors()
+	if parent, ok := status.ParentRunID(); ok {
+		view.ParentRunID = &parent
+	}
+	return view
 }
 
 func (adapter publicationQueryAdapter) RenderExcerpt(

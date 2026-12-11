@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mulgae.local/schemas/mulgae-error.v1.schema.json",
+  "title": "Mulgae observation error document v1",
+  "description": "Every failure of an --output aquarium-json read. It carries no message, path, source or echoed input; retryable is the static error table's value for the code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool_version",
+    "error"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mulgae.error/v1"
+    },
+    "tool_version": {
+      "$ref": "#/$defs/tool_version"
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "retryable"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_command_usage",
+            "cursor_invalid",
+            "cursor_mismatch",
+            "read_continuation_incomplete",
+            "publication_receipt_mismatch",
+            "content_digest_mismatch",
+            "project_binding_mismatch",
+            "configuration_rejected",
+            "artifact_unavailable",
+            "retired_provider_artifact",
+            "unsafe_source",
+            "security_rejected",
+            "request_cancelled",
+            "internal_failure"
+          ]
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "code": {
+              "const": "invalid_command_usage"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "cursor_invalid"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "cursor_mismatch"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "read_continuation_incomplete"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "publication_receipt_mismatch"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "content_digest_mismatch"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "project_binding_mismatch"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "configuration_rejected"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "artifact_unavailable"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "retired_provider_artifact"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "unsafe_source"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "security_rejected"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "request_cancelled"
+            },
+            "retryable": {
+              "const": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "internal_failure"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "tool_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000\\r\\n]+$"
+    }
+  }
+}

@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mulgae.local/schemas/mulgae-version-handshake.v1.schema.json",
+  "title": "Mulgae version handshake v1",
+  "description": "The version --json document. name and version keep their meaning; read_schemas lists the observation reads and their document schemas, and errors is the static observation error table. The document has no schema member.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "version",
+    "read_schemas",
+    "errors"
+  ],
+  "properties": {
+    "name": {
+      "const": "mulgae"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000\\r\\n]+$"
+    },
+    "read_schemas": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          {
+            "command": "runs list",
+            "schema": "mulgae.runs-list/v1",
+            "class": "read",
+            "target": "project",
+            "remote": true,
+            "local_effects": [
+              "lock"
+            ]
+          },
+          {
+            "command": "status",
+            "schema": "mulgae.run-status/v1",
+            "class": "read",
+            "target": "project",
+            "remote": true,
+            "local_effects": [
+              "lock"
+            ]
+          },
+          {
+            "command": "inspect",
+            "schema": "mulgae.review-inspection/v1",
+            "class": "read",
+            "target": "project",
+            "remote": true,
+            "local_effects": [
+              "lock"
+            ]
+          },
+          {
+            "command": "findings",
+            "schema": "mulgae.review-findings/v1",
+            "class": "read",
+            "target": "project",
+            "remote": true,
+            "local_effects": [
+              "lock"
+            ]
+          },
+          {
+            "command": "read-finding",
+            "schema": "mulgae.finding-content/v1",
+            "class": "read",
+            "target": "project",
+            "remote": false,
+            "local_effects": [
+              "lock"
+            ]
+          },
+          {
+            "command": "read-report",
+            "schema": "mulgae.report-content/v1",
+            "class": "read",
+            "target": "project",
+            "remote": false,
+            "local_effects": [
+              "lock"
+            ]
+          },
+          {
+            "command": "context",
+            "schema": "mulgae.project-context/v1",
+            "class": "read",
+            "target": "project",
+            "remote": true
+          }
+        ]
+      }
+    },
+    "errors": {
+      "type": "array",
+      "minItems": 14,
+      "maxItems": 14,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          {
+            "code": "invalid_command_usage",
+            "exit_code": 2,
+            "action_class": "fix_request",
+            "retryable": false
+          },
+          {
+            "code": "cursor_invalid",
+            "exit_code": 2,
+            "action_class": "fix_request",
+            "retryable": false
+          },
+          {
+            "code": "cursor_mismatch",
+            "exit_code": 2,
+            "action_class": "refresh",
+            "retryable": false
+          },
+          {
+            "code": "read_continuation_incomplete",
+            "exit_code": 2,
+            "action_class": "fix_request",
+            "retryable": false
+          },
+          {
+            "code": "publication_receipt_mismatch",
+            "exit_code": 2,
+            "action_class": "refresh",
+            "retryable": false
+          },
+          {
+            "code": "content_digest_mismatch",
+            "exit_code": 2,
+            "action_class": "refresh",
+            "retryable": false
+          },
+          {
+            "code": "project_binding_mismatch",
+            "exit_code": 2,
+            "action_class": "refresh",
+            "retryable": false
+          },
+          {
+            "code": "configuration_rejected",
+            "exit_code": 2,
+            "action_class": "fix_request",
+            "retryable": false
+          },
+          {
+            "code": "artifact_unavailable",
+            "exit_code": 7,
+            "action_class": "unavailable",
+            "retryable": false
+          },
+          {
+            "code": "retired_provider_artifact",
+            "exit_code": 7,
+            "action_class": "operator_repair",
+            "retryable": false
+          },
+          {
+            "code": "unsafe_source",
+            "exit_code": 8,
+            "action_class": "operator_repair",
+            "retryable": false
+          },
+          {
+            "code": "security_rejected",
+            "exit_code": 8,
+            "action_class": "operator_repair",
+            "retryable": false
+          },
+          {
+            "code": "request_cancelled",
+            "exit_code": 9,
+            "action_class": "retry",
+            "retryable": true
+          },
+          {
+            "code": "internal_failure",
+            "exit_code": 10,
+            "action_class": "operator_repair",
+            "retryable": false
+          }
+        ]
+      }
+    }
+  }
+}

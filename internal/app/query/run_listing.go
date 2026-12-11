@@ -154,12 +154,42 @@ func (listing *RunListing) fromCommittedReview(review CommittedReview) {
 			listing.CompletedAt = *times.CompletedAt
 		}
 	}
-	if source, recorded := review.LiveSource(); recorded {
-		listing.Anchors = ProjectRunAnchors(source.Identity.Target())
+	if anchors, recorded := liveSourceAnchors(review); recorded {
+		listing.Anchors = anchors
 	}
-	if review.liveComposition != nil {
-		if parent, err := domain.ParseRunID(review.liveComposition.Parent.RunID); err == nil {
-			listing.ParentRunID = &parent
-		}
+	if parent := liveCompositeParent(review); parent != nil {
+		listing.ParentRunID = parent
 	}
+}
+
+// liveSourceAnchors projects the anchors of a review with a recorded live source.
+func liveSourceAnchors(review CommittedReview) (RunAnchors, bool) {
+	source, recorded := review.LiveSource()
+	if !recorded {
+		return RunAnchors{}, false
+	}
+	return ProjectRunAnchors(source.Identity.Target()), true
+}
+
+// liveCompositeParent returns a live composite's immediate parent, or nil.
+func liveCompositeParent(review CommittedReview) *domain.RunID {
+	if review.liveComposition == nil {
+		return nil
+	}
+	parent, err := domain.ParseRunID(review.liveComposition.Parent.RunID)
+	if err != nil {
+		return nil
+	}
+	return &parent
+}
+
+// committedRunFacts returns the declared facts of one verified committed
+// review as the runs listing projects them: unknown anchors without a recorded
+// live source, and a parent only for a live composite.
+func committedRunFacts(review CommittedReview) (RunAnchors, *domain.RunID) {
+	anchors, recorded := liveSourceAnchors(review)
+	if !recorded {
+		anchors = UnknownRunAnchors()
+	}
+	return anchors, liveCompositeParent(review)
 }

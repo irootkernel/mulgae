@@ -1,0 +1,9 @@
+run_id: r_019f596a-cf80-7c67-b265-f37053d51ccf
+run_state: completed
+publication_status: committed
+recovery_action: reconstruct_completed_status
+final_artifact_uri: .mulgae/s_019f596a-cfe4-7c9c-b82e-7149158243ba/r_019f596a-cf80-7c67-b265-f37053d51ccf/review_019f596a-d048-79e7-b2b7-59822f012273.json
+content_verdict: request_changes
+coverage_status: complete
+ci_decision: fail
+failed_run_recovery: unavailable (published_review)

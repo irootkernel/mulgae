@@ -701,7 +701,44 @@ type RunStatus struct {
 	finalPath         ports.SafeRelativePath
 	hasFinalPath      bool
 	roleReportURIs    []RoleReportURI
+	// anchors and parentRunID are the declared facts of a committed run, set
+	// from the same verified review as the status projection.
+	anchors     RunAnchors
+	hasAnchors  bool
+	parentRunID *domain.RunID
+	// observedReceipt and recordedReceipt are formed only by
+	// ReadRunStatusBound; no transport serializes them.
+	observedReceipt string
+	recordedReceipt string
+	// recordedInspection is a live composite's receipt formed from its
+	// recorded binding while projecting composite attempts.
+	recordedInspection *InspectionReceipt
 }
+
+// Anchors returns the target anchors of a committed run. Every other status
+// has unknown anchors.
+func (status RunStatus) Anchors() RunAnchors {
+	if !status.hasAnchors {
+		return UnknownRunAnchors()
+	}
+	return status.anchors
+}
+
+// ParentRunID returns a committed live composite's immediate parent.
+func (status RunStatus) ParentRunID() (domain.RunID, bool) {
+	if status.parentRunID == nil {
+		return domain.RunID{}, false
+	}
+	return *status.parentRunID, true
+}
+
+// ObservedPublicationReceipt returns the receipt identity formed for the
+// binding passed to ReadRunStatusBound, or "" when none was formed.
+func (status RunStatus) ObservedPublicationReceipt() string { return status.observedReceipt }
+
+// RecordedPublicationReceipt returns a live composite's receipt identity
+// formed from its recorded project binding by ReadRunStatusBound, or "".
+func (status RunStatus) RecordedPublicationReceipt() string { return status.recordedReceipt }
 
 func (status RunStatus) CompositeAttempts() []CompositeAttempt {
 	return append([]CompositeAttempt(nil), status.compositeAttempts...)

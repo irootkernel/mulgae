@@ -88,6 +88,10 @@ type Invocation struct {
 	// enters the request JSON.
 	explicitProjectRoot    string
 	hasExplicitProjectRoot bool
+
+	// observation is set when a read selected --output aquarium-json. The
+	// read renders through the JSON path and the result is then converted.
+	observation bool
 }
 
 // Command returns the exact recognized command name.

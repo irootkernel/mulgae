@@ -301,6 +301,15 @@ var authoritativePairs = []schemaExamplePair{
 	{"https://mulgae.local/schemas/mulgae-requirements-read.v2.schema.json", "example:requirements-read.v2.valid.json"},
 	{"https://mulgae.local/schemas/mulgae-review-preflight.v14.schema.json", "example:review-preflight.v14.valid.json"},
 	{"https://mulgae.local/schemas/mulgae-command-result.v27.schema.json", "example:command-result.v27.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-runs-list.v1.schema.json", "example:runs-list.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-run-status.v1.schema.json", "example:run-status.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-review-inspection.v1.schema.json", "example:review-inspection.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-review-findings.v1.schema.json", "example:review-findings.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-finding-content.v1.schema.json", "example:finding-content.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-report-content.v1.schema.json", "example:report-content.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-project-context.v1.schema.json", "example:project-context.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-error.v1.schema.json", "example:error.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-version-handshake.v1.schema.json", "example:version-handshake.v1.valid.json"},
 }
 
 func TestValidatorAcceptsExactAuthoritativePairs(t *testing.T) {

@@ -50,7 +50,7 @@ func parseRuns(arguments []string, requestID string) (Invocation, error) {
 	if err != nil {
 		return Invocation{}, err
 	}
-	outputFormat, err := optionOutputFormat(options)
+	outputFormat, observation, err := readOutputFormat(app.CommandRuns, options)
 	if err != nil {
 		return Invocation{}, err
 	}
@@ -87,7 +87,7 @@ func parseRuns(arguments []string, requestID string) (Invocation, error) {
 	return Invocation{
 		command: app.CommandRuns, availability: AvailabilityFoundation, requestID: requestID,
 		outputFormat: outputFormat, requestJSON: requestJSON, hasRequestJSON: true, runs: &request,
-		explicitProjectRoot: projectRoot, hasExplicitProjectRoot: explicit,
+		explicitProjectRoot: projectRoot, hasExplicitProjectRoot: explicit, observation: observation,
 	}, nil
 }
 
@@ -149,7 +149,13 @@ func (application *Application) handleRuns(ctx context.Context, invocation Invoc
 	if err != nil {
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureInternal)}
 	}
-	return execution{data: data, human: runsHumanOutput(page), exit: app.ExitCodeSuccess}
+	result := execution{data: data, human: runsHumanOutput(page), exit: app.ExitCodeSuccess}
+	if invocation.Observation() {
+		for _, row := range page.Runs {
+			result.observation.rowContextRefs = append(result.observation.rowContextRefs, row.ContextRefs())
+		}
+	}
+	return result
 }
 
 // runsHumanOutput names no path, no project binding, and no caller ref.
