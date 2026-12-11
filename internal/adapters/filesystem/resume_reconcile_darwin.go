@@ -469,7 +469,7 @@ func (store *PublicationStore) restoreResumePreparationJournal(ctx context.Conte
 		return false, err
 	}
 	facts, err := parsePublicationManifestFacts(file.bytes)
-	if err != nil || facts.schemaVersion != artifactwire.CompositeRunManifestV3 || facts.finalSHA256 != pin.Reservation.CandidateSHA256 ||
+	if err != nil || !artifactwire.CompositeManifestFormat(facts.schemaVersion) || facts.finalSHA256 != pin.Reservation.CandidateSHA256 ||
 		file.sha256 != pin.Reservation.ManifestSHA256 {
 		return false, errors.Join(errors.New("resume prepared manifest differs from reservation"), err)
 	}

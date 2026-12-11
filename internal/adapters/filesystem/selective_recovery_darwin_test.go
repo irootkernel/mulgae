@@ -39,6 +39,14 @@ func ordinaryRecoveryStoreFixture(t *testing.T) publicationStoreTestFixture {
 
 func canonicalV6StoreFixture(t *testing.T) publicationStoreTestFixture {
 	t.Helper()
+	return canonicalOrdinaryStoreFixture(t, nil)
+}
+
+// canonicalOrdinaryStoreFixture builds the production no-change candidate:
+// manifest v6 through the legacy builder when refs is nil, and manifest v7
+// recording refs otherwise.
+func canonicalOrdinaryStoreFixture(t *testing.T, refs *domain.ConstrainedContextRefs) publicationStoreTestFixture {
+	t.Helper()
 	fixture := newPublicationStoreFixture(t)
 	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
 	if err != nil {
@@ -67,6 +75,11 @@ func canonicalV6StoreFixture(t *testing.T) publicationStoreTestFixture {
 	candidate, err = publication.WithSelectiveRecovery(candidate, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if refs != nil {
+		if candidate, err = publication.WithContextRefs(candidate, *refs); err != nil {
+			t.Fatal(err)
+		}
 	}
 	bundle, err := candidate.Build(t.Context(), validator, fixture.final.Identity().ReviewID(), publicationStoreTestClock{}.Now(), fixture.composite.Epoch().Value())
 	if err != nil {
@@ -408,8 +421,22 @@ func TestOrdinaryRecoverySupportReadLimits(t *testing.T) {
 	}
 }
 
+// TestIntegrationCleanupDoesNotAdoptUndurableV6 runs over manifest v6 and
+// v7: cleanup inspection without a durability proof never adopts either.
 func TestIntegrationCleanupDoesNotAdoptUndurableV6(t *testing.T) {
-	fixture := canonicalV6StoreFixture(t)
+	refs, err := domain.ParseContextRefs([]string{"aq:test:ref:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, fixture := range map[string]func(*testing.T) publicationStoreTestFixture{
+		"v6": canonicalV6StoreFixture,
+		"v7": func(t *testing.T) publicationStoreTestFixture { return canonicalOrdinaryStoreFixture(t, &refs) },
+	} {
+		t.Run(name, func(t *testing.T) { testCleanupDoesNotAdoptUndurable(t, fixture(t)) })
+	}
+}
+
+func testCleanupDoesNotAdoptUndurable(t *testing.T, fixture publicationStoreTestFixture) {
 	prepared := prepareOrdinaryFixture(t, fixture)
 	installUndurableOrdinaryEpoch(t, fixture, prepared)
 	store, service := restartOrdinaryFixture(t, fixture)

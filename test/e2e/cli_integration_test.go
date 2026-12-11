@@ -1246,6 +1246,9 @@ type fakeZCodeObservation struct {
 	ToolAllowlist []string `json:"tool_allowlist"`
 	Purpose       string   `json:"purpose,omitempty"`
 	Namespace     string   `json:"namespace,omitempty"`
+	// AquariumContextPresent reports whether the provider process saw the
+	// ambient caller-context variable; Mulgae must never pass it on.
+	AquariumContextPresent bool `json:"aquarium_context_present"`
 }
 
 func initializeReviewGitRepository(t *testing.T, directory string) {
@@ -1332,6 +1335,7 @@ type observation struct {
 	ToolAllowlist []string ` + "`json:\"tool_allowlist\"`" + `
 	Purpose       string   ` + "`json:\"purpose,omitempty\"`" + `
 	Namespace     string   ` + "`json:\"namespace,omitempty\"`" + `
+	AquariumContextPresent bool ` + "`json:\"aquarium_context_present\"`" + `
 }
 
 const barrierDirectory = __FAKE_ZCODE_BARRIER__
@@ -1409,6 +1413,7 @@ func main() {
 	must(err)
 	allow := strings.Split(value(argv, "--tool-allowlist"), ",")
 	observed := observation{Argv:argv,CWD:cwd,Prompt:prompt,Destination:destination[1],ToolAllowlist:allow}
+	_, observed.AquariumContextPresent = os.LookupEnv("AQUARIUM_CONTEXT")
 	if journal {
 		observed.Namespace = namespace
 		switch {

@@ -191,7 +191,12 @@ func decodeDiagnosticRunStatus(data []byte, sessionID domain.SessionID, runID do
 	if err != nil {
 		return ports.RuntimeDiagnosticRunStatus{}, err
 	}
+	admission, err := decodeRunStatusAdmission(wire)
+	if err != nil {
+		return ports.RuntimeDiagnosticRunStatus{}, fmt.Errorf("diagnostic query: %w", err)
+	}
 	input := ports.RuntimeDiagnosticRunStatusInput{
+		Admission:    admission,
 		RoleFailures: rows,
 		SessionID:    sessionID, RunID: runID, State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt,
 		CompletedAt: completedAt, HasCompletedAt: hasCompletedAt, SelectedRoles: wire.SelectedRoles,

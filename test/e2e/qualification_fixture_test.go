@@ -343,7 +343,7 @@ func checkQualificationIsolationReadback(t *testing.T, project, session, run str
 		QualificationBlocks []json.RawMessage `json:"qualification_blocks"`
 	}
 	if err != nil || json.Unmarshal(raw, &manifest) != nil ||
-		manifest.SchemaVersion != "mulgae-run-manifest.v6" || manifest.CoverageStatus != "incomplete" ||
+		manifest.SchemaVersion != "mulgae-run-manifest.v7" || manifest.CoverageStatus != "incomplete" ||
 		len(manifest.SelectedRoles) != 2 || len(manifest.Attempts) != 1 || len(manifest.QualificationBlocks) != 1 {
 		t.Fatalf("v5 partial roster: %s (%v)", raw, err)
 	}
@@ -470,6 +470,10 @@ func checkQualificationDiagnosticStrictness(t *testing.T, binary, project string
 	rows := wire["role_failures"]
 	wire["schema_version"] = json.RawMessage(`"mulgae-runtime-run-status.v3"`)
 	delete(wire, "role_failures")
+	// v3 predates the v5 admission members.
+	for _, member := range []string{"context_refs", "parent_run_id", "scope", "base_oid", "head_oid", "head_state"} {
+		delete(wire, member)
+	}
 	legacy, err := json.Marshal(wire)
 	if err != nil {
 		t.Fatal(err)

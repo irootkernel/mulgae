@@ -6,6 +6,7 @@ import (
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
+	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -38,6 +39,18 @@ func WithSelectiveRecovery(candidate PreparedLiveCandidate, doc *artifactwire.Se
 		return PreparedLiveCandidate{}, err
 	}
 	candidate.candidate.recoverySummary = summary
+	return candidate, nil
+}
+
+// WithContextRefs records the caller refs in the current ordinary
+// publication format: run manifest v7. It requires the selective recovery
+// format and applies once, with at most 16 unique refs.
+func WithContextRefs(candidate PreparedLiveCandidate, refs domain.ConstrainedContextRefs) (PreparedLiveCandidate, error) {
+	if !candidate.candidate.recoveryFormat || candidate.candidate.contextRefFormat || refs.Len() > domain.ContextRefRecordLimit {
+		return PreparedLiveCandidate{}, fmt.Errorf("invalid context ref attachment")
+	}
+	candidate.candidate.contextRefFormat = true
+	candidate.candidate.contextRefs = refs
 	return candidate, nil
 }
 

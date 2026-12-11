@@ -61,6 +61,7 @@ type PublicationListing struct {
 	CompletedAt      string
 	Anchors          query.RunAnchors
 	ParentRunID      *domain.RunID
+	ContextRefs      domain.ConstrainedContextRefs
 }
 
 // NewPublicationListingQueries reads rows with the verified query service,
@@ -95,6 +96,7 @@ func (adapter listingQueryAdapter) ReadRunListing(ctx context.Context, run ports
 	view := PublicationListing{
 		PublicationState: status.PublicationStatus(), RunType: listing.RunType, SelectedRoles: listing.SelectedRoles,
 		StartedAt: listing.StartedAt, CompletedAt: listing.CompletedAt, Anchors: listing.Anchors, ParentRunID: listing.ParentRunID,
+		ContextRefs: listing.ContextRefs,
 	}
 	view.RunState, view.HasRunState = status.RunState()
 	if status.PublicationStatus() == domain.PublicationCommitted {
@@ -146,16 +148,15 @@ type ListRow struct {
 	ParentRunID       *string  `json:"parent_run_id"`
 	ParentRunRef      *string  `json:"parent_run_ref"`
 
-	// contextRefs are the record's admission refs. No record version readable
-	// before run manifest v7 and runtime status v5 records any.
-	contextRefs []domain.ContextRef
+	// contextRefs are the record's admission refs: run manifest v7 or
+	// composite run manifest v4 for a committed run, otherwise the matched
+	// runtime run status v5. Earlier record versions record none.
+	contextRefs domain.ConstrainedContextRefs
 }
 
-// ContextRefs returns a copy of the record's admission refs, empty for every
-// record version readable today. Only observation output carries them.
-func (row ListRow) ContextRefs() []domain.ContextRef {
-	return append([]domain.ContextRef{}, row.contextRefs...)
-}
+// ContextRefs returns the record's admission refs. Only observation output
+// carries them.
+func (row ListRow) ContextRefs() domain.ConstrainedContextRefs { return row.contextRefs }
 
 // Lister owns the runs listing use case: merge, keyset paging, omitted count,
 // filter, and row assembly. It writes nothing.
@@ -254,15 +255,7 @@ func (page ListPage) lastRunID() domain.RunID {
 }
 
 func (row ListRow) matches(ref domain.ContextRef) bool {
-	if !ref.Valid() {
-		return true
-	}
-	for _, recorded := range row.contextRefs {
-		if recorded.String() == ref.String() {
-			return true
-		}
-	}
-	return false
+	return !ref.Valid() || row.contextRefs.Contains(ref)
 }
 
 type runGroup struct {
@@ -407,11 +400,8 @@ func (lister *Lister) publicationRow(ctx context.Context, root ports.AnchoredRoo
 	if listing.CompletedAt != "" {
 		row.CompletedAt = stringPointer(listing.CompletedAt)
 	}
-	if listing.ParentRunID != nil {
-		parent := listing.ParentRunID.String()
-		row.ParentRunID = &parent
-		row.ParentRunRef = stringPointer(RunRef(parent))
-	}
+	row.setParent(listing.ParentRunID)
+	row.contextRefs = listing.ContextRefs
 	shadowed := 0
 	for _, candidate := range group.diagnostic {
 		companion, err := lister.diagnostics.ReadSessionRunStatus(ctx, root, candidate.SessionID(), group.runID)
@@ -426,6 +416,9 @@ func (lister *Lister) publicationRow(ctx context.Context, root ports.AnchoredRoo
 		}
 		if err != nil || companion.SessionID() != run.SessionID() || companion.RunID() != run.RunID() {
 			continue
+		}
+		if listing.PublicationState != domain.PublicationCommitted {
+			row.applyAdmission(companion.Admission())
 		}
 		total, completed, failed := companion.RolePathCounts()
 		sequence := companion.LastSequence()
@@ -444,8 +437,33 @@ func (lister *Lister) publicationRow(ctx context.Context, root ports.AnchoredRoo
 	return &row, shadowed, nil
 }
 
-// diagnosticRow passes the recorded runtime status through. Runtime status v2
-// to v4 records no anchors and no parent, so they are unknown and null.
+// setParent sets the parent members from a recorded parent, or leaves them
+// null.
+func (row *ListRow) setParent(parent *domain.RunID) {
+	if parent == nil {
+		return
+	}
+	value := parent.String()
+	row.ParentRunID = &value
+	row.ParentRunRef = stringPointer(RunRef(value))
+}
+
+// applyAdmission takes the anchors, parent and refs a runtime run status v5
+// records at admission. Runtime status v2 to v4 decodes as the unknown
+// admission: unknown anchors, a null parent and no refs.
+func (row *ListRow) applyAdmission(admission ports.RuntimeDiagnosticAdmission) {
+	anchors := admission.Anchors
+	row.Scope, row.BaseOID, row.HeadOID, row.HeadState = anchors.Scope, anchors.BaseOID, anchors.HeadOID, anchors.HeadState
+	if row.HeadState == "" {
+		row.HeadState = query.HeadStateUnknown
+	}
+	row.ParentRunID, row.ParentRunRef = nil, nil
+	row.setParent(admission.ParentRunID)
+	row.contextRefs = admission.ContextRefs
+}
+
+// diagnosticRow passes the recorded runtime status through, with the anchors,
+// parent and refs of its admission.
 func diagnosticRow(status ports.RuntimeDiagnosticRunStatus) ListRow {
 	total, completed, failed := status.RolePathCounts()
 	sequence := status.LastSequence()
@@ -459,6 +477,7 @@ func diagnosticRow(status ports.RuntimeDiagnosticRunStatus) ListRow {
 	if completedAt, ok := status.CompletedAt(); ok {
 		row.CompletedAt = stringPointer(formatListTime(completedAt))
 	}
+	row.applyAdmission(status.Admission())
 	return row
 }
 

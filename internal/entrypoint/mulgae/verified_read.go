@@ -242,7 +242,7 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 	_, run, err := application.resolvePublicationRun(ctx, root, request.RunID)
 	if err != nil {
 		if invocation.Command() == app.CommandInspect && request.Page.Cursor == "" && request.Page.RequirementsCursor == "" && request.Page.ExpectedPublicationReceipt == "" && solelyMissingPublication(err) {
-			diagnostic, e := application.inspectDiagnostic(ctx, request, root)
+			diagnostic, admission, e := application.inspectDiagnostic(ctx, request, root)
 			if e != nil {
 				return fail(e)
 			}
@@ -250,7 +250,7 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 				return fail(e)
 			}
 			if invocation.Observation() {
-				diagnostic.observation.declared = declaredObservationFacts(request.RunID, query.UnknownRunAnchors(), nil)
+				diagnostic.observation.declared = declaredObservationFacts(request.RunID, admission.Anchors, admission.ParentRunID, admission.ContextRefs)
 			}
 			return diagnostic
 		}
@@ -309,7 +309,12 @@ func (application *Application) handleVerifiedRead(ctx context.Context, invocati
 			query.Inspection
 		}{kind, page}
 		if invocation.Observation() && invocation.Command() == app.CommandInspect {
-			facts.declared = declaredObservationFacts(page.RunID, page.Anchors, page.ParentRunID)
+			anchors, parent, refs := page.Anchors, page.ParentRunID, page.ContextRefs
+			if page.DiagnosticOnly {
+				admission := application.companionAdmission(ctx, root, run)
+				anchors, parent, refs = admission.Anchors, admission.ParentRunID, admission.ContextRefs
+			}
+			facts.declared = declaredObservationFacts(page.RunID, anchors, parent, refs)
 		}
 		human = fmt.Sprintf("review_artifact_uri: %s\nfinding_count: %d", page.ReviewArtifactURI, page.FindingCount)
 		if requirements := page.Requirements; requirements != nil {

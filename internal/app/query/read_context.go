@@ -196,6 +196,24 @@ func (context *readContext) verifySnapshot(ctx context.Context, node *contextRun
 	return nil
 }
 
+// supportIndexVersionAccepted is the support index version gate. A live
+// composite pairs with index v6 (a composite without a live source never
+// passes); an ordinary live run whose manifest carries
+// current recovery support (v6 or v7) pairs with index v5, and an earlier live
+// manifest with v3 or v4; a captured-era record pairs with v1 or v2.
+func supportIndexVersionAccepted(live, liveComposite bool, manifestVersion, indexVersion string) bool {
+	switch {
+	case liveComposite:
+		return live && indexVersion == artifactwire.SupportIndexV6
+	case live && artifactwire.CurrentRecoveryManifest(manifestVersion):
+		return indexVersion == artifactwire.SupportIndexV5
+	case live:
+		return indexVersion == artifactwire.SupportIndexV3 || indexVersion == artifactwire.SupportIndexV4
+	default:
+		return indexVersion == artifactwire.SupportIndexV1 || indexVersion == artifactwire.SupportIndexV2
+	}
+}
+
 // supportIndex returns node's manifest-bound support index, verifying every
 // contract-required support artifact exactly once per call. Live
 // publications read and verify every indexed artifact; historical v2
@@ -242,18 +260,16 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 	}
 	live := review.liveSource != nil
 	liveComposite := review.liveComposition != nil
-	currentRecovery := false
+	manifestVersion := ""
 	if live {
 		manifest, err := decodeManifestDTO(review.ManifestBytes())
 		if err != nil {
 			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed manifest decode failed", err)
 		}
-		currentRecovery = manifest.SchemaVersion == artifactwire.RunManifestV6
+		manifestVersion = manifest.SchemaVersion
 	}
-	if liveComposite && index.SchemaVersion != artifactwire.SupportIndexV6 ||
-		live && !liveComposite && (currentRecovery && index.SchemaVersion != artifactwire.SupportIndexV5 ||
-			!currentRecovery && index.SchemaVersion != artifactwire.SupportIndexV3 && index.SchemaVersion != artifactwire.SupportIndexV4) ||
-		!live && index.SchemaVersion != artifactwire.SupportIndexV1 && index.SchemaVersion != artifactwire.SupportIndexV2 {
+	currentRecovery := live && artifactwire.CurrentRecoveryManifest(manifestVersion)
+	if !supportIndexVersionAccepted(live, liveComposite, manifestVersion, index.SchemaVersion) {
 		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "support index is invalid", nil)
 	}
 	// Empty artifacts is schema-valid for provider-free no-change publications.

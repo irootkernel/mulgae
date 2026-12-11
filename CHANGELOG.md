@@ -29,6 +29,13 @@ This file records concise shipped outcomes and the planned next stable release.
   SIGINT and SIGTERM give `request_cancelled` at exit 9. `version --json` adds
   `read_schemas` and the static `errors` table; `name` and `version` keep their
   values.
+- Attach up to 14 explicit context refs to a review with repeatable
+  `review --context-ref` or MCP `context_refs`, plus refs from the CLI-only
+  `AQUARIUM_CONTEXT` variable, up to 16 per run. Mulgae records them once at
+  admission in run manifest v7, composite run manifest v4, and runtime run
+  status v5, returns them only in `--output aquarium-json` documents, and
+  filters `runs list --context-ref` on them. Native JSON, human output, MCP
+  results, and exports never contain them.
 
 ### Changed
 
@@ -47,6 +54,11 @@ This file records concise shipped outcomes and the planned next stable release.
   establish a login failure.
 - Block publication when caller cancellation is detected during settlement
   after role execution.
+- `runs list --context-ref` rejects a ref that Mulgae's redaction would alter
+  (exit 2; `invalid_command_usage` under `--output aquarium-json`).
+- Runs record manifest v7, composite manifest v4, and runtime run status v5.
+  Earlier Mulgae versions cannot read them, so restart long-lived `mulgae mcp`
+  servers after upgrading.
 
 ### Fixed
 
@@ -64,6 +76,10 @@ This file records concise shipped outcomes and the planned next stable release.
   stop provider discovery.
 - Accept MCP objectives beginning with `--` and document the 4,096 UTF-8 byte
   limit, which now also applies to MCP resume requests.
+
+### Security
+
+- No child process inherits `AQUARIUM_CONTEXT`.
 
 ## v0.1.28 - 2026-11-27
 

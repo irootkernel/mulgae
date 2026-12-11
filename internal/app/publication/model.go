@@ -54,6 +54,8 @@ type PreparedCandidate struct {
 	recoveryFormat     bool
 	recoverySupport    []byte
 	recoverySummary    json.RawMessage
+	contextRefFormat   bool
+	contextRefs        domain.ConstrainedContextRefs
 	requirements       *preparedRequirements
 	capturedArchive    []byte
 	sessionID          domain.SessionID
@@ -834,6 +836,14 @@ func (candidate PreparedCandidate) ValidatedCandidateSHA256() string {
 		if candidate.recoveryFormat {
 			write(artifactwire.SelectiveRecoveryV1)
 			write(string(candidate.recoverySupport))
+		}
+		if candidate.contextRefFormat {
+			write("Mulgae-CONTEXT-REFS/1")
+			refs := candidate.contextRefs.RawValues()
+			write(fmt.Sprintf("%d", len(refs)))
+			for _, ref := range refs {
+				write(ref)
+			}
 		}
 	} else {
 		write("Mulgae-PUBLICATION-CANDIDATE/1")
@@ -2159,7 +2169,7 @@ func validatePublicationBundleSemantics(bundle PublicationBundle) error {
 	if finalWire.Target.LiveSource != nil {
 		live = &finalWire
 	}
-	if err := validateBundleSupportIndexForFormat(bundle.excerpts, manifestWire.CompositeIdentity.SupportIndex, sessionID, runID, finalWire.Target.identitySHA256(), finalWire.Target.BaseOID, finalWire.Target.HeadOID, live); err != nil {
+	if err := validateBundleSupportIndexForFormat(bundle.excerpts, manifestWire.CompositeIdentity.SupportIndex, sessionID, runID, finalWire.Target.identitySHA256(), finalWire.Target.BaseOID, finalWire.Target.HeadOID, live, manifestWire.SchemaVersion); err != nil {
 		return err
 	}
 
@@ -2255,14 +2265,17 @@ func validateBundleSupportIndex(
 	identity artifactIdentityWire,
 	session domain.SessionID, run domain.RunID, targetSHA256 string, baseOID, headOID *string,
 ) error {
-	return validateBundleSupportIndexForFormat(artifacts, identity, session, run, targetSHA256, baseOID, headOID, nil)
+	return validateBundleSupportIndexForFormat(artifacts, identity, session, run, targetSHA256, baseOID, headOID, nil, "")
 }
 
+// validateBundleSupportIndexForFormat takes the index version of a live run
+// from its manifest's actual version; validateManifestVersion pairs that
+// version with the review.
 func validateBundleSupportIndexForFormat(
 	artifacts []ports.ImmutablePublicationArtifact,
 	identity artifactIdentityWire,
 	session domain.SessionID, run domain.RunID, targetSHA256 string, baseOID, headOID *string,
-	live *finalReviewWire,
+	live *finalReviewWire, manifestVersion string,
 ) error {
 	var indexArtifact *ports.ImmutablePublicationArtifact
 	expected := make(map[string]string, len(artifacts))
@@ -2289,7 +2302,7 @@ func validateBundleSupportIndexForFormat(
 	}
 	validVersion := index.SchemaVersion == artifactwire.SupportIndexV1 || index.SchemaVersion == artifactwire.SupportIndexV2
 	if live != nil {
-		validVersion = index.SchemaVersion == artifactwire.LiveSupportIndexVersion(manifestArtifactVersion(*live))
+		validVersion = manifestVersionMatches(*live, manifestVersion) && index.SchemaVersion == artifactwire.LiveSupportIndexVersion(manifestVersion)
 	}
 	if !validVersion || len(index.Artifacts) != len(expected) {
 		return fmt.Errorf("support index contents are invalid")
@@ -2519,7 +2532,10 @@ func validatePublicationCompositeSemantics(
 		return 0, err
 	}
 
-	if manifest.SchemaVersion != manifestArtifactVersion(finalWire) ||
+	if err := validateManifestContextRefs(manifest); err != nil {
+		return 0, err
+	}
+	if !manifestVersionMatches(finalWire, manifest.SchemaVersion) ||
 		manifest.SessionID != finalWire.SessionID ||
 		manifest.RunID != finalWire.RunID ||
 		manifest.RunType != finalWire.RunType ||

@@ -95,7 +95,7 @@ func TestRuntimeDiagnosticPreparationFailureUsesOnlyClosedFields(t *testing.T) {
 	lifecycle, err := openRuntimeDiagnosticLifecycle(
 		context.Background(), factory, root,
 		rootRunIdentity{sessionID: sessionID, runID: runID, startedAt: serviceClock{}.Now()},
-		[]domain.Role{domain.RoleLogic}, serviceClock{},
+		[]domain.Role{domain.RoleLogic}, serviceClock{}, ports.UnknownRunAdmission(),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestRuntimeDiagnosticPreparationMappingFailureIsInternal(t *testing.T) {
 	lifecycle, err := openRuntimeDiagnosticLifecycle(
 		context.Background(), &serviceDiagnosticFactory{calls: &calls}, root,
 		rootRunIdentity{sessionID: sessionID, runID: runID, startedAt: serviceClock{}.Now()},
-		[]domain.Role{domain.RoleLogic}, serviceClock{},
+		[]domain.Role{domain.RoleLogic}, serviceClock{}, ports.UnknownRunAdmission(),
 	)
 	if err != nil {
 		t.Fatal(err)

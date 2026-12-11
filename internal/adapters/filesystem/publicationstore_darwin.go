@@ -2944,7 +2944,7 @@ func (store *PublicationStore) validatePublicationSchema(
 		finalFamily := schema == store.finalSchema || schema == store.compositeFinalSchema
 		selected := ""
 		switch envelope.SchemaVersion {
-		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.RunManifestV5, artifactwire.RunManifestV6, artifactwire.CompositeRunManifestV2, artifactwire.CompositeRunManifestV3:
+		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.RunManifestV5, artifactwire.RunManifestV6, artifactwire.RunManifestV7, artifactwire.CompositeRunManifestV2, artifactwire.CompositeRunManifestV3, artifactwire.CompositeRunManifestV4:
 			if manifestFamily {
 				selected = envelope.SchemaVersion
 			}
@@ -3405,14 +3405,14 @@ func (store *PublicationStore) discoverImmutableP2(
 			return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, errors.Join(errResumeJournalNotDurable, err)
 		}
 	case inspectPublicationForResume, inspectPublicationForCleanup:
-		live := manifestFacts.schemaVersion == artifactwire.CompositeRunManifestV3
-		if mode == inspectPublicationForResume || manifestFacts.schemaVersion == artifactwire.RunManifestV6 || live {
+		live := artifactwire.CompositeManifestFormat(manifestFacts.schemaVersion)
+		if mode == inspectPublicationForResume || artifactwire.CurrentRecoveryManifest(manifestFacts.schemaVersion) || live {
 			if err := confirmPublicationDurabilityProof(request, facts, snapshot, live); err != nil {
 				return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, err
 			}
 		}
 	case adoptPublication:
-		if manifestFacts.schemaVersion == artifactwire.CompositeRunManifestV3 {
+		if artifactwire.CompositeManifestFormat(manifestFacts.schemaVersion) {
 			if err := store.checkLiveResumeAdoption(ctx, request, facts, snapshot); err != nil {
 				return ports.PublicationObservation{}, nil, publicationObservationFiles{facts: &facts}, true, err
 			}
@@ -3766,7 +3766,7 @@ func (store *PublicationStore) observeWithJournal(ctx context.Context, request p
 		if err != nil {
 			return publicationAmbiguity(files, []string{"composite_mismatch"})
 		}
-		if manifestFacts.schemaVersion == artifactwire.CompositeRunManifestV3 {
+		if artifactwire.CompositeManifestFormat(manifestFacts.schemaVersion) {
 			if err := store.checkLiveResumeAdoption(ctx, request, facts, snapshot); err != nil {
 				return publicationAmbiguity(files, []string{"resume_protection_unverified"})
 			}

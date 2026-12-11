@@ -158,6 +158,7 @@ func (objective *ordinaryObjectiveWire) UnmarshalJSON(raw []byte) error {
 }
 
 type resumeReviewWire struct {
+	ContextRefs  json.RawMessage `json:"context_refs"`
 	Parent       json.RawMessage `json:"resume_run_id"`
 	Target       json.RawMessage `json:"target"`
 	Roles        json.RawMessage `json:"roles"`
@@ -208,7 +209,57 @@ func decodeResumeReview(raw json.RawMessage, preflight bool) (reviewrun.Request,
 	if err != nil {
 		return reviewrun.Request{}, err
 	}
+	refs, err := decodeContextRefs(input.ContextRefs)
+	if err != nil {
+		return reviewrun.Request{}, err
+	}
+	if !preflight {
+		mapped.ContextRefs = refs
+	}
 	return reviewrun.NewResumeRequest(mapped)
+}
+
+// contextRefsArgumentError is a context_refs admission failure. Its message
+// names only the 1-based item and the reason, never the value.
+type contextRefsArgumentError struct {
+	position int
+	reason   domain.ContextRefReason
+}
+
+func (err *contextRefsArgumentError) Error() string {
+	return fmt.Sprintf("context_refs item %d: %s", err.position, err.reason)
+}
+
+func (err *contextRefsArgumentError) Unwrap() error { return errInvalidToolArguments }
+
+// decodeContextRefs admits an optional context_refs argument: absent or []
+// is no refs; null or a non-array is invalid; otherwise the count is checked
+// first and then every item in order.
+func decodeContextRefs(raw json.RawMessage) (domain.ConstrainedContextRefs, error) {
+	if raw == nil {
+		return domain.ConstrainedContextRefs{}, nil
+	}
+	var items []json.RawMessage
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &items) != nil || items == nil {
+		return domain.ConstrainedContextRefs{}, errInvalidToolArguments
+	}
+	values := make([]domain.ExplicitContextRef, len(items))
+	for index, item := range items {
+		// Decoding JSON null into a string is a silent no-op, so an
+		// element is a string only when it starts with a quote.
+		if item = bytes.TrimSpace(item); len(item) == 0 || item[0] != '"' || json.Unmarshal(item, &values[index].Value) != nil {
+			values[index] = domain.ExplicitContextRef{NotString: true}
+		}
+	}
+	refs, err := domain.AdmitExplicitContextRefs(values)
+	var refused *domain.ContextRefAdmissionError
+	if errors.As(err, &refused) {
+		return domain.ConstrainedContextRefs{}, &contextRefsArgumentError{position: refused.Position, reason: refused.Reason}
+	}
+	if err != nil {
+		return domain.ConstrainedContextRefs{}, errInvalidToolArguments
+	}
+	return refs, nil
 }
 
 func decodeResumeField(raw json.RawMessage, target any) error {
@@ -240,7 +291,8 @@ func decodeReviewToolInput(raw json.RawMessage, preflight bool) (RunReviewInput,
 	}
 	var wire struct {
 		RunReviewInput
-		Objective ordinaryObjectiveWire `json:"objective"`
+		Objective   ordinaryObjectiveWire `json:"objective"`
+		ContextRefs json.RawMessage       `json:"context_refs"`
 	}
 	if err := decodeArguments(raw, &wire); err != nil {
 		return RunReviewInput{}, err
@@ -263,11 +315,18 @@ func decodeReviewToolInput(raw json.RawMessage, preflight bool) (RunReviewInput,
 	if err != nil {
 		return RunReviewInput{}, err
 	}
+	refs, err := decodeContextRefs(wire.ContextRefs)
+	if err != nil {
+		return RunReviewInput{}, err
+	}
+	if !preflight {
+		fields.ContextRefs = refs
+	}
 	input.ordinary = &fields
 	return input, nil
 }
 
-var resumeReviewInputSchema = `{"type":"object","additionalProperties":false,"required":["resume_run_id"],"properties":{"resume_run_id":{"type":"string","pattern":"^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"objective":` + reviewObjectiveInputSchema + `,"expected_project_binding":{"type":"string"},"artist_brief_path":{"type":"string"},"artist_design_specs":{"type":"array","maxItems":16,"minItems":1,"items":{"type":"string"},"uniqueItems":true},"artist_input_mode":{"enum":["explicit","automatic"]}}}`
+var resumeReviewInputSchema = `{"type":"object","additionalProperties":false,"required":["resume_run_id"],"properties":{"resume_run_id":{"type":"string","pattern":"^r_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"objective":` + reviewObjectiveInputSchema + `,"expected_project_binding":{"type":"string"},"artist_brief_path":{"type":"string"},"artist_design_specs":{"type":"array","maxItems":16,"minItems":1,"items":{"type":"string"},"uniqueItems":true},"artist_input_mode":{"enum":["explicit","automatic"]},"context_refs":{"type":"array","maxItems":14,"items":{"type":"string","maxLength":256,"pattern":"^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$"}}}}`
 
 func reviewToolInputSchema(ordinary string) json.RawMessage {
 	return json.RawMessage(`{"type":"object","oneOf":[` + ordinary + "," + resumeReviewInputSchema + "]}")

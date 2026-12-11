@@ -578,6 +578,51 @@ env -u HAEPARI_HOME -u HAEPARI_LOCK_GRANT -u HAEPARI_PARENT_CONTEXT \
 historical corpus. The schema drift and allowlist walk tests are in
 `internal/adapters/cli`.
 
+### Context ref tests
+
+Caller refs carry a sentinel token, so a scan can prove where they never
+appear. `TestIntegrationContextRefsBinary` in `test/e2e` drives the built
+binary with fake ZCode through the explicit, ambient, and MCP vectors. It
+scans native JSON, human output, stderr, MCP results, and export members for
+the sentinel, compares every read with `AQUARIUM_CONTEXT` unset, valid, and
+malformed, and checks that refs persist only in run manifest v7, composite
+run manifest v4, and runtime run status v5. The fake ZCode records
+`aquarium_context_present`, which must stay false for every provider process.
+Run it in the Haepari-isolated shell shown above.
+
+The process seam has its own tests in `internal/composition`:
+`TestCaptureAmbientContext` and `TestRunUnsetsAmbientContext` check that the
+variable is gone after entry for every command, and
+`TestAmbientContextAbsentFromInheritingSpawn` starts a child through the one
+adapter path that inherits the parent environment.
+`TestByteIdenticalReviewWithContextRefs` compares the committed review,
+preflight, MCP, and version goldens with refs and the variable present; it
+reads the goldens and never captures them. In `internal/architecture`,
+`TestAmbientContextAccessIsConfined` limits the variable name to its
+declaration, the capture seam, and the diagnostic renderer, and
+`TestContextRefRawAccessIsConfined` limits raw ref access to the persistence
+and observation-projection files.
+
+When a change moves a manifest or status version, rerun the residual search
+and give every hit a class: a constant definition, a predicate body, a reader
+of or fixture for an older version, a kept embedded asset, or historical
+documentation:
+
+```bash
+grep -rnE 'run-manifest\.v6|composite-run-manifest\.v3|run-status\.v4|RunManifestV6|CompositeRunManifestV3|RuntimeDiagnosticRunStatusSchema' \
+  --exclude-dir=.git --exclude-dir=.mulgae --exclude-dir=.gaori --exclude-dir=.podway .
+```
+
+Then vet every build tag set, because tagged files are invisible to the
+default build:
+
+```bash
+for tags in live_e2e 'live_e2e live_grok' liveprovider live_zcode_herdr live_herdr \
+  vm_qualification haepari_evidence readcost releasecheck 'mcpclientcheck requirementsclientcheck'; do
+  ./dev go vet -tags "$tags" ./... || exit 1
+done
+```
+
 ## Ownership checks
 
 The architecture checks cover dependency direction, the canonical request

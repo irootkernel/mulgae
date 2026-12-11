@@ -25,6 +25,9 @@ type SchemaValidator interface {
 // CommittedReview is a defensive read view of a semantically verified P2 final
 // review. Exact final and manifest bytes remain available only as copies.
 type CommittedReview struct {
+	// contextRefs are the caller refs the verified manifest records; empty
+	// before run manifest v7 and composite run manifest v4.
+	contextRefs        domain.ConstrainedContextRefs
 	roleFailures       []domain.RoleFailure
 	requirements       *verifiedRequirements
 	liveSource         *evidence.LiveSourceRead
@@ -706,6 +709,7 @@ type RunStatus struct {
 	anchors     RunAnchors
 	hasAnchors  bool
 	parentRunID *domain.RunID
+	contextRefs domain.ConstrainedContextRefs
 	// observedReceipt and recordedReceipt are formed only by
 	// ReadRunStatusBound; no transport serializes them.
 	observedReceipt string
@@ -723,6 +727,10 @@ func (status RunStatus) Anchors() RunAnchors {
 	}
 	return status.anchors
 }
+
+// ContextRefs returns the caller refs a committed run's manifest records.
+// Every other status has none.
+func (status RunStatus) ContextRefs() domain.ConstrainedContextRefs { return status.contextRefs }
 
 // ParentRunID returns a committed live composite's immediate parent.
 func (status RunStatus) ParentRunID() (domain.RunID, bool) {
@@ -908,6 +916,9 @@ type productionProvenanceDTO = artifactwire.ProductionProvenance
 type productionProviderDTO = artifactwire.ProductionProvider
 
 type manifestDTO struct {
+	// ContextRefs is present exactly in run manifest v7 and composite run
+	// manifest v4.
+	ContextRefs                *[]string                          `json:"context_refs,omitempty"`
 	LiveComposition            *artifactwire.LiveComposition      `json:"live_composition,omitempty"`
 	RecoverySupport            json.RawMessage                    `json:"recovery_support,omitempty"`
 	QualificationBlocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks,omitempty"`

@@ -93,6 +93,9 @@ type Inspection struct {
 	// projected as the runs listing projects them.
 	Anchors     RunAnchors    `json:"-"`
 	ParentRunID *domain.RunID `json:"-"`
+	// ContextRefs are the caller refs the run records; only observation
+	// output projects them.
+	ContextRefs domain.ConstrainedContextRefs `json:"-"`
 }
 
 func (request InspectionRequest) validate() (InspectionRequest, error) {
@@ -188,7 +191,7 @@ func (service *Service) Inspect(ctx context.Context, run ports.PublicationRun, b
 		result.RequirementContentURIs[item.RequirementID] = RequirementContentURI(run.RunID().String(), item.RequirementID, binding.String(), identity.String(), item.ContentSHA256, 0)
 	}
 	result.SourceIdentitySHA256 = review.SourceIdentitySHA256()
-	result.Anchors, result.ParentRunID = committedRunFacts(review)
+	result.Anchors, result.ParentRunID, result.ContextRefs = committedRunFacts(review)
 	result.RoleFailures = append([]domain.RoleFailure(nil), review.roleFailures...)
 	if review.hasQualificationBlocks() || review.liveComposition != nil {
 		for _, role := range review.Roles() {

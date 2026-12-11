@@ -17,10 +17,14 @@ const (
 	RuntimeDiagnosticLogMaxBytes            int64 = 8 << 20
 	RuntimeDiagnosticTailReserveBytes       int64 = 256 << 10
 	RuntimeDiagnosticStatusMaxBytes         int64 = 256 << 10
-	RuntimeDiagnosticRunStatusSchema              = "mulgae-runtime-run-status.v4"
+	RuntimeDiagnosticRunStatusSchema              = "mulgae-runtime-run-status.v5"
 	RuntimeDiagnosticAttemptStatusSchema          = "mulgae-runtime-attempt-status.v1"
 	RuntimeDiagnosticInvocationStatusSchema       = "mulgae-runtime-invocation-status.v2"
 )
+
+// RuntimeDiagnosticRunStatusSchemaV4 names the previous writer version;
+// readers still accept it, and it records no admission.
+const RuntimeDiagnosticRunStatusSchemaV4 = "mulgae-runtime-run-status.v4"
 
 var (
 	ErrRuntimeDiagnosticEventDropped        = errors.New("runtime diagnostic ordinary event dropped at cap")
@@ -42,13 +46,29 @@ type RuntimeDiagnosticOpenRequest struct {
 	sessionID domain.SessionID
 	runID     domain.RunID
 	startedAt time.Time
+	admission RuntimeDiagnosticAdmission
 }
 
+// NewRuntimeDiagnosticOpenRequest opens a run with the unknown admission.
 func NewRuntimeDiagnosticOpenRequest(root AnchoredRoot, sessionID domain.SessionID, runID domain.RunID, startedAt time.Time) (RuntimeDiagnosticOpenRequest, error) {
+	return NewRuntimeDiagnosticOpenRequestWithAdmission(root, sessionID, runID, startedAt, UnknownRunAdmission())
+}
+
+// NewRuntimeDiagnosticOpenRequestWithAdmission opens a run whose every
+// status write records admission.
+func NewRuntimeDiagnosticOpenRequestWithAdmission(root AnchoredRoot, sessionID domain.SessionID, runID domain.RunID, startedAt time.Time, admission RuntimeDiagnosticAdmission) (RuntimeDiagnosticOpenRequest, error) {
 	if !root.Valid() || !validDiagnosticRunIdentity(sessionID, runID) || startedAt.IsZero() || startedAt.Location() != time.UTC {
 		return RuntimeDiagnosticOpenRequest{}, fmt.Errorf("runtime diagnostic open request: invalid root, identity, or UTC start")
 	}
-	return RuntimeDiagnosticOpenRequest{root: root, sessionID: sessionID, runID: runID, startedAt: startedAt}, nil
+	if err := admission.Validate(); err != nil {
+		return RuntimeDiagnosticOpenRequest{}, fmt.Errorf("runtime diagnostic open request: %w", err)
+	}
+	return RuntimeDiagnosticOpenRequest{root: root, sessionID: sessionID, runID: runID, startedAt: startedAt, admission: admission}, nil
+}
+
+// Admission returns the admission every status write of the run records.
+func (request RuntimeDiagnosticOpenRequest) Admission() RuntimeDiagnosticAdmission {
+	return request.admission.normalized()
 }
 
 func (request RuntimeDiagnosticOpenRequest) Root() AnchoredRoot          { return request.root }
@@ -89,6 +109,7 @@ type RuntimeDiagnosticRunStatus struct {
 	droppedEvents                                    uint64
 	diagnosticSummary                                RuntimeDiagnosticSummary
 	hasDiagnosticSummary                             bool
+	admission                                        RuntimeDiagnosticAdmission
 }
 
 // RuntimeDiagnosticSummary is the bounded safe projection that status/get_run
@@ -181,6 +202,9 @@ type RuntimeDiagnosticRunStatusInput struct {
 	DroppedEvents                                    uint64
 	DiagnosticSummary                                RuntimeDiagnosticSummary
 	HasDiagnosticSummary                             bool
+	// Admission is the recorded admission; the zero value is the unknown
+	// admission a status before v5 reads as.
+	Admission RuntimeDiagnosticAdmission
 }
 
 func NewRuntimeDiagnosticRunStatus(input RuntimeDiagnosticRunStatusInput) (RuntimeDiagnosticRunStatus, error) {
@@ -209,6 +233,10 @@ func NewRuntimeDiagnosticRunStatus(input RuntimeDiagnosticRunStatusInput) (Runti
 	if input.HasDiagnosticSummary != input.DiagnosticSummary.Valid() {
 		return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: inconsistent diagnostic summary")
 	}
+	admission := input.Admission.normalized()
+	if err := admission.Validate(); err != nil {
+		return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: %w", err)
+	}
 	if len(input.RoleFailures) > input.RolePathFailed || len(input.RoleFailures) != 0 && (!input.HasCompletedAt || input.State == domain.RunPending || input.State == domain.RunRunning) {
 		return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: invalid role failures")
 	}
@@ -224,7 +252,7 @@ func NewRuntimeDiagnosticRunStatus(input RuntimeDiagnosticRunStatusInput) (Runti
 		completedAt: input.CompletedAt, hasCompletedAt: input.HasCompletedAt, selectedRoles: roles, rolePathTotal: input.RolePathTotal, rolePathCompleted: input.RolePathCompleted,
 		rolePathFailed: input.RolePathFailed, lastSequence: input.LastSequence, terminalCause: input.TerminalCause, terminalPhase: input.TerminalPhase,
 		p2URI: input.P2URI, hasP2URI: input.HasP2URI, droppedEvents: input.DroppedEvents,
-		diagnosticSummary: input.DiagnosticSummary, hasDiagnosticSummary: input.HasDiagnosticSummary}, nil
+		diagnosticSummary: input.DiagnosticSummary, hasDiagnosticSummary: input.HasDiagnosticSummary, admission: admission}, nil
 }
 
 func (status RuntimeDiagnosticRunStatus) SchemaVersion() string {
@@ -259,6 +287,12 @@ func (status RuntimeDiagnosticRunStatus) P2URI() (SafeRelativePath, bool) {
 	return status.p2URI, status.hasP2URI
 }
 func (status RuntimeDiagnosticRunStatus) DroppedEvents() uint64 { return status.droppedEvents }
+
+// Admission returns the recorded admission, or the unknown admission for a
+// status that predates v5.
+func (status RuntimeDiagnosticRunStatus) Admission() RuntimeDiagnosticAdmission {
+	return status.admission.normalized()
+}
 func (status RuntimeDiagnosticRunStatus) DiagnosticSummary() (RuntimeDiagnosticSummary, bool) {
 	return status.diagnosticSummary, status.hasDiagnosticSummary && status.diagnosticSummary.Valid()
 }
@@ -270,7 +304,7 @@ func WithRuntimeDiagnosticSummary(status RuntimeDiagnosticRunStatus, summary Run
 	input := RuntimeDiagnosticRunStatusInput{SessionID: status.SessionID(), RunID: status.RunID(), State: status.State(),
 		StartedAt: status.StartedAt(), UpdatedAt: status.UpdatedAt(), SelectedRoles: status.SelectedRoles(), RoleFailures: status.RoleFailures(),
 		LastSequence: status.LastSequence(), TerminalCause: status.TerminalCause(), TerminalPhase: status.TerminalPhase(),
-		DroppedEvents: status.DroppedEvents(), DiagnosticSummary: summary, HasDiagnosticSummary: true}
+		DroppedEvents: status.DroppedEvents(), DiagnosticSummary: summary, HasDiagnosticSummary: true, Admission: status.Admission()}
 	input.RolePathTotal, input.RolePathCompleted, input.RolePathFailed = status.RolePathCounts()
 	input.CompletedAt, input.HasCompletedAt = status.CompletedAt()
 	input.P2URI, input.HasP2URI = status.P2URI()

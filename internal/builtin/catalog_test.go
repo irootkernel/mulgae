@@ -231,8 +231,8 @@ func TestCatalogManifestUsesCanonicalSourceOrdering(t *testing.T) {
 	if manifest.Version != 1 {
 		t.Fatalf("manifest version = %d, want 1", manifest.Version)
 	}
-	if len(manifest.Assets) != 265 {
-		t.Fatalf("manifest asset count = %d, want 265", len(manifest.Assets))
+	if len(manifest.Assets) != 271 {
+		t.Fatalf("manifest asset count = %d, want 271", len(manifest.Assets))
 	}
 	for index := 1; index < len(manifest.Assets); index++ {
 		previous := manifest.Assets[index-1]
@@ -317,8 +317,8 @@ func TestCatalogSourceBytesAndIdentitiesMatchAuthoritativeSOT(t *testing.T) {
 		t.Fatalf("root role document must be a non-symlink regular file")
 	}
 	authoritativeSources[rootRoleSource] = struct{}{}
-	if len(authoritativeSources) != 254 {
-		t.Fatalf("authoritative runtime source count = %d, want 254", len(authoritativeSources))
+	if len(authoritativeSources) != 260 {
+		t.Fatalf("authoritative runtime source count = %d, want 260", len(authoritativeSources))
 	}
 	if len(bySource) != len(authoritativeSources) {
 		t.Fatalf("manifest has %d unique sources, authoritative SOT has %d", len(bySource), len(authoritativeSources))
@@ -663,9 +663,12 @@ func TestCatalogHasExactSchemaExampleInventoryWithoutOrphans(t *testing.T) {
 		{"https://mulgae.local/schemas/mulgae-project-context.v1.schema.json", "schemas/mulgae-project-context.v1.schema.json", "examples/project-context.v1.valid.json"},
 		{"https://mulgae.local/schemas/mulgae-error.v1.schema.json", "schemas/mulgae-error.v1.schema.json", "examples/error.v1.valid.json"},
 		{"https://mulgae.local/schemas/mulgae-version-handshake.v1.schema.json", "schemas/mulgae-version-handshake.v1.schema.json", "examples/version-handshake.v1.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-run-manifest.v7.schema.json", "schemas/mulgae-run-manifest.v7.schema.json", "examples/run-manifest.v7.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-composite-run-manifest.v4.schema.json", "schemas/mulgae-composite-run-manifest.v4.schema.json", "examples/composite-run-manifest.v4.valid.json"},
+		{"https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json", "schemas/mulgae-runtime-run-status.v5.schema.json", "examples/runtime-run-status.v5.valid.json"},
 	}
-	if len(expected) != 115 {
-		t.Fatalf("test pair inventory contains %d pairs, want 115", len(expected))
+	if len(expected) != 118 {
+		t.Fatalf("test pair inventory contains %d pairs, want 118", len(expected))
 	}
 	authoritative := authoritativeSchemaExamplePairs(t)
 	if len(authoritative) != len(expected) {

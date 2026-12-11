@@ -17,6 +17,8 @@ type ResumeRequestInput struct {
 	ArtistBrief                                         *string
 	ArtistGlobs                                         []string
 	ArtistMode                                          *string
+	// ContextRefs are the admitted explicit caller refs of the resume itself.
+	ContextRefs domain.ConstrainedContextRefs
 }
 
 type resumeRequest struct {
@@ -64,7 +66,7 @@ func NewResumeRequest(input ResumeRequestInput) (Request, error) {
 	}
 	input.Objective, input.ArtistBrief, input.ArtistMode = freeze(input.Objective), freeze(input.ArtistBrief), freeze(input.ArtistMode)
 	input.ArtistGlobs = slices.Clone(input.ArtistGlobs)
-	request := Request{resume: &resumeRequest{parent, input}, preflight: input.Preflight, expectedProjectBinding: input.ExpectedProjectBinding.String()}
+	request := Request{resume: &resumeRequest{parent, input}, preflight: input.Preflight, expectedProjectBinding: input.ExpectedProjectBinding.String(), contextRefs: input.ContextRefs}
 	if input.Objective != nil {
 		request.objective, request.hasObjective = *input.Objective, true
 	}

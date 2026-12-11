@@ -57,17 +57,17 @@ func TestReadObservedIsTheOnlyBoundPath(t *testing.T) {
 }
 
 func TestListRowContextRefsIsACopy(t *testing.T) {
-	ref, err := domain.ParseContextRef("aq:gul:task:t-1")
+	refs, err := domain.ParseContextRefs([]string{"aq:gul:task:t-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := ListRow{contextRefs: []domain.ContextRef{ref}}
-	refs := row.ContextRefs()
-	refs[0] = domain.ContextRef{}
-	if got := row.ContextRefs(); len(got) != 1 || got[0] != ref {
-		t.Fatalf("ContextRefs aliases the row: %v", got)
+	row := ListRow{contextRefs: refs}
+	values := row.ContextRefs().RawValues()
+	values[0] = "aq:gul:task:t-2"
+	if got := row.ContextRefs().RawValues(); len(got) != 1 || got[0] != "aq:gul:task:t-1" {
+		t.Fatalf("ContextRefs aliases the row: %d refs", len(got))
 	}
-	if refs := (ListRow{}).ContextRefs(); refs == nil || len(refs) != 0 {
-		t.Fatalf("empty row refs = %#v", refs)
+	if values := (ListRow{}).ContextRefs().RawValues(); values == nil || len(values) != 0 {
+		t.Fatalf("empty row refs = %d", len(values))
 	}
 }

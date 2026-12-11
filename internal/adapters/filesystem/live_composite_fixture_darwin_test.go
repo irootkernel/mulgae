@@ -40,9 +40,40 @@ type liveCompositeStoreFixture struct {
 	store         *PublicationStore
 	publisher     *publication.Service
 	schema        *jsonschema.Validator
+	pending       publication.PreparedLiveCandidate
+	execution     artifactwire.RecoveryExecution
+	// parentCandidate is the published partial parent: manifest v6 with
+	// selective recovery support, as the legacy builder writes it.
+	parentCandidate publication.PreparedLiveCandidate
 }
 
 func newLiveCompositeStoreFixture(t *testing.T) liveCompositeStoreFixture {
+	t.Helper()
+	return newLiveCompositeStoreFixtureWithRefs(t, domain.ConstrainedContextRefs{})
+}
+
+// newLiveCompositeStoreFixtureWithRefs prepares the child composite with the
+// caller refs the resume request recorded.
+func newLiveCompositeStoreFixtureWithRefs(t *testing.T, refs domain.ConstrainedContextRefs) liveCompositeStoreFixture {
+	t.Helper()
+	return newLiveCompositeStoreFixtureVersion(t, &refs)
+}
+
+// newLegacyLiveCompositeStoreFixture prepares the child as releases before
+// context refs did: composite run manifest v3 through the legacy builder.
+func newLegacyLiveCompositeStoreFixture(t *testing.T) liveCompositeStoreFixture {
+	t.Helper()
+	return newLiveCompositeStoreFixtureVersion(t, nil)
+}
+
+// liveCompositeFixtureVersions names the composite manifest versions the
+// fail-open gate tests run over: the legacy v3 record and the current v4.
+var liveCompositeFixtureVersions = []struct {
+	name    string
+	fixture func(*testing.T) liveCompositeStoreFixture
+}{{"v3", newLegacyLiveCompositeStoreFixture}, {"v4", newLiveCompositeStoreFixture}}
+
+func newLiveCompositeStoreFixtureVersion(t *testing.T, refs *domain.ConstrainedContextRefs) liveCompositeStoreFixture {
 	t.Helper()
 	ctx := t.Context()
 	schema, err := jsonschema.New(ctx, builtin.NewCatalog())
@@ -131,7 +162,7 @@ func newLiveCompositeStoreFixture(t *testing.T) liveCompositeStoreFixture {
 		t.Fatalf("inspect partial parent: %v", err)
 	}
 	pending, execution, _, _ := liveCompositeFixtureCandidate(t, project, schema, ids, binding, roles, 1, nil, newPNG)
-	candidate, err := publication.PrepareLiveComposite(pending, *material, execution, nil, validation.RequirementResults{})
+	candidate, err := publication.PrepareLiveComposite(pending, *material, execution, nil, validation.RequirementResults{}, refs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,10 +176,11 @@ func newLiveCompositeStoreFixture(t *testing.T) liveCompositeStoreFixture {
 	}
 	bundle, err := candidate.Build(ctx, schema, reviewID, clock.Now(), 2)
 	if err != nil {
-		t.Fatalf("build v3 publication: %v", err)
+		t.Fatalf("build composite publication: %v", err)
 	}
 	return liveCompositeStoreFixture{parent: parent, child: child, material: material, bundle: bundle, candidate: candidate, binding: binding,
-		oldPNG: oldPNG, newPNG: newPNG, store: store, publisher: publisher, schema: schema}
+		oldPNG: oldPNG, newPNG: newPNG, store: store, publisher: publisher, schema: schema, pending: pending, execution: execution,
+		parentCandidate: parentCandidate}
 }
 
 func configureLiveCompositeTestVerifier(store *PublicationStore, schema *jsonschema.Validator) {

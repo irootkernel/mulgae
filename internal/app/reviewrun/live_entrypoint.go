@@ -102,7 +102,7 @@ func (adapter liveReviewRunAdapter) StartReviewRun(ctx context.Context, request 
 		}
 	}
 	objective, present := request.Objective()
-	liveRequest := LiveRequest{ProjectRoot: root, ArtifactRoot: artifactRoot, Target: target, Selection: selection, Objective: []byte(objective), HasObjective: present, ExpectedProjectBinding: binding}
+	liveRequest := LiveRequest{ProjectRoot: root, ArtifactRoot: artifactRoot, Target: target, Selection: selection, Objective: []byte(objective), HasObjective: present, ExpectedProjectBinding: binding, ContextRefs: request.ContextRefs()}
 	if path, present := request.RequirementsPath(); present {
 		liveRequest.RequirementsPath, liveRequest.HasRequirements = path, true
 	}

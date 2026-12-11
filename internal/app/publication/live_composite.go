@@ -22,15 +22,27 @@ type LiveCompositeCandidate struct {
 	parent       coreapp.LiveCompositeParentMaterial
 	recovery     artifactwire.CompositeSelectiveRecovery
 	requirements validation.RequirementResults
-	digest       string
+	// contextRefs is nil only for the legacy builder, which writes composite
+	// run manifest v3 exactly as releases before context refs did.
+	contextRefs *domain.ConstrainedContextRefs
+	digest      string
 }
 
+// PrepareLiveComposite binds a resume's pending candidate to its verified
+// parent. refs are the resume invocation's own caller refs, never the
+// parent's; composite run manifest v4 records them. A nil refs is the legacy
+// builder: it writes composite run manifest v3 with the digest material
+// earlier releases used, so tests can produce the records those releases left
+// behind. Production code must never pass nil: every non-test call passes refs
+// as an address expression, and an architecture test enforces this.
 func PrepareLiveComposite(
 	pending PreparedLiveCandidate, parent coreapp.LiveCompositeParentMaterial,
 	execution artifactwire.RecoveryExecution, artist *artifactwire.RecoveryArtist, requirements validation.RequirementResults,
+	refs *domain.ConstrainedContextRefs,
 ) (LiveCompositeCandidate, error) {
 	if !pending.Valid() || parent.Parent.Receipt == "" || len(parent.Receipt) == 0 ||
-		pending.candidate.target.sha256 != parent.Recovery.SourceIdentitySHA256 || len(parent.Recovery.Policy.Roster) < 2 {
+		pending.candidate.target.sha256 != parent.Recovery.SourceIdentitySHA256 || len(parent.Recovery.Policy.Roster) < 2 ||
+		pending.candidate.contextRefFormat || refs != nil && refs.Len() > domain.ContextRefRecordLimit {
 		return LiveCompositeCandidate{}, fmt.Errorf("invalid live composite inputs")
 	}
 	recovery := artifactwire.CompositeSelectiveRecovery{SelectiveRecovery: parent.Recovery, Artist: artist}
@@ -42,16 +54,32 @@ func PrepareLiveComposite(
 	for _, content := range requirements.Contents() {
 		requirementHashes = append(requirementHashes, coreapp.RecoveryDigest(content))
 	}
-	material, err := json.Marshal(struct {
+	type compositeMaterial struct {
 		Pending, Parent string
 		Execution       artifactwire.RecoveryExecution
 		Artist          *artifactwire.RecoveryArtist
 		Requirements    []string
-	}{pending.ValidatedCandidateSHA256(), parent.Parent.Receipt, execution, artist, requirementHashes})
+	}
+	base := compositeMaterial{pending.ValidatedCandidateSHA256(), parent.Parent.Receipt, execution, artist, requirementHashes}
+	var material []byte
+	var err error
+	if refs == nil {
+		material, err = json.Marshal(base)
+	} else {
+		material, err = json.Marshal(struct {
+			compositeMaterial
+			ContextRefs []string
+		}{base, refs.RawValues()})
+	}
 	if err != nil {
 		return LiveCompositeCandidate{}, err
 	}
-	return LiveCompositeCandidate{pending: pending, parent: parent, recovery: recovery, requirements: requirements, digest: coreapp.RecoveryDigest(material)}, nil
+	var recorded *domain.ConstrainedContextRefs
+	if refs != nil {
+		copied := *refs
+		recorded = &copied
+	}
+	return LiveCompositeCandidate{pending: pending, parent: parent, recovery: recovery, requirements: requirements, contextRefs: recorded, digest: coreapp.RecoveryDigest(material)}, nil
 }
 
 func (candidate LiveCompositeCandidate) Valid() bool { return candidate.digest != "" }
@@ -90,7 +118,7 @@ func validateLiveCompositeBundle(bundle PublicationBundle) error {
 	if err := json.Unmarshal(bundle.manifest.Bytes(), &manifest); err != nil {
 		return err
 	}
-	if manifest.SchemaVersion != artifactwire.CompositeRunManifestV3 || manifest.Composition == nil ||
+	if !artifactwire.CompositeManifestFormat(manifest.SchemaVersion) || manifest.Composition == nil ||
 		manifest.FinalReview.SHA256 != bundle.final.Identity().SHA256() || bundle.staged.SHA256() != bundle.final.Identity().SHA256() ||
 		manifest.CompositeIdentity.LineageEdge.SHA256 != bundle.lineageEdge.SHA256() || !validNormalExit(manifest.ExitCode) {
 		return fmt.Errorf("invalid assembled live composite authority")
@@ -448,7 +476,12 @@ func (candidate LiveCompositeCandidate) Build(ctx context.Context, validator Sch
 	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
 		return PublicationBundle{}, err
 	}
+	manifestSchema := artifactwire.CompositeRunManifestV3Schema
 	manifest.SchemaVersion, manifest.Composition = artifactwire.CompositeRunManifestV3, final.Composition
+	if candidate.contextRefs != nil {
+		refs := candidate.contextRefs.RawValues()
+		manifestSchema, manifest.SchemaVersion, manifest.ContextRefs = artifactwire.CompositeRunManifestV4Schema, artifactwire.CompositeRunManifestV4, &refs
+	}
 	manifest.RecoverySupport = recoveryRef
 	manifest.RecoveryJournal.ValidatedCandidateSHA256 = candidate.digest
 	manifest.SelectedRoles, manifest.RequiredRoles = []string{}, []string{}
@@ -462,7 +495,7 @@ func (candidate LiveCompositeCandidate) Build(ctx context.Context, validator Sch
 	if err != nil {
 		return PublicationBundle{}, err
 	}
-	for uri, data := range map[string][]byte{artifactwire.CompositeReviewArtifactV3Schema: finalRaw, artifactwire.CompositeRunManifestV3Schema: manifestRaw} {
+	for uri, data := range map[string][]byte{artifactwire.CompositeReviewArtifactV3Schema: finalRaw, manifestSchema: manifestRaw} {
 		schema, _ := ports.ParseAssetID(uri)
 		if err := validator.Validate(ctx, schema, data); err != nil {
 			return PublicationBundle{}, err

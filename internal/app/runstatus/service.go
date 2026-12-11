@@ -44,12 +44,14 @@ type PublicationStatus struct {
 	HasDiagnosticSummary bool
 
 	// Observation facts. Only observation output reads them, and no transport
-	// serializes this struct. Anchors and ParentRunID are a committed run's
-	// declared facts. PublicationReceipt is the receipt formed for an observed
+	// serializes this struct. Anchors, ParentRunID and ContextRefs are a
+	// committed run's declared facts, or a non-committed run's matched
+	// companion runtime status v5 admission. PublicationReceipt is the receipt formed for an observed
 	// project binding, and RecordedPublicationReceipt is a live composite's
 	// receipt formed from its recorded binding; both are "" when not formed.
 	Anchors                    query.RunAnchors
 	ParentRunID                *domain.RunID
+	ContextRefs                domain.ConstrainedContextRefs
 	PublicationReceipt         string
 	RecordedPublicationReceipt string
 }
@@ -170,8 +172,14 @@ func (service *Service) read(ctx context.Context, root ports.AnchoredRoot, runID
 				result.Phase = SessionDiagnosticRead
 				return result, err
 			}
-		} else if summary, ok := diagnostic.DiagnosticSummary(); ok {
-			result.Status.DiagnosticSummary, result.Status.HasDiagnosticSummary = summary, true
+		} else {
+			if summary, ok := diagnostic.DiagnosticSummary(); ok {
+				result.Status.DiagnosticSummary, result.Status.HasDiagnosticSummary = summary, true
+			}
+			if diagnostic.SessionID() == run.SessionID() && diagnostic.RunID() == run.RunID() {
+				admission := diagnostic.Admission()
+				result.Status.Anchors, result.Status.ParentRunID, result.Status.ContextRefs = admission.Anchors, admission.ParentRunID, admission.ContextRefs
+			}
 		}
 	}
 	return result, nil

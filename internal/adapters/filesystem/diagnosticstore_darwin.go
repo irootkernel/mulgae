@@ -108,9 +108,12 @@ func (store *DiagnosticStore) validateExistingRunStatus() (bool, error) {
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return false, fmt.Errorf("existing run status has trailing content")
 	}
+	if wire.SchemaVersion != ports.RuntimeDiagnosticRunStatusSchema {
+		return false, fmt.Errorf("%w: existing run status %q records no admission and cannot be re-opened", ports.ErrRuntimeDiagnosticContractUnsupported, wire.SchemaVersion)
+	}
 	startedAt, err := time.Parse(time.RFC3339Nano, wire.StartedAt)
 	updatedAt, updatedErr := time.Parse(time.RFC3339Nano, wire.UpdatedAt)
-	if err != nil || updatedErr != nil || wire.SchemaVersion != ports.RuntimeDiagnosticRunStatusSchema || wire.SessionID != store.request.SessionID().String() || wire.RunID != store.request.RunID().String() || !wire.DiagnosticOnly || wire.PublicationAuthority || wire.StartedAt != store.request.StartedAt().Format(time.RFC3339Nano) || !startedAt.Equal(store.request.StartedAt()) || wire.LastSequence > store.sequence {
+	if err != nil || updatedErr != nil || wire.SessionID != store.request.SessionID().String() || wire.RunID != store.request.RunID().String() || !wire.DiagnosticOnly || wire.PublicationAuthority || wire.StartedAt != store.request.StartedAt().Format(time.RFC3339Nano) || !startedAt.Equal(store.request.StartedAt()) || wire.LastSequence > store.sequence {
 		return false, fmt.Errorf("existing run status identity or sequence mismatch")
 	}
 	if wire.State != domain.RunRunning {
@@ -120,7 +123,14 @@ func (store *DiagnosticStore) validateExistingRunStatus() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if _, err := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{RoleFailures: rows, SessionID: store.request.SessionID(), RunID: store.request.RunID(), State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt, SelectedRoles: wire.SelectedRoles, RolePathTotal: wire.RolePathTotal, RolePathCompleted: wire.RolePathCompleted, RolePathFailed: wire.RolePathFailed, LastSequence: wire.LastSequence, TerminalCause: wire.TerminalCause, TerminalPhase: wire.TerminalPhase, DroppedEvents: wire.DroppedEvents}); err != nil || wire.CompletedAt != "" || wire.P2URI != "" {
+	admission, err := decodeRunStatusAdmission(wire)
+	if err != nil {
+		return false, err
+	}
+	if !admission.Equal(store.request.Admission()) {
+		return false, fmt.Errorf("existing run status admission differs from the re-open request")
+	}
+	if _, err := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{Admission: admission, RoleFailures: rows, SessionID: store.request.SessionID(), RunID: store.request.RunID(), State: wire.State, StartedAt: startedAt, UpdatedAt: updatedAt, SelectedRoles: wire.SelectedRoles, RolePathTotal: wire.RolePathTotal, RolePathCompleted: wire.RolePathCompleted, RolePathFailed: wire.RolePathFailed, LastSequence: wire.LastSequence, TerminalCause: wire.TerminalCause, TerminalPhase: wire.TerminalPhase, DroppedEvents: wire.DroppedEvents}); err != nil || wire.CompletedAt != "" || wire.P2URI != "" {
 		return false, fmt.Errorf("existing run status is invalid")
 	}
 	store.droppedEvents = wire.DroppedEvents
@@ -378,7 +388,7 @@ func (store *DiagnosticStore) replaceRunStatusLocked(status ports.RuntimeDiagnos
 	if status.SessionID() != store.request.SessionID() || status.RunID() != store.request.RunID() || lastSequence > store.sequence {
 		return errors.New("run status identity or sequence does not match store")
 	}
-	encoded, err := encodeRuntimeDiagnosticRunStatusAt(status, lastSequence, store.droppedEvents)
+	encoded, err := encodeRuntimeDiagnosticRunStatusAt(status, store.request.Admission(), lastSequence, store.droppedEvents)
 	if err != nil {
 		return err
 	}

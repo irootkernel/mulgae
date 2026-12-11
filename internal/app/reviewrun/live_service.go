@@ -35,6 +35,9 @@ type LiveRequest struct {
 	ExpectedProjectBinding domain.ProjectBinding
 	ArtistInputs           ports.ArtistReviewInputs
 	HasArtistInputs        bool
+	// ContextRefs are the caller refs recorded at admission. A resume carries
+	// its own refs, never the parent's.
+	ContextRefs domain.ConstrainedContextRefs
 }
 
 type LiveRunAuthorityFactory interface {
@@ -280,7 +283,12 @@ func (service *LiveService) execute(ctx context.Context, request LiveRequest, re
 	if err != nil {
 		return Result{}, err
 	}
-	diagnostics, err = openRuntimeDiagnosticLifecycle(ctx, service.dependencies.Diagnostics, request.ArtifactRoot, identity, request.Selection.Roles(), service.dependencies.Clock)
+	admission := ports.RuntimeDiagnosticAdmission{ContextRefs: request.ContextRefs, Anchors: ports.ProjectRunAnchors(source.Target())}
+	if resume != nil {
+		parent := resume.parent.value.RunID
+		admission.ParentRunID = &parent
+	}
+	diagnostics, err = openRuntimeDiagnosticLifecycle(ctx, service.dependencies.Diagnostics, request.ArtifactRoot, identity, request.Selection.Roles(), service.dependencies.Clock, admission)
 	if err != nil {
 		return Result{}, NewAllocatedRunIdentityError(identity.sessionID, identity.runID, err)
 	}
@@ -644,6 +652,10 @@ func (service *LiveService) execute(ctx context.Context, request LiveRequest, re
 		if err != nil {
 			return Result{}, publicationCandidateFailure(err)
 		}
+		candidate, err = publication.WithContextRefs(candidate, request.ContextRefs)
+		if err != nil {
+			return Result{}, publicationCandidateFailure(err)
+		}
 	}
 	if err := callerCtx.Err(); err != nil {
 		return Result{}, err
@@ -652,7 +664,7 @@ func (service *LiveService) execute(ctx context.Context, request LiveRequest, re
 	if resume == nil {
 		published, err = service.dependencies.Publication.PublishLiveNextObserved(callerCtx, request.ArtifactRoot, candidate, diagnostics)
 	} else {
-		composite, buildErr := publication.PrepareLiveComposite(candidate, *resume.material, resumedExecution, resume.admitted.artist.identity, requirementResults)
+		composite, buildErr := publication.PrepareLiveComposite(candidate, *resume.material, resumedExecution, resume.admitted.artist.identity, requirementResults, &request.ContextRefs)
 		if buildErr != nil {
 			return Result{}, publicationCandidateFailure(buildErr)
 		}

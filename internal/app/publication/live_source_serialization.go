@@ -217,6 +217,34 @@ func manifestArtifactVersion(final finalReviewWire) string {
 	return lineageVersion(artifactwire.RunManifestV1, final.ImmutableLineage.SourceRecoveryManifestSHA256)
 }
 
+// manifestVersionMatches reports whether manifest is a version the review's
+// family allows: the expected version, or the context-ref version of the
+// current ordinary and composite families.
+func manifestVersionMatches(final finalReviewWire, manifest string) bool {
+	switch expected := manifestArtifactVersion(final); expected {
+	case artifactwire.RunManifestV6:
+		return artifactwire.CurrentRecoveryManifest(manifest)
+	case artifactwire.CompositeRunManifestV3:
+		return artifactwire.CompositeManifestFormat(manifest)
+	default:
+		return manifest == expected
+	}
+}
+
+// validateManifestContextRefs requires context_refs exactly in the versions
+// that record them and reads it by grammar only.
+func validateManifestContextRefs(manifest runManifestWire) error {
+	if artifactwire.ManifestHasContextRefs(manifest.SchemaVersion) != (manifest.ContextRefs != nil) {
+		return fmt.Errorf("run manifest context refs do not match its version")
+	}
+	if manifest.ContextRefs != nil {
+		if _, err := domain.ParseContextRefs(*manifest.ContextRefs); err != nil {
+			return fmt.Errorf("run manifest context refs are invalid")
+		}
+	}
+	return nil
+}
+
 func validatePublicationTargetFormats(final finalReviewWire, manifest runManifestWire) error {
 	if (final.RequirementsSupport == nil) != (manifest.RequirementsSupport == nil) || final.RequirementsSupport != nil && *final.RequirementsSupport != *manifest.RequirementsSupport {
 		return fmt.Errorf("requirements publication: final/manifest binding mismatch")

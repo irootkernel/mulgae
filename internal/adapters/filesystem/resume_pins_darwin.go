@@ -749,7 +749,7 @@ func (store *PublicationStore) checkLiveResumeCommit(
 	if err := json.Unmarshal(manifest.Bytes(), &envelope); err != nil {
 		return err
 	}
-	if envelope.SchemaVersion != artifactwire.CompositeRunManifestV3 {
+	if !artifactwire.CompositeManifestFormat(envelope.SchemaVersion) {
 		return nil
 	}
 	tx, ok := ctx.Value(publicationTransactionContextKey{}).(*publicationTransaction)

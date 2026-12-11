@@ -57,8 +57,8 @@ func TestParseContextRef(t *testing.T) {
 			}
 			continue
 		}
-		if ref.String() != value || !ref.Valid() {
-			t.Errorf("ParseContextRef(%q) = %q", value, ref.String())
+		if ref.RawValue() != value || !ref.Valid() {
+			t.Errorf("ParseContextRef(%q) = %q", value, ref.RawValue())
 		}
 	}
 	if (ContextRef{}).Valid() {

@@ -685,6 +685,11 @@ func writeCleanupDiagnosticFixture(t *testing.T, root, session, run string, stat
 		status.CompletedAt = completedAt
 		status.TerminalCause = domain.DiagnosticCauseProviderExecutionFailed
 	}
+	// The writer version records the admission; a fixture run was never
+	// admitted, so it records the unknown admission.
+	if err := encodeRunStatusAdmission(&status, ports.UnknownRunAdmission()); err != nil {
+		t.Fatal(err)
+	}
 	runPath := filepath.Join(root, "diagnostics", session, run)
 	if err := os.MkdirAll(runPath, 0o700); err != nil {
 		t.Fatal(err)
@@ -715,6 +720,30 @@ func TestCleanupDiagnosticStatusReadsV2(t *testing.T) {
 	}
 	if _, err := decodeCleanupDiagnosticStatus(data, session, run); err != nil {
 		t.Fatalf("cleanup rejected v2 status: %v", err)
+	}
+}
+
+// TestCleanupDiagnosticStatusReadsV4 keeps the previous writer version
+// readable by cleanup: no admission members, read as the unknown admission.
+func TestCleanupDiagnosticStatusReadsV4(t *testing.T) {
+	session, _ := domain.ParseSessionID("s_019f596a-cf80-7c67-b265-f37053d51ccf")
+	run, _ := domain.ParseRunID("r_019f596a-cfe4-7c9c-b82e-7149158243ba")
+	now := time.Date(2026, time.July, 23, 6, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
+	wire := runtimeDiagnosticRunStatusWire{
+		SchemaVersion: "mulgae-runtime-run-status.v4", RoleFailures: json.RawMessage("[]"), SessionID: session.String(), RunID: run.String(),
+		State: domain.RunFailed, StartedAt: now, UpdatedAt: now, CompletedAt: now, SelectedRoles: []domain.Role{}, LastSequence: 1,
+		TerminalCause: domain.DiagnosticCauseProviderExecutionFailed, DiagnosticOnly: true,
+	}
+	data, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := decodeCleanupDiagnosticStatus(data, session, run)
+	if err != nil {
+		t.Fatalf("cleanup rejected v4 status: %v", err)
+	}
+	if !status.Admission().Equal(ports.UnknownRunAdmission()) {
+		t.Fatal("v4 status did not read as the unknown admission")
 	}
 }
 

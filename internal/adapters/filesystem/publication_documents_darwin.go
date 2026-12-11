@@ -311,7 +311,7 @@ func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, e
 		return publicationManifestFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || schema != artifactwire.RunManifestV1 && schema != artifactwire.RunManifestV2 && !artifactwire.LiveManifestFormat(schema) && (schema != artifactwire.CompositeRunManifestV1 && schema != artifactwire.CompositeRunManifestV2 && schema != artifactwire.CompositeRunManifestV3) {
+	if err != nil || schema != artifactwire.RunManifestV1 && schema != artifactwire.RunManifestV2 && !artifactwire.LiveManifestFormat(schema) && (schema != artifactwire.CompositeRunManifestV1 && schema != artifactwire.CompositeRunManifestV2 && !artifactwire.CompositeManifestFormat(schema)) {
 		return publicationManifestFacts{}, errors.New("invalid manifest schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")

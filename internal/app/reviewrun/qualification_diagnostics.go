@@ -137,7 +137,7 @@ func PrepareChildRunDiagnostics(ctx context.Context, factory ports.RuntimeDiagno
 	if err != nil {
 		return nil, ctx, err
 	}
-	lifecycle, err := openRuntimeDiagnosticLifecycle(ctx, factory, root, rootRunIdentity{sessionID: session, runID: run, startedAt: now}, roles, clock)
+	lifecycle, err := openRuntimeDiagnosticLifecycle(ctx, factory, root, rootRunIdentity{sessionID: session, runID: run, startedAt: now}, roles, clock, ports.UnknownRunAdmission())
 	if err != nil {
 		return nil, ctx, NewAllocatedRunIdentityError(session, run, err)
 	}

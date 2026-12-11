@@ -198,7 +198,9 @@ func (candidate PreparedCandidate) assembleBoundMembers(
 		return PublicationBundle{}, buildFailure(domain.DiagnosticPhasePublicationManifest, domain.DiagnosticCausePublicationSerializationFailed, err)
 	}
 	manifestSchemaURI := artifactwire.RunManifestV5Schema
-	if candidate.recoveryFormat {
+	if candidate.contextRefFormat {
+		manifestSchemaURI = artifactwire.RunManifestV7Schema
+	} else if candidate.recoveryFormat {
 		manifestSchemaURI = artifactwire.RunManifestV6Schema
 	}
 	manifestSchema, err := ports.ParseAssetID(manifestSchemaURI)
@@ -733,10 +735,13 @@ func (candidate PreparedCandidate) buildManifestBytesWithRoleReports(
 ) ([]byte, error) {
 	blocks := candidate.qualificationBlocks()
 	version := artifactwire.RunManifestV5
-	if candidate.recoveryFormat {
+	if candidate.contextRefFormat {
+		version = artifactwire.RunManifestV7
+	} else if candidate.recoveryFormat {
 		version = artifactwire.RunManifestV6
 	}
 	return marshalCanonical(runManifestWire{
+		ContextRefs:                candidate.contextRefsWire(),
 		RecoverySupport:            candidate.recoveryBinding(),
 		QualificationBlocks:        &blocks,
 		RequirementsSupport:        candidate.requirementsBinding(),
@@ -1081,6 +1086,16 @@ func (candidate PreparedCandidate) immutableLineageWire(edge ports.ImmutablePubl
 	}
 }
 
+// contextRefsWire is the manifest context_refs member: present only in the
+// context-ref format, and then always an array.
+func (candidate PreparedCandidate) contextRefsWire() *[]string {
+	if !candidate.contextRefFormat {
+		return nil
+	}
+	refs := candidate.contextRefs.RawValues()
+	return &refs
+}
+
 func marshalCanonical(value any) ([]byte, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
@@ -1234,6 +1249,9 @@ type finalReviewIdentityWire = artifactwire.FinalReviewIdentity
 type manifestFailureWire = artifactwire.ManifestFailure
 
 type runManifestWire struct {
+	// ContextRefs is present exactly in run manifest v7 and composite run
+	// manifest v4.
+	ContextRefs                *[]string                          `json:"context_refs,omitempty"`
 	Composition                *artifactwire.LiveComposition      `json:"live_composition,omitempty"`
 	RecoverySupport            json.RawMessage                    `json:"recovery_support,omitempty"`
 	QualificationBlocks        *[]artifactwire.QualificationBlock `json:"qualification_blocks,omitempty"`

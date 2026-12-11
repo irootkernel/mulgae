@@ -65,14 +65,27 @@ func TestResumePinFIFORejectsPublicationEpoch(t *testing.T) {
 	}
 }
 
+// TestIntegrationLiveCompositeRestartFaults runs every restart phase over
+// the legacy composite run manifest v3 and the current v4. The v3 run is the
+// record a release before context refs left behind: every phase that writes
+// no diagnostic of its own also carries that release's runtime run status v4
+// companion, which an adopted run leaves unchanged and readable.
 func TestIntegrationLiveCompositeRestartFaults(t *testing.T) {
+	for _, version := range liveCompositeFixtureVersions {
+		t.Run(version.name, func(t *testing.T) {
+			testLiveCompositeRestartFaults(t, version.fixture, version.name == "v3")
+		})
+	}
+}
+
+func testLiveCompositeRestartFaults(t *testing.T, newFixture func(*testing.T) liveCompositeStoreFixture, legacy bool) {
 	for _, phase := range []string{
 		"pre-journal-complete", "pre-journal-partial", "staged-final", "unproven-epoch", "durable-witness",
 		"cancelled-before-p2", "failed-before-p2", "cancelled-unproven-epoch", "unsafe-owner", "missing-owner", "unknown-pin-version",
 		"malformed-sibling", "unknown-sibling", "changed-parent", "changed-parent-visible-witness", "missing-drain",
 	} {
 		t.Run(phase, func(t *testing.T) {
-			fixture := newLiveCompositeStoreFixture(t)
+			fixture := newFixture(t)
 			pin, _, prepared := fixture.prepare(t)
 			ctx, run, root := t.Context(), fixture.child, fixture.child.Root()
 			wantsP2, wantsRetired := false, false
@@ -108,6 +121,10 @@ func TestIntegrationLiveCompositeRestartFaults(t *testing.T) {
 				if phase == "cancelled-unproven-epoch" {
 					writeCleanupDiagnosticFixture(t, root.String(), run.SessionID().String(), run.RunID().String(), domain.RunCancelled, cleanupP2CompletedAt, "")
 				}
+			}
+			var legacyStatus []byte
+			if legacy && phase != "cancelled-before-p2" && phase != "failed-before-p2" && phase != "cancelled-unproven-epoch" {
+				legacyStatus = writeLegacyCompanionStatus(t, root.String(), run, domain.RunRunning)
 			}
 			if err := pin.Close(); err != nil {
 				t.Fatal(err)
@@ -147,6 +164,9 @@ func TestIntegrationLiveCompositeRestartFaults(t *testing.T) {
 				}
 				if err := reconcile(); err != nil || recoveries != 1 {
 					t.Fatalf("restart settlement is not idempotent: %v (%d calls)", err, recoveries)
+				}
+				if legacyStatus != nil {
+					assertLegacyCompanionStatus(t, root.String(), run, legacyStatus)
 				}
 			case wantsRetired:
 				if err != nil || recoveries != 0 || snapshotErr == nil || !os.IsNotExist(pinErr) {

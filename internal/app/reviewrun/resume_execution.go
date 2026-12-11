@@ -72,7 +72,7 @@ func (service *LiveService) ExecuteResume(ctx context.Context, request Request, 
 		return Result{}, err
 	}
 	live := LiveRequest{ProjectRoot: root, ArtifactRoot: artifactRoot, Target: parent.value.Source.Selector(), Selection: selection,
-		ExpectedProjectBinding: request.resume.input.ExpectedProjectBinding}
+		ExpectedProjectBinding: request.resume.input.ExpectedProjectBinding, ContextRefs: request.ContextRefs()}
 	objective, present := request.Objective()
 	live.Objective, live.HasObjective = []byte(objective), present
 	if parent.value.Inputs.Requirements != nil {

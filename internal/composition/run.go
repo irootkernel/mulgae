@@ -48,9 +48,22 @@ type BuildOverrides struct {
 	Revision string
 }
 
+// captureAmbientContext reads and unsets the ambient caller context before any
+// other work, so no child process, hidden mode or later lookup can see it. Only
+// a review invocation keeps the value; every other command drops it.
+func captureAmbientContext(argv []string) mulgae.AmbientContext {
+	raw, present := os.LookupEnv(mulgae.AmbientContextVariable)
+	_ = os.Unsetenv(mulgae.AmbientContextVariable)
+	if len(argv) < 2 || argv[1] != "review" {
+		return mulgae.AmbientContext{}
+	}
+	return mulgae.NewAmbientContext(raw, present)
+}
+
 // Run composes and executes the production command, returning its process exit
 // code to the thin package-main wrapper.
 func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides BuildOverrides) (exitCode int) {
+	ambient := captureAmbientContext(argv)
 	arguments := []string(nil)
 	if len(argv) > 0 {
 		arguments = argv[1:]
@@ -204,6 +217,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		return startupFailure("mulgae: runs listing is unavailable\n")
 	}
 	application, err := mulgae.NewApplication(mulgae.Dependencies{
+		AmbientContext:          ambient,
 		ToolVersion:             version.Version,
 		NewLocalDoctor:          doctor.NewLocalService,
 		DoctorPlatform:          doctor.LocalPlatformEvidence{Cell: runtime.GOOS + "-" + runtime.GOARCH, Native: runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"},

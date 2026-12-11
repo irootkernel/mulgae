@@ -392,6 +392,10 @@ func publicToolError(err error, tool string) ToolError {
 			return finalizePublicToolError(err, tool, ToolError{Class: "usage", Code: code, Stage: "admission", Message: "Review admission rejected the request.", Retryable: false})
 		}
 	}
+	var refused *contextRefsArgumentError
+	if errors.As(err, &refused) {
+		return finalizePublicToolError(err, tool, ToolError{Class: "usage", Code: "invalid_arguments", Stage: "admission", Message: "The tool arguments are invalid: " + refused.Error() + ".", Retryable: false})
+	}
 	if errors.Is(err, errInvalidToolArguments) {
 		return finalizePublicToolError(err, tool, ToolError{Class: "usage", Code: "invalid_arguments", Stage: "admission", Message: "The tool arguments are invalid.", Retryable: false})
 	}
@@ -534,6 +538,6 @@ const (
 var (
 	reviewObjectiveDescription = fmt.Sprintf("Optional single-line objective. The server allows at most %d,%03d UTF-8 bytes of decoded text.", maxMCPObjectiveBytes/1000, maxMCPObjectiveBytes%1000)
 	reviewObjectiveInputSchema = fmt.Sprintf(`{"type":"string","maxLength":%d,"description":%q}`, maxMCPObjectiveBytes, reviewObjectiveDescription)
-	runReviewInputSchema       = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{"target":{"oneOf":[{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"enum":["workspace","stage","head"]}}},{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"enum":["commit","diff"]},"value":{"type":"string","minLength":1,"maxLength":4096}}}]},"requirements_path":{"type":"string","minLength":1,"maxLength":4096,"description":"Project-relative requirements JSON file. Execution requires supported verified project binding."},"objective":` + reviewObjectiveInputSchema + `,"roles":{"type":"array","maxItems":7,"uniqueItems":true,"items":{"enum":["logic","security","maintainability","product","documentation","testing","artist"]}},"expected_project_binding":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"}}}`
+	runReviewInputSchema       = `{"type":"object","additionalProperties":false,"required":["target"],"properties":{"target":{"oneOf":[{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"enum":["workspace","stage","head"]}}},{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"enum":["commit","diff"]},"value":{"type":"string","minLength":1,"maxLength":4096}}}]},"requirements_path":{"type":"string","minLength":1,"maxLength":4096,"description":"Project-relative requirements JSON file. Execution requires supported verified project binding."},"objective":` + reviewObjectiveInputSchema + `,"roles":{"type":"array","maxItems":7,"uniqueItems":true,"items":{"enum":["logic","security","maintainability","product","documentation","testing","artist"]}},"expected_project_binding":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"context_refs":{"type":"array","maxItems":14,"items":{"type":"string","maxLength":256,"pattern":"^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$"}}}}`
 	preflightReviewInputSchema = runReviewInputSchema
 )

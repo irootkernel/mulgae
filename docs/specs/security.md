@@ -140,9 +140,23 @@ echoed argument such as a run ID, cursor, or root; human detail stays on
 stderr. `run_ref`, `parent_run_ref`, and `project_ref` are Mulgae-owned
 identifiers computed from Mulgae IDs and are safe to show. `context_refs[]`
 elements are caller-supplied, unverified attribution hints (interface set
-§7.1) that appear only in observation success documents, and they stay empty
-until refs are recorded. Observation output must not be forwarded to a model;
-see [Context ref placement](contracts.md#context-ref-placement).
+§7.1) that appear only in observation success documents. They are the refs
+the run recorded at admission in its run manifest v7, composite run manifest
+v4, or runtime run status v5; earlier records give `[]`. Observation output
+must not be forwarded to a model; see
+[Context ref placement](contracts.md#context-ref-placement).
+
+Mulgae reads `AQUARIUM_CONTEXT` and removes it from its own process
+environment at start, before any other work and for every command, so no
+provider, Git, Haepari, or other child process inherits it. Caller refs appear
+only in observation success documents; native JSON, human output, MCP results,
+request echoes, exports, error documents, stderr, and other diagnostic text
+never carry them. Among the diagnostic files, only the runtime run status v5
+stores them. In-process values that hold refs or the ambient value print as
+`aq:<redacted>` (one ref), `context_refs(N)` (a ref list, by count only), or
+`ambient_context(<redacted>)` under every formatting verb and refuse JSON
+marshalling, so a log or error cannot carry them by accident. See
+[Review context refs](contracts.md#review-context-refs).
 
 ## Provider isolation
 

@@ -140,6 +140,9 @@ type Dependencies struct {
 	// ToolVersion is the executable version that observation documents carry
 	// as tool_version.
 	ToolVersion string
+	// AmbientContext is the ambient caller context process entry captured for
+	// a review invocation; the zero value is unset.
+	AmbientContext AmbientContext
 }
 
 // Application is the executable foundation command surface. It owns no mutable
@@ -177,6 +180,7 @@ type Application struct {
 	renderer                *cli.EnvelopeRenderer
 	handlers                map[app.CommandName]applicationCommandHandler
 	toolVersion             string
+	ambient                 AmbientContext
 }
 
 // Result is the complete process projection of one invocation. Stdout and
@@ -356,6 +360,7 @@ func newApplication(
 		renderer:                renderer,
 		handlers:                cloneApplicationHandlers(handlers),
 		toolVersion:             dependencies.ToolVersion,
+		ambient:                 dependencies.AmbientContext,
 	}
 	return application, nil
 }
@@ -446,7 +451,7 @@ func preFreezeObservation(selected bool, argv []string, result Result, code stri
 	return result
 }
 
-func (application *Application) run(ctx context.Context, argv []string, canonicalDefaultRoot string, selected bool) Result {
+func (application *Application) run(ctx context.Context, argv []string, canonicalDefaultRoot string, selected bool) (final Result) {
 	if application == nil || application.renderer == nil {
 		return errorResult(app.ExitCodeInternal, "mulgae: application is unavailable")
 	}
@@ -472,6 +477,10 @@ func (application *Application) run(ctx context.Context, argv []string, canonica
 		}
 		if code, ok := reviewrun.GuardReason(err); ok {
 			return errorResult(app.ExitCodeUsage, "mulgae: "+code)
+		}
+		var refused *contextRefUsageError
+		if errors.As(err, &refused) {
+			return errorResult(app.ExitCodeUsage, "mulgae: "+refused.Error())
 		}
 		if errors.Is(err, ErrUsage) {
 			if rejectedInitJSONIntent(argv) {
@@ -501,6 +510,12 @@ func (application *Application) run(ctx context.Context, argv []string, canonica
 			result = preFreezeObservation(selected, argv, result, failure.code)
 		}
 		return result
+	}
+	// From here a non-preflight review owns the ambient context: it merges
+	// the ambient refs after its explicit refs, and every result it returns
+	// carries the one diagnostic line a fault produces.
+	if line := application.mergeAmbientContext(&invocation); line != "" {
+		defer func() { final = withLeadingDiagnostic(final, line) }()
 	}
 	if invocation.FutureMilestone() {
 		return errorResult(app.ExitCodeUsage, "mulgae: command is unavailable in this foundation milestone")
@@ -535,6 +550,26 @@ func (application *Application) run(ctx context.Context, argv []string, canonica
 		return application.renderFailure(ctx, invocation, execution)
 	}
 	return application.renderSuccess(ctx, invocation, execution)
+}
+
+// mergeAmbientContext decodes the captured ambient context once for a
+// non-preflight review, ordinary or resume, and gives the invocation the
+// merged refs. It returns the diagnostic line of a fault, or "".
+func (application *Application) mergeAmbientContext(invocation *Invocation) string {
+	request, ok := invocation.Review()
+	if invocation.Command() != app.CommandReview || !ok || request.Preflight() {
+		return ""
+	}
+	merged, line := application.ambient.mergeAmbientContext(request.ContextRefs())
+	request = request.WithContextRefs(merged)
+	invocation.review = &request
+	return line
+}
+
+// withLeadingDiagnostic puts one diagnostic line before a result's stderr.
+func withLeadingDiagnostic(result Result, line string) Result {
+	result.stderr = append([]byte(line+"\n"), result.stderr...)
+	return result
 }
 
 // admitExplicitProjectRoot accepts a read command's --project-root only when it

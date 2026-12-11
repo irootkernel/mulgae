@@ -34,6 +34,7 @@ Draft 2020-12 and a canonical
 | `mulgae-composite-run-manifest.v1` | `../examples/composite-run-manifest.v1.valid.json` |
 | `mulgae-composite-run-manifest.v2` | `../examples/composite-run-manifest.v2.valid.json` |
 | `mulgae-composite-run-manifest.v3` | `../examples/composite-run-manifest.v3.valid.json` |
+| `mulgae-composite-run-manifest.v4` | `../examples/composite-run-manifest.v4.valid.json` |
 | `mulgae-composite-support.v1` | `../examples/composite-support.v1.valid.json` |
 | `mulgae-doctor-result.v2` | `../examples/doctor-result.v2.valid.json` |
 | `mulgae-doctor-result.v3` | `../examples/doctor-result.v3.valid.json` |
@@ -95,11 +96,13 @@ Draft 2020-12 and a canonical
 | `mulgae-run-manifest.v5` | `../examples/run-manifest.v5.valid.json` |
 | `mulgae-review-artifact.v6` | `../examples/review-artifact.v6.valid.json` |
 | `mulgae-run-manifest.v6` | `../examples/run-manifest.v6.valid.json` |
+| `mulgae-run-manifest.v7` | `../examples/run-manifest.v7.valid.json` |
 | `mulgae-run-support-index.v5` | `../examples/run-support-index.v5.valid.json` |
 | `mulgae-run-support-index.v6` | `../examples/run-support-index.v6.valid.json` |
 | `mulgae-selective-recovery.v1` | `../examples/selective-recovery.v1.valid.json` |
 | `mulgae-selective-recovery.v2` | `../examples/selective-recovery.v2.valid.json` |
 | `mulgae-runtime-run-status.v4` | `../examples/runtime-run-status.v4.valid.json` |
+| `mulgae-runtime-run-status.v5` | `../examples/runtime-run-status.v5.valid.json` |
 | `mulgae-run-support-index.v4` | `../examples/run-support-index.v4.valid.json` |
 | `mulgae-command-result.v23` | `../examples/command-result.v23.valid.json` |
 | `mulgae-review-preflight.v11` | `../examples/review-preflight.v11.valid.json` |

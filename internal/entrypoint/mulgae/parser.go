@@ -695,6 +695,10 @@ func reviewOptionGrammar() map[string]bool {
 }
 
 func parseResumeReview(arguments []string) (ReviewRequest, error) {
+	arguments, refs, err := extractContextRefs(arguments)
+	if err != nil {
+		return ReviewRequest{}, err
+	}
 	positionals, options, err := parseOptions(arguments, reviewOptionGrammar())
 	if err != nil {
 		return ReviewRequest{}, err
@@ -702,16 +706,62 @@ func parseResumeReview(arguments []string) (ReviewRequest, error) {
 	if len(positionals) != 0 {
 		return ReviewRequest{}, usageError("review accepts no positional arguments")
 	}
-	return parseResumeOptions(options)
+	return parseResumeOptions(options, refs)
 }
 
-func parseResumeOptions(options map[string]string) (ReviewRequest, error) {
+// contextRefUsageError is an explicit --context-ref admission failure. Its
+// usage line names only the 1-based position and the reason, never the value.
+type contextRefUsageError struct {
+	position int
+	reason   domain.ContextRefReason
+}
+
+func (err *contextRefUsageError) Error() string {
+	return fmt.Sprintf("invalid context ref at position %d: %s", err.position, err.reason)
+}
+
+func (err *contextRefUsageError) Unwrap() error { return ErrUsage }
+
+// extractContextRefs takes every --context-ref VALUE pair out of a review's
+// arguments in order and admits the values as explicit refs. The remaining
+// arguments keep their order for parseOptions.
+func extractContextRefs(arguments []string) ([]string, domain.ConstrainedContextRefs, error) {
+	remaining := make([]string, 0, len(arguments))
+	var values []domain.ExplicitContextRef
+	for index := 0; index < len(arguments); index++ {
+		if arguments[index] != "--context-ref" {
+			remaining = append(remaining, arguments[index])
+			continue
+		}
+		if index+1 == len(arguments) || strings.HasPrefix(arguments[index+1], "--") {
+			return nil, domain.ConstrainedContextRefs{}, usageError("flag value is missing")
+		}
+		values = append(values, domain.ExplicitContextRef{Value: arguments[index+1]})
+		index++
+	}
+	refs, err := domain.AdmitExplicitContextRefs(values)
+	if err != nil {
+		var refused *domain.ContextRefAdmissionError
+		if errors.As(err, &refused) {
+			return nil, domain.ConstrainedContextRefs{}, &contextRefUsageError{position: refused.Position, reason: refused.Reason}
+		}
+		return nil, domain.ConstrainedContextRefs{}, fmt.Errorf("%w: %w", ErrUsage, err)
+	}
+	return remaining, refs, nil
+}
+
+// parseResumeOptions builds a resume request. A preflight validates refs and
+// records none.
+func parseResumeOptions(options map[string]string, refs domain.ConstrainedContextRefs) (ReviewRequest, error) {
 	_, preflight := options["--preflight"]
 	if _, session := options["--session"]; session {
 		return ReviewRequest{}, usageError("review --resume-run cannot import a session")
 	}
 	var err error
 	input := reviewrun.ResumeRequestInput{ParentRunID: options["--resume-run"], Preflight: preflight}
+	if !preflight {
+		input.ContextRefs = refs
+	}
 	for _, flag := range []string{"--workspace", "--stage", "--head", "--diff", "--commit"} {
 		if _, found := options[flag]; found {
 			input.TargetSupplied = true
@@ -750,6 +800,10 @@ func parseResumeOptions(options map[string]string) (ReviewRequest, error) {
 }
 
 func parseReview(arguments []string, requestID string) (Invocation, error) {
+	arguments, refs, err := extractContextRefs(arguments)
+	if err != nil {
+		return Invocation{}, err
+	}
 	positionals, options, err := parseOptions(arguments, reviewOptionGrammar())
 	if err != nil {
 		return Invocation{}, err
@@ -758,7 +812,7 @@ func parseReview(arguments []string, requestID string) (Invocation, error) {
 		return Invocation{}, usageError("review accepts no positional arguments")
 	}
 	if id, resume := options["--resume-run"]; resume {
-		request, err := parseResumeOptions(options)
+		request, err := parseResumeOptions(options, refs)
 		if err != nil {
 			return Invocation{}, fmt.Errorf("%w: %w", ErrUsage, err)
 		}
@@ -836,6 +890,9 @@ func parseReview(arguments []string, requestID string) (Invocation, error) {
 		request.sessionID, request.hasSessionID = session.String(), true
 	}
 	_, request.preflight = options["--preflight"]
+	if !request.preflight {
+		request.contextRefs = refs
+	}
 	request.expectedProjectBinding = options["--expected-project-binding"]
 	binding, hasBinding := options["--expected-project-binding"]
 	if hasBinding {

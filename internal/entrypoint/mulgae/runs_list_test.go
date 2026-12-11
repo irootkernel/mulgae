@@ -56,8 +56,8 @@ func TestParseRunsGrammar(t *testing.T) {
 		if hasCursor != (test.cursor != nil) || (test.cursor != nil && cursor != *test.cursor) {
 			t.Fatalf("Parse(%q) cursor = %q %t", test.arguments, cursor, hasCursor)
 		}
-		if request.ContextRef().String() != test.ref {
-			t.Fatalf("Parse(%q) context ref = %q", test.arguments, request.ContextRef().String())
+		if request.ContextRef().RawValue() != test.ref {
+			t.Fatalf("Parse(%q) context ref = %q", test.arguments, request.ContextRef().RawValue())
 		}
 		if root, explicit := invocation.ExplicitProjectRoot(); explicit != (test.root != "") || root != test.root {
 			t.Fatalf("Parse(%q) explicit root = %q %t", test.arguments, root, explicit)

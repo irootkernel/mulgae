@@ -182,6 +182,27 @@ separate same-user observer may read at the §6.8 cadence.
   Dropping the member was rejected, because the status allowlist expects it.
   A new command-result version was rejected, because it would change every
   command's bytes.
+- **Stored-record digests.** Accepted by the Initiative CO's delegated CO on
+  2026-12-11 under delegated plan-settlement authority. Refs stay out of every
+  source, target, prompt, fingerprint, recovery-eligibility, lock, and revision
+  identity, but the digests that bind a stored record change with its refs: the
+  manifest digest, the publication receipt, the validated and live-composite
+  candidate digests, the recovery journal and resume-pin digests, receipts that
+  bind a ref-bearing manifest, and the export digests, together with the digest
+  of every stored record of the same run that holds one of those values (the
+  store epoch record and, in a resume from a parent whose refs differ, the
+  child's composite review, support members and index, validation final
+  candidate, journal, publication status, and origin parent `manifest_sha256`).
+  These digests bind one stored record of one run. They are never cross-request
+  idempotency or deduplication keys, and the first recorded value wins on
+  restart and recovery. Excluding refs from the record digests was rejected,
+  because the digests must cover every stored byte to detect tampering.
+- **Non-committed run attribution.** Accepted by the same CO on 2026-12-11. A
+  run whose publication has not committed takes its refs, anchors, and parent
+  from its companion runtime run status v5. That status records all three at
+  admission from the same request and target, and the listing, `status`, and
+  `inspect` must agree. Taking only the refs from the companion was rejected,
+  because it would mix sources on one row.
 
 ## Interpretations of §7.5
 
@@ -189,8 +210,12 @@ separate same-user observer may read at the §6.8 cadence.
   rejected.
 - **I2.** The 14-ref explicit bound counts refs as given, before duplicates are
   removed.
+- **I3.** A duplicate top-level `v` or `refs` member makes `AQUARIUM_CONTEXT`
+  invalid JSON (`invalid_json`). A duplicate unknown member is ignored.
+- **I4.** The explicit bound is checked before any element: 15 elements report
+  position 15 `too_many` even when an earlier element is invalid.
 
-Both are clarification candidates for the interface set.
+All four are clarification candidates for the interface set.
 
 ## Rejected alternatives
 
@@ -230,12 +255,15 @@ Both are clarification candidates for the interface set.
 - Observation documents can carry caller-supplied refs. Agent-facing
   documentation directs agents to `--output json` and MCP, and states that
   observation output must not be forwarded to a model.
+- Redaction splits ref checks: new refs from the CLI, MCP, the ambient
+  variable, and the `runs list` filter must pass Mulgae's redaction unchanged,
+  while stored refs are read with the grammar check only and stay readable.
 - The EPIC-021 closeout reports these points to the interface-set owner:
   - The observation `data` is the native result plus declared members, and an
     empty native `next_cursor` becomes null. §2.3 says "the same result object".
   - Mulgae's closed `version --json` document carries the handshake.
   - Workspace `head_oid` is null.
-  - Interpretations I1 and I2.
+  - Interpretations I1 through I4.
   - Gul's consumer draft expects different `read-finding` and `read-report`
     member names, a non-null `run_state`, and row-level `reasons`.
 

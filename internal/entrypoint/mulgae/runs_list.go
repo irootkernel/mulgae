@@ -64,7 +64,9 @@ func parseRuns(arguments []string, requestID string) (Invocation, error) {
 	}
 	request.cursor, request.hasCursor = options["--cursor"]
 	if raw, present := options["--context-ref"]; present {
-		ref, refErr := domain.ParseContextRef(raw)
+		// The filter is admitted like an explicit review ref: a ref that
+		// export redaction would alter is a usage failure.
+		ref, refErr := domain.AdmitContextRef(raw)
 		if refErr != nil {
 			return Invocation{}, usageError("runs context ref is not a valid ref")
 		}

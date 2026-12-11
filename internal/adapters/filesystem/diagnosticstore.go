@@ -148,6 +148,14 @@ type runtimeDiagnosticRunStatusWire struct {
 	DiagnosticOnly       bool                          `json:"diagnostic_only"`
 	PublicationAuthority bool                          `json:"publication_authority"`
 	DiagnosticSummary    *runtimeDiagnosticSummaryWire `json:"diagnostic_summary,omitempty"`
+	// The v5 admission members. They are raw so a reader can tell an absent
+	// member from null; v5 requires all six and earlier versions carry none.
+	ContextRefs json.RawMessage `json:"context_refs,omitempty"`
+	ParentRunID json.RawMessage `json:"parent_run_id,omitempty"`
+	Scope       json.RawMessage `json:"scope,omitempty"`
+	BaseOID     json.RawMessage `json:"base_oid,omitempty"`
+	HeadOID     json.RawMessage `json:"head_oid,omitempty"`
+	HeadState   json.RawMessage `json:"head_state,omitempty"`
 }
 
 type runtimeDiagnosticSummaryWire struct {
@@ -163,11 +171,107 @@ type runtimeDiagnosticSummaryWire struct {
 }
 
 func acceptedDiagnosticRunStatusSchema(version string) bool {
-	return version == ports.RuntimeDiagnosticRunStatusSchema || version == "mulgae-runtime-run-status.v3" || version == "mulgae-runtime-run-status.v2"
+	return version == ports.RuntimeDiagnosticRunStatusSchema || version == ports.RuntimeDiagnosticRunStatusSchemaV4 || version == "mulgae-runtime-run-status.v3" || version == "mulgae-runtime-run-status.v2"
+}
+
+// decodeRunStatusAdmission reads the admission members of one decoded run
+// status for every reader. v5 requires all six members; v2 through v4 carry
+// none and read as the unknown admission. A stored ref is read by grammar
+// only, so a ref that today's redaction would alter stays readable.
+func decodeRunStatusAdmission(wire runtimeDiagnosticRunStatusWire) (ports.RuntimeDiagnosticAdmission, error) {
+	members := []json.RawMessage{wire.ContextRefs, wire.ParentRunID, wire.Scope, wire.BaseOID, wire.HeadOID, wire.HeadState}
+	if wire.SchemaVersion != ports.RuntimeDiagnosticRunStatusSchema {
+		for _, member := range members {
+			if member != nil {
+				return ports.RuntimeDiagnosticAdmission{}, errors.New("run status before v5 contains admission members")
+			}
+		}
+		return ports.UnknownRunAdmission(), nil
+	}
+	for _, member := range members {
+		if member == nil {
+			return ports.RuntimeDiagnosticAdmission{}, errors.New("run status v5 lacks an admission member")
+		}
+	}
+	var values []string
+	if string(wire.ContextRefs) == "null" || json.Unmarshal(wire.ContextRefs, &values) != nil {
+		return ports.RuntimeDiagnosticAdmission{}, errors.New("invalid run status context refs")
+	}
+	refs, err := domain.ParseContextRefs(values)
+	if err != nil {
+		return ports.RuntimeDiagnosticAdmission{}, errors.New("invalid run status context refs")
+	}
+	admission := ports.RuntimeDiagnosticAdmission{ContextRefs: refs}
+	parent, err := optionalStatusString(wire.ParentRunID)
+	if err != nil {
+		return ports.RuntimeDiagnosticAdmission{}, errors.New("invalid run status parent run ID")
+	}
+	if parent != nil {
+		id, err := domain.ParseRunID(*parent)
+		if err != nil {
+			return ports.RuntimeDiagnosticAdmission{}, errors.New("invalid run status parent run ID")
+		}
+		admission.ParentRunID = &id
+	}
+	for _, member := range []struct {
+		raw    json.RawMessage
+		target **string
+	}{{wire.Scope, &admission.Anchors.Scope}, {wire.BaseOID, &admission.Anchors.BaseOID}, {wire.HeadOID, &admission.Anchors.HeadOID}} {
+		if *member.target, err = optionalStatusString(member.raw); err != nil {
+			return ports.RuntimeDiagnosticAdmission{}, errors.New("invalid run status target anchors")
+		}
+	}
+	if string(wire.HeadState) == "null" || json.Unmarshal(wire.HeadState, &admission.Anchors.HeadState) != nil {
+		return ports.RuntimeDiagnosticAdmission{}, errors.New("invalid run status head state")
+	}
+	if err := admission.Validate(); err != nil {
+		return ports.RuntimeDiagnosticAdmission{}, err
+	}
+	return admission, nil
+}
+
+func optionalStatusString(raw json.RawMessage) (*string, error) {
+	if string(raw) == "null" {
+		return nil, nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, err
+	}
+	return &value, nil
+}
+
+// encodeRunStatusAdmission writes the six v5 admission members.
+func encodeRunStatusAdmission(wire *runtimeDiagnosticRunStatusWire, admission ports.RuntimeDiagnosticAdmission) error {
+	optional := func(value *string) any {
+		if value == nil {
+			return nil
+		}
+		return *value
+	}
+	var parent any
+	if admission.ParentRunID != nil {
+		parent = admission.ParentRunID.String()
+	}
+	for _, member := range []struct {
+		target *json.RawMessage
+		value  any
+	}{
+		{&wire.ContextRefs, admission.ContextRefs.RawValues()}, {&wire.ParentRunID, parent},
+		{&wire.Scope, optional(admission.Anchors.Scope)}, {&wire.BaseOID, optional(admission.Anchors.BaseOID)},
+		{&wire.HeadOID, optional(admission.Anchors.HeadOID)}, {&wire.HeadState, admission.Anchors.HeadState},
+	} {
+		encoded, err := json.Marshal(member.value)
+		if err != nil {
+			return err
+		}
+		*member.target = encoded
+	}
+	return nil
 }
 
 func diagnosticRoleFailures(wire runtimeDiagnosticRunStatusWire) ([]domain.RoleFailure, error) {
-	if wire.SchemaVersion != ports.RuntimeDiagnosticRunStatusSchema {
+	if wire.SchemaVersion != ports.RuntimeDiagnosticRunStatusSchema && wire.SchemaVersion != ports.RuntimeDiagnosticRunStatusSchemaV4 {
 		if wire.RoleFailures != nil {
 			return nil, errors.New("legacy run status contains role failures")
 		}
@@ -231,10 +335,12 @@ func encodeRuntimeDiagnosticRunStatus(status ports.RuntimeDiagnosticRunStatus) (
 }
 
 func encodeRuntimeDiagnosticRunStatusAtSequence(status ports.RuntimeDiagnosticRunStatus, lastSequence uint64) ([]byte, error) {
-	return encodeRuntimeDiagnosticRunStatusAt(status, lastSequence, status.DroppedEvents())
+	return encodeRuntimeDiagnosticRunStatusAt(status, status.Admission(), lastSequence, status.DroppedEvents())
 }
 
-func encodeRuntimeDiagnosticRunStatusAt(status ports.RuntimeDiagnosticRunStatus, lastSequence, droppedEvents uint64) ([]byte, error) {
+// encodeRuntimeDiagnosticRunStatusAt writes status with admission, the
+// admission the store opened the run with.
+func encodeRuntimeDiagnosticRunStatusAt(status ports.RuntimeDiagnosticRunStatus, admission ports.RuntimeDiagnosticAdmission, lastSequence, droppedEvents uint64) ([]byte, error) {
 	total, completed, failed := status.RolePathCounts()
 	completedAt, hasCompletedAt := status.CompletedAt()
 	p2, hasP2 := status.P2URI()
@@ -253,6 +359,9 @@ func encodeRuntimeDiagnosticRunStatusAt(status ports.RuntimeDiagnosticRunStatus,
 	}
 	if summary, ok := status.DiagnosticSummary(); ok {
 		wire.DiagnosticSummary = encodeRuntimeDiagnosticSummary(summary)
+	}
+	if err := encodeRunStatusAdmission(&wire, admission); err != nil {
+		return nil, err
 	}
 	return marshalDiagnosticStatus(wire)
 }

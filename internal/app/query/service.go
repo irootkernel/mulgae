@@ -747,7 +747,7 @@ func (service *Service) statusWithin(ctx context.Context, context *readContext, 
 		}
 		status.recordedInspection = &receipt
 	}
-	status.anchors, status.parentRunID = committedRunFacts(review)
+	status.anchors, status.parentRunID, status.contextRefs = committedRunFacts(review)
 	status.hasAnchors = true
 	return status, nil
 }
@@ -902,6 +902,12 @@ func (service *Service) buildSnapshotReview(
 	if err := json.Unmarshal(finalBytes, &schemaEnvelope); err != nil {
 		return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "final review envelope decode failed", err)
 	}
+	var manifestEnvelope struct {
+		SchemaVersion string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(manifestBytes, &manifestEnvelope); err != nil {
+		return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "run manifest envelope decode failed", err)
+	}
 	finalSchema, manifestSchema := finalReviewSchemaAsset, runManifestSchemaAsset
 	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV2 {
 		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV2Schema)
@@ -918,10 +924,16 @@ func (service *Service) buildSnapshotReview(
 	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV6 {
 		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV6Schema)
 		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV6Schema)
+		if manifestEnvelope.SchemaVersion == artifactwire.RunManifestV7 {
+			manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV7Schema)
+		}
 	}
 	if schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
 		finalSchema = requiredSchemaAsset(artifactwire.CompositeReviewArtifactV3Schema)
 		manifestSchema = requiredSchemaAsset(artifactwire.CompositeRunManifestV3Schema)
+		if manifestEnvelope.SchemaVersion == artifactwire.CompositeRunManifestV4 {
+			manifestSchema = requiredSchemaAsset(artifactwire.CompositeRunManifestV4Schema)
+		}
 	}
 	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV5 {
 		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV5Schema)
@@ -1026,6 +1038,10 @@ func buildCommittedReview(
 	live := artifactwire.LiveReviewFormat(final.SchemaVersion) || liveComposite
 	if live && !liveComposite && !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) || !live && (final.SchemaVersion != sourceLineageVersion(artifactwire.ReviewArtifactV1, final.ImmutableLineage.SourceRecoveryManifestSHA256) || manifest.SchemaVersion != sourceLineageVersion(artifactwire.RunManifestV1, manifest.ImmutableLineage.SourceRecoveryManifestSHA256)) {
 		return CommittedReview{}, fmt.Errorf("schema version does not match committed contract")
+	}
+	contextRefs, err := manifestContextRefs(manifest)
+	if err != nil {
+		return CommittedReview{}, err
 	}
 	sessionID, err := domain.ParseSessionID(final.SessionID)
 	if err != nil || sessionID != run.SessionID() {
@@ -1245,6 +1261,7 @@ func buildCommittedReview(
 		return CommittedReview{}, err
 	}
 	return CommittedReview{
+		contextRefs:  contextRefs,
 		roleFailures: roleFailures, liveSource: source, liveComposition: final.LiveComposition,
 		sessionID: sessionID, runID: runID, reviewID: reviewID, runType: domain.RunType(final.RunType), runState: domain.RunState(manifest.State),
 		finalPath: finalIdentity.Path(), finalSHA256: finalIdentity.SHA256(),

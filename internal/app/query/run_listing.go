@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/irootkernel/mulgae/internal/app/recovery"
+	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -26,61 +27,31 @@ type RunListing struct {
 	Anchors     RunAnchors
 	// ParentRunID is a live composite's immediate parent, or nil.
 	ParentRunID *domain.RunID
+	// ContextRefs are the caller refs a committed manifest records.
+	ContextRefs domain.ConstrainedContextRefs
 }
 
 // RunAnchors are the target anchors of one row. Nil members are unknown.
-type RunAnchors struct {
-	Scope     *string
-	BaseOID   *string
-	HeadOID   *string
-	HeadState string
-}
+type RunAnchors = ports.RunAnchors
 
 // Head states of the target anchors.
 const (
-	HeadStateResolved      = "resolved"
-	HeadStateUnborn        = "unborn"
-	HeadStateNotApplicable = "not_applicable"
-	HeadStateUnknown       = "unknown"
+	HeadStateResolved      = ports.HeadStateResolved
+	HeadStateUnborn        = ports.HeadStateUnborn
+	HeadStateNotApplicable = ports.HeadStateNotApplicable
+	HeadStateUnknown       = ports.HeadStateUnknown
 )
 
 // UnknownRunAnchors is the projection of a record without a verified live
 // source: a captured-era run, a noncommitted publication, or runtime status v2
 // through v4.
-func UnknownRunAnchors() RunAnchors { return RunAnchors{HeadState: HeadStateUnknown} }
+func UnknownRunAnchors() RunAnchors { return ports.UnknownRunAnchors() }
 
 // ProjectRunAnchors maps a verified live-source target to anchors. A stage run
 // records admission HEAD as its base; the anchor reports it as head_oid
 // context and leaves base_oid null.
 func ProjectRunAnchors(target ports.LiveSourceTarget) RunAnchors {
-	scope := target.Selector().Scope()
-	if !scope.Valid() {
-		return UnknownRunAnchors()
-	}
-	name := string(scope)
-	anchors := RunAnchors{Scope: &name, HeadState: HeadStateResolved}
-	oid := func(id ports.GitObjectID) *string {
-		value := id.String()
-		return &value
-	}
-	switch scope {
-	case domain.LiveSourceWorkspace:
-		anchors.HeadState = HeadStateNotApplicable
-	case domain.LiveSourceStage:
-		if target.EmptyBase() || !target.Base().Valid() {
-			anchors.HeadState = HeadStateUnborn
-		} else {
-			anchors.HeadOID = oid(target.Base())
-		}
-	case domain.LiveSourceHead:
-		anchors.HeadOID = oid(target.Head())
-	case domain.LiveSourceCommit, domain.LiveSourceDiff:
-		anchors.HeadOID = oid(target.Head())
-		if !target.EmptyBase() && target.Base().Valid() {
-			anchors.BaseOID = oid(target.Base())
-		}
-	}
-	return anchors
+	return ports.ProjectRunAnchors(target)
 }
 
 // WithStore returns a service over store with the same validator and read
@@ -160,6 +131,7 @@ func (listing *RunListing) fromCommittedReview(review CommittedReview) {
 	if parent := liveCompositeParent(review); parent != nil {
 		listing.ParentRunID = parent
 	}
+	listing.ContextRefs = review.contextRefs
 }
 
 // liveSourceAnchors projects the anchors of a review with a recorded live source.
@@ -185,11 +157,29 @@ func liveCompositeParent(review CommittedReview) *domain.RunID {
 
 // committedRunFacts returns the declared facts of one verified committed
 // review as the runs listing projects them: unknown anchors without a recorded
-// live source, and a parent only for a live composite.
-func committedRunFacts(review CommittedReview) (RunAnchors, *domain.RunID) {
+// live source, a parent only for a live composite, and the refs the manifest
+// records.
+func committedRunFacts(review CommittedReview) (RunAnchors, *domain.RunID, domain.ConstrainedContextRefs) {
 	anchors, recorded := liveSourceAnchors(review)
 	if !recorded {
 		anchors = UnknownRunAnchors()
 	}
-	return anchors, liveCompositeParent(review)
+	return anchors, liveCompositeParent(review), review.contextRefs
+}
+
+// manifestContextRefs reads the refs a manifest records: required in run
+// manifest v7 and composite run manifest v4, absent from every earlier
+// version, and read by grammar only.
+func manifestContextRefs(manifest manifestDTO) (domain.ConstrainedContextRefs, error) {
+	if artifactwire.ManifestHasContextRefs(manifest.SchemaVersion) != (manifest.ContextRefs != nil) {
+		return domain.ConstrainedContextRefs{}, errors.New("manifest context refs do not match its version")
+	}
+	if manifest.ContextRefs == nil {
+		return domain.ConstrainedContextRefs{}, nil
+	}
+	refs, err := domain.ParseContextRefs(*manifest.ContextRefs)
+	if err != nil {
+		return domain.ConstrainedContextRefs{}, errors.New("manifest context refs are invalid")
+	}
+	return refs, nil
 }

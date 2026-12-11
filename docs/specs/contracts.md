@@ -71,7 +71,9 @@ The stable composition failure reasons are `composite_target_mismatch`,
 `composite_publication_incomplete`.
 
 Current live-source roots use `mulgae-review-artifact.v6`,
-`mulgae-run-manifest.v6`, and `mulgae-run-support-index.v5`. The earlier
+`mulgae-run-manifest.v7`, and `mulgae-run-support-index.v5`. Manifest v7 is
+v6 plus the required `context_refs` member. Review artifact v6 pairs with
+manifest v6 or v7, and `mulgae-run-manifest.v6` stays readable. The earlier
 ordinary formats remain readable with their original support bindings. The `source_identity_sha256` binds the
 canonical selector and resolved Git operands, never mutable file contents or a
 candidate inventory. They omit captured `content_sha256`, snapshot provenance,
@@ -118,8 +120,9 @@ authority, every collaborator on a project must run a Mulgae at least as new as
 the release that last wrote that file. Earlier config versions are rejected
 rather than migrated automatically.
 
-Ordinary live producers write matching `mulgae-review-artifact.v6` and
-`mulgae-run-manifest.v6` documents. The manifest's `qualification_blocks`
+Ordinary live producers write `mulgae-review-artifact.v6` with
+`mulgae-run-manifest.v7`; a v6 manifest written by an earlier release stays a
+valid pair for review artifact v6. The manifest's `qualification_blocks`
 matches the final's `qualification_blocked` outcomes. Each block identifies
 the configured role/provider and typed failure. It carries no attempt or
 report and counts toward incomplete coverage. If qualification blocked a
@@ -346,6 +349,10 @@ documented predecessors needed for backward reads. Every schema has one paired
 valid example. The catalog covers command, doctor, and MCP tool results,
 observation documents and the version handshake, provider/platform evidence, provider review values, repair and validation
 values, run/final artifacts, clean/export values, and the embedded file catalog.
+Runs are written with `mulgae-run-manifest.v7`,
+`mulgae-composite-run-manifest.v4`, and `mulgae-runtime-run-status.v5`, which
+add the recorded [context refs](#review-context-refs); their predecessors v6,
+v3, and v4 stay in the catalog for reads.
 `mulgae-mcp-tool-result.v1` is the common structured
 content envelope for MCP tools. It binds a Mulgae-issued request identity and
 tool name to `success`, `request_changes`, or a typed `error` outcome. The
@@ -442,7 +449,10 @@ The ten tools are `preflight_review`, `run_review`, `start_review`,
 `await_review`, `cancel_review`, `list_runs`, `get_context`, `get_run`,
 `inspect_review`, and `list_findings`. Review targets are workspace, stage,
 head, commit, or diff. Stdio is reserved for JSON-RPC. `run_review` and
-`start_review` can publish a live composite using `resume_run_id`. Historical
+`start_review` can publish a live composite using `resume_run_id`.
+`preflight_review`, `run_review`, and `start_review` accept optional
+`context_refs` on both input branches, as described in
+[Review context refs](#review-context-refs). Historical
 `compose` and child-run selectors remain retired. Query, export, integrity,
 reconciliation, and cleanup readers still support historical composite and
 failed-recovery artifacts.
@@ -565,9 +575,12 @@ may change only explicitly allowed provider-owned paths.
 
 ## Artifact layout
 
-Ordinary live roots use artifact/manifest v6, support-index v5 and receipt v2.
+Ordinary live roots use artifact v6 with manifest v7, support-index v5 and
+receipt v2.
 [Live selective recovery](../architecture-decision-records/live-selective-composite-recovery.md)
-writes composite v3 with support-index v6 and receipt v3. Both use export v2.
+writes composite review v3 with composite manifest v4, support-index v6 and
+receipt v3. Both use export v2. Manifest v6 and composite manifest v3 stay
+readable in their pairs.
 These roots include `source/source.json`, verified excerpts and selected raster
 observations. They retain complete role reports and attempts without creating captured source
 manifests, copied execution trees or full-source replay archives. Source identity
@@ -881,14 +894,19 @@ Runtime event logs and diagnostic-only run status use the role-path vocabulary
 (`role_path_scheduled`, `role_path_started`,
 `role_path_completed`, `role_path_cancelled`, and `role_path_*` status counts).
 Current writers emit `mulgae-runtime-log.v4`,
-`mulgae-runtime-run-status.v4`, and `mulgae-runtime-invocation-status.v2`.
-Run status v4 records bounded `role_failures` in canonical role order and
-preserves the lexically sorted selected roster. Qualification rows have zero
-attempts. Run-status query and cleanup readers also accept legacy v2 and v3
-without those rows. They reject v1 documents and old lane-named fields with
-the typed unsupported-contract error. Run-status resume and write paths
-require v4. A durable P2 remains readable if deferred diagnostic finalization
-fails.
+`mulgae-runtime-run-status.v5`, and `mulgae-runtime-invocation-status.v2`.
+Run status v4 and v5 record bounded `role_failures` in canonical role order
+and preserve the lexically sorted selected roster. Qualification rows have
+zero attempts. Run status v5 adds the run's admission: `context_refs`,
+`parent_run_id`, and the anchors `scope`, `base_oid`, `head_oid`, and
+`head_state`, all required and fixed at open. Run-status query and cleanup
+readers accept v2 through v5; v2 and v3 carry no role failures, and v2
+through v4 carry no admission. They reject v1 documents and old lane-named
+fields with the typed unsupported-contract error. Run-status write and
+re-open paths require v5: re-opening an existing v4 status fails with the
+typed unsupported-contract error, and re-opening a v5 status with a different
+admission fails closed. A durable P2 remains readable if deferred diagnostic
+finalization fails.
 
 Ordinary `review` invocations create distinct root runs. Historical child and
 composite artifacts retain their immutable lineage, selected-role assignments,
@@ -1451,10 +1469,13 @@ without configuration, credentials, provider discovery, capture, or writes.
 published and diagnostic-only runs, newest first. `--limit` accepts 1 through
 100 and defaults to 20. `--context-ref` is given at most once. It must match
 `^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$`,
-the interface set's §7.1 grammar, within 256 bytes. A malformed limit or ref, an unknown or repeated flag, and a rejected
-`--project-root` are usage failures before any request is created: exit 2, the
-human usage message on stderr, and no command-result document. No output
-repeats the ref. `--project-root` follows
+the interface set's §7.1 grammar, within 256 bytes, and Mulgae's redaction must
+leave it unchanged. A malformed limit or ref, a ref that redaction would alter,
+an unknown or repeated flag, and a rejected `--project-root` are usage failures
+before any request is created: exit 2, the human usage message on stderr, and
+no command-result document. Under `--output aquarium-json` the same failures
+write exactly one `mulgae.error/v1` document with code
+`invalid_command_usage` and exit 2. No output repeats the ref. `--project-root` follows
 [Read-only project context](#read-only-project-context). The command needs only
 `PATH`, runs from any working directory, starts no provider or Haepari process,
 and writes nothing. MCP `list_runs` is unchanged.
@@ -1498,15 +1519,19 @@ never zero or `""`.
 | `run_type`, `selected_roles` | The verified review, or a verified recovery document; otherwise null | null; the recorded roles |
 | `started_at`, `completed_at` | The committed manifest's values when recorded; otherwise companion values | The recorded runtime values |
 | `updated_at`, `last_seq`, `role_path_*` | Companion values | The recorded runtime values |
-| `scope`, `base_oid`, `head_oid`, `head_state` | [Target anchors](#target-anchors) from a verified live source; otherwise null and `unknown` | null and `unknown` |
-| `parent_run_id`, `parent_run_ref` | A committed live composite's `live_composition.parent`; otherwise null | null |
+| `scope`, `base_oid`, `head_oid`, `head_state` | [Target anchors](#target-anchors) from a verified live source; for a publication that has not committed, the companion runtime run status v5; otherwise null and `unknown` | Runtime run status v5; v2 through v4 give null and `unknown` |
+| `parent_run_id`, `parent_run_ref` | A committed live composite's `live_composition.parent`; for a publication that has not committed, the companion v5 `parent_run_id`; otherwise null | v5 `parent_run_id`; v2 through v4 give null |
 
 Companion values come from the run's runtime status in the publication's own
 session. They are non-authoritative and listing-owned: `status` does not report
-them for a publication. When that status is absent, unreadable, a v1 record, or
-held by another session, the companion members are null and the row stays.
-Runtime run status v2 through v4 records no anchors or parent, so diagnostic
-rows report `unknown` and null until `TASK-114` adds them. A diagnostic
+them for a publication. The exception is a publication that has not committed:
+its `context_refs`, anchors, and parent come from the same companion v5 status,
+and `status` and `inspect` in observation mode report them from it too. When
+that status is absent, unreadable, a v1 record, or held by another session, the
+companion members are null and the row stays; the refs are `[]` and the
+anchors `unknown`. Runtime run status v5 records the refs, anchors, and parent
+at admission, so a diagnostic row reports them; v2 through v4 record none, and
+such rows report `[]`, `unknown`, and null. A diagnostic
 `run_state` is passed through: Mulgae records `running` at diagnostic open and
 `failed` or `cancelled` at a terminal transition.
 
@@ -1517,7 +1542,7 @@ rows report `unknown` and null until `TASK-114` adds them. A diagnostic
 - a run with a presence error under any session, two or more present
   publication records, or two or more diagnostic records;
 - a run directory with no record in either namespace, and a diagnostic run
-  directory without a readable v2 through v4 `status.json`;
+  directory without a readable v2 through v5 `status.json`;
 - a publication that fails its verified read: corrupt, verification failure,
   retired provider artifacts, directly or through a lineage source, and a live
   composite whose resume settlement is pending (see below).
@@ -1549,8 +1574,9 @@ an in-flight publication. As a result:
 
 **Paging.** Rows sort by `run_id` descending across both namespaces. With
 `--context-ref`, only rows whose recorded refs contain the value exactly are
-kept. No record version readable today records refs, so no row matches until
-`TASK-114`, and a non-matching filter reads every candidate. `next_cursor` is
+kept. Refs are recorded by manifest v7, composite manifest v4, and runtime run
+status v5; earlier records hold none and never match. A non-matching filter
+reads every candidate. `next_cursor` is
 the last row's keyset position when the page is full and a candidate remains;
 otherwise it is null. A run created during paging sorts first and appears only
 on a fresh first page; later pages neither repeat nor skip rows. A run whose
@@ -1654,7 +1680,10 @@ members, and tightens only the cursor and anchor rules below.
 The declared members of `status` and `inspect` equal the `runs list` row for
 the same run, and a workspace target carries null `base_oid` and `head_oid`.
 `context_refs` is an array of at most 16 unique refs in the §7.1 grammar,
-each at most 256 bytes. Every value is `[]` until `TASK-114` records refs.
+each at most 256 bytes. It holds the refs the run recorded at admission: a
+committed run's manifest v7 or composite manifest v4, otherwise the companion
+or diagnostic runtime run status v5. Earlier records give `[]`. See
+[Review context refs](#review-context-refs).
 
 **Source revision.** `findings`, `read-finding`, `read-report`, and a
 committed `review_inspected` use the publication receipt; a success without a
@@ -1750,6 +1779,131 @@ runtime initialization and argument checks, ends the process by signal with no
 document. A failed stdout write cannot carry a document, so Mulgae exits 10
 with its stderr line. A signal after the last check before the write leaves the
 completed success document and exit 0.
+
+## Review context refs
+
+A review can carry caller context refs: opaque `aq:` identifiers that tie the
+run to the caller's own records. Mulgae checks them, records them once at
+admission, and returns them only in observation documents.
+
+**Inputs.**
+
+- `review --context-ref REF`, repeatable, on an ordinary or resume review.
+  The flag needs a value; a missing value or one that starts with `--` is a
+  usage failure. Other commands reject it.
+- MCP `context_refs` on `run_review`, `start_review`, and `preflight_review`,
+  ordinary and resume: an array of strings. An absent member and `[]` give no
+  refs. `null` or a non-array value is an invalid argument.
+- `AQUARIUM_CONTEXT`, the CLI-only ambient variable described below.
+
+A preflight accepts and checks explicit refs and records nothing.
+
+**Admission.** At most 14 explicit refs are accepted. Positions are 1-based,
+and the count is checked first: the 15th element fails as `too_many` even when
+an earlier element is invalid. Each element must be a string that matches
+`^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$`
+within 256 bytes, and Mulgae's redaction must leave it unchanged. The
+reasons are `too_many`, `too_long`, `invalid_grammar`, `redaction_altered`,
+and, for MCP only, `not_a_string`. The first failing position is reported:
+
+| Surface | Failure |
+|---|---|
+| CLI | Exit 2 with `mulgae: invalid context ref at position N: REASON` and the usage hint on stderr, before any request is created |
+| MCP | `invalid_arguments` with the message `The tool arguments are invalid: context_refs item N: REASON.` |
+
+No failure repeats the ref. Explicit refs, the ambient decode, and the
+`runs list --context-ref` filter use this admission check. Stored refs are read
+with the grammar check only, so a stored ref that today's redaction would alter
+stays readable.
+
+**Ambient refs.** At process start Mulgae reads `AQUARIUM_CONTEXT` and removes
+it from its own environment for every command, so no child process inherits
+it. Only `review` keeps the value, and `mulgae mcp` never reads it. The value
+is decoded once, after argument parsing and project-root admission succeed,
+for a non-preflight review, ordinary or resume. It must be a JSON object of at
+most 4,096 bytes with `v` set to the integer 1 and a `refs` array. Unknown
+members are ignored; a duplicate `v` or `refs` member makes the value invalid
+JSON.
+
+The refs merge after the explicit refs, keep their order, and keep the first
+occurrence of a duplicate. The record holds at most 16 refs. An ambient
+element that is not a string, fails admission, or exceeds the record limit is
+dropped; a duplicate is not counted as dropped. The fault classes are:
+
+| Class | Cause | Dropped |
+|---|---|---|
+| `too_large` | More than 4,096 bytes | `all` |
+| `invalid_utf8` | Not valid UTF-8 | `all` |
+| `invalid_json` | Not one JSON value, including an empty value or a duplicate `v` or `refs` | `all` |
+| `invalid_shape` | Not an object, `v` not the integer 1, or `refs` missing or not an array | `all` |
+| `entries_dropped` | One or more elements dropped | The count |
+
+A fault writes exactly one line first on stderr:
+
+```text
+mulgae: warning: AQUARIUM_CONTEXT <class>; dropped <n|all>
+```
+
+The line is written on every exit of a review whose value was decoded,
+including handler failures, cancellation, and a missing context. The review's
+stdout and exit code are unchanged. No line is written for an argument parse
+failure, a rejected `--project-root`, `review --output aquarium-json`, a
+startup failure, the two exits before parsing (application unavailable, and
+request-ID creation failure, both exit 10), a failed standard-output write
+(exit 10, which writes `mulgae: standard output write failed` instead), a
+preflight, `mcp`, any other command, or a hidden mode.
+
+**Recording.** The admitted refs are fixed when the run opens. The run's
+runtime run status v5 records them with the run's parent and target anchors,
+and every status write repeats that admission. A committed ordinary run
+records them in `mulgae-run-manifest.v7`, and a resume composite in
+`mulgae-composite-run-manifest.v4`. A resume records its own refs, never its
+parent's. The parent stays outside `context_refs`, at
+`live_composition.parent` and v5 `parent_run_id`, unless the caller passes
+its ref explicitly.
+
+**Return.** Refs appear only in `--output aquarium-json` success documents:
+`runs list` rows, `status`, and `inspect`. Native JSON, human output, MCP
+results, request echoes, exports, error documents, stderr, and other
+diagnostic text never contain them. Among the diagnostic files, only the
+runtime run status v5 stores them (see Recording).
+`runs list --context-ref` filters on them.
+
+**Identity.** Refs never enter the source identity, the target digest, the
+project binding, a finding fingerprint, a prompt or packet, a selective-recovery
+document, resume preflight eligibility, the Haepari request key or payload
+digest, a computed observation revision, or a request echo. The digests that
+bind a stored record do change with its refs:
+
+1. the manifest SHA-256, including the final review's manifest binding and the
+   receipt's `manifest_sha256`;
+2. the publication receipt;
+3. the validated candidate digest, so a v7 manifest with `[]` also differs
+   from v6;
+4. the live-composite candidate digest;
+5. the journal and manifest `recovery_journal.validated_candidate_sha256`;
+6. the resume-pin reservation's manifest digest;
+7. receipts that bind a ref-bearing manifest: a child's parent and origin
+   receipts and the exported origin receipts of parent-carried findings when
+   the parent's refs differ, and the exported origin receipts of findings from
+   roles the resume ran, which carry the resume's own receipt;
+8. status `failed_run_recovery.manifest_sha256`;
+9. the export's `run.json` `schema_version`, `schemas.json`, `review.json`
+   manifest digest, the export manifest's
+   `immutable_source.run_manifest_ref.sha256`, member digests, and bundle
+   receipt.
+
+The change also reaches every stored record of the same run that holds one of
+these values, and the digest that binds that record: the store epoch record,
+and in a resume from a parent whose refs differ, the child's composite review,
+selective-recovery document, support origins and support index, validation
+final candidate, journal, publication status, and each origin's parent
+`manifest_sha256`. Those records hold no ref; only the values listed above
+change in them.
+
+These digests bind one stored record of one run. They are never cross-request
+idempotency or deduplication keys, and the first recorded value wins on
+restart and recovery.
 
 ## Preflight-bound review admission
 
@@ -2222,9 +2376,11 @@ anchor deliberately projects that HEAD to `head_oid` and leaves `base_oid`
 null. The workspace row follows a recorded settlement; see the
 [decision record](../architecture-decision-records/cockpit-observation-and-correlation.md#settlement-record).
 
-A published run takes its anchors from its recorded live-source target. A
-diagnostic row takes them from runtime run status v5: null with `head_state:
-unknown` until source admission, then set exactly once. A v2 through v4 status,
+A published run takes its anchors from its recorded live-source target. A run
+whose publication has not committed takes them from its companion runtime run
+status v5, as a diagnostic row does. A diagnostic row takes them from runtime
+run status v5: null with `head_state: unknown` until source admission, then
+set exactly once. A v2 through v4 status,
 a failure before admission, or a captured-era record that cannot be mapped
 reports `unknown`.
 
@@ -2483,9 +2639,10 @@ Refs are recorded once at admission, in run manifest v7 or composite run
 manifest v4 and in runtime run status v5. Restart, reconciliation, lock replay,
 and MCP replay keep the first recorded value. Runtime run status v5 records a
 selective resume's `parent_run_id` at admission; it is null for an ordinary run
-and never changes. A diagnostic-only resume row takes its parent from that
-member, a committed live composite takes it from `live_composition.parent`, and
-rows from v2 through v4 report null.
+and never changes. A diagnostic-only resume row, and a resume whose
+publication has not committed, take the parent from that member; a committed
+live composite takes it from `live_composition.parent`; and rows from v2
+through v4 report null.
 
 Refs never enter provider prompts or packets, `source_identity_sha256`, the
 target digest, `project_binding`, finding fingerprints, selective-recovery

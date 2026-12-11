@@ -1124,7 +1124,8 @@ func (application *Application) handleStatus(ctx context.Context, invocation Inv
 			return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureArtifact)}
 		}
 		if invocation.Observation() {
-			result.observation.declared = declaredObservationFacts(request.RunID(), appquery.UnknownRunAnchors(), nil)
+			admission := acquired.Diagnostic.Admission()
+			result.observation.declared = declaredObservationFacts(request.RunID(), admission.Anchors, admission.ParentRunID, admission.ContextRefs)
 		}
 		return result
 	}
@@ -1138,7 +1139,7 @@ func (application *Application) handleStatus(ctx context.Context, invocation Inv
 		return execution{failure: executionFailureFor(invocation.Command(), err, domain.FailureArtifact)}
 	}
 	if invocation.Observation() {
-		result.observation.declared = declaredObservationFacts(request.RunID(), status.Anchors, status.ParentRunID)
+		result.observation.declared = declaredObservationFacts(request.RunID(), status.Anchors, status.ParentRunID, status.ContextRefs)
 		result.observation.receipt = binding.revision(status)
 	}
 	return result

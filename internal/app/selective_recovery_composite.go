@@ -216,7 +216,7 @@ func ValidateLiveCompositeSupport(
 	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 		return zero, err
 	}
-	if final.SchemaVersion != artifactwire.CompositeReviewArtifactV3 || manifest.SchemaVersion != artifactwire.CompositeRunManifestV3 ||
+	if !artifactwire.LiveCompositePair(final.SchemaVersion, manifest.SchemaVersion) ||
 		final.SessionID != run.SessionID().String() || final.RunID != run.RunID().String() || manifest.SessionID != final.SessionID ||
 		manifest.RunID != final.RunID || !reflect.DeepEqual(final.Composition, manifest.Composition) || !reflect.DeepEqual(final.Lineage, manifest.Lineage) ||
 		final.Lineage.ParentRunID == nil || *final.Lineage.ParentRunID != final.Composition.Parent.RunID || final.Coverage != manifest.Coverage ||

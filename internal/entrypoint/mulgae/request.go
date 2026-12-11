@@ -473,6 +473,7 @@ type reviewRequestSyntax struct {
 	sessionID              string
 	hasSessionID           bool
 	preflight              bool
+	contextRefs            domain.ConstrainedContextRefs
 }
 
 type TargetRequest struct{ kind, value string }
@@ -492,6 +493,7 @@ func (request reviewRequestSyntax) freeze() ReviewRequest {
 		ArtistBriefPath: request.artistBriefPath, HasArtistBrief: request.hasArtistBrief,
 		ArtistDesignGlobs: request.artistDesignGlobs, SessionID: session,
 		Preflight: request.preflight, ExpectedProjectBinding: binding,
+		ContextRefs: request.contextRefs,
 	})
 }
 

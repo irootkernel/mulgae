@@ -310,6 +310,9 @@ var authoritativePairs = []schemaExamplePair{
 	{"https://mulgae.local/schemas/mulgae-project-context.v1.schema.json", "example:project-context.v1.valid.json"},
 	{"https://mulgae.local/schemas/mulgae-error.v1.schema.json", "example:error.v1.valid.json"},
 	{"https://mulgae.local/schemas/mulgae-version-handshake.v1.schema.json", "example:version-handshake.v1.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-run-manifest.v7.schema.json", "example:run-manifest.v7.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-composite-run-manifest.v4.schema.json", "example:composite-run-manifest.v4.valid.json"},
+	{"https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json", "example:runtime-run-status.v5.valid.json"},
 }
 
 func TestValidatorAcceptsExactAuthoritativePairs(t *testing.T) {

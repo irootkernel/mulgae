@@ -28,6 +28,8 @@ type RequestInput struct {
 	SessionID              *domain.SessionID
 	Preflight              bool
 	ExpectedProjectBinding domain.ProjectBinding
+	// ContextRefs are the admitted explicit caller refs.
+	ContextRefs domain.ConstrainedContextRefs
 }
 
 // NewRequest freezes transport-admitted fields and owns every mutable input.
@@ -40,6 +42,7 @@ func NewRequest(input RequestInput) Request {
 		artistBriefPath: input.ArtistBriefPath, hasArtistBrief: input.HasArtistBrief,
 		artistDesignGlobs: append([]string(nil), input.ArtistDesignGlobs...),
 		preflight:         input.Preflight, expectedProjectBinding: input.ExpectedProjectBinding.String(),
+		contextRefs: input.ContextRefs,
 	}
 	if input.SessionID != nil {
 		request.sessionID, request.hasSessionID = input.SessionID.String(), true
@@ -84,6 +87,7 @@ type Request struct {
 	sessionID              string
 	hasSessionID           bool
 	preflight              bool
+	contextRefs            domain.ConstrainedContextRefs
 }
 
 // Target returns the literal target request.
@@ -132,6 +136,16 @@ func (request Request) SessionID() (string, bool) {
 func (request Request) Preflight() bool { return request.preflight }
 
 func (request Request) ExpectedProjectBinding() string { return request.expectedProjectBinding }
+
+// ContextRefs returns the caller refs the review records at admission:
+// explicit refs first, then ambient refs a CLI review merged.
+func (request Request) ContextRefs() domain.ConstrainedContextRefs { return request.contextRefs }
+
+// WithContextRefs returns the request with refs as its caller refs.
+func (request Request) WithContextRefs(refs domain.ConstrainedContextRefs) Request {
+	request.contextRefs = refs
+	return request
+}
 
 var (
 	ErrRoleNotEnabled       = errors.New("requested role is not enabled by production policy")

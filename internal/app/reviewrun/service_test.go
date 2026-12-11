@@ -205,7 +205,7 @@ func TestCoordinatorExecutionFailureRetainsRunCancellationWithTerminalLogin(t *t
 					}
 				}
 			}}
-			diagnostics, err := openRuntimeDiagnosticLifecycle(ctx, factory, root, identity, roles, clock)
+			diagnostics, err := openRuntimeDiagnosticLifecycle(ctx, factory, root, identity, roles, clock, ports.UnknownRunAdmission())
 			if err != nil {
 				t.Fatal(err)
 			}

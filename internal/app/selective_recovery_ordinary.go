@@ -72,7 +72,7 @@ func ValidateOrdinaryRecovery(ctx context.Context, validator validation.SchemaVa
 	}
 	prefix := artifactwire.RunPath(run.SessionID().String(), run.RunID().String(), "")
 	recoveryPath := prefix + artifactwire.SelectiveRecoveryPath
-	v6 := final.SchemaVersion == artifactwire.ReviewArtifactV6 && manifest.SchemaVersion == artifactwire.RunManifestV6
+	v6 := final.SchemaVersion == artifactwire.ReviewArtifactV6 && artifactwire.CurrentRecoveryManifest(manifest.SchemaVersion)
 	identities := make(map[string]string, len(index.Artifacts))
 	for _, item := range index.Artifacts {
 		path, err := ports.NewSafeRelativePath(item.Path)

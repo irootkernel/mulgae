@@ -109,7 +109,7 @@ func validateLiveQueryTarget(final finalDTO) (evidence.LiveSourceRead, error) {
 }
 
 func validateLivePublicationBinding(final finalDTO, manifest manifestDTO) (evidence.LiveSourceRead, error) {
-	if !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) && !(final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 && manifest.SchemaVersion == artifactwire.CompositeRunManifestV3) {
+	if !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) && !artifactwire.LiveCompositePair(final.SchemaVersion, manifest.SchemaVersion) {
 		return evidence.LiveSourceRead{}, fmt.Errorf("schema version does not match committed contract")
 	}
 	if err := validateRequirementsBinding(final, manifest); err != nil {

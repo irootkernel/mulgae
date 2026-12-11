@@ -101,6 +101,7 @@ func publicationStatusView(status query.RunStatus) PublicationStatus {
 		}
 	}
 	view.Anchors = status.Anchors()
+	view.ContextRefs = status.ContextRefs()
 	if parent, ok := status.ParentRunID(); ok {
 		view.ParentRunID = &parent
 	}

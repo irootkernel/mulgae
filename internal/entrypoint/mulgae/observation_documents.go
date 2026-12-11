@@ -77,7 +77,7 @@ func observationSchemaFor(command app.CommandName) (string, string, bool) {
 // and the publication receipt chosen as status's revision.
 type observationFacts struct {
 	declared       *observationDeclared
-	rowContextRefs [][]domain.ContextRef
+	rowContextRefs []domain.ConstrainedContextRefs
 	receipt        string
 }
 
@@ -104,15 +104,15 @@ type observationDeclared struct {
 	ContextRefs  []string `json:"context_refs"`
 }
 
-// declaredObservationFacts projects a run's anchors and parent as the runs
-// listing projects them. No record readable today holds context refs.
-func declaredObservationFacts(runID string, anchors appquery.RunAnchors, parent *domain.RunID) *observationDeclared {
+// declaredObservationFacts projects a run's anchors, parent and recorded
+// context refs as the runs listing projects them.
+func declaredObservationFacts(runID string, anchors appquery.RunAnchors, parent *domain.RunID, refs domain.ConstrainedContextRefs) *observationDeclared {
 	if anchors.HeadState == "" {
 		anchors = appquery.UnknownRunAnchors()
 	}
 	declared := &observationDeclared{
 		RunRef: runstatus.RunRef(runID), Scope: anchors.Scope, BaseOID: anchors.BaseOID, HeadOID: anchors.HeadOID,
-		HeadState: anchors.HeadState, ContextRefs: []string{},
+		HeadState: anchors.HeadState, ContextRefs: refs.RawValues(),
 	}
 	if parent != nil {
 		id := parent.String()
@@ -120,14 +120,6 @@ func declaredObservationFacts(runID string, anchors appquery.RunAnchors, parent 
 		declared.ParentRunID, declared.ParentRunRef = &id, &ref
 	}
 	return declared
-}
-
-func contextRefStrings(refs []domain.ContextRef) []string {
-	values := make([]string, 0, len(refs))
-	for _, ref := range refs {
-		values = append(values, ref.String())
-	}
-	return values
 }
 
 type observationDocument struct {
@@ -261,7 +253,7 @@ func addDeclaredMembers(data map[string]json.RawMessage, declared *observationDe
 
 // addRowContextRefs adds each runs row's context_refs, the only member a row
 // gains over its native form.
-func addRowContextRefs(data map[string]json.RawMessage, refs [][]domain.ContextRef) error {
+func addRowContextRefs(data map[string]json.RawMessage, refs []domain.ConstrainedContextRefs) error {
 	var rows []map[string]json.RawMessage
 	if err := json.Unmarshal(data["runs"], &rows); err != nil || len(rows) != len(refs) {
 		return errObservationProjection
@@ -270,7 +262,7 @@ func addRowContextRefs(data map[string]json.RawMessage, refs [][]domain.ContextR
 		if _, present := row["context_refs"]; present {
 			return errObservationProjection
 		}
-		encoded, err := json.Marshal(contextRefStrings(refs[index]))
+		encoded, err := json.Marshal(refs[index].RawValues())
 		if err != nil {
 			return errObservationProjection
 		}

@@ -267,6 +267,8 @@ func TestDiagnosticStatusDecoderReadsV2WithSummary(t *testing.T) {
 	}
 	wire.SchemaVersion = "mulgae-runtime-run-status.v2"
 	wire.RoleFailures = nil
+	// v2 predates the v5 admission members.
+	wire.ContextRefs, wire.ParentRunID, wire.Scope, wire.BaseOID, wire.HeadOID, wire.HeadState = nil, nil, nil, nil, nil, nil
 	wire.DiagnosticSummary = &runtimeDiagnosticSummaryWire{
 		InvariantID: ports.ProviderObservationInvariantRejected, Component: "provider_registry", Phase: "provider_observation",
 		ProtocolTerminal: "failed", ProviderSessionFingerprint: "sha256:" + strings.Repeat("a", 64),
@@ -968,14 +970,14 @@ func TestQualificationDiagnosticStreamsUsePrivateScannerAndSeparatePaths(t *test
 	}
 }
 
-func TestRuntimeDiagnosticRunStatusV4SchemaConformance(t *testing.T) {
+func TestRuntimeDiagnosticRunStatusV5SchemaConformance(t *testing.T) {
 	fixture := newDiagnosticStoreFixture(t)
 	sessionID, runID := fixture.request.SessionID(), fixture.request.RunID()
 	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v4.schema.json")
+	id, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1053,6 +1055,9 @@ func TestRuntimeDiagnosticRunStatusV4SchemaConformance(t *testing.T) {
 			originalRows := legacy["role_failures"]
 			legacy["schema_version"] = json.RawMessage(`"mulgae-runtime-run-status.v3"`)
 			delete(legacy, "role_failures")
+			for _, member := range []string{"context_refs", "parent_run_id", "scope", "base_oid", "head_oid", "head_state"} {
+				delete(legacy, member)
+			}
 			original, err := json.Marshal(legacy)
 			if err != nil {
 				t.Fatal(err)
@@ -1143,7 +1148,7 @@ func TestDiagnosticV4RejectsMalformedRoleFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v4.schema.json")
+	schema, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

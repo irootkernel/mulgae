@@ -135,8 +135,9 @@ func openRuntimeDiagnosticLifecycle(
 	identity rootRunIdentity,
 	roles []domain.Role,
 	clock ports.Clock,
+	admission ports.RuntimeDiagnosticAdmission,
 ) (*runtimeDiagnosticLifecycle, error) {
-	request, err := ports.NewRuntimeDiagnosticOpenRequest(root, identity.sessionID, identity.runID, identity.startedAt)
+	request, err := ports.NewRuntimeDiagnosticOpenRequestWithAdmission(root, identity.sessionID, identity.runID, identity.startedAt, admission)
 	if err != nil {
 		return nil, diagnosticArtifactFailure("reviewrun.diagnostics.open", ports.NewRuntimeDiagnosticPersistenceError(ports.DiagnosticPersistenceOpen, ports.DiagnosticPersistenceInvalidInput, err))
 	}
