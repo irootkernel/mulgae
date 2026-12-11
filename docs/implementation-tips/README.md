@@ -533,7 +533,8 @@ and the filtered page would already exceed 600 ms at A.
 
 The observer cadence stays as the Aquarium interface set defines it. The
 excess comes from the fixed read-command setup cost that every read shares, so
-reducing that cost is separate work.
+reducing that cost is separate work
+([DF-034](../deferred-feedback/README.md#deferred-feedback)).
 
 ### Haepari queue and holder join
 
@@ -549,6 +550,50 @@ the request is created and kept through replay and controller restart.
 Haepari fixture, and the `haepari_evidence` harness
 (`TestHaepariQueueEvidence`) records it against an isolated Haepari v0.1.1
 controller.
+
+### Observed review scenario
+
+`TestIntegrationObservedReviewBinary` observes a CLI review and an attached MCP
+review, each with one explicit context ref, from new temporary directories
+with only `PATH` set. A holder review on a second project, whose fake ZCode
+provider waits until it is cancelled, keeps the `mulgae-review` lock, so each
+observed review stays queued behind it: its row and status show
+`run_state: running` and `last_seq` 0. The hold lasts until the test interrupts
+the holder or the holder's run ends. Its provider waits until
+cancelled, so without an interrupt its first invocation reaches the
+60-minute provider timeout that `init` writes and the role fails
+closed. Mulgae refuses a grant whose maximum hold does not exceed the
+run deadline, which it derives from that timeout, plus the coordination
+drain, so the grant outlasts the run. Both are far above the
+observer cadence. The test then interrupts the holder, follows `status` to the
+committed terminal document, takes the receipt from `inspect` because a status
+document carries none, and checks that the terminal `source.revision` equals it.
+It also checks the ref filters, the committed row, the MCP result frames, and
+Gul's 12 consumer bodies on the root with two committed runs. It runs in
+`make test-int` with the Haepari fixture and no cadence floors.
+
+`TestObservedReviewEvidence` runs the same scenario under the
+`haepari_evidence` tag against an isolated Haepari v0.1.1 controller, at the
+observer cadence: `status` every 10 seconds and `runs list` every 30 seconds.
+It checks the Haepari build's SHA-256, logs the scenario binary's SHA-256 and
+`go version -m`, and logs each lock document, including the holder grant's
+`max_hold_seconds` and `liveness_seconds`. `MULGAE_E2E_BINARY` selects a
+prebuilt binary, which needs the `<binary>.native-home` directory and the
+release-fixture native-home override that `make test-release` uses; without
+it, the test builds one.
+
+```bash
+env -u HAEPARI_HOME -u HAEPARI_LOCK_GRANT -u HAEPARI_PARENT_CONTEXT -u AQUARIUM_CONTEXT \
+  MULGAE_EVIDENCE_HAEPARI=<private Haepari v0.1.1 copy> \
+  PATH="<isolated haepari dir>:$PATH" \
+  ./dev go test -tags haepari_evidence -count=1 \
+  -run '^TestObservedReviewEvidence$' -v ./test/e2e
+```
+
+Keep `TMPDIR` and `GOTMPDIR` at their defaults, or on a directory with no
+group- or world-writable ancestor. The fake ZCode fixture verifies the
+companion it builds and fails closed otherwise, as it does with either one
+under `/private/tmp`.
 
 ### Observation output mode
 
@@ -622,6 +667,36 @@ for tags in live_e2e 'live_e2e live_grok' liveprovider live_zcode_herdr live_her
   ./dev go vet -tags "$tags" ./... || exit 1
 done
 ```
+
+### EPIC-021 requirement evidence
+
+Each EPIC-021 requirement in the
+[contract specification](../specs/contracts.md#planned-cockpit-observation-and-correlation-epic-021)
+and the
+[security specification](../specs/security.md#planned-cockpit-observation-boundary-epic-021)
+maps to the commits that delivered it and the committed tests that check it.
+The commits delivered the behavior; a listed test may have been introduced or
+extended in another commit.
+
+| Requirement | Delivering commits | Committed tests |
+|---|---|---|
+| COC-001 | `44bf54a` | `TestParseReadCommandsAcceptExplicitProjectRoot`, `TestApplicationAdmitsOnlyCanonicalExplicitProjectRoot`, `TestByteIdenticalReadGoldensWithExplicitProjectRoot`, `TestIntegrationContextRefsBinary`, `TestIntegrationObservedReviewBinary` |
+| COC-002 | `d7309ee` | `TestIntegrationRunsListWiring`, `TestIntegrationRunsListHistoricalCorpus`, `TestIntegrationRunsListPublicationStates`, `TestIntegrationRunsListMatchesStatus`, `TestRunsCursorRoundTrip`, `TestRunsCursorDecodeOrder`, `TestIntegrationObservedReviewBinary` |
+| COC-003 | `1b70ed3` | `TestObservationDocuments`, `TestObservationErrorTable`, `TestObservationFailureReachability`, `TestObservationStartupFailure`, `TestIntegrationObservationCorpus`, `TestIntegrationIsolatedReleaseFixtureObservationMode` |
+| COC-004 | `1b70ed3` | `TestObservationHandshakeSchemas`, `TestVersionOutputDoesNotRequireProjectOrReleaseMetadata`, `TestInstalledRootModuleContract` (tag `releasecheck`; strict handshake decode) |
+| COC-005 | `887f33c` | `TestReviewToolContextRefsAdmission`, `TestReviewToolContextRefsReachBackend`, `TestCaptureAmbientContext`, `TestContextRefsOrdinaryManifest`, `TestIntegrationContextRefsCompositeWriter`, `TestContextRefsRowAndStatusParity`, `TestRunsFilterRedactionAlteredIsUsage`, `TestIntegrationContextRefsBinary`, `TestIntegrationContextRefsResumeComposite`, `TestIntegrationObservedReviewBinary` |
+| COC-006 | `44bf54a`, `d7309ee`, `1b70ed3`, `887f33c` | `TestByteIdenticalReadGoldens`, `TestByteIdenticalReviewGoldens`, `TestMCPListRunsBaseline`, `TestRunsHumanOutputBytes`, `TestByteIdenticalReviewWithContextRefs`, `TestContextRefsLeaveRowWireUnchanged` |
+| COC-007 | `d7309ee`, `887f33c` | `TestRunsCursorPayloadHoldsNoPathOrRef`, `TestObservationRevision`, `TestIntegrationContextRefsIdentityOrdinary`, `TestIntegrationContextRefsIdentityResume`, `TestIntegrationContextRefsNoChangeRecordsRefs`, `TestIntegrationContextRefsV7WithoutRefsEqualsV6`, `TestIntegrationContextRefsCleanPlanning` |
+| COC-008 | `44bf54a`, `d7309ee`, `1b70ed3` | `TestIntegrationContextRefsBinary`, `TestIntegrationIsolatedReleaseFixtureObservationMode`, `TestIntegrationObservedReviewBinary`. Limitation: the subtest "usage and unavailable roots" of `TestIntegrationIsolatedReleaseFixtureObservationMode` shows exit 10 with `--project-root` from a removed working directory; `TestObservationStartupFromUnavailableDirectory` covers it without the flag |
+| COC-009 | `b5ea848` | Documentation requirement, no test: the contracts "Ref storage, identity exclusions, and polling" polling paragraph; README "Observe runs and attach context refs"; help topic `workflows`; `skills/use-mulgae/SKILL.md` waiting rule; `skills/use-mulgae/references/verified-reads.md` "Observer cadence" |
+| COC-S01 | `d7309ee`, `887f33c` | `TestMCPContextRefsLeakScan`, `TestContextRefFormattingSafety`, `TestAmbientContextFormattingSafety`, `TestContextRefRawAccessIsConfined`, `TestRunsCursorPayloadHoldsNoPathOrRef`, `TestObservationRevision`, `TestIntegrationContextRefsIdentityOrdinary`, `TestIntegrationContextRefsIdentityResume` (packet ref scan), `TestIntegrationContextRefsExportV7WithoutRefsEqualsV6`, `TestIntegrationObservedReviewBinary` |
+| COC-S02 | `1b70ed3` | `TestObservationRemoteAllowlist`, `TestObservationSchemaSemantics` |
+| COC-S03 | `1b70ed3` | `TestVersionOutputDoesNotRequireProjectOrReleaseMetadata` (exact handshake bytes, `remote: false` on `read-finding` and `read-report`), `TestObservationRemoteAllowlist` (finding-content and report-content classes) |
+| COC-S04 | `44bf54a`, `d7309ee`, `1b70ed3` | `TestIntegrationContextRefsBinary`, `TestIntegrationIsolatedReleaseFixtureObservationMode`, `TestIntegrationObservedReviewBinary` |
+| COC-S05 | `887f33c` | `TestRunUnsetsAmbientContext`, `TestAmbientContextAbsentFromInheritingSpawn`, `TestAmbientContextAccessIsConfined` |
+
+`TestIntegrationObservedReviewBinary` and `TestObservedReviewEvidence` came
+with the TASK-116 commit, which added tests and documentation only.
 
 ## Ownership checks
 

@@ -309,5 +309,62 @@ work.
   files and the operator's Herdr session and removed its processes and
   temporary paths. Whole-home comparisons recorded shared host changes.
 
+- `DF-031` Cleanup treats live composites as corrupt:
+  `CleanupStore.verifyLiveCleanupSupport`
+  (`internal/adapters/filesystem/cleanupstore_darwin.go`) accepts a
+  `selective-recovery` support member only when the expected support index is
+  v5, but `LiveSupportIndexVersion` (`internal/artifactwire/formats.go`) gives
+  v6 for every live composite. Cleanup classifies each committed live
+  composite as corrupt ("legacy support index declares selective recovery")
+  and keeps it. It fails safe and deletes nothing, but `mulgae clean` never
+  plans a live composite. The defect predates EPIC-021; composite run manifest
+  v4 behaves as v3 (`TestIntegrationContextRefsCleanPlanning`). Re-entry: the
+  next cleanup or live-composite change; a test plans a committed live
+  composite as healthy.
+
+- `DF-032` MCP `list_runs` counts non-session entries as omitted:
+  `RunSelector.Enumerate`
+  (`internal/adapters/filesystem/runselector_darwin.go`) skips only
+  `diagnostics` and records every other non-session entry of the publication
+  root, such as `config.yaml`, `local.yaml`, `store`, and `exports`, as a
+  malformed session. MCP `list_runs` therefore reports an `omitted_count` of
+  at least 2 on every initialized project. `runs list` uses its own
+  enumeration and counts only malformed or unsafe `s_` and `r_` names.
+  Re-entry: the next MCP `list_runs` change; a test expects `omitted_count` 0
+  on a freshly initialized project and still counts a malformed `s_` name.
+
+- `DF-033` One unlistable session fails every run resolution:
+  `PublicationStore.resolveRunLocked`
+  (`internal/adapters/filesystem/publicationstore_darwin.go`) fails when any
+  valid `s_` session namespace cannot be listed, for example because it is
+  unsafe or vanished. `status`, `inspect` and the other verified reads then
+  fail for every run, diagnostic-only runs included, and a diagnostics session
+  directory that fails validation fails every diagnostic lookup
+  (`diagnosticquery_darwin.go`). `runs list` isolates such a session and keeps
+  the other rows, so the two disagree in that state. Re-entry: the next change
+  to run resolution; a test makes one session unlistable and reads a run in
+  another session successfully.
+
+- `DF-034` Read setup cost exceeds the observer budget: every Mulgae read
+  spends about 1.2 seconds of CPU in the read commands' shared setup before it
+  reads a run (`version` costs 12 ms). At the interface-set cadence (`status`
+  every 10 seconds, `runs list` every 30 seconds) one poll exceeds the
+  2%-of-one-core budget at any run count
+  ([Cockpit observation read cost](../implementation-tips/README.md#cockpit-observation-read-cost)).
+  Re-entry: a CPU profile of `mulgae context` on an empty Git root and of
+  `runs list` on a root without `.mulgae` locates the setup cost, and a change
+  reduces it; or the interface set changes its cadence. The check is a
+  read-cost measurement within budget.
+
+- `DF-035` Repeated recovery read for unpublished rows: for a `not_published`
+  row with retained recovery, `Service.ReadRunListing`
+  (`internal/app/query/run_listing.go`) calls `ReadFailedRunRecovery` to take
+  `run_type` and roles, after `statusWithin` already read the same snapshot
+  through `readRecoveryStatus` (`internal/app/query/service.go`,
+  `recovery.go`). Both reads run under the same hold, so the result is
+  correct; the cost is one extra verified recovery read per such row.
+  Re-entry: the next run-listing change or a read-cost item for listing rows;
+  a test counts one recovery read per row.
+
 Promote an epic-sized finding to a TODO candidate or an adopted roadmap work
 unit. Do not use this index as a second roadmap or status authority.

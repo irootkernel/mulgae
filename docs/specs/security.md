@@ -648,28 +648,35 @@ Existing isolation and failure precedence remain authoritative.
 
 ## Planned cockpit observation boundary (EPIC-021)
 
-This section holds planned requirements, not current behavior. The
+TASK-110 to TASK-115 implemented the requirements in this section. The whole
+section stays normative for current behavior until the EPIC-021 closeout, and
+the heading keeps its name for link stability. Its subsections hold the
+detailed rules that [Local project binding](#local-project-binding)
+summarizes. The
 [decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)
-explains them, and the
+explains them, the
+[roadmap](../roadmap/README.md#epic-021-cockpit-observation-reads-and-correlation-context)
+owns delivery status, and the
 [contract specification](contracts.md#planned-cockpit-observation-and-correlation-epic-021)
 defines the commands, documents, and interface-set citation they apply to.
 Section signs (§) refer to that interface set.
 
-- [ ] COC-S01 (`TASK-114`): caller-supplied context refs reach no
+- [x] COC-S01 (`TASK-114`): caller-supplied context refs reach no
       model-facing surface: no native JSON, human output, MCP result or error,
       stderr text, error document, request echo, cursor, revision, prompt, or
       export.
-- [ ] COC-S02 (`TASK-113`): each remote-eligible read publishes the allowlist
+- [x] COC-S02 (`TASK-113`): each remote-eligible read publishes the allowlist
       below, and a two-way classification test fails on any member that the
       list neither allows nor excludes.
-- [ ] COC-S03 (`TASK-113`): `read-finding` and `read-report` declare
+- [x] COC-S03 (`TASK-113`): `read-finding` and `read-report` declare
       `remote: false`.
-- [ ] COC-S04 (`TASK-111`, `TASK-112`, `TASK-113`): observation reads need
+- [x] COC-S04 (`TASK-111`, `TASK-112`, `TASK-113`): observation reads need
       only `PATH` and no Haepari state or variable.
-- [ ] COC-S05 (`TASK-114`): no Mulgae child process receives
+- [x] COC-S05 (`TASK-114`): no Mulgae child process receives
       `AQUARIUM_CONTEXT`.
 
-Unchecked requirements are planned obligations, not implementation evidence.
+[EPIC-021 requirement evidence](../implementation-tips/README.md#epic-021-requirement-evidence)
+maps each requirement to its delivering commits and committed tests.
 
 ### Context refs and model-facing output
 

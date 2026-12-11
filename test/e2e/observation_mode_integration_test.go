@@ -197,6 +197,65 @@ func waitForOpenFile(t *testing.T, running *runningBinary, path string) {
 	t.Fatalf("process %d never opened %s", running.command.Process.Pid, path)
 }
 
+// Gul's synthetic consumer values at 062c52b.
+const gulRunA, gulRunB = "r_0190f000-0000-7000-8000-00000000000a", "r_0190f000-0000-7000-8000-00000000000b"
+
+var gulReceiptA, gulReceiptB = "sha256:" + strings.Repeat("a", 64), "sha256:" + strings.Repeat("b", 64)
+
+const gulRunsCursor = "eyJvZmZzZXQiOjMsInNjaGVtYV92ZXJzaW9uIjoxLCJzY29wZSI6eyJsaW1pdCI6MjAsInF1ZXJ5X2tpbmQiOiJydW5zIn19.6fd4e9f369df0b19560b25e2cf7d78cce1645a5a8599be39ab24425374d2b1b8"
+const gulFindingsCursor = "eyJvZmZzZXQiOjMsInNjaGVtYV92ZXJzaW9uIjoxLCJzY29wZSI6eyJsaW1pdCI6MTAwLCJtaW5pbXVtX3NldmVyaXR5IjoibG93IiwicHJvamVjdF9iaW5kaW5nIjoic2hhMjU2OmNjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2MiLCJwdWJsaWNhdGlvbl9yZWNlaXB0Ijoic2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJxdWVyeV9raW5kIjoiZmluZGluZ3MiLCJydW5faWQiOiJyXzAxOTBmMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwYiJ9fQ.461c3f119baecbe49c92fa3971fd8dbb09108478df3ee31eb6ff856192b703b1"
+
+type gulReplayBody struct {
+	name      string
+	arguments []string
+}
+
+// gulReplayBodies rebuilds Gul's 12 consumer bodies at 062c52b in the order
+// its argv builder emits them.
+func gulReplayBodies(runA, runB, receiptA, receiptB, runsCursor, findingsCursor string) []gulReplayBody {
+	return []gulReplayBody{
+		{"runs-page-1", []string{"runs", "list", "--limit", "20"}},
+		{"runs-page-2", []string{"runs", "list", "--limit", "20", "--cursor", runsCursor}},
+		{"status-a", []string{"status", "--run", runA}},
+		{"status-b", []string{"status", "--run", runB}},
+		{"inspect-a", []string{"inspect", "--run", runA, "--expected-publication-receipt", receiptA, "--severity", "low", "--limit", "100"}},
+		{"inspect-b", []string{"inspect", "--run", runB, "--expected-publication-receipt", receiptB, "--severity", "low", "--limit", "100"}},
+		{"findings-b-page-2", []string{"findings", "--run", runB, "--expected-publication-receipt", receiptB, "--severity", "low", "--limit", "100", "--cursor", findingsCursor}},
+		{"read-finding-f001", []string{"read-finding", "--run", runB, "--finding", "F001", "--expected-publication-receipt", receiptB}},
+		{"read-finding-f001-continuation", []string{"read-finding", "--run", runB, "--finding", "F001", "--expected-publication-receipt", receiptB, "--offset", "64", "--expected-content-sha256", "sha256:" + strings.Repeat("f", 64)}},
+		{"read-finding-f002", []string{"read-finding", "--run", runB, "--finding", "F002", "--expected-publication-receipt", receiptB}},
+		{"read-report-role", []string{"read-report", "--run", runB, "--role", "security", "--expected-publication-receipt", receiptB}},
+		{"read-report-requirement", []string{"read-report", "--run", runB, "--requirement", "REQ-1", "--expected-publication-receipt", receiptB}},
+	}
+}
+
+// replayGul runs the bodies in order against root and requires each body's
+// expected error code; an empty code requires success.
+func (o observationBinary) replayGul(root string, bodies []gulReplayBody, codes map[string]string) map[string]observedRead {
+	t := o.t
+	t.Helper()
+	if len(codes) != len(bodies) {
+		t.Fatalf("%d expected codes for %d bodies", len(codes), len(bodies))
+	}
+	reads := map[string]observedRead{}
+	for _, body := range bodies {
+		code, ok := codes[body.name]
+		if !ok {
+			t.Fatalf("no expected code for %s", body.name)
+		}
+		read := o.observe(root, body.arguments...)
+		if code == "" {
+			if read.exitCode != 0 {
+				t.Fatalf("%s = %d %s", body.name, read.exitCode, read.stdout)
+			}
+		} else if read.code() != code {
+			t.Fatalf("%s = %d %s, want %s", body.name, read.exitCode, read.stdout, code)
+		}
+		reads[body.name] = read
+	}
+	return reads
+}
+
 // The release binary serves every observation read as Gul runs it, replays
 // Gul's consumer requests, and keeps the error, cancellation and lock
 // contracts.
@@ -337,45 +396,28 @@ func TestIntegrationIsolatedReleaseFixtureObservationMode(t *testing.T) {
 		}
 	})
 
-	const runA, runB = "r_0190f000-0000-7000-8000-00000000000a", "r_0190f000-0000-7000-8000-00000000000b"
-	receiptA, receiptB := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
-	const runsCursor = "eyJvZmZzZXQiOjMsInNjaGVtYV92ZXJzaW9uIjoxLCJzY29wZSI6eyJsaW1pdCI6MjAsInF1ZXJ5X2tpbmQiOiJydW5zIn19.6fd4e9f369df0b19560b25e2cf7d78cce1645a5a8599be39ab24425374d2b1b8"
-	const findingsCursor = "eyJvZmZzZXQiOjMsInNjaGVtYV92ZXJzaW9uIjoxLCJzY29wZSI6eyJsaW1pdCI6MTAwLCJtaW5pbXVtX3NldmVyaXR5IjoibG93IiwicHJvamVjdF9iaW5kaW5nIjoic2hhMjU2OmNjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2MiLCJwdWJsaWNhdGlvbl9yZWNlaXB0Ijoic2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJxdWVyeV9raW5kIjoiZmluZGluZ3MiLCJydW5faWQiOiJyXzAxOTBmMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwYiJ9fQ.461c3f119baecbe49c92fa3971fd8dbb09108478df3ee31eb6ff856192b703b1"
+	const runA, runB = gulRunA, gulRunB
+	receiptA, receiptB := gulReceiptA, gulReceiptB
+	const runsCursor, findingsCursor = gulRunsCursor, gulFindingsCursor
 
 	// Gul's 12 consumer bodies at 062c52b, rebuilt as its argv builder
 	// orders them. The synthetic runs are absent from the fixture root.
 	t.Run("gul replay", func(t *testing.T) {
 		o.t = t
-		bodies := []struct {
-			name      string
-			arguments []string
-			code      string
-		}{
-			{"runs-page-1", []string{"runs", "list", "--limit", "20"}, ""},
-			{"runs-page-2", []string{"runs", "list", "--limit", "20", "--cursor", runsCursor}, "cursor_invalid"},
-			{"status-a", []string{"status", "--run", runA}, "artifact_unavailable"},
-			{"status-b", []string{"status", "--run", runB}, "artifact_unavailable"},
-			{"inspect-a", []string{"inspect", "--run", runA, "--expected-publication-receipt", receiptA, "--severity", "low", "--limit", "100"}, "artifact_unavailable"},
-			{"inspect-b", []string{"inspect", "--run", runB, "--expected-publication-receipt", receiptB, "--severity", "low", "--limit", "100"}, "artifact_unavailable"},
-			{"findings-b-page-2", []string{"findings", "--run", runB, "--expected-publication-receipt", receiptB, "--severity", "low", "--limit", "100", "--cursor", findingsCursor}, "artifact_unavailable"},
-			{"read-finding-f001", []string{"read-finding", "--run", runB, "--finding", "F001", "--expected-publication-receipt", receiptB}, "artifact_unavailable"},
-			{"read-finding-f001-continuation", []string{"read-finding", "--run", runB, "--finding", "F001", "--expected-publication-receipt", receiptB, "--offset", "64", "--expected-content-sha256", "sha256:" + strings.Repeat("f", 64)}, "artifact_unavailable"},
-			{"read-finding-f002", []string{"read-finding", "--run", runB, "--finding", "F002", "--expected-publication-receipt", receiptB}, "artifact_unavailable"},
-			{"read-report-role", []string{"read-report", "--run", runB, "--role", "security", "--expected-publication-receipt", receiptB}, "artifact_unavailable"},
-			{"read-report-requirement", []string{"read-report", "--run", runB, "--requirement", "REQ-1", "--expected-publication-receipt", receiptB}, "artifact_unavailable"},
-		}
-		for _, body := range bodies {
-			read := o.observe(project, body.arguments...)
-			if body.code == "" {
-				if read.exitCode != 0 {
-					t.Fatalf("%s = %d %s", body.name, read.exitCode, read.stdout)
-				}
-				continue
-			}
-			if read.code() != body.code {
-				t.Fatalf("%s = %d %s, want %s", body.name, read.exitCode, read.stdout, body.code)
-			}
-		}
+		o.replayGul(project, gulReplayBodies(runA, runB, receiptA, receiptB, runsCursor, findingsCursor), map[string]string{
+			"runs-page-1":                    "",
+			"runs-page-2":                    "cursor_invalid",
+			"status-a":                       "artifact_unavailable",
+			"status-b":                       "artifact_unavailable",
+			"inspect-a":                      "artifact_unavailable",
+			"inspect-b":                      "artifact_unavailable",
+			"findings-b-page-2":              "artifact_unavailable",
+			"read-finding-f001":              "artifact_unavailable",
+			"read-finding-f001-continuation": "artifact_unavailable",
+			"read-finding-f002":              "artifact_unavailable",
+			"read-report-role":               "artifact_unavailable",
+			"read-report-requirement":        "artifact_unavailable",
+		})
 	})
 
 	t.Run("verified-read check order", func(t *testing.T) {
