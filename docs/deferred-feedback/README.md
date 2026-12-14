@@ -366,5 +366,33 @@ work.
   Re-entry: the next run-listing change or a read-cost item for listing rows;
   a test counts one recovery read per row.
 
+- `DF-036` Provider timeouts do not name the startup deadline: the Herdr
+  runner (`internal/adapters/herdr/runner_darwin.go`) sets one `timedOut`
+  flag when either the carved `StartupTimeout` or the total budget expires,
+  so both surface as termination `timed_out` and cause `provider_timed_out`.
+  Run evidence cannot tell a companion that missed its startup budget from a
+  provider that was slow after it started. The EPIC-021 closeout gate found
+  this on 2026-12-14 (two `make test` runs and a diagnostic run): the
+  20-second ZCode startup timeouts there read as plain provider timeouts and
+  were identified only from their timing and a diagnostic run. `TASK-120`
+  raised the budget, which removes the observed failures, and current
+  acceptance does not depend on the failure reason.
+  Re-entry: the next change to terminal timeout classification or provider
+  failure diagnostics; a test expires the startup deadline and finds it named
+  in the runtime diagnostic.
+
+- `DF-037` The index requirements scenario discards its failure evidence:
+  `TestE2EZCodeIndexRequirementsInheritSessionSettings`
+  (`test/e2e/live_zcode_certification_test.go`) clears
+  `MULGAE_E2E_PROJECT_ROOT`, so its project is a removed temporary directory,
+  and it decodes requirement items without `reason`. The EPIC-021 closeout
+  gate saw it fail on 2026-12-14 in two `make test` runs with `INDEX-MARKER`
+  `unverified` and `evaluated_count` 0 and could not recover the cause;
+  capturing it took a diagnostic-only patch to the test. The scenario's pass
+  criteria stay correct without this evidence, so current acceptance does not
+  depend on it. Re-entry: the next change to this scenario or to the live E2E
+  project preservation; a failing run keeps its project and logs the
+  requirement `reason`.
+
 Promote an epic-sized finding to a TODO candidate or an adopted roadmap work
 unit. Do not use this index as a second roadmap or status authority.

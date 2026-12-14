@@ -261,7 +261,9 @@ func TestE2EZCodeGrokReviewAggregation(t *testing.T) {
 	)
 	assertLiveRoleReportURIEquality(t, status.Result.RoleReportURIs, run.envelope.Result.RoleReportURIs)
 	assertNoProjectProviderLocks(t, project)
-	assertLiveZCodeLaunches(t, observeLaunches(), liveDefaultZCodeModel, "max", map[string]int{"Read,Write": 1, "Read,Grep,Glob,Write": 2})
+	// ProviderCurrentQualifier.QualifyCurrent admits one bounded operational
+	// qualification retry (internal/app/reviewrun/current_qualifier.go).
+	assertLiveZCodeLaunchesWithRetries(t, observeLaunches(), liveDefaultZCodeModel, "max", map[string]int{"Read,Write": 1, "Read,Grep,Glob,Write": 2}, 1)
 	scenario.status = "passed"
 }
 

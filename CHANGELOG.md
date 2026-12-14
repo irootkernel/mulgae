@@ -83,6 +83,9 @@ This file records concise shipped outcomes and the planned next stable release.
   stop provider discovery.
 - Accept MCP objectives beginning with `--` and document the 4,096 UTF-8 byte
   limit, which now also applies to MCP resume requests.
+- Give the ZCode companion up to 120 seconds instead of 20 to start, and at
+  most half of each invocation's time limit, so reviews and their
+  qualification no longer time out during normal ZCode startup.
 
 ### Security
 

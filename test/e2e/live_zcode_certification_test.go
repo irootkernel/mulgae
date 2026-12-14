@@ -81,7 +81,10 @@ func TestE2EZCodeIndexRequirementsInheritSessionSettings(t *testing.T) {
 	}
 	assertLiveRoleReportMarker(t, project, run, "logic", marker)
 	assertNoProjectProviderLocks(t, project)
-	assertLiveZCodeLaunches(t, observed(), "", "", map[string]int{"Read,Bash,Write": 1, "Read,Write": 2})
+	// Read,Write covers the qualification probe and the follow-up extraction,
+	// which InvocationCount pins above. The only admitted extra launch is the
+	// one bounded qualification retry (internal/app/reviewrun/current_qualifier.go).
+	assertLiveZCodeLaunchesWithRetries(t, observed(), "", "", map[string]int{"Read,Bash,Write": 1, "Read,Write": 2}, 1)
 	t.Log("certified index-only source, inherited model and effort argv, B-1 review tools, and verified requirement")
 }
 
@@ -115,7 +118,9 @@ func TestE2EZCodeArtistAndSyntheticHeartbeat(t *testing.T) {
 			"--objective", "Read figure.png. Include a plain-text line starting with IMAGE MARKER: followed by the lowercase English color names of the left and right squares, in that order. Report colors directly visible in the image.")
 		assertLiveRoleReportMarker(t, project, run, "artist", "IMAGE MARKER: red blue")
 		assertNoProjectProviderLocks(t, project)
-		assertLiveZCodeLaunches(t, observed(), liveDefaultZCodeModel, "max", map[string]int{"Read,Write": 1, "Read,Grep,Glob,Write": 1})
+		// ProviderCurrentQualifier.QualifyCurrent admits one bounded operational
+		// qualification retry (internal/app/reviewrun/current_qualifier.go).
+		assertLiveZCodeLaunchesWithRetries(t, observed(), liveDefaultZCodeModel, "max", map[string]int{"Read,Write": 1, "Read,Grep,Glob,Write": 1}, 1)
 		t.Log("certified shell-free workspace artist PNG read")
 	})
 	t.Run("synthetic_heartbeat", func(t *testing.T) {
@@ -311,11 +316,6 @@ func liveArgumentValue(argv []string, option string) string {
 		return argv[i+1]
 	}
 	return ""
-}
-
-func assertLiveZCodeLaunches(t *testing.T, launches map[liveZCodeProcessKey]liveZCodeLaunch, model, effort string, expected map[string]int) {
-	t.Helper()
-	assertLiveZCodeLaunchesWithRetries(t, launches, model, effort, expected, 0)
 }
 
 func assertLiveZCodeLaunchesWithRetries(t *testing.T, launches map[liveZCodeProcessKey]liveZCodeLaunch, model, effort string, expected map[string]int, maxQualificationRetries int) {

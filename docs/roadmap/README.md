@@ -145,7 +145,7 @@ integrated verification.
 EPIC-021 and EPIC-022 register Mulgae's part of the Aquarium cockpit direction,
 under Master's decisions of 2026-11-28 and 2026-11-29. Both depended on
 explicit acceptance of EPIC-020, which Master gave on 2026-11-29. EPIC-021
-runs TASK-110 through TASK-116 in order. EPIC-022 is blocked until Haepari releases its lock attribution
+runs TASK-110 through TASK-116 in order, then TASK-120. EPIC-022 is blocked until Haepari releases its lock attribution
 capability (`haepari:EPIC-011`). It then runs TASK-117 through TASK-119 in
 order, after TASK-114 has delivered recorded context refs. Gul stays read-only
 toward Mulgae throughout.
@@ -1554,6 +1554,7 @@ write, or cross-project index.
 | TASK-114 | Completed | Accept at most 14 explicit context refs per review from CLI `--context-ref`, CLI-only `AQUARIUM_CONTEXT`, and MCP `context_refs`; record them once at admission in new ordinary and live composite run-manifest versions and a new run-status version; return and filter them. | Grammar, limits, and merge order; fail-closed explicit and dropped ambient refs; an MCP server that ignores the ambient variable; equal source, target, binding, fingerprint, prompt, and lock-payload identities with and without refs; older-version reads; restart and resume behavior. |
 | TASK-115 | Completed | Document the listing, explicit root, observation mode, context refs, and scoped polling rule in the README, embedded help, and `skills/use-mulgae/`. | Idempotent help checksums, paired-skill validation under its discovery policy, and link and command-claim checks against the built binary. |
 | TASK-116 | Completed | Verify the integrated candidate and record canonical outcomes for Epic acceptance. | Exact-binary observation of a scripted review from another directory through CLI and attached MCP, `make test`, `make test-grok`, `make test-mcp-clients`, and applicable paired-skill, asset, and document checks. |
+| TASK-120 | Completed | Raise the ZCode startup budget from 20 to 120 seconds for every purpose. The existing carve of at most half the total gives reviews 120 seconds, qualification probes 90 seconds, and heartbeats 30 seconds. Let the aggregation, index requirement, and artist live scenarios admit the qualifier's one bounded retry, and record DF-036 and DF-037. | A unit test that failed at 20 seconds pins the value for every purpose and the three carved budgets; focused race tests of the provider CLI and Herdr adapters; live E2E vet under both build-tag sets and the offline launch-count matching test; `make test-prepare`; and the live ZCode scenarios in the EPIC-021 `make test` gate. |
 
 The Epic is ready for explicit acceptance after the integrated candidate and
 its documented guarantees are verified. Closeout promotes durable outcomes

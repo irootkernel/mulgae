@@ -238,6 +238,33 @@ func TestZCodeTerminalArgvKeepsIndependentOmissions(t *testing.T) {
 	}
 }
 
+// ZCode companion startup exceeds 20 seconds on current hosts. The requested
+// budget applies to every purpose, and the half-of-total carve keeps short
+// qualification probes and heartbeats bounded.
+func TestZCodeTerminalStartupBudget(t *testing.T) {
+	profile := zcodeTerminalProfile{}
+	for _, purpose := range []terminalInvocationPurpose{terminalPurposeReview, terminalPurposeExtraction, terminalPurposeQualification} {
+		if got := profile.StartupTimeout(purpose); got != 120*time.Second {
+			t.Fatalf("StartupTimeout(%q) = %s, want 2m0s", purpose, got)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		purpose terminalInvocationPurpose
+		total   time.Duration
+		want    time.Duration
+	}{
+		{"review at the default provider timeout", terminalPurposeReview, 60 * time.Minute, 120 * time.Second},
+		{"qualification probe", terminalPurposeQualification, boundedProbeTimeout(60 * time.Minute), 90 * time.Second},
+		{"heartbeat qualification probe", terminalPurposeQualification, boundedProbeTimeout(time.Minute), 30 * time.Second},
+	} {
+		got, err := carveTerminalStartupTimeout(tc.total, profile.StartupTimeout(tc.purpose))
+		if err != nil || got != tc.want {
+			t.Fatalf("%s: carve(%s) = %s, %v; want %s", tc.name, tc.total, got, err, tc.want)
+		}
+	}
+}
+
 func TestZCodeTerminalPreparationFailureClassification(t *testing.T) {
 	for _, reason := range []string{"desktop_account_unavailable", "desktop_keychain_unavailable"} {
 		err := zcodePreparationFailure(reason)

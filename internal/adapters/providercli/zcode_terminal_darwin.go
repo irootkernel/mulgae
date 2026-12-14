@@ -62,7 +62,7 @@ func (zcodeTerminalProfile) Family() string                                     
 func (zcodeTerminalProfile) RequireOSCReporting() bool                             { return true }
 func (zcodeTerminalProfile) RequireCompletionNonce(terminalInvocationPurpose) bool { return true }
 func (zcodeTerminalProfile) StartupTimeout(terminalInvocationPurpose) time.Duration {
-	return 20 * time.Second
+	return 120 * time.Second
 }
 func (zcodeTerminalProfile) CheckInInterval(terminalInvocationPurpose) time.Duration {
 	return 2 * time.Second
