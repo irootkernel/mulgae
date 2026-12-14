@@ -40,8 +40,8 @@ The first three cite
 [Handshake and error table](#handshake-and-error-table), and
 [Read environment](#read-environment), and the security specification cites
 [Context ref placement](#context-ref-placement). The EPIC-021 section as a
-whole stays normative for current behavior, together with these current
-sections, until the EPIC-021 closeout. The roadmap owns delivery status.
+whole is normative for current behavior, together with these current
+sections. The roadmap records EPIC-021's completion.
 
 Historical ordinary, child, composite, failed and no-change artifacts retain
 their schemas and integrity rules. Historical sections below describe retained
@@ -1748,12 +1748,49 @@ Rationale gives the interface set §2.4 meaning behind each row's
 | `content_digest_mismatch` | 2 | `refresh` | false | `--expected-content-sha256` differs | The caller's view is stale |
 | `project_binding_mismatch` | 2 | `refresh` | false | `--expected-project-binding` differs | The binding is stale or rotated |
 | `configuration_rejected` | 2 | `fix_request` | false | `read-report --requirement` names a requirement the publication lacks | The request names something the publication lacks |
-| `artifact_unavailable` | 7 | `unavailable` | false | A missing run, an uncommitted publication where a committed one is required, unreadable or corrupt artifacts, store I/O, and a status receipt that cannot be formed | The run's data is not ready or readable; the project has not vanished, so a consumer's inventory keeps the target |
+| `artifact_unavailable` | 7 | `unavailable` | false | A missing run, an uncommitted publication where a committed one is required, a finding or role report that a committed run lacks, unreadable or corrupt artifacts, store I/O, and a status receipt that cannot be formed | The run's data is not ready or readable; the project has not vanished, so a consumer's inventory keeps the target |
 | `retired_provider_artifact` | 7 | `operator_repair` | false | A run of a retired provider | It needs `mulgae clean` on the Mac, as the native hint says |
 | `unsafe_source` | 8 | `operator_repair` | false | `runs list` at a root that fails filesystem safety, such as a non-Git directory with mode 0311 | The root's permissions or metadata must be fixed on the Mac |
 | `security_rejected` | 8 | `operator_repair` | false | A project binding that cannot be opened, read, or revalidated, `context` at a non-Git root, and secret detection in the store | Every cause is local Git, filesystem, or store state that needs action on the Mac; none is a caller-permission decision |
 | `request_cancelled` | 9 | `retry` | true | SIGINT, SIGTERM, or a cancelled request | An identical read is safe to resend after backoff |
 | `internal_failure` | 10 | `operator_repair` | false | An internal failure, a render or validation failure, a startup failure without a signal, and the projection fallback | It needs Mac-side diagnosis |
+
+**Check order.** A read reports the first check that fails. `inspect` and
+`findings` check a request in this order:
+
+1. Parse bounds. A cursor or requirements cursor over 4,096 bytes is
+   `cursor_invalid`. Every other argument error is `invalid_command_usage`,
+   including a malformed digest, an unsupported minimum severity (`info`
+   included), and a page or requirements limit out of range.
+2. Project-context lease. A binding that cannot be opened, read, or
+   revalidated is `security_rejected`.
+3. `--expected-project-binding`. A different binding is
+   `project_binding_mismatch`.
+4. Run resolution. A run the project does not hold is `artifact_unavailable`.
+5. Request validation. It repeats the step 1 checks for callers other than the
+   CLI, and a failure is `cursor_invalid`. The CLI never reaches it with an
+   invalid request.
+6. Publication and receipt. An uncommitted publication is
+   `artifact_unavailable` when the request carries a receipt or a cursor, and
+   for every `findings` request. A committed publication whose receipt differs
+   from `--expected-publication-receipt` is `publication_receipt_mismatch`.
+7. Cursor decode. A malformed or tampered cursor is `cursor_invalid`, and a
+   finding cursor of another scope is `cursor_mismatch`.
+
+`read-finding` and `read-report` share steps 1 to 4. At step 1, an
+`--offset` above 0 without both `--expected-publication-receipt` and
+`--expected-content-sha256` is `read_continuation_incomplete`. The reads then
+require a committed publication and resolve the requested finding, role
+report, or requirement before they compare `--expected-publication-receipt`
+and then `--expected-content-sha256`. A stale receipt for an item the run
+lacks therefore gives `artifact_unavailable` for a finding or role report and
+`configuration_rejected` for a requirement, not
+`publication_receipt_mismatch`. After the digest checks, an `--offset` that
+is not a returned `next_offset` is `cursor_invalid`. The subtest
+"verified-read check order" of
+`TestIntegrationIsolatedReleaseFixtureObservationMode` pins the first order,
+and the Gul replay on a root with committed runs in
+`TestIntegrationObservedReviewBinary` pins the second.
 
 **Handshake.** `version --json` returns `name`, `version`, `read_schemas`, and
 `errors`, in that order, with no `schema` member; human `version` output is
@@ -2144,9 +2181,9 @@ original project input is never a cleanup target.
 
 ## Planned cockpit observation and correlation (EPIC-021)
 
-TASK-110 to TASK-115 implemented the requirements in this section. The whole
-section stays normative for current behavior, together with the current
-sections that cite parts of it, until the EPIC-021 closeout; the heading keeps
+TASK-110 to TASK-115 implemented the requirements in this section, and
+TASK-116 verified them. The whole section is normative for current behavior,
+together with the current sections that cite parts of it; the heading keeps
 its name for link stability. The
 [decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)
 explains them, and the

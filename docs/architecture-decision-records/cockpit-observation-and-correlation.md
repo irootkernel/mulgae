@@ -1,10 +1,10 @@
 # Cockpit observation reads and correlation context
 
-Decision: accepted for planned implementation on 2026-12-10.
-Implementation status is owned only by the
-[roadmap](../roadmap/README.md#epic-021-cockpit-observation-reads-and-correlation-context).
-Acceptance of this design is not evidence that any new command, schema, or
-runtime behavior exists. The normative planned requirements are in the
+Status: Accepted. Implemented in EPIC-021.
+
+The decision was accepted on 2026-12-10, and the
+[roadmap](../roadmap/README.md#epic-021-cockpit-observation-reads-and-correlation-context)
+records the Epic's completion. The normative requirements are in the
 [contract specification](../specs/contracts.md#planned-cockpit-observation-and-correlation-epic-021)
 and the [security specification](../specs/security.md#planned-cockpit-observation-boundary-epic-021).
 

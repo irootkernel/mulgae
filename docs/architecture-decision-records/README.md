@@ -27,6 +27,10 @@ explain why durable choices were made.
   `1.0.89+` migration and live certification.
 - [Coordinate reviews in the shared native execution path](haepari-review-coordination.md)
   records EPIC-016's native boundary, ownership and advisory limits.
+- [Cockpit observation reads and correlation context](cockpit-observation-and-correlation.md)
+  records EPIC-021's additive observation mode beside the native envelope, the
+  version allocation, where context refs may appear, non-authoritative rows,
+  ref storage and its identity exclusions, and the rejected alternatives.
 
 ## Superseded
 
@@ -54,9 +58,4 @@ explain why durable choices were made.
   Its 2026-10-27 revision narrows EPIC-008 to optional requirements assessment
   and verified reads, preserving the earlier rationale as historical context.
   Design acceptance does not mean the new capabilities are implemented; the
-  roadmap owns delivery status.
-- [Cockpit observation reads and correlation context](cockpit-observation-and-correlation.md)
-  records EPIC-021's additive observation mode beside the native envelope, the
-  version allocation, where context refs may appear, non-authoritative rows,
-  ref storage and its identity exclusions, and the rejected alternatives. The
   roadmap owns delivery status.

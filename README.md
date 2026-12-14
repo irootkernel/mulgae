@@ -860,8 +860,10 @@ The seven reads also accept `--output aquarium-json` for cockpit observers. It
 writes one document, `{schema, tool_version, source: {revision, sequence?},
 data, page?}`, or on failure one `mulgae.error/v1` document with a `code` and
 `retryable` on stdout. The document carries no message. Stderr gets a human
-line only when the native command writes one there, such as the usage message;
-a typed failure such as `cursor_invalid` leaves it empty. Native
+line only when the native command writes one there, such as the usage message
+or `mulgae: cursor_invalid` for an `inspect` or `findings` cursor over 4,096
+bytes; `artifact_unavailable` and a `runs list` `cursor_invalid` leave it
+empty. Native
 `--output json` and human output keep their bytes. Observation output may carry
 caller-supplied context refs. Do not forward it to a model; agents use
 `--output json` and MCP.

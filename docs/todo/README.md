@@ -11,9 +11,6 @@ the AGY review provider.)
 
 ## Adopted active dossiers
 
-- [EPIC-021](../roadmap/README.md#epic-021-cockpit-observation-reads-and-correlation-context):
-  [Cockpit observation reads and correlation context](EPIC-021-cockpit-observation-reads-and-correlation-context.md)
-  (temporary execution SOT for `TASK-110` through `TASK-116`).
 - [EPIC-022](../roadmap/README.md#epic-022-haepari-lock-attribution):
   [Haepari lock attribution](EPIC-022-haepari-lock-attribution.md)
   (temporary execution SOT for `TASK-117` through `TASK-119`; blocked on

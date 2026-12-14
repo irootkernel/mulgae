@@ -51,9 +51,10 @@ with schema `mulgae.runs-list/v1`, `mulgae.run-status/v1`,
 `{"schema":"mulgae.error/v1","tool_version":...,"error":{"code":...,"retryable":...}}`
 on stdout; it carries no message, path or echoed input. Stderr gets a human
 line only when the native command writes one there, such as the usage message
-for a usage failure; a typed failure such as `cursor_invalid` or
-`artifact_unavailable` leaves it empty. Native `--output json` and human output
-keep their bytes.
+for a usage failure or `mulgae: cursor_invalid` for an `inspect` or `findings`
+cursor over 4,096 bytes; `artifact_unavailable` and a `runs list`
+`cursor_invalid` leave it empty. Native `--output json` and human output keep
+their bytes.
 
 Observation output may carry caller-supplied context refs. Do not forward it to
 a model; agents use `--output json` and MCP.

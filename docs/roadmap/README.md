@@ -40,7 +40,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-018](#epic-018-live-review-reliability-extraction-fidelity-and-zcode-efficiency) | Completed | Eliminate live-review timeout/requirements run-loss crashes, align extraction prompts and lossless read-plan compaction, enable same-profile ZCode qualification sharing and Git-scope tool hygiene, harden readiness probe wording, and remove the coordinator wave barrier. |
 | [EPIC-019](#epic-019-zcode-herdr-core-terminal-runtime-migration-via-herdr-zcode) | Completed | Migrate ZCode (`FamilyZcode`) onto Mulgae's shared isolated `herdr-core` terminal runtime via `herdr-zcode`'s `core` runtime, retiring Go-side ZCode Desktop coupling while defaulting new projects to `GLM-5.4` / `max` and preserving ZCode's current model when omitted. |
 | [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | Completed | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
-| [EPIC-021](#epic-021-cockpit-observation-reads-and-correlation-context) | Planned | Let a local cockpit list and observe reviews through an explicit project root, an additive observation output mode, and recorded context refs, while the existing JSON contract keeps its shape. |
+| [EPIC-021](#epic-021-cockpit-observation-reads-and-correlation-context) | Completed | Let a local cockpit list and observe reviews through an explicit project root, an additive observation output mode, and recorded context refs, while the existing JSON contract keeps its shape. |
 | [EPIC-022](#epic-022-haepari-lock-attribution) | Blocked | Attribute each owned `mulgae-review` lock request to its project, run, and context refs once Haepari releases an attribution capability. |
 
 ## Adopted execution order
@@ -1529,9 +1529,14 @@ unexecuted.
 
 ## EPIC-021: Cockpit observation reads and correlation context
 
-Status: In Progress
+Status: Completed
 
-Detailed SOT: [Cockpit observation reads and correlation context](../todo/EPIC-021-cockpit-observation-reads-and-correlation-context.md)
+Canonical Outcomes: [contracts](../specs/contracts.md#planned-cockpit-observation-and-correlation-epic-021),
+[security](../specs/security.md#planned-cockpit-observation-boundary-epic-021),
+[accepted cockpit observation ADR](../architecture-decision-records/cockpit-observation-and-correlation.md),
+[architecture](../architecture/README.md), [implementation guidance](../implementation-tips/README.md),
+[deferred feedback](../deferred-feedback/README.md),
+[use-mulgae](../../skills/use-mulgae/SKILL.md), and [release notes](../../CHANGELOG.md).
 
 Depends on EPIC-020, which Master accepted on 2026-11-29, and on "Aquarium
 interface set v1", document revision 1.5.1, in the Gul repository
@@ -1556,9 +1561,116 @@ write, or cross-project index.
 | TASK-116 | Completed | Verify the integrated candidate and record canonical outcomes for Epic acceptance. | Exact-binary observation of a scripted review from another directory through CLI and attached MCP, `make test`, `make test-grok`, `make test-mcp-clients`, and applicable paired-skill, asset, and document checks. |
 | TASK-120 | Completed | Raise the ZCode startup budget from 20 to 120 seconds for every purpose. The existing carve of at most half the total gives reviews 120 seconds, qualification probes 90 seconds, and heartbeats 30 seconds. Let the aggregation, index requirement, and artist live scenarios admit the qualifier's one bounded retry, and record DF-036 and DF-037. | A unit test that failed at 20 seconds pins the value for every purpose and the three carved budgets; focused race tests of the provider CLI and Herdr adapters; live E2E vet under both build-tag sets and the offline launch-count matching test; `make test-prepare`; and the live ZCode scenarios in the EPIC-021 `make test` gate. |
 
-The Epic is ready for explicit acceptance after the integrated candidate and
-its documented guarantees are verified. Closeout promotes durable outcomes
-to their canonical owners and retires the temporary dossier.
+### Epic acceptance
+
+- [x] `TASK-110` recorded the decision and the requirements (`522dbbc`).
+      `TASK-111` accepts `--project-root` on six reads (`44bf54a`).
+      `TASK-112` adds `runs list` over published and diagnostic-only runs
+      (`d7309ee`).
+- [x] `TASK-113` adds `--output aquarium-json` with one schema per document,
+      `mulgae.error/v1`, the static error table, and the `version --json`
+      handshake (`1b70ed3`). `TASK-114` records explicit, ambient, and MCP
+      context refs in run manifest v7, composite run manifest v4, and runtime
+      run status v5, outside every source, target, prompt, fingerprint, lock,
+      and revision identity (`887f33c`). `TASK-115` updates the README, the
+      embedded help, and the paired skill (`b5ea848`).
+- [x] `TASK-116` (`d98f4c9`) observed a CLI review and an attached MCP
+      review, each with an explicit context ref, from other directories on
+      the exact binary. Each review stayed queued behind a lock holder and
+      then committed, under the Haepari fixture and under an isolated Haepari
+      v0.1.1 controller. That controller used a temporary `HAEPARI_HOME`, and
+      an isolated build came first on `PATH`, so `~/.haepari*` stayed
+      untouched by construction; no before-and-after snapshot was taken. It
+      replayed Gul's 12 consumer requests on an empty root and on a root with
+      committed runs. COC-001 to COC-009 and COC-S01 to
+      COC-S05 are met, as the
+      [EPIC-021 requirement evidence](../implementation-tips/README.md#epic-021-requirement-evidence)
+      maps. COC-008 holds except that a read from an unavailable working
+      directory exits 10 even with `--project-root`.
+- [x] Each Mulgae producer seam named in Gul INIT-05 §7 (`062c52b`) is
+      delivered: seven `read_schemas[]` entries with `target: "project"` and
+      closed keys, and a static `errors[]` table of 14 codes, in
+      `version --json`; a null workspace `head_oid` with `head_state:
+      not_applicable` (R1-39); at most 14 explicit and 16 stored refs per
+      review (D37); field sensitivity and the per-read remote allowlist
+      (R1-32); caller refs as unverified hints returned only in observation
+      success documents (R4-03); an opaque `source.revision`, with
+      `inspect`'s `publication_receipt` as the stable cache key (R4-16);
+      native `--output json` bytes kept beside the separate `mulgae.*/v1`
+      documents (R4-23); `status` returning `composite_attempts` for a
+      committed live composite (RA-1, RA-3); a queued review shown as a
+      diagnostic row with `run_state: running` and `last_seq` 0 and joined to
+      its Haepari request by the stable holder `mulgae:<session-id>:<run-id>`
+      (Scenario 6); and `PATH` as the only required variable.
+- [x] RA-2 and R4-02: the Initiative CO decided on Master's behalf on
+      2026-12-10, adopting Gul INIT-05 §7, that a selective resume's parent
+      run ref is a separate member, takes none of the 16 context-ref slots,
+      and is never exported to another tool
+      ([settlement record](../architecture-decision-records/cockpit-observation-and-correlation.md#settlement-record)).
+      The attribution export rule, `[project_ref, run_ref]` first and then
+      the deduplicated stored refs cut to fit D37 and Haepari's carrier
+      limits with one truncation diagnostic, is recorded under
+      [Boundary with EPIC-022](../architecture-decision-records/cockpit-observation-and-correlation.md#boundary-with-epic-022).
+      `TASK-117` fixes the exact limits.
+- [x] The `TASK-116` candidate, whose test files equal `d98f4c9`, passed
+      `make test-offline`, `make test-release`, and `make test-mcp-clients`.
+      `make test-grok` ran four times. Two candidate runs between 13:56 and
+      14:47 UTC on 2026-12-11 failed with exit 2: every commit-review attempt
+      timed out, and MCP `run_review` reached its 5-minute limit. A run on the
+      Epic base `027e31a` then passed, and a static comparison found no
+      change to any deadline or budget on those paths. A clean rerun on the
+      unchanged candidate passed with exit 0, including `make test-herdr` and
+      every `TestE2EGrokReleaseBinaryReview` subtest, and is the gate
+      evidence. Attributing the failures to provider-side latency, with host
+      load contributing, is an inference. This `make test-grok` evidence
+      comes from the `TASK-116` candidate and predates `TASK-120`. The
+      Initiative CO, acting for Master, waived a rerun on 2026-12-14 UTC
+      because `TASK-120` leaves the Grok path unchanged.
+- [x] `TASK-120` (`4cc4e9f`) raised the fixed 20-second ZCode startup
+      deadline to 120 seconds, at most half of each invocation's time limit.
+      Two full `make test` runs on 2026-12-14 had failed only in live ZCode
+      scenarios. The index requirement scenario then failed the same way on
+      the Epic base `027e31a` as on the candidate, with qualification probes
+      timing out at that deadline, so `TASK-120` unblocks the gate and fixes
+      no `EPIC-021` regression. Its task evaluator and the Epic evaluator
+      passed it. The live index requirement, aggregation, `artist_png`, and
+      `synthetic_heartbeat` scenarios passed on the change on 2026-12-14 UTC
+      under the shared live-test lock. The heartbeat's 30-second startup
+      carve sufficed, so its budget is unchanged.
+- [x] The `TASK-116` result panel (task evaluator, two reviewers, and the
+      Epic evaluator) passed after two documentation-only corrections. The
+      Epic evaluator and two fresh validators then passed the assembled Epic
+      at `d98f4c9` with no required finding, and the CO product review
+      passed. This closeout diff applies their optional corrections: the
+      verified-read and content-read check order in
+      [Observation output mode](../specs/contracts.md#observation-output-mode),
+      a corrected stderr example in the README and the embedded `ci` help
+      topic, and the security wording on the native cursor echo.
+- [x] The canonical outcome links replace the detailed SOT. This closeout
+      diff moves the decision record to Accepted, states the EPIC-021
+      contract and security sections as current, and retires the temporary
+      dossier and its `docs/todo/README.md` entry.
+- [x] The Initiative CO, acting for Master, confirmed a passing single-pass
+      `make test` on the closeout tree, which contains the `TASK-120` commit
+      `4cc4e9f`, and accepted `EPIC-021` and this closeout diff.
+
+Native discovery of the paired skill by Claude Code and AGY remains
+unverified and is carried to release requalification, where `make test-grok`
+also reruns. Every read command spends about 1.2 seconds of CPU in shared
+setup, so one poll at the approved cadence (`status` every 10 seconds,
+`runs list` every 30 seconds) exceeds the 2%-of-one-core budget. The cadence
+is unchanged, and the gap is reported to the Initiative CO. INIT-05 §7 items
+outside this Epic stay with their owners. The EPIC-022 dossier and roadmap
+section still cite interface set Rev 1.0.0 at `a53dd0f`. The dossier says
+EPIC-022 does not wait for EPIC-021 acceptance, while the Initiative gates
+EPIC-022 on this Epic and Haepari EPIC-011 completing (D46). The dossier's
+R4-02 row counts the parent run ref, which the RA-2 decision never exports.
+EPIC-022 reconciles these at entry. The interface-set owner receives the
+points listed in the decision record's Consequences. `DF-031` through
+`DF-035` in [deferred feedback](../deferred-feedback/README.md) record the
+remaining defects. `DF-036` records that a timeout failure does not name the
+ZCode startup deadline, and `DF-037` that the index requirement scenario keeps
+neither its project nor the requirement reason.
 
 ## EPIC-022: Haepari lock attribution
 

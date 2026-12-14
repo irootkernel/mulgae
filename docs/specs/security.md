@@ -126,7 +126,11 @@ name the enclosing repository in `project_ref`. That walk runs in process,
 reads no Git configuration or environment, and applies the binding observer's
 descriptor, owner, and mode checks; an unsafe or invalid repository leaves the
 ref null. Native output, stderr, cursors, and revisions never contain the root,
-a path, or the `--context-ref` value.
+a path Mulgae observed, or the `--context-ref` value. The native request echo
+repeats a received `--cursor` as given, so a caller who passes a path as the
+cursor sees its own input echoed back
+([Run listing](contracts.md#run-listing)); the observation-mode error document
+carries no echo.
 
 Under `--output aquarium-json`, the seven observation reads need only `PATH`
 and never output the root. Every embedded observation schema closes its
@@ -648,9 +652,9 @@ Existing isolation and failure precedence remain authoritative.
 
 ## Planned cockpit observation boundary (EPIC-021)
 
-TASK-110 to TASK-115 implemented the requirements in this section. The whole
-section stays normative for current behavior until the EPIC-021 closeout, and
-the heading keeps its name for link stability. Its subsections hold the
+TASK-110 to TASK-115 implemented the requirements in this section, and
+TASK-116 verified them. The whole section is normative for current behavior,
+and the heading keeps its name for link stability. Its subsections hold the
 detailed rules that [Local project binding](#local-project-binding)
 summarizes. The
 [decision record](../architecture-decision-records/cockpit-observation-and-correlation.md)

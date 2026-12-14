@@ -66,6 +66,7 @@ This file records concise shipped outcomes and the planned next stable release.
   README, embedded help, and the `use-mulgae` skill. The no-polling rule now
   covers the agent awaiting its own review, and a separate observer cadence is
   documented.
+- No child process inherits `AQUARIUM_CONTEXT`.
 
 ### Fixed
 
@@ -86,10 +87,6 @@ This file records concise shipped outcomes and the planned next stable release.
 - Give the ZCode companion up to 120 seconds instead of 20 to start, and at
   most half of each invocation's time limit, so reviews and their
   qualification no longer time out during normal ZCode startup.
-
-### Security
-
-- No child process inherits `AQUARIUM_CONTEXT`.
 
 ## v0.1.28 - 2026-11-27
 
