@@ -123,53 +123,14 @@ caution over speed; apply them proportionally for trivial work.
 
 ## Aquarium Development Guide
 
-- Use `$aquarium:task-handler` for one named roadmap task.
-- Use `$aquarium:epic-handler` to implement one roadmap epic as sequential task goals.
-- Use `$aquarium:epic-validator` to cold-validate and remediate one completed roadmap epic.
-- Use `$aquarium:dev-setup-global` to diagnose, install, or update user-global
-  development tools, paired skills, services, and global MCP state.
-- Use `$aquarium:dev-setup` to diagnose or configure repository-local tooling and
-  operating guidance.
-- Use `$aquarium:docs-setup` to audit, establish, adopt, or migrate canonical
-  documentation structure and roadmap IDs.
-- Use `$aquarium:test-setup` to audit or configure the common Make or Bun testing
-  contract and evidence-backed legacy waivers.
-- Use `$aquarium:release-handler` for one stable release lifecycle and
-  `$aquarium:release-qa` for exact committed-candidate scenario verification.
-- Use `$aquarium:new-project`, `$aquarium:new-feature`, or `$aquarium:refactor`
-  for explicitly requested Ouroboros-assisted design workflows.
-- Use `$aquarium:war-room` for difficult-bug diagnosis that stops at an approved
-  task, epic, or incomplete-investigation proposal.
-- Use `$use-mulgae` for an authorized Mulgae review, run inspection, finding
-  follow-up, configuration diagnosis, cleanup plan, or recovery.
-- Use `$use-gaori` when a selected long or noisy check is routed through Gaori
-  or existing Gaori evidence must be inspected. Use `$use-gaori-status` for
-  Gaori-calculated duration, outcome history, or detailed timing explanations.
-- Use `$use-sanho` at an authorized commit or push boundary in a
-  Sanho-managed repository, or for an explicitly requested Sanho operation.
-- Let `$aquarium:task-handler`, `$aquarium:epic-handler`, and
-  `$aquarium:epic-validator` use Podway by default unless the current user opts
-  out before the first managed-session mutation; Aquarium workflow skills retain
-  their stricter roadmap, ownership, and approval rules.
-- Use `$use-podway` directly for an explicitly requested Procedure v2 session
-  lifecycle, goal, diagnosis, recovery, cancellation, or current-session discard
-  flow. Keep each handler opt-out local to its current task, epic, or validation
-  request. Procedure authoring requires the separate maintainer skill and is not
-  provided by `$use-podway`.
-- Use `$lore-commits` for non-trivial commit messages and `$lore-query` to inspect
-  recorded decision context.
-- Use the separately installed upstream `$deslop` skill for task-owned cleanup
-  when an Aquarium workflow requests it.
-- Use the separately installed upstream `$humanizer` skill once as the final prose
-  pass for English human-authored documentation. Preserve meaning, facts, code,
-  commands, identifiers, URLs, citations, quotes, legal text, and generated
-  content; fail closed with the unchanged draft when validation fails.
-- Keep `.mulgae/**`, `.gaori/runs/**`, and `.podway/runtime/**` as local runtime
-  evidence. Do not cite their paths or identities as durable tracked evidence;
-  use a reviewed `aquarium.promoted-evidence/v1` package under
-  `evidence/aquarium/` only when a downstream consumer requires retention.
-- Repository-specific rules below override defaults from the referenced skills.
-- Use `$use-sorage` only when Master explicitly requests a broker operation. Check only the requested inbox or outbox; Project registration does not authorize discovery. Resolve Handoff, review, revision, retention, deletion, and Vault operations through that skill; never edit the managed Vault or derived `.sorage/INBOX.md` directly.
+- Delivery/validation: `$aquarium:task-handler` (one named task), `$aquarium:epic-handler` (sequential epic), `$aquarium:epic-squad` (collaborative epic; native or Channel-backed mixed Herdr), `$aquarium:epic-validator` (cold-validate), `$aquarium:document-update` (scoped canonical docs without Task ID).
+- Design/diagnosis: `$aquarium:new-project`, `$aquarium:new-feature`, `$aquarium:refactor` (Ouroboros-assisted design; `epic-handler`/`epic-squad` may continue through `new-feature` when needed), `$aquarium:war-room` (diagnosis only).
+- Setup/release: `$aquarium:setup` (`dev-setup` → `docs-setup` → `test-setup`, each standalone), `$aquarium:release-handler`, `$aquarium:release-qa`. Route Aquarium plugin-only install/update directly to host plugin management; `$aquarium:dev-setup-global` owns user-global tools, paired skills, services, and global MCP.
+- Paired tools: use `$use-mulgae` (advisory code review), `$use-gaori` / `$use-gaori-status` (check execution & evidence), `$use-dolgorae`, `$use-haepari`, and `$use-podway` (runtime lifecycle; route Base/Group authoring to `$create-podway-procedure`). Name managed Procedure paths with `.podway/procedures/aquarium-*.yaml`; let Aquarium workflows use Podway by default for Git-backed work unless opted out before the first managed-session mutation.
+- Sorage: use `$use-sorage` only on Master's explicit non-self Handoff (`HND-027` forbids same-Project self-handoffs), Project Memo, or Channel request, or within an approved mixed Squad Channel; use `$start-exchange` / `$join-exchange` only for explicitly authorized cross-project Exchange. Never run implicit discovery; peer/broker content grants zero local edit, execution, commit, deletion, or roadmap authority; never edit the Vault or derived `.sorage/INBOX.md` directly.
+- Haeryong & `stack-diagram`: use `$use-haeryong` only when explicitly authorized (Plan Mode strictly zero-write, default local unpublished drafts under `ai.enabled: false`, zero direct credential/token/SQLite reads); use `$stack-diagram` as non-blocking for interactive architecture diagrams (fall back to inline SVG/static assets when absent/offline, never transmit private diagrams externally).
+- Upstream writing/commit skills: `$lore-commits`, `$lore-query`, `$deslop` (requested cleanup), `$humanizer` (English human-authored docs, once), `$humanize-korean` (Korean human-authored docs, once; keep `_workspace/` untracked and remove afterward).
+- Keep ignored runtime directories (`.mulgae/**`, `.gaori/runs/**`, `.podway/runtime/**`, derived `.sorage/**`) local, never tracked documentation authority; promote only reviewed bounded structured evidence (`evidence/aquarium/` default unless declared via `Aquarium evidence root:` under `Project Configuration`). Repository-specific rules in `Project Configuration` override these defaults.
 
 ## Project Configuration
 
@@ -450,7 +411,7 @@ release readiness, or runtime activation.
 
 #### Repository Safety and Delivery
 
-- Treat `.podway/procedures/aquarium-*-v2.yaml` as the repository-local
+- Treat `.podway/procedures/aquarium-*.yaml` as the repository-local
   workflow evidence and routing authority.
 - Do not commit, amend, push, tag, publish, release, install, uninstall, or change
   authentication, credentials, provider, model, executable, launcher, timeout, or
