@@ -41,7 +41,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-019](#epic-019-zcode-herdr-core-terminal-runtime-migration-via-herdr-zcode) | Completed | Migrate ZCode (`FamilyZcode`) onto Mulgae's shared isolated `herdr-core` terminal runtime via `herdr-zcode`'s `core` runtime, retiring Go-side ZCode Desktop coupling while defaulting new projects to `GLM-5.4` / `max` and preserving ZCode's current model when omitted. |
 | [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | Completed | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
 | [EPIC-021](#epic-021-cockpit-observation-reads-and-correlation-context) | Completed | Let a local cockpit list and observe reviews through an explicit project root, an additive observation output mode, and recorded context refs, while the existing JSON contract keeps its shape. |
-| [EPIC-022](#epic-022-haepari-lock-attribution) | Blocked | Attribute each owned `mulgae-review` lock request to its project, run, and context refs once Haepari releases an attribution capability. |
+| [EPIC-022](#epic-022-haepari-lock-attribution) | In Progress | Attribute each owned `mulgae-review` lock request to its project, run, and context refs when Haepari advertises `attribution/v1`. |
 
 ## Adopted execution order
 
@@ -145,10 +145,10 @@ integrated verification.
 EPIC-021 and EPIC-022 register Mulgae's part of the Aquarium cockpit direction,
 under Master's decisions of 2026-11-28 and 2026-11-29. Both depended on
 explicit acceptance of EPIC-020, which Master gave on 2026-11-29. EPIC-021
-runs TASK-110 through TASK-116 in order, then TASK-120. EPIC-022 is blocked until Haepari releases its lock attribution
-capability (`haepari:EPIC-011`). It then runs TASK-117 through TASK-119 in
-order, after TASK-114 has delivered recorded context refs. Gul stays read-only
-toward Mulgae throughout.
+completed TASK-110 through TASK-116, then TASK-120. With EPIC-021 complete and
+Haepari `v0.1.2` (`ddea3fc`, `haepari:EPIC-011`) officially released with
+`attribution/v1`, EPIC-022 runs TASK-117 through TASK-119 in order under D46
+whole-Epic ordering. Gul stays read-only toward Mulgae throughout.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -1674,30 +1674,36 @@ neither its project nor the requirement reason.
 
 ## EPIC-022: Haepari lock attribution
 
-Status: Blocked
+Status: In Progress
 
 Detailed SOT: [Haepari lock attribution](../todo/EPIC-022-haepari-lock-attribution.md)
 
-Blocked until Haepari releases its lock attribution capability, planned as
-`haepari:EPIC-011`. Depends on EPIC-020, which Master accepted on 2026-11-29,
-on the context refs delivered by TASK-114, and on "Aquarium interface set v1"
-in the Gul repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`,
-commit `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`.
+Entry prerequisites are satisfied under D46 whole-Epic ordering: EPIC-020
+(accepted by Master on 2026-11-29), completed EPIC-021 (including `TASK-114`'s
+recorded context refs and the `RA-2` parent-ref settlement), officially
+released Haepari `v0.1.2` (`haepari:EPIC-011`, tag `v0.1.2`, commit
+`ddea3fcc4b15371af27aa311af45973462beb067`, `attribution/v1`), and "Aquarium
+interface set v1", document revision 1.5.1, in the Gul repository
+(`irootkernel/gul`), `docs/aquarium-interfaces/README.md`, commit
+`1e4a7107af3d485beb946280678b96ff04ea9d7e`.
 
 Goal: let an owned `mulgae-review` lock request tell an observer which project
-is reviewing. Attribution carries the project ref, the run ref, and the run's
-context refs, at most 16 refs in all. It is computed once at admission, stored
-in a new private intent version, kept outside the request key and payload
-digest, and sent only to an Installation that advertises the capability. Until
-then an observer joins the lock holder to a `runs list` row.
+is reviewing. Attribution carries the project ref, `aq:mulgae:run:<run-id>`,
+and the run's stored `context_refs` (`parent_run_id`/`parent_run_ref` stays a
+separate Mulgae lineage field and is never exported per `RA-2`), at most 16
+refs in all. It is computed once at admission, stored in
+`mulgae-haepari-lock-intent.v4`, kept outside the request key and four-field
+payload digest, and sent as the `context_refs` sibling on
+`POST /v1/locks/acquire` only to an Installation that advertises
+`attribution/v1`. Against an Installation without `attribution/v1`, an
+observer joins the lock holder to a `runs list` row.
 
 | Task | Status | Outcome | Verification |
 |---|---|---|---|
-| TASK-117 | Blocked | Amend the Haepari coordination ADR and specification for the released attribution contract, the required capability, the new private intent version, and the unchanged borrower rules. | Document readback against the released Haepari contract, link checks, and `git diff --check`. No runtime change. |
-| TASK-118 | Blocked | Compute attribution once at admission, persist it in the new intent version, and send it only under the advertised capability. | Requests with and without the capability, replay of the stored value, a capability change between send and replay, a root without Git identity, a full 16-ref attribution, a borrowed grant, earlier intent versions, and equal key, holder, payload digest, source identity, and prompts with and without attribution. |
-| TASK-119 | Blocked | Qualify the integrated candidate against Haepari releases with and without the capability and record canonical outcomes for Epic acceptance. | Candidate, guest, and release Haepari checks across CLI, foreground MCP, and asynchronous MCP; `make test` and `make test-grok`; applicable document checks. |
+| TASK-117 | Completed | Amend the Haepari coordination ADR and specification for officially released Haepari `v0.1.2` (`attribution/v1`), Rev 1.5.1, `mulgae-haepari-lock-intent.v4`, settled `R4-01`, `R4-02`/`RA-2`, and `R4-10`, unchanged borrower/closed-decoder rules, and reconciled context-ref storage in `contracts.md` and `security.md`. | Document readback against the released Haepari `v0.1.2` contract, link and anchor checks, and `git diff --check`. No runtime change. |
+| TASK-118 | Planned | Compute attribution once at admission, persist it in `mulgae-haepari-lock-intent.v4`, and send it only under the advertised `attribution/v1` capability. | Requests with and without the capability, replay of the stored value, capability gain and loss between send and replay (`R4-10`), a root without Git identity, a run with 0 caller refs, a full 16-ref attribution and ambient overflow truncation (`R4-02`/`RA-2`), a borrowed grant, earlier intent versions, and equal key, holder, payload digest, source identity, and prompts with and without attribution. |
+| TASK-119 | Planned | Qualify the integrated candidate against Haepari releases with and without `attribution/v1` (including prior-release borrower compatibility under `R4-01`) and record canonical outcomes for Epic acceptance. | Candidate, guest, and release Haepari checks across CLI, foreground MCP, and asynchronous MCP; `make test` and `make test-grok`; applicable document checks. |
 
-The Epic is ready for explicit acceptance after the blocker clears and the
-integrated candidate and its documented guarantees are verified. Closeout
-promotes durable outcomes to their canonical owners and retires the temporary
-dossier.
+The Epic is ready for explicit acceptance after the integrated candidate and
+its documented guarantees are verified. Closeout promotes durable outcomes to
+their canonical owners and retires the temporary dossier.

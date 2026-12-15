@@ -13,8 +13,8 @@ the AGY review provider.)
 
 - [EPIC-022](../roadmap/README.md#epic-022-haepari-lock-attribution):
   [Haepari lock attribution](EPIC-022-haepari-lock-attribution.md)
-  (temporary execution SOT for `TASK-117` through `TASK-119`; blocked on
-  Haepari's attribution capability).
+  (temporary execution SOT for `TASK-117` through `TASK-119`; targets released
+  Haepari `v0.1.2` `attribution/v1`).
 
 Execute the Epics and their Tasks in the order owned by the
 [roadmap](../roadmap/README.md#adopted-execution-order). Adoption does not imply

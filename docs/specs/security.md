@@ -156,9 +156,13 @@ Mulgae reads `AQUARIUM_CONTEXT` and removes it from its own process
 environment at start, before any other work and for every command, so no
 provider, Git, Haepari, or other child process inherits it. Caller refs appear
 only in observation success documents; native JSON, human output, MCP results,
-request echoes, exports, error documents, stderr, and other diagnostic text
-never carry them. Among the diagnostic files, only the runtime run status v5
-stores them. In-process values that hold refs or the ambient value print as
+request echoes, exports, error documents, stderr, prompts, and other
+diagnostic text never carry them. Among the diagnostic and coordination files,
+only runtime run status v5 and — under EPIC-022 (`TASK-118`) — the private
+`mulgae-haepari-lock-intent.v4` coordination intent store them, with
+capability-gated export on `POST /v1/locks/acquire` only to a same-user
+Haepari controller advertising `attribution/v1`
+([Owned lock attribution](haepari-review-coordination.md#owned-lock-attribution-epic-022)). In-process values that hold refs or the ambient value print as
 `aq:<redacted>` (one ref), `context_refs(N)` (a ref list, by count only), or
 `ambient_context(<redacted>)` under every formatting verb and refuse JSON
 marshalling, so a log or error cannot carry them by accident. See
@@ -641,9 +645,17 @@ and drain after grant loss. The inherited reference is same-user coordination;
 it grants no source, provider, credential or publication authority. Advisory
 expiry cannot prove process termination. The common owner and borrower paths
 fail closed on lost protection, reserve bounded cleanup time and retain unknown
-local drain proof across native expiry in private v2 (owned) and v3 (borrowed)
-intent records. A borrower validates `HAEPARI_LOCK_GRANT` through read-only
-controller inspection and periodic monitoring without mutating parent lock state.
+local drain proof across native expiry in private v2 (owned), v4 (owned with
+frozen capability-gated attribution decision and optional `context_refs`
+outside the lock payload digest; planned runtime delivery in EPIC-022
+`TASK-118`, preserving v1/v2/v3 compatibility), and v3 (borrowed) intent
+records. Owned lock attribution is a display hint only and grants no execution
+or scheduling authority; it is sent only to a same-user Haepari controller
+advertising `attribution/v1` and never appears in public status, errors,
+native JSON, human output, MCP results, prompts, exports, or stderr warning
+text (`COC-S01`). A borrower validates `HAEPARI_LOCK_GRANT` through read-only
+controller inspection and periodic monitoring without mutating parent lock
+state or adding attribution.
 Cleanup rechecks intent bytes and pinned identities before deleting either
 linked tree. Provider-free requests retain their existing boundaries. Public
 causes and summaries contain owned bounded tokens; native paths and response
@@ -688,6 +700,9 @@ maps each requirement to its delivering commits and committed tests.
 `--output aquarium-json` success documents carry caller-supplied refs. Native
 JSON and MCP results never do, because agents read them. Observation output
 may carry caller-supplied refs and must not be forwarded to a model.
+EPIC-022's private `mulgae-haepari-lock-intent.v4` storage and
+capability-gated `POST /v1/locks/acquire` attribution export to Haepari stay
+strictly outside model-facing surfaces and public diagnostics (`COC-S01`).
 
 ### Field sensitivity
 

@@ -26,7 +26,8 @@ explain why durable choices were made.
   hardening, disposable `GROK_HOME` scratch-file delivery, and Phase 1 Grok
   `1.0.89+` migration and live certification.
 - [Coordinate reviews in the shared native execution path](haepari-review-coordination.md)
-  records EPIC-016's native boundary, ownership and advisory limits.
+  records EPIC-016's native boundary, ownership and advisory limits, and
+  EPIC-022's capability-gated Haepari v0.1.2 lock attribution amendment.
 - [Cockpit observation reads and correlation context](cockpit-observation-and-correlation.md)
   records EPIC-021's additive observation mode beside the native envelope, the
   version allocation, where context refs may appear, non-authoritative rows,
