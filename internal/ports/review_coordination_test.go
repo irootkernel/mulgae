@@ -502,3 +502,111 @@ func TestReviewLockBorrowedGrantReferenceAndV3Record(t *testing.T) {
 		t.Fatal("expected v3 record with non-granted observed_request to fail validation")
 	}
 }
+
+func TestReviewLockRecordV4AndAttributionCapabilities(t *testing.T) {
+	t.Parallel()
+	instWithout := ports.ReviewLockInstallation{
+		Protocol:        ports.HaepariProtocolID,
+		ProtocolVersion: ports.HaepariProtocolVersion,
+		InstallationID:  "inst-01",
+		Capabilities:    []string{ports.HaepariCapabilityManagedExecutionV1, ports.HaepariCapabilityAdvisoryLockV1},
+	}
+	if instWithout.SupportsAttributionV1() {
+		t.Fatal("installation without attribution/v1 reported true")
+	}
+	instWith := instWithout
+	instWith.Capabilities = append(append([]string(nil), instWithout.Capabilities...), ports.HaepariCapabilityAttributionV1)
+	if !instWith.SupportsAttributionV1() {
+		t.Fatal("installation with attribution/v1 reported false")
+	}
+
+	sessionID, _ := domain.ParseSessionID("s_019f596a-cf80-7c67-b265-f37053d51ccf")
+	runID, _ := domain.ParseRunID("r_019f596a-cfe4-7c9c-b82e-7149158243ba")
+	payload, err := ports.NewReviewLockRequestPayload(sessionID, runID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := domain.ParseContextRefs([]string{"aq:mulgae:run:" + runID.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 15, 19, 0, 0, 0, time.UTC)
+
+	v4 := ports.ReviewLockRecord{
+		SchemaVersion:   artifactwire.HaepariLockIntentSchemaV4,
+		LocalDrainState: ports.ReviewLocalDrainNotStarted,
+		SessionID:       sessionID,
+		RunID:           runID,
+		InstallationID:  "inst-01",
+		ResourceID:      ports.HaepariReviewResourceID,
+		Payload:         payload,
+		SendAttribution: true,
+		ContextRefs:     refs,
+		PersistedAt:     now,
+		UpdatedAt:       now,
+	}
+	if err := v4.Validate(); err != nil {
+		t.Fatalf("valid v4 record rejected: %v", err)
+	}
+
+	// send_attribution=false with empty refs is valid; with non-empty refs is invalid.
+	v4FalseEmpty := v4
+	v4FalseEmpty.SendAttribution = false
+	v4FalseEmpty.ContextRefs = domain.ConstrainedContextRefs{}
+	if err := v4FalseEmpty.Validate(); err != nil {
+		t.Fatalf("valid v4 unattributed record rejected: %v", err)
+	}
+	v4FalseWithRefs := v4
+	v4FalseWithRefs.SendAttribution = false
+	if err := v4FalseWithRefs.Validate(); err == nil {
+		t.Fatal("expected v4 with send_attribution=false and context_refs to fail validation")
+	}
+
+	// Non-v4 records must not carry attribution fields.
+	v2WithAttr := v4
+	v2WithAttr.SchemaVersion = artifactwire.HaepariLockIntentSchemaV2
+	if err := v2WithAttr.Validate(); err == nil {
+		t.Fatal("expected v2 with attribution fields to fail validation")
+	}
+
+	// HasPairedTerminalObservation requires matching terminal receipt and request.
+	if v4.HasPairedTerminalObservation() {
+		t.Fatal("empty observation reported paired terminal")
+	}
+	grantedAt := now
+	live, maximum, ended := now.Add(30*time.Second), now.Add(time.Hour), now.Add(time.Second)
+	v4.ObservedReceipt = &ports.ReviewLockReceipt{
+		Operation:  ports.ReviewLockReceiptOperationAcquire,
+		RequestID:  "lreq_01",
+		GrantID:    "lgrant_01",
+		State:      ports.ReviewLockStateGranted,
+		RecordedAt: now,
+	}
+	v4.ObservedRequest = &ports.ReviewLockRequest{
+		InstallationID:   "inst-01",
+		LockID:           ports.HaepariReviewResourceID,
+		RequestID:        "lreq_01",
+		RequestKey:       payload.RequestKey,
+		Holder:           payload.Holder,
+		State:            ports.ReviewLockStateReleased,
+		Sequence:         1,
+		GrantID:          "lgrant_01",
+		Generation:       1,
+		Slot:             0,
+		QueuedAt:         now,
+		GrantedAt:        &grantedAt,
+		LivenessDeadline: &live,
+		MaxHoldDeadline:  &maximum,
+		LivenessSeconds:  30,
+		MaxHoldSeconds:   3600,
+		EndedAt:          &ended,
+	}
+	if v4.HasPairedTerminalObservation() {
+		t.Fatal("non-terminal acquire receipt with terminal request must not count as paired terminal observation")
+	}
+	v4.ObservedReceipt.Operation = ports.ReviewLockReceiptOperationRelease
+	v4.ObservedReceipt.State = ports.ReviewLockStateReleased
+	if !v4.HasPairedTerminalObservation() {
+		t.Fatal("paired release receipt and released request should report HasPairedTerminalObservation=true")
+	}
+}

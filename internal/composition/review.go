@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
 	"github.com/irootkernel/mulgae/internal/adapters/environment"
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
+	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	"github.com/irootkernel/mulgae/internal/adapters/haepari"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
@@ -44,6 +46,7 @@ func composeReviewRuns(
 	ids review.IdentityGenerator,
 	writer ports.SecureFileWriter,
 	publicationStore ports.PublicationStore,
+	warningWriter io.Writer,
 ) (reviewrun.RunService, error) {
 	if !build.Valid() {
 		return nil, unavailableBuildMetadata(nil)
@@ -68,6 +71,7 @@ func composeReviewRuns(
 	if err != nil {
 		return nil, errors.Join(err, graph.cleanupRoots())
 	}
+	coordination.SetWarningWriter(warningWriter)
 	var resume *reviewrun.ResumeExecutionDependencies
 	if store, ok := publicationStore.(*filesystem.PublicationStore); ok {
 		admission, err := composeResumeAdmission(store, validator, catalog, projectReader)
@@ -79,6 +83,7 @@ func composeReviewRuns(
 	service, err := reviewrun.NewLiveService(reviewrun.LiveDependencies{
 		Resume:             resume,
 		Coordination:       coordination,
+		ProjectIdentity:    gittarget.ProjectBindingObserver{},
 		RecoverySettings:   configuredRecoverySettings(graph.policy.config),
 		RequirementsPrompt: requirementsPrompt, PublicationWriter: writer,
 		Sources: graph.liveSources, ReviewerHome: graph.reviewerHome, CredentialRoots: graph.credentialRoots,

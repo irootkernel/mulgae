@@ -16,11 +16,15 @@ const (
 	coordinationDrainBudget = 2 * time.Minute
 )
 
+func isOwnedDrainTrackedSchema(schema string) bool {
+	return schema == artifactwire.HaepariLockIntentSchemaV2 || schema == artifactwire.HaepariLockIntentSchemaV4
+}
+
 func (c *ReviewCoordinator) acquireOwnedGrant(ctx context.Context, req ReviewAcquireRequest, executionBudget time.Duration) (ReviewAcquireOutcome, error) {
 	call, cancel := context.WithTimeout(ctx, coordinationCallBudget)
 	outcome, err := c.AcquireOrReplay(call, req)
 	cancel()
-	if outcome.ReplayedIntent && (outcome.Record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 || outcome.Record.LocalDrainState != ports.ReviewLocalDrainNotStarted) {
+	if outcome.ReplayedIntent && (!isOwnedDrainTrackedSchema(outcome.Record.SchemaVersion) || outcome.Record.LocalDrainState != ports.ReviewLocalDrainNotStarted) {
 		return outcome, coordinationFailure(coordinationError(ports.ReviewCoordinationReasonLockStateConflict, ports.ReviewLockOperationAcquire, true, err), false)
 	}
 	if err != nil {
@@ -28,15 +32,17 @@ func (c *ReviewCoordinator) acquireOwnedGrant(ctx context.Context, req ReviewAcq
 		if errors.As(err, &fault) && fault.KnownReply != nil {
 			return outcome, coordinationFailure(errors.Join(err, c.settleUnusedGrant(req, outcome, false)), false)
 		}
-		// One bounded exact-payload reconciliation can settle an uncertain send.
-		// It never authorizes provider execution after the failed admission.
-		if errors.As(err, &fault) && fault.Uncertain && (fault.Reason == ports.ReviewCoordinationReasonAcquireUncertain || fault.Reason == ports.ReviewCoordinationReasonControllerUnreachable || fault.Reason == ports.ReviewCoordinationReasonContextCancelled) && outcome.Record.Validate() == nil {
+		// One bounded exact-payload reconciliation can settle an uncertain
+		// lock.acquire send. Capability-loss locks.list failures return
+		// directly for operator recovery without invoking SettleIntent.
+		if errors.As(err, &fault) &&
+			fault.Operation == ports.ReviewLockOperationAcquire &&
+			fault.Uncertain &&
+			(fault.Reason == ports.ReviewCoordinationReasonAcquireUncertain || fault.Reason == ports.ReviewCoordinationReasonControllerUnreachable || fault.Reason == ports.ReviewCoordinationReasonContextCancelled) &&
+			outcome.Record.Validate() == nil {
 			reconcile, stop := context.WithTimeout(context.WithoutCancel(ctx), coordinationCallBudget)
-			known, reconcileErr := c.AcquireOrReplay(reconcile, req)
+			known, reconcileErr := c.SettleIntent(reconcile, req, ctx.Err() != nil)
 			stop()
-			if known.Reply.Current.RequestID != "" && (!known.ReplayedIntent || known.Record.LocalDrainState == ports.ReviewLocalDrainNotStarted) {
-				reconcileErr = errors.Join(reconcileErr, c.settleUnusedGrant(req, known, ctx.Err() != nil))
-			}
 			return known, coordinationFailure(errors.Join(err, reconcileErr), false)
 		}
 		return outcome, coordinationFailure(err, false)
@@ -60,6 +66,11 @@ func (c *ReviewCoordinator) acquireOwnedGrant(ctx context.Context, req ReviewAcq
 		}
 		if err := validateCoordinationReply(outcome.Record, reply, ports.ReviewLockOperationWait); err != nil {
 			return outcome, coordinationFailure(err, false)
+		}
+		if outcome.Reply.Current.RequestID != "" {
+			if err := verifyCapabilityLossRowMatch(outcome.Record, outcome.Reply.Current, reply.Current); err != nil {
+				return outcome, coordinationFailure(coordinationError(ports.ReviewCoordinationReasonProtocolIncompatible, ports.ReviewLockOperationWait, true, err), false)
+			}
 		}
 		outcome.Reply = reply
 		persist, done := context.WithTimeout(context.WithoutCancel(ctx), coordinationCallBudget)
@@ -132,7 +143,7 @@ func validateCoordinationReply(record ports.ReviewLockRecord, reply ports.Review
 // This path has admitted no protected effect. A replay with unknown local proof
 // is refused above and may never use this unused-grant disposition authority.
 func (c *ReviewCoordinator) settleUnusedGrant(req ReviewAcquireRequest, outcome ReviewAcquireOutcome, abandon bool) error {
-	if outcome.Record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 || outcome.Record.LocalDrainState != ports.ReviewLocalDrainNotStarted || outcome.Reply.Current.RequestID == "" || outcome.Reply.Current.State.IsTerminal() {
+	if !isOwnedDrainTrackedSchema(outcome.Record.SchemaVersion) || outcome.Record.LocalDrainState != ports.ReviewLocalDrainNotStarted || outcome.Reply.Current.RequestID == "" || outcome.Reply.Current.State.IsTerminal() {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), coordinationCallBudget)

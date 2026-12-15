@@ -53,8 +53,11 @@ func cleanupCoordinationProofAt(fd int, session domain.SessionID, run domain.Run
 		return proof, err
 	}
 	switch record.SchemaVersion {
-	case artifactwire.HaepariLockIntentSchemaV2:
-		proof.protected = record.ObservedRequest == nil || !record.ObservedRequest.State.IsTerminal() || record.LocalDrainState != ports.ReviewLocalDrainNotStarted && record.LocalDrainState != ports.ReviewLocalDrainVerified
+	case artifactwire.HaepariLockIntentSchemaV2, artifactwire.HaepariLockIntentSchemaV4:
+		proof.protected = record.ObservedReceipt == nil ||
+			record.ObservedRequest == nil ||
+			!record.ObservedRequest.State.IsTerminal() ||
+			(record.LocalDrainState != ports.ReviewLocalDrainNotStarted && record.LocalDrainState != ports.ReviewLocalDrainVerified)
 		proof.ownedDrainVerified = !proof.protected && record.LocalDrainState == ports.ReviewLocalDrainVerified
 	case artifactwire.HaepariLockIntentSchemaV3:
 		proof.protected = record.LocalDrainState != ports.ReviewLocalDrainNotStarted && record.LocalDrainState != ports.ReviewLocalDrainVerified

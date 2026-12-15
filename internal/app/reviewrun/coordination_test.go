@@ -114,7 +114,7 @@ func (t *fakeLockTransport) InspectResource(_ context.Context, _ string) (ports.
 	return t.res, nil
 }
 
-func (t *fakeLockTransport) Acquire(_ context.Context, canonicalPayload []byte) (ports.ReviewLockReply, error) {
+func (t *fakeLockTransport) Acquire(_ context.Context, canonicalPayload []byte, _ domain.ConstrainedContextRefs) (ports.ReviewLockReply, error) {
 	t.acquirePayloads = append(t.acquirePayloads, append([]byte(nil), canonicalPayload...))
 	if t.acquireErr != nil {
 		return ports.ReviewLockReply{}, t.acquireErr

@@ -147,11 +147,13 @@ func mentionsAmbientName(expression ast.Expr) bool {
 // formatting-safe types only where refs are persisted or projected.
 func TestContextRefRawAccessIsConfined(t *testing.T) {
 	allowed := map[string]bool{
-		"internal/app/publication/serialization.go":           true,
-		"internal/app/publication/model.go":                   true,
-		"internal/app/publication/live_composite.go":          true,
-		"internal/adapters/filesystem/diagnosticstore.go":     true,
-		"internal/entrypoint/mulgae/observation_documents.go": true,
+		"internal/app/publication/serialization.go":                  true,
+		"internal/app/publication/model.go":                          true,
+		"internal/app/publication/live_composite.go":                 true,
+		"internal/adapters/filesystem/diagnosticstore.go":            true,
+		"internal/adapters/filesystem/coordination_intent_darwin.go": true,
+		"internal/adapters/haepari/client_darwin.go":                 true,
+		"internal/entrypoint/mulgae/observation_documents.go":        true,
 	}
 	for path, file := range productionGoFiles(t) {
 		if strings.HasPrefix(path, "internal/domain/") || allowed[path] {

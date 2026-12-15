@@ -101,7 +101,7 @@ func (transport *ownerTestTransport) InspectResource(context.Context, string) (p
 func (transport *ownerTestTransport) reply(op ports.ReviewLockReceiptOperation) ports.ReviewLockReply {
 	return ports.ReviewLockReply{Current: transport.current, Receipt: ports.ReviewLockReceipt{Operation: op, RequestID: transport.current.RequestID, GrantID: transport.current.GrantID, State: transport.current.State, RecordedAt: transport.now()}}
 }
-func (transport *ownerTestTransport) Acquire(ctx context.Context, raw []byte) (ports.ReviewLockReply, error) {
+func (transport *ownerTestTransport) Acquire(ctx context.Context, raw []byte, _ domain.ConstrainedContextRefs) (ports.ReviewLockReply, error) {
 	transport.mu.Lock()
 	transport.acquires++
 	custom := transport.acquire

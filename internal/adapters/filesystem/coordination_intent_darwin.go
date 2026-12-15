@@ -3,6 +3,7 @@
 package filesystem
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -118,7 +119,7 @@ func (store *CoordinationIntentStore) PersistIntent(
 		if record.ObservedReceipt != nil || record.ObservedRequest != nil {
 			return ports.ReviewLockRecord{}, fmt.Errorf("coordination intent persist: initial intent must not carry post-acquire observation")
 		}
-		if record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV2 && record.LocalDrainState != ports.ReviewLocalDrainNotStarted {
+		if (record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV2 || record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV4) && record.LocalDrainState != ports.ReviewLocalDrainNotStarted {
 			return ports.ReviewLockRecord{}, fmt.Errorf("coordination intent persist: initial local drain state must be not_started")
 		}
 	}
@@ -230,7 +231,7 @@ func (store *CoordinationIntentStore) UpdateLocalDrain(ctx context.Context, root
 	if !found {
 		return ports.ReviewLockRecord{}, fmt.Errorf("coordination local drain: intent absent")
 	}
-	if (existing.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 && existing.SchemaVersion != artifactwire.HaepariLockIntentSchemaV3) || updatedAt.Before(existing.UpdatedAt) {
+	if (existing.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 && existing.SchemaVersion != artifactwire.HaepariLockIntentSchemaV3 && existing.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4) || updatedAt.Before(existing.UpdatedAt) {
 		return ports.ReviewLockRecord{}, fmt.Errorf("coordination local drain: unsupported proof or stale update")
 	}
 	if existing.LocalDrainState == ports.ReviewLocalDrainNotStarted && state == ports.ReviewLocalDrainUnverified && (existing.ObservedRequest == nil || existing.ObservedRequest.State != ports.ReviewLockStateGranted) {
@@ -464,6 +465,19 @@ func encodeCoordinationIntentWire(record ports.ReviewLockRecord) ([]byte, error)
 	if record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV2 {
 		return marshalDiagnosticStatus(artifactwire.HaepariLockIntentWireV2{HaepariLockIntentWire: wire, LocalDrainState: string(record.LocalDrainState)})
 	}
+	if record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV4 {
+		v4 := artifactwire.HaepariLockIntentWireV4{
+			HaepariLockIntentWireV2: artifactwire.HaepariLockIntentWireV2{
+				HaepariLockIntentWire: wire,
+				LocalDrainState:       string(record.LocalDrainState),
+			},
+			SendAttribution: record.SendAttribution,
+		}
+		if record.ContextRefs.Len() > 0 {
+			v4.ContextRefs = record.ContextRefs.RawValues()
+		}
+		return marshalDiagnosticStatus(v4)
+	}
 	return marshalDiagnosticStatus(wire)
 }
 
@@ -554,6 +568,8 @@ func decodeCoordinationIntentWire(
 	}
 	var wire artifactwire.HaepariLockIntentWire
 	var localDrain ports.ReviewLocalDrainState
+	var sendAttribution bool
+	var contextRefs domain.ConstrainedContextRefs
 	switch header.SchemaVersion {
 	case artifactwire.HaepariLockIntentSchemaV1:
 		if err := strictjson.DecodeObject(data, &wire); err != nil {
@@ -565,6 +581,19 @@ func decodeCoordinationIntentWire(
 			return ports.ReviewLockRecord{}, fmt.Errorf("decode v2 intent JSON: %w", err)
 		}
 		wire, localDrain = v2.HaepariLockIntentWire, ports.ReviewLocalDrainState(v2.LocalDrainState)
+	case artifactwire.HaepariLockIntentSchemaV4:
+		var v4 artifactwire.HaepariLockIntentWireV4
+		if err := strictjson.DecodeObject(data, &v4); err != nil {
+			return ports.ReviewLockRecord{}, fmt.Errorf("decode v4 intent JSON: %w", err)
+		}
+		parsedRefs, err := validateV4IntentRawFields(data, v4)
+		if err != nil {
+			return ports.ReviewLockRecord{}, fmt.Errorf("decode v4 intent JSON: %w", err)
+		}
+		wire = v4.HaepariLockIntentWire
+		localDrain = ports.ReviewLocalDrainState(v4.LocalDrainState)
+		sendAttribution = v4.SendAttribution
+		contextRefs = parsedRefs
 	case artifactwire.HaepariLockIntentSchemaV3:
 		var v3 artifactwire.HaepariLockIntentWireV3
 		if err := strictjson.DecodeObject(data, &v3); err != nil {
@@ -646,6 +675,8 @@ func decodeCoordinationIntentWire(
 		InstallationID:  wire.InstallationID,
 		ResourceID:      wire.ResourceID,
 		Payload:         payload,
+		SendAttribution: sendAttribution,
+		ContextRefs:     contextRefs,
 		PersistedAt:     persistedAt,
 		UpdatedAt:       updatedAt,
 	}
@@ -743,4 +774,71 @@ func cloneTimePtr(value *time.Time) *time.Time {
 	}
 	copied := *value
 	return &copied
+}
+
+var canonicalV4IntentKeys = map[string]struct{}{
+	"schema_version":    {},
+	"local_drain_state": {},
+	"session_id":        {},
+	"run_id":            {},
+	"installation_id":   {},
+	"resource_id":       {},
+	"payload":           {},
+	"payload_json":      {},
+	"payload_sha256":    {},
+	"persisted_at":      {},
+	"updated_at":        {},
+	"observed_receipt":  {},
+	"observed_request":  {},
+	"send_attribution":  {},
+	"context_refs":      {},
+}
+
+func validateV4IntentRawFields(data []byte, v4 artifactwire.HaepariLockIntentWireV4) (domain.ConstrainedContextRefs, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return domain.ConstrainedContextRefs{}, err
+	}
+	for key := range fields {
+		if _, ok := canonicalV4IntentKeys[key]; !ok {
+			return domain.ConstrainedContextRefs{}, fmt.Errorf("unexpected or non-canonical field %q", key)
+		}
+	}
+	rawSend, present := fields["send_attribution"]
+	if !present {
+		return domain.ConstrainedContextRefs{}, fmt.Errorf("missing required field send_attribution")
+	}
+	trimmedSend := bytes.TrimSpace(rawSend)
+	if !bytes.Equal(trimmedSend, []byte("true")) && !bytes.Equal(trimmedSend, []byte("false")) {
+		return domain.ConstrainedContextRefs{}, fmt.Errorf("send_attribution must be a JSON boolean")
+	}
+	rawRefs, hasRefs := fields["context_refs"]
+	if !hasRefs {
+		return domain.ConstrainedContextRefs{}, nil
+	}
+	if !v4.SendAttribution {
+		return domain.ConstrainedContextRefs{}, fmt.Errorf("context_refs must be omitted when send_attribution is false")
+	}
+	trimmedRefs := bytes.TrimSpace(rawRefs)
+	if len(trimmedRefs) == 0 || trimmedRefs[0] != '[' {
+		return domain.ConstrainedContextRefs{}, fmt.Errorf("context_refs must be a non-empty JSON array of strings")
+	}
+	var elements []json.RawMessage
+	if err := json.Unmarshal(trimmedRefs, &elements); err != nil {
+		return domain.ConstrainedContextRefs{}, fmt.Errorf("context_refs must be a JSON array of strings")
+	}
+	if len(elements) == 0 || len(elements) > domain.ContextRefRecordLimit {
+		return domain.ConstrainedContextRefs{}, fmt.Errorf("context_refs must contain 1 to %d strings", domain.ContextRefRecordLimit)
+	}
+	for _, element := range elements {
+		trimmed := bytes.TrimSpace(element)
+		if len(trimmed) == 0 || trimmed[0] != '"' {
+			return domain.ConstrainedContextRefs{}, fmt.Errorf("context_refs elements must be strings")
+		}
+	}
+	parsed, err := domain.ParseContextRefs(v4.ContextRefs)
+	if err != nil {
+		return domain.ConstrainedContextRefs{}, err
+	}
+	return parsed, nil
 }

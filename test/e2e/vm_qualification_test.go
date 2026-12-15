@@ -466,7 +466,7 @@ func vmObserveQueuedIntent(t *testing.T, ctx context.Context, project string, qu
 				t.Fatal(err)
 			}
 			request, ok := intent["observed_request"].(map[string]any)
-			if !ok || intent["schema_version"] != artifactwire.HaepariLockIntentSchemaV2 ||
+			if !ok || intent["schema_version"] != artifactwire.HaepariLockIntentSchemaV4 ||
 				intent["local_drain_state"] != string(ports.ReviewLocalDrainNotStarted) || request["state"] != "queued" {
 				continue
 			}

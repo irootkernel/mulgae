@@ -29,8 +29,8 @@ type cancellationAcquireTransport struct {
 	cancel context.CancelFunc
 }
 
-func (t *cancellationAcquireTransport) Acquire(ctx context.Context, raw []byte) (ports.ReviewLockReply, error) {
-	reply, err := t.ownerTestTransport.Acquire(ctx, raw)
+func (t *cancellationAcquireTransport) Acquire(ctx context.Context, raw []byte, refs domain.ConstrainedContextRefs) (ports.ReviewLockReply, error) {
+	reply, err := t.ownerTestTransport.Acquire(ctx, raw, refs)
 	t.cancel()
 	return reply, err
 }

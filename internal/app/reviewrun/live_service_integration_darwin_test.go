@@ -806,7 +806,7 @@ func TestIntegrationLiveServiceOperationalPartialRoleAndBorrowedLifecycle(t *tes
 		parentSession, _ := domain.ParseSessionID("s_019f596a-cf80-7c67-b265-f37053d51ccf")
 		parentRun, _ := domain.ParseRunID("r_019f596a-cfe4-7c9c-b82e-7149158243ba")
 		parentPayload, _ := ports.NewReviewLockRequestPayload(parentSession, parentRun, nil)
-		parentReply, err := parentClient.Acquire(ctx, parentPayload.CanonicalJSON)
+		parentReply, err := parentClient.Acquire(ctx, parentPayload.CanonicalJSON, domain.ConstrainedContextRefs{})
 		if err != nil || parentReply.Current.State != ports.ReviewLockStateGranted {
 			t.Fatalf("parent acquire: %v / %+v", err, parentReply)
 		}

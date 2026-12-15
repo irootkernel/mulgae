@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"sync"
 
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -12,12 +14,14 @@ import (
 )
 
 type ReviewCoordinator struct {
-	intentStore  ports.ReviewCoordinationIntentStore
-	transport    ports.ReviewLockTransport
-	clock        ports.Clock
-	timer        coordinationTimer
-	rawLockGrant string
-	hasLockGrant bool
+	intentStore   ports.ReviewCoordinationIntentStore
+	transport     ports.ReviewLockTransport
+	clock         ports.Clock
+	timer         coordinationTimer
+	rawLockGrant  string
+	hasLockGrant  bool
+	warningMu     sync.Mutex
+	warningWriter io.Writer
 }
 
 func NewReviewCoordinator(
@@ -40,11 +44,37 @@ func NewReviewCoordinator(
 	}, nil
 }
 
+// SetWarningWriter configures an optional count-only diagnostic writer (stderr)
+// for initial-admission lock attribution truncation warnings.
+func (c *ReviewCoordinator) SetWarningWriter(w io.Writer) {
+	if c == nil {
+		return
+	}
+	c.warningMu.Lock()
+	c.warningWriter = w
+	c.warningMu.Unlock()
+}
+
+func (c *ReviewCoordinator) emitAttributionTruncationWarning(dropped int) {
+	if c == nil || dropped <= 0 {
+		return
+	}
+	c.warningMu.Lock()
+	w := c.warningWriter
+	if w != nil {
+		_, _ = fmt.Fprintf(w, "mulgae: warning: haepari lock attribution truncated; dropped %d\n", dropped)
+	}
+	c.warningMu.Unlock()
+}
+
 type ReviewAcquireRequest struct {
 	Root         ports.AnchoredRoot
 	SessionID    domain.SessionID
 	RunID        domain.RunID
 	QueueSeconds *int64
+	ProjectRef   domain.ContextRef
+	ParentRunID  *domain.RunID
+	ContextRefs  domain.ConstrainedContextRefs
 }
 
 type ReviewAcquireOutcome struct {
@@ -239,15 +269,23 @@ func (c *ReviewCoordinator) AcquireOrReplay(
 				Cause:     err,
 			}
 		}
+		hasAttribution := installation.SupportsAttributionV1()
+		var attribution domain.ConstrainedContextRefs
+		var dropped int
+		if hasAttribution {
+			attribution, dropped = domain.BuildLockAttribution(req.ProjectRef, req.RunID, req.ParentRunID, req.ContextRefs)
+		}
 		now := c.clock.Now().UTC()
 		draft := ports.ReviewLockRecord{
-			SchemaVersion:   artifactwire.HaepariLockIntentSchemaV2,
+			SchemaVersion:   artifactwire.HaepariLockIntentSchemaV4,
 			LocalDrainState: ports.ReviewLocalDrainNotStarted,
 			SessionID:       req.SessionID,
 			RunID:           req.RunID,
 			InstallationID:  installation.InstallationID,
 			ResourceID:      ports.HaepariReviewResourceID,
 			Payload:         payload,
+			SendAttribution: hasAttribution,
+			ContextRefs:     attribution,
 			PersistedAt:     now,
 			UpdatedAt:       now,
 		}
@@ -261,10 +299,21 @@ func (c *ReviewCoordinator) AcquireOrReplay(
 				Cause:     err,
 			}
 		}
+		if hasAttribution && dropped > 0 {
+			c.emitAttributionTruncationWarning(dropped)
+		}
 		record = persisted
 	}
 
-	reply, err := c.transport.Acquire(ctx, record.Payload.CanonicalJSON)
+	if replayedIntent && isCapabilityLoss(record, installation) {
+		return c.reconcileCapabilityLossAcquire(ctx, req, installation, resource, record)
+	}
+
+	var wireRefs domain.ConstrainedContextRefs
+	if record.SendAttribution {
+		wireRefs = record.ContextRefs
+	}
+	reply, err := c.transport.Acquire(ctx, record.Payload.CanonicalJSON, wireRefs)
 	if err != nil {
 		return ReviewAcquireOutcome{
 			Installation:   installation,

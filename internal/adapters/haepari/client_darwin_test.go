@@ -75,7 +75,7 @@ func TestClientRefusesInheritedGrantBeforeControllerAccess(t *testing.T) {
 	borrowedClient := haepari.NewClient(haepari.Config{RawHome: fixture.home, HasLockGrant: true, RawLockGrant: validGrant})
 	for _, op := range []func() error{
 		func() error {
-			_, err := borrowedClient.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`))
+			_, err := borrowedClient.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`), domain.ConstrainedContextRefs{})
 			return err
 		},
 		func() error { _, err := borrowedClient.Wait(context.Background(), "lreq_01", time.Second); return err },
@@ -256,7 +256,7 @@ func TestResolveStateRootAndParentContextValidation(t *testing.T) {
 		RawHome:          wsFix.home,
 		RawParentContext: "   \t\n  ",
 	})
-	_, err = wsClient.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`))
+	_, err = wsClient.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`), domain.ConstrainedContextRefs{})
 	var coordErr *ports.ReviewCoordinationError
 	if !errors.As(err, &coordErr) || coordErr.Reason != ports.ReviewCoordinationReasonParentContextInvalid || coordErr.Uncertain {
 		t.Fatalf("expected parent_context_invalid (Uncertain=false) for whitespace RawParentContext, got %+v (%v)", coordErr, err)
@@ -400,7 +400,7 @@ func TestClientAcquireReplayAndTerminalOperationsWireContract(t *testing.T) {
 		RawParentContext: parentCtx,
 	})
 
-	first, err := client.Acquire(context.Background(), payload.CanonicalJSON)
+	first, err := client.Acquire(context.Background(), payload.CanonicalJSON, domain.ConstrainedContextRefs{})
 	if err != nil {
 		t.Fatalf("Acquire(1): %v", err)
 	}
@@ -408,7 +408,7 @@ func TestClientAcquireReplayAndTerminalOperationsWireContract(t *testing.T) {
 		t.Fatalf("unexpected initial acquire reply: %+v", first)
 	}
 
-	second, err := client.Acquire(context.Background(), payload.CanonicalJSON)
+	second, err := client.Acquire(context.Background(), payload.CanonicalJSON, domain.ConstrainedContextRefs{})
 	if err != nil {
 		t.Fatalf("Acquire(2 replay): %v", err)
 	}
@@ -505,7 +505,7 @@ func TestClientNativeIssueAndTransportUncertaintyMapping(t *testing.T) {
 		t.Fatalf("expected STORAGE_UNAVAILABLE on Wait to preserve Uncertain=true, got %+v (%v)", coordErr, err)
 	}
 
-	_, err = client.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`))
+	_, err = client.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`), domain.ConstrainedContextRefs{})
 	if !errors.As(err, &coordErr) || coordErr.Reason != ports.ReviewCoordinationReasonAcquireUncertain || !coordErr.Uncertain || coordErr.NativeCode != "STORAGE_UNAVAILABLE" || coordErr.NativeRetry != ports.ReviewLockNativeRetryReconcile {
 		t.Fatalf("unexpected STORAGE_UNAVAILABLE mapping: %+v (err=%v)", coordErr, err)
 	}
@@ -539,7 +539,7 @@ func TestClientNativeIssueAndTransportUncertaintyMapping(t *testing.T) {
 	})
 	dropFix := newShortSocketFixture(t, dropMux)
 	dropClient := haepari.NewClient(haepari.Config{RawHome: dropFix.home})
-	_, err = dropClient.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`))
+	_, err = dropClient.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`), domain.ConstrainedContextRefs{})
 	if !errors.As(err, &coordErr) || coordErr.Reason != ports.ReviewCoordinationReasonAcquireUncertain || !coordErr.Uncertain {
 		t.Fatalf("expected mid-flight acquire drop to map to haepari_acquire_uncertain (Uncertain=true), got %+v (%v)", coordErr, err)
 	}
@@ -605,17 +605,17 @@ func TestClientPostTransmissionValidationPreservesUncertaintyAndTargetIDBinding(
 	}
 
 	var coordErr *ports.ReviewCoordinationError
-	_, err := client.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`))
+	_, err := client.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`), domain.ConstrainedContextRefs{})
 	if !errors.As(err, &coordErr) || coordErr.Reason != ports.ReviewCoordinationReasonProtocolIncompatible || !coordErr.Uncertain {
 		t.Fatalf("expected malformed post-transmission acquire reply to preserve Uncertain=true, got %+v (%v)", coordErr, err)
 	}
 
-	_, err = client.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`))
+	_, err = client.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`), domain.ConstrainedContextRefs{})
 	if !errors.As(err, &coordErr) || coordErr.Reason != ports.ReviewCoordinationReasonInstallationMismatch || !coordErr.Uncertain {
 		t.Fatalf("expected mismatched-installation acquire reply to preserve Uncertain=true, got %+v (%v)", coordErr, err)
 	}
 
-	_, err = client.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`))
+	_, err = client.Acquire(context.Background(), []byte(`{"lock_id":"mulgae-review","request_key":"mulgae-r_1","holder":"h"}`), domain.ConstrainedContextRefs{})
 	if !errors.As(err, &coordErr) || coordErr.Reason != ports.ReviewCoordinationReasonProtocolIncompatible || !coordErr.Uncertain {
 		t.Fatalf("expected malformed error envelope on acquire to preserve Uncertain=true, got %+v (%v)", coordErr, err)
 	}

@@ -56,6 +56,7 @@ type LiveDependencies struct {
 	Resume               *ResumeExecutionDependencies
 	RecoverySettings     map[Family]ProviderRecoverySettings
 	Coordination         *ReviewCoordinator
+	ProjectIdentity      ports.ProjectIdentityObserver
 	PublicationWriter    ports.SecureFileWriter
 	RequirementsPrompt   prompt.TrustedLayer
 	Sources              ports.LiveSourceOpener
@@ -308,7 +309,18 @@ func (service *LiveService) execute(ctx context.Context, request LiveRequest, re
 	var recovery *artifactwire.SelectiveRecovery
 	var resumedExecution artifactwire.RecoveryExecution
 	if !source.Target().NoChange() {
-		acquire := ReviewAcquireRequest{Root: request.ArtifactRoot, SessionID: identity.sessionID, RunID: identity.runID}
+		projectRef, err := service.resolveAttributionProjectRef(ctx, request.ProjectRoot, observation)
+		if err != nil {
+			return Result{}, err
+		}
+		acquire := ReviewAcquireRequest{
+			Root:        request.ArtifactRoot,
+			SessionID:   identity.sessionID,
+			RunID:       identity.runID,
+			ProjectRef:  projectRef,
+			ParentRunID: admission.ParentRunID,
+			ContextRefs: request.ContextRefs,
+		}
 		if resume != nil {
 			var owned *ownedReview
 			owned, err = service.dependencies.Coordination.startOwnedReview(ctx, acquire, receipt.RunDeadline())
@@ -703,6 +715,32 @@ func (service *LiveService) execute(ctx context.Context, request LiveRequest, re
 		}
 	}
 	return result, err
+}
+
+func (service *LiveService) resolveAttributionProjectRef(ctx context.Context, projectRoot ports.AnchoredRoot, observation ports.ProjectBindingObservation) (domain.ContextRef, error) {
+	if observation.CommonDirectory.Valid() {
+		ref, err := domain.ParseContextRef(coreapp.ProjectRefStringFromCommonDirectory(observation.CommonDirectory.String()))
+		if err != nil {
+			return domain.ContextRef{}, nil
+		}
+		return ref, nil
+	}
+	if !nilInterface(service.dependencies.ProjectIdentity) {
+		common, found, err := service.dependencies.ProjectIdentity.ObserveEnclosingCommonDirectory(ctx, projectRoot)
+		if err != nil {
+			if ctx.Err() != nil {
+				return domain.ContextRef{}, ctx.Err()
+			}
+			return domain.ContextRef{}, nil
+		}
+		if found && common.Valid() {
+			ref, parseErr := domain.ParseContextRef(coreapp.ProjectRefStringFromCommonDirectory(common.String()))
+			if parseErr == nil {
+				return ref, nil
+			}
+		}
+	}
+	return domain.ContextRef{}, nil
 }
 
 func liveProductionProvenance(build BuildIdentity, request LiveRequest, source evidence.LiveSourceIdentity, binding domain.ProjectBinding, run rootRunIdentity, terminal QualifiedRunTerminalReceipt) publication.LiveProductionProvenance {

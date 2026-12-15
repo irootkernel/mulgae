@@ -22,6 +22,7 @@ const (
 	HaepariProtocolVersion                    = 1
 	HaepariCapabilityManagedExecutionV1       = "managed-execution/v1"
 	HaepariCapabilityAdvisoryLockV1           = "advisory-lock/v1"
+	HaepariCapabilityAttributionV1            = "attribution/v1"
 	HaepariMaxQueueSeconds              int64 = 9223372036
 	HaepariMaxHolderBytes                     = 512
 	HaepariMaxParentContextBytes              = 8192
@@ -198,6 +199,12 @@ func (inst ReviewLockInstallation) Validate() error {
 		return fmt.Errorf("haepari installation: missing capability %q", HaepariCapabilityAdvisoryLockV1)
 	}
 	return nil
+}
+
+// SupportsAttributionV1 reports whether the installation advertises optional
+// Haepari v0.1.2+ owned lock attribution (attribution/v1).
+func (inst ReviewLockInstallation) SupportsAttributionV1() bool {
+	return slices.Contains(inst.Capabilities, HaepariCapabilityAttributionV1)
 }
 
 type ReviewLockResource struct {
@@ -775,21 +782,55 @@ type ReviewLockRecord struct {
 	ResourceID      string
 	Payload         ReviewLockRequestPayload
 	BorrowedGrant   *ReviewBorrowedGrantReference
+	SendAttribution bool
+	ContextRefs     domain.ConstrainedContextRefs
 	PersistedAt     time.Time
 	UpdatedAt       time.Time
 	ObservedReceipt *ReviewLockReceipt
 	ObservedRequest *ReviewLockRequest
 }
 
+// HasPairedTerminalObservation reports whether the record holds a terminal
+// observed_receipt paired with a matching terminal observed_request.
+func (record ReviewLockRecord) HasPairedTerminalObservation() bool {
+	return record.ObservedReceipt != nil &&
+		record.ObservedRequest != nil &&
+		record.ObservedRequest.State.IsTerminal() &&
+		record.ObservedReceipt.State.IsTerminal() &&
+		record.ObservedReceipt.State == record.ObservedRequest.State &&
+		record.ObservedReceipt.RequestID == record.ObservedRequest.RequestID &&
+		record.ObservedReceipt.GrantID == record.ObservedRequest.GrantID
+}
+
 func (record ReviewLockRecord) Validate() error {
 	if record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV1 &&
 		record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 &&
-		record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV3 {
+		record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV3 &&
+		record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 {
 		return fmt.Errorf("review lock record: unexpected schema_version %q", record.SchemaVersion)
 	}
 	if record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV1 && record.LocalDrainState != "" ||
-		(record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV2 || record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV3) && !record.LocalDrainState.Valid() {
+		(record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV2 ||
+			record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV3 ||
+			record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV4) && !record.LocalDrainState.Valid() {
 		return fmt.Errorf("review lock record: invalid local drain proof")
+	}
+	if record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 {
+		if record.SendAttribution || record.ContextRefs.Len() != 0 {
+			return fmt.Errorf("review lock record: attribution fields require %s", artifactwire.HaepariLockIntentSchemaV4)
+		}
+	} else {
+		if !record.SendAttribution && record.ContextRefs.Len() != 0 {
+			return fmt.Errorf("review lock record: send_attribution=false must not carry context_refs")
+		}
+		if record.ContextRefs.Len() > domain.ContextRefRecordLimit {
+			return fmt.Errorf("review lock record: context_refs exceeds %d elements", domain.ContextRefRecordLimit)
+		}
+		for i := 0; i < record.ContextRefs.Len(); i++ {
+			if !record.ContextRefs.At(i).Valid() {
+				return fmt.Errorf("review lock record: invalid context_refs element at %d", i)
+			}
+		}
 	}
 	if !validSessionID(record.SessionID) || !validRunID(record.RunID) {
 		return fmt.Errorf("review lock record: invalid session or run identity")
@@ -1012,7 +1053,7 @@ type ReviewCoordinationIntentStore interface {
 type ReviewLockTransport interface {
 	Hello(ctx context.Context) (ReviewLockInstallation, error)
 	InspectResource(ctx context.Context, resourceID string) (ReviewLockResource, error)
-	Acquire(ctx context.Context, canonicalPayload []byte) (ReviewLockReply, error)
+	Acquire(ctx context.Context, canonicalPayload []byte, contextRefs domain.ConstrainedContextRefs) (ReviewLockReply, error)
 	Wait(ctx context.Context, requestID string, timeout time.Duration) (ReviewLockReply, error)
 	Renew(ctx context.Context, grantID string) (ReviewLockReply, error)
 	Release(ctx context.Context, grantID string) (ReviewLockReply, error)

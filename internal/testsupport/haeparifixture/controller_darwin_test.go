@@ -28,11 +28,11 @@ func TestControllerSerializesRealUnixClients(t *testing.T) {
 	run2, _ := domain.ParseRunID("r_019f596a-cf80-7c67-b265-f37053d51ccf")
 	payload1, _ := ports.NewReviewLockRequestPayload(session, run1, nil)
 	payload2, _ := ports.NewReviewLockRequestPayload(session, run2, nil)
-	grant, err := first.Acquire(ctx, payload1.CanonicalJSON)
+	grant, err := first.Acquire(ctx, payload1.CanonicalJSON, domain.ConstrainedContextRefs{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued, err := second.Acquire(ctx, payload2.CanonicalJSON)
+	queued, err := second.Acquire(ctx, payload2.CanonicalJSON, domain.ConstrainedContextRefs{})
 	if err != nil || queued.Current.State != ports.ReviewLockStateQueued {
 		t.Fatalf("queue: %+v / %v", queued, err)
 	}
@@ -76,11 +76,11 @@ func TestControllerListLocksAndBorrowedGrantParity(t *testing.T) {
 	run2, _ := domain.ParseRunID("r_019f596a-cf80-7c67-b265-f37053d51ccf")
 	payload1, _ := ports.NewReviewLockRequestPayload(session, run1, nil)
 	payload2, _ := ports.NewReviewLockRequestPayload(session, run2, nil)
-	grant, err := owner.Acquire(ctx, payload1.CanonicalJSON)
+	grant, err := owner.Acquire(ctx, payload1.CanonicalJSON, domain.ConstrainedContextRefs{})
 	if err != nil || grant.Current.State != ports.ReviewLockStateGranted {
 		t.Fatalf("Acquire(1): %+v / %v", grant, err)
 	}
-	if _, err := owner.Acquire(ctx, payload2.CanonicalJSON); err != nil {
+	if _, err := owner.Acquire(ctx, payload2.CanonicalJSON, domain.ConstrainedContextRefs{}); err != nil {
 		t.Fatalf("Acquire(2): %v", err)
 	}
 	rawGrant := controller.ActiveGrantJSON()
@@ -134,11 +134,11 @@ func TestControllerRequestsReturnsCorrelationCopies(t *testing.T) {
 	if requests := controller.Requests(); len(requests) != 0 {
 		t.Fatalf("new controller requests = %+v", requests)
 	}
-	grant, err := first.Acquire(ctx, payload1.CanonicalJSON)
+	grant, err := first.Acquire(ctx, payload1.CanonicalJSON, domain.ConstrainedContextRefs{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := second.Acquire(ctx, payload2.CanonicalJSON); err != nil {
+	if _, err := second.Acquire(ctx, payload2.CanonicalJSON, domain.ConstrainedContextRefs{}); err != nil {
 		t.Fatal(err)
 	}
 	requests := controller.Requests()

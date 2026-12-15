@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/irootkernel/mulgae/internal/artifactwire"
+	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/strictjson"
 )
@@ -137,6 +138,14 @@ type wireLockActionRequest struct {
 	Force bool `json:"force"`
 }
 
+type wireLockAcquireWithAttribution struct {
+	LockID       string   `json:"lock_id"`
+	RequestKey   string   `json:"request_key"`
+	Holder       string   `json:"holder"`
+	QueueSeconds *int64   `json:"queue_seconds,omitempty"`
+	ContextRefs  []string `json:"context_refs"`
+}
+
 func (c *Client) Hello(ctx context.Context) (ports.ReviewLockInstallation, error) {
 	var raw wireHandshake
 	if err := c.doJSON(ctx, ports.ReviewLockOperationHello, http.MethodGet, "/v1/hello", nil, &raw); err != nil {
@@ -226,7 +235,7 @@ func (c *Client) InspectResource(ctx context.Context, resourceID string) (ports.
 	return res, nil
 }
 
-func (c *Client) Acquire(ctx context.Context, canonicalPayload []byte) (ports.ReviewLockReply, error) {
+func (c *Client) Acquire(ctx context.Context, canonicalPayload []byte, contextRefs domain.ConstrainedContextRefs) (ports.ReviewLockReply, error) {
 	if len(canonicalPayload) == 0 {
 		return ports.ReviewLockReply{}, &ports.ReviewCoordinationError{
 			Reason:    ports.ReviewCoordinationReasonAcquireInvalid,
@@ -235,8 +244,38 @@ func (c *Client) Acquire(ctx context.Context, canonicalPayload []byte) (ports.Re
 			Message:   "empty acquire payload",
 		}
 	}
+	wireBody := canonicalPayload
+	if contextRefs.Len() > 0 {
+		var base artifactwire.HaepariLockPayloadWire
+		if err := strictjson.DecodeObject(canonicalPayload, &base); err != nil {
+			return ports.ReviewLockReply{}, &ports.ReviewCoordinationError{
+				Reason:    ports.ReviewCoordinationReasonAcquireInvalid,
+				Operation: ports.ReviewLockOperationAcquire,
+				Retry:     ports.ReviewCoordinationRetryNever,
+				Message:   "invalid canonical acquire payload",
+				Cause:     err,
+			}
+		}
+		encoded, err := json.Marshal(wireLockAcquireWithAttribution{
+			LockID:       base.LockID,
+			RequestKey:   base.RequestKey,
+			Holder:       base.Holder,
+			QueueSeconds: base.QueueSeconds,
+			ContextRefs:  contextRefs.RawValues(),
+		})
+		if err != nil {
+			return ports.ReviewLockReply{}, &ports.ReviewCoordinationError{
+				Reason:    ports.ReviewCoordinationReasonAcquireInvalid,
+				Operation: ports.ReviewLockOperationAcquire,
+				Retry:     ports.ReviewCoordinationRetryNever,
+				Message:   "failed to encode attributed acquire request",
+				Cause:     err,
+			}
+		}
+		wireBody = encoded
+	}
 	var raw wireLockReply
-	if err := c.doJSON(ctx, ports.ReviewLockOperationAcquire, http.MethodPost, "/v1/locks/acquire", canonicalPayload, &raw); err != nil {
+	if err := c.doJSON(ctx, ports.ReviewLockOperationAcquire, http.MethodPost, "/v1/locks/acquire", wireBody, &raw); err != nil {
 		return ports.ReviewLockReply{}, err
 	}
 	return c.validateAndMapReply(ports.ReviewLockOperationAcquire, "", raw)

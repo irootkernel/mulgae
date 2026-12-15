@@ -232,12 +232,12 @@ func vmRunCallerCancellationLossCase(t *testing.T, parentCtx context.Context, ro
 	}
 
 	rawIntent := vmReadLockIntentBytes(t, fixture.project, sessionID, runID)
-	var intent artifactwire.HaepariLockIntentWireV2
+	var intent artifactwire.HaepariLockIntentWireV4
 	if err := json.Unmarshal(rawIntent, &intent); err != nil {
-		t.Fatalf("decode caller-cancel v2 lock intent: %v", err)
+		t.Fatalf("decode caller-cancel v4 lock intent: %v", err)
 	}
-	if intent.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 || intent.LocalDrainState != string(ports.ReviewLocalDrainVerified) {
-		t.Fatalf("caller-cancel lock intent = %+v, want schema=%s local_drain_state=verified", intent, artifactwire.HaepariLockIntentSchemaV2)
+	if intent.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 || intent.LocalDrainState != string(ports.ReviewLocalDrainVerified) {
+		t.Fatalf("caller-cancel lock intent = %+v, want schema=%s local_drain_state=verified", intent, artifactwire.HaepariLockIntentSchemaV4)
 	}
 
 	return map[string]any{
@@ -399,15 +399,15 @@ func vmRunControllerLossOwnedReviewCase(t *testing.T, parentCtx context.Context,
 	}
 
 	rawIntent := vmReadLockIntentBytes(t, fixture.project, sessionID, runID)
-	var intent artifactwire.HaepariLockIntentWireV2
+	var intent artifactwire.HaepariLockIntentWireV4
 	if err := json.Unmarshal(rawIntent, &intent); err != nil {
-		t.Fatalf("decode controller-loss v2 lock intent: %v", err)
+		t.Fatalf("decode controller-loss v4 lock intent: %v", err)
 	}
-	if intent.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 ||
+	if intent.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 ||
 		intent.LocalDrainState != string(ports.ReviewLocalDrainVerified) ||
 		intent.ObservedRequest == nil ||
 		intent.ObservedRequest.State != string(ports.ReviewLockStateGranted) {
-		t.Fatalf("controller-loss v2 intent did not preserve verified local drain and unconfirmed native disposition: %+v", intent)
+		t.Fatalf("controller-loss v4 intent did not preserve verified local drain and unconfirmed native disposition: %+v", intent)
 	}
 
 	restarted := vmStartController(t, ctx, haepari, fixture.controllerHome, fixture.environment)
@@ -463,9 +463,9 @@ func vmRunOwnedMaxHoldExpiryLossCase(t *testing.T, parentCtx context.Context, ro
 	}
 	sessionID, runID := *budgetEnvelope.Result.SessionID, *budgetEnvelope.Result.RunID
 	rawIntent := vmReadLockIntentBytes(t, fixture.project, sessionID, runID)
-	var intent artifactwire.HaepariLockIntentWireV2
+	var intent artifactwire.HaepariLockIntentWireV4
 	if err := json.Unmarshal(rawIntent, &intent); err != nil ||
-		intent.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 ||
+		intent.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 ||
 		intent.LocalDrainState != string(ports.ReviewLocalDrainNotStarted) ||
 		intent.ObservedRequest == nil ||
 		intent.ObservedRequest.State != string(ports.ReviewLockStateReleased) {
@@ -584,15 +584,15 @@ func vmRunAbruptCallerLossUnverifiedDrainCase(t *testing.T, parentCtx context.Co
 	if err != nil {
 		t.Fatalf("read initial lock intent: %v", err)
 	}
-	var intent artifactwire.HaepariLockIntentWireV2
+	var intent artifactwire.HaepariLockIntentWireV4
 	if err := json.Unmarshal(intentBefore, &intent); err != nil {
-		t.Fatalf("decode initial v2 lock intent: %v", err)
+		t.Fatalf("decode initial v4 lock intent: %v", err)
 	}
-	if intent.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 ||
+	if intent.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 ||
 		intent.LocalDrainState != string(ports.ReviewLocalDrainUnverified) ||
 		intent.ObservedRequest == nil ||
 		intent.ObservedRequest.State != string(ports.ReviewLockStateGranted) {
-		t.Fatalf("abrupt-caller-loss initial v2 intent = %+v, want unverified/granted", intent)
+		t.Fatalf("abrupt-caller-loss initial v4 intent = %+v, want unverified/granted", intent)
 	}
 	sessionID, runID := intent.SessionID, intent.RunID
 	requestID := intent.ObservedRequest.RequestID

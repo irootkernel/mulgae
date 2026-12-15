@@ -20,13 +20,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irootkernel/mulgae/internal/artifactwire"
+	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"github.com/irootkernel/mulgae/internal/strictjson"
 )
 
 type request struct {
-	current  map[string]any
-	original map[string]any
-	payload  []byte
+	current     map[string]any
+	original    map[string]any
+	payload     []byte
+	contextRefs []string
 }
 
 type fixtureListCursor struct {
@@ -41,18 +45,20 @@ type fixtureListCursor struct {
 }
 
 type Controller struct {
-	Home            string
-	mu              sync.Mutex
-	requests        []*request
-	httpRequests    int
-	active          *request
-	changed         chan struct{}
-	events          []string
-	releaseGate     chan struct{}
-	livenessSeconds int64
-	maxHoldSeconds  int64
-	failNextRenew   string
-	dropNextAcquire bool
+	Home             string
+	mu               sync.Mutex
+	requests         []*request
+	httpRequests     int
+	active           *request
+	changed          chan struct{}
+	events           []string
+	releaseGate      chan struct{}
+	livenessSeconds  int64
+	maxHoldSeconds   int64
+	failNextRenew    string
+	dropNextAcquire  bool
+	attributionV1    bool
+	rawAcquireBodies [][]byte
 
 	serverMu   sync.Mutex
 	server     *http.Server
@@ -154,6 +160,42 @@ func (controller *Controller) DropNextAcquireResponse() {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
 	controller.dropNextAcquire = true
+}
+
+// SetAttributionV1 toggles Haepari v0.1.2 attribution/v1 advertisement and
+// POST /v1/locks/acquire context_refs handling on the isolated fixture.
+func (controller *Controller) SetAttributionV1(enabled bool) {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	controller.attributionV1 = enabled
+}
+
+// RawAcquireBodies returns copies of every raw POST /v1/locks/acquire request
+// body received by the fixture in arrival order.
+func (controller *Controller) RawAcquireBodies() [][]byte {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	out := make([][]byte, 0, len(controller.rawAcquireBodies))
+	for _, body := range controller.rawAcquireBodies {
+		out = append(out, append([]byte(nil), body...))
+	}
+	return out
+}
+
+// RequestContextRefs returns a copy of the stored first-writer attribution
+// context_refs for the given request_key, or nil when absent.
+func (controller *Controller) RequestContextRefs(requestKey string) []string {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	for _, req := range controller.requests {
+		if req.current["request_key"] == requestKey {
+			if len(req.contextRefs) == 0 {
+				return nil
+			}
+			return append([]string(nil), req.contextRefs...)
+		}
+	}
+	return nil
 }
 
 func (controller *Controller) Events() []string {
@@ -356,7 +398,11 @@ func (controller *Controller) ServeHTTP(writer http.ResponseWriter, incoming *ht
 	defer controller.mu.Unlock()
 	controller.httpRequests++
 	if incoming.URL.Path == "/v1/hello" {
-		envelope(writer, "hello", map[string]any{"protocol": "managed-execution/v1", "protocol_version": 1, "installation_id": "fixture-installation", "capabilities": []string{"managed-execution/v1", "advisory-lock/v1"}})
+		capabilities := []string{"managed-execution/v1", "advisory-lock/v1"}
+		if controller.attributionV1 {
+			capabilities = append(capabilities, ports.HaepariCapabilityAttributionV1)
+		}
+		envelope(writer, "hello", map[string]any{"protocol": "managed-execution/v1", "protocol_version": 1, "installation_id": "fixture-installation", "capabilities": capabilities})
 		return
 	}
 	if incoming.URL.Path == "/v1/resources/mulgae-review" {
@@ -445,23 +491,65 @@ func (controller *Controller) ServeHTTP(writer http.ResponseWriter, incoming *ht
 		if controller.checkBorrowedHeader(writer, incoming, "lock.acquire") {
 			return
 		}
-		var payload struct {
-			LockID string `json:"lock_id"`
-			Key    string `json:"request_key"`
-			Holder string `json:"holder"`
-		}
 		var raw json.RawMessage
 		if err := json.NewDecoder(incoming.Body).Decode(&raw); err != nil {
 			failure(writer, "lock.acquire", "INVALID_REQUEST")
 			return
 		}
-		if err := json.Unmarshal(raw, &payload); err != nil || payload.LockID != "mulgae-review" {
+		controller.rawAcquireBodies = append(controller.rawAcquireBodies, append([]byte(nil), raw...))
+		var (
+			base        artifactwire.HaepariLockPayloadWire
+			contextRefs []string
+		)
+		if !controller.attributionV1 {
+			if err := strictjson.DecodeObject(raw, &base); err != nil || base.LockID != "mulgae-review" {
+				failure(writer, "lock.acquire", "INVALID_REQUEST")
+				return
+			}
+		} else {
+			var attributed struct {
+				LockID       string   `json:"lock_id"`
+				RequestKey   string   `json:"request_key"`
+				Holder       string   `json:"holder"`
+				QueueSeconds *int64   `json:"queue_seconds,omitempty"`
+				ContextRefs  []string `json:"context_refs,omitempty"`
+			}
+			if err := strictjson.DecodeObject(raw, &attributed); err != nil || attributed.LockID != "mulgae-review" {
+				failure(writer, "lock.acquire", "INVALID_REQUEST")
+				return
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				failure(writer, "lock.acquire", "INVALID_REQUEST")
+				return
+			}
+			if rawRefs, present := fields["context_refs"]; present {
+				trimmed := bytes.TrimSpace(rawRefs)
+				if len(trimmed) == 0 || trimmed[0] != '[' || len(attributed.ContextRefs) == 0 {
+					failure(writer, "lock.acquire", "INVALID_REQUEST")
+					return
+				}
+				if _, err := domain.ParseContextRefs(attributed.ContextRefs); err != nil {
+					failure(writer, "lock.acquire", "INVALID_REQUEST")
+					return
+				}
+				contextRefs = append([]string(nil), attributed.ContextRefs...)
+			}
+			base = artifactwire.HaepariLockPayloadWire{
+				LockID:       attributed.LockID,
+				RequestKey:   attributed.RequestKey,
+				Holder:       attributed.Holder,
+				QueueSeconds: attributed.QueueSeconds,
+			}
+		}
+		canonicalPayload, err := json.Marshal(base)
+		if err != nil {
 			failure(writer, "lock.acquire", "INVALID_REQUEST")
 			return
 		}
 		for _, req := range controller.requests {
-			if req.current["request_key"] == payload.Key {
-				if !bytes.Equal(raw, req.payload) {
+			if req.current["request_key"] == base.RequestKey {
+				if !bytes.Equal(canonicalPayload, req.payload) {
 					failure(writer, "lock.acquire", "CONFLICT")
 					return
 				}
@@ -471,7 +559,11 @@ func (controller *Controller) ServeHTTP(writer http.ResponseWriter, incoming *ht
 			}
 		}
 		sequence := len(controller.requests) + 1
-		req := &request{payload: append([]byte(nil), raw...), current: map[string]any{"installation_id": "fixture-installation", "lock_id": "mulgae-review", "request_id": fmt.Sprintf("request-%d", sequence), "request_key": payload.Key, "holder": payload.Holder, "state": "queued", "sequence": sequence, "slot": -1, "queued_at": time.Now().UTC()}}
+		req := &request{
+			payload:     canonicalPayload,
+			contextRefs: contextRefs,
+			current:     map[string]any{"installation_id": "fixture-installation", "lock_id": "mulgae-review", "request_id": fmt.Sprintf("request-%d", sequence), "request_key": base.RequestKey, "holder": base.Holder, "state": "queued", "sequence": sequence, "slot": -1, "queued_at": time.Now().UTC()},
+		}
 		controller.requests = append(controller.requests, req)
 		controller.event("acquire:" + req.current["request_id"].(string))
 		if controller.active == nil {

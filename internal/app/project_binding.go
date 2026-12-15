@@ -2,6 +2,7 @@ package app
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"unicode/utf8"
@@ -9,6 +10,14 @@ import (
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
+
+// ProjectRefStringFromCommonDirectory hashes the exact F_GETPATH canonical Git
+// common directory bytes into an aq:git:repo:<sha256> ref with no added
+// separator, newline, NUL, normalization, or case folding (Rev 1.5.1 §7.3, D12).
+func ProjectRefStringFromCommonDirectory(commonDirectory string) string {
+	sum := sha256.Sum256([]byte(commonDirectory))
+	return "aq:git:repo:" + hex.EncodeToString(sum[:])
+}
 
 // NewProjectBinding hashes private local identity. Only its returned digest may
 // cross a public boundary; callers observe canonical paths through descriptors.

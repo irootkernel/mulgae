@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"syscall"
 
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
@@ -63,6 +64,9 @@ func captureAmbientContext(argv []string) mulgae.AmbientContext {
 // Run composes and executes the production command, returning its process exit
 // code to the thin package-main wrapper.
 func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides BuildOverrides) (exitCode int) {
+	if stderr != nil {
+		stderr = &synchronizedWriter{inner: stderr}
+	}
 	ambient := captureAmbientContext(argv)
 	arguments := []string(nil)
 	if len(argv) > 0 {
@@ -195,7 +199,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		if buildErr != nil {
 			return nil, unavailableBuildMetadata(buildErr)
 		}
-		return composeReviewRuns(reviewContext, build, reviewRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore)
+		return composeReviewRuns(reviewContext, build, reviewRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore, stderr)
 	}, func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.PreflightService, error) {
 		return composeReviewPreflight(reviewContext, catalog, reviewRoot, gitAdapter)
 	}, resumeAdmission)
@@ -339,6 +343,17 @@ func observationStartupFailure(ctx context.Context, stdout, stderr io.Writer, ob
 
 func writeDiagnostic(stderr io.Writer, message string) {
 	_, _ = io.WriteString(stderr, message)
+}
+
+type synchronizedWriter struct {
+	mu    sync.Mutex
+	inner io.Writer
+}
+
+func (w *synchronizedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.inner.Write(p)
 }
 
 type productionChildRunResolver struct{ queries *appquery.Service }

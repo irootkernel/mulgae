@@ -2,8 +2,6 @@ package query
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 
 	"github.com/irootkernel/mulgae/internal/app"
@@ -94,7 +92,7 @@ func (service *ProjectContextService) ReadIdentity(ctx context.Context, root por
 		if err != nil {
 			return nil, nil, err
 		}
-		ref := projectRefFromCommonDirectory(lease.Observation().CommonDirectory.String())
+		ref := app.ProjectRefStringFromCommonDirectory(lease.Observation().CommonDirectory.String())
 		return &read.ProjectBinding, &ref, nil
 	}
 	if ctx.Err() != nil {
@@ -115,11 +113,8 @@ func (service *ProjectContextService) ReadIdentity(ctx context.Context, root por
 	return nil, &ref, nil
 }
 
-// projectRefFromCommonDirectory hashes the exact path bytes, with no added
-// separator, newline, NUL, normalization, or case folding.
 func projectRefFromCommonDirectory(commonDirectory string) string {
-	sum := sha256.Sum256([]byte(commonDirectory))
-	return "aq:git:repo:" + hex.EncodeToString(sum[:])
+	return app.ProjectRefStringFromCommonDirectory(commonDirectory)
 }
 
 func projectContextFailure(cause error) error {

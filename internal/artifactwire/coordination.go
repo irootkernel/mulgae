@@ -4,6 +4,7 @@ const (
 	HaepariLockIntentSchemaV1 = "mulgae-haepari-lock-intent.v1"
 	HaepariLockIntentSchemaV2 = "mulgae-haepari-lock-intent.v2"
 	HaepariLockIntentSchemaV3 = "mulgae-haepari-lock-intent.v3"
+	HaepariLockIntentSchemaV4 = "mulgae-haepari-lock-intent.v4"
 )
 
 type HaepariLockPayloadWire struct {
@@ -64,6 +65,12 @@ type HaepariLockIntentWire struct {
 type HaepariLockIntentWireV2 struct {
 	HaepariLockIntentWire
 	LocalDrainState string `json:"local_drain_state"`
+}
+
+type HaepariLockIntentWireV4 struct {
+	HaepariLockIntentWireV2
+	SendAttribution bool     `json:"send_attribution"`
+	ContextRefs     []string `json:"context_refs,omitempty"`
 }
 
 type HaepariBorrowedGrantWire struct {

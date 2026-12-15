@@ -365,7 +365,7 @@ func (harness *ContextRefsIdentityHarness) execute(refs domain.ConstrainedContex
 		transport.mu.Lock()
 		transport.acquire = nil
 		transport.mu.Unlock()
-		return transport.Acquire(ctx, raw)
+		return transport.Acquire(ctx, raw, domain.ConstrainedContextRefs{})
 	}
 	plan, _, err := PreflightConfiguredPlan(harness.policy.Planner, harness.policy.Timeouts, roles)
 	if err != nil {
