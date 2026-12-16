@@ -1,8 +1,8 @@
 # Coordinate reviews in the shared native execution path
 
 Status: Accepted (EPIC-016, first released in v0.1.27; amended in EPIC-022
-TASK-117 for capability-gated Haepari v0.1.2 lock attribution, with runtime
-delivery planned in TASK-118 and qualification in TASK-119).
+TASK-117 for capability-gated Haepari v0.1.2 lock attribution, implemented in
+TASK-118, and qualified in TASK-119).
 
 ## Context
 
@@ -160,7 +160,9 @@ This amendment targets:
   capability-gated `POST /v1/locks/acquire` export while keeping caller refs
   absent from native JSON, human output, MCP results, errors, stderr text,
   prompts, and exports (`COC-S01`).
-- `TASK-117` amends this decision and the specifications without changing
-  runtime behavior; `TASK-118` implements it and `TASK-119` qualifies the
-  integrated candidate against Haepari releases with and without
-  `attribution/v1`.
+- `TASK-117` amended this decision and the specifications without changing
+  runtime behavior; `TASK-118` implemented private `v4` intent persistence and
+  capability-gated export, and `TASK-119` qualified the integrated candidate
+  against isolated real Haepari `v0.1.2` (with `attribution/v1`) and `v0.1.1`
+  (without `attribution/v1`) controllers, including prior-release borrower
+  compatibility (`R4-01`).

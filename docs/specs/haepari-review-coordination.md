@@ -26,9 +26,9 @@ and "Aquarium interface set v1", document revision 1.5.1, in the Gul repository
 `1e4a7107af3d485beb946280678b96ff04ea9d7e` (decisions D11, D12, D16, D18, D37,
 D51, and D52). `attribution/v1` is strictly optional and capability-gated;
 controllers without it remain supported with byte-identical legacy requests.
-`TASK-117` defines the EPIC-022 attribution contract below; runtime delivery
-is planned in `TASK-118` and qualification in `TASK-119`, with the
-[roadmap](../roadmap/README.md#epic-022-haepari-lock-attribution) owning
+EPIC-022 defines and ships the owned lock attribution contract below (settled
+in `TASK-117`, implemented in `TASK-118`, and qualified in `TASK-119`), with
+the [roadmap](../roadmap/README.md#epic-022-haepari-lock-attribution) owning
 delivery status. Any API beyond these frozen contracts is a dependency change
 requiring resolution before acceptance. Integration adds no provider, source
 snapshot, replay, compose, or external execution-lease feature.
@@ -90,10 +90,10 @@ owner and report uncertainty; do not claim protected work ended or cleanup
 succeeded. Advisory expiry can free capacity while work continues.
 
 The private v2 intent records `local_drain_state` as `not_started`, `unverified`
-or `verified`. Under EPIC-022 (`TASK-118`), new owned admissions write
-`mulgae-haepari-lock-intent.v4`, which preserves `local_drain_state` and the
-unchanged four-field `payload`/`payload_json`/`payload_sha256` while adding the
-frozen `send_attribution` decision and optional `context_refs` (see
+or `verified`. New owned admissions write `mulgae-haepari-lock-intent.v4`,
+which preserves `local_drain_state` and the unchanged four-field
+`payload`/`payload_json`/`payload_sha256` while adding the frozen
+`send_attribution` decision and optional `context_refs` (see
 [Owned lock attribution (EPIC-022)](#owned-lock-attribution-epic-022)). Persist
 `unverified` before protected effects; only proven provider termination and
 source closure establish `verified`. Native terminal state does not supply local
@@ -163,7 +163,8 @@ This section specifies the EPIC-022 owned-lock attribution contract settled by
 `docs/contracts/observer.md` at tag `v0.1.2`, consumer handoff items
 `M-01`–`M-15`) and Aquarium interface set v1 Rev 1.5.1 (`1e4a710`). It settles
 registration review items `R4-01`, `R4-02` (with `RA-2`), and `R4-10`. Runtime
-implementation is planned in `TASK-118` and qualification in `TASK-119`.
+behavior was implemented in `TASK-118` and qualified in `TASK-119` against
+isolated real Haepari `v0.1.2` and `v0.1.1` controllers.
 
 ### Capability gating and wire carrier
 
@@ -393,7 +394,8 @@ This subsection settles `R4-01` against Haepari `M-06`, `M-07`, and `M-08`.
   Mulgae never sends. Mulgae's closed JSON decoders therefore require no
   change, and borrowers from earlier Mulgae releases remain compatible against
   a Haepari v0.1.2 `locks.list` page that mixes attributed and unattributed
-  requests (`TASK-119` qualifies this consumer-side against released v0.1.2).
+  requests (`TASK-119` qualified a pre-EPIC-022 borrower against released
+  v0.1.2).
 - **Borrowed grants (`M-08`).** A borrower operating under
   `HAEPARI_LOCK_GRANT` (`mulgae-haepari-lock-intent.v3`) sends no
   `POST /v1/locks/acquire` request and adds no attribution; the inherited grant

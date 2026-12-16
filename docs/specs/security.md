@@ -158,10 +158,10 @@ provider, Git, Haepari, or other child process inherits it. Caller refs appear
 only in observation success documents; native JSON, human output, MCP results,
 request echoes, exports, error documents, stderr, prompts, and other
 diagnostic text never carry them. Among the diagnostic and coordination files,
-only runtime run status v5 and — under EPIC-022 (`TASK-118`) — the private
-`mulgae-haepari-lock-intent.v4` coordination intent store them, with
-capability-gated export on `POST /v1/locks/acquire` only to a same-user
-Haepari controller advertising `attribution/v1`
+only runtime run status v5 and the private `mulgae-haepari-lock-intent.v4`
+coordination intent store them, with capability-gated export on
+`POST /v1/locks/acquire` only to a same-user Haepari controller advertising
+`attribution/v1`
 ([Owned lock attribution](haepari-review-coordination.md#owned-lock-attribution-epic-022)). In-process values that hold refs or the ambient value print as
 `aq:<redacted>` (one ref), `context_refs(N)` (a ref list, by count only), or
 `ambient_context(<redacted>)` under every formatting verb and refuse JSON
@@ -647,9 +647,9 @@ expiry cannot prove process termination. The common owner and borrower paths
 fail closed on lost protection, reserve bounded cleanup time and retain unknown
 local drain proof across native expiry in private v2 (owned), v4 (owned with
 frozen capability-gated attribution decision and optional `context_refs`
-outside the lock payload digest; planned runtime delivery in EPIC-022
-`TASK-118`, preserving v1/v2/v3 compatibility), and v3 (borrowed) intent
-records. Owned lock attribution is a display hint only and grants no execution
+outside the lock payload digest, preserving v1/v2/v3 compatibility), and v3
+(borrowed) intent records. Owned lock attribution is a display hint only and
+grants no execution
 or scheduling authority; it is sent only to a same-user Haepari controller
 advertising `attribution/v1` and never appears in public status, errors,
 native JSON, human output, MCP results, prompts, exports, or stderr warning

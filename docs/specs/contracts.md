@@ -1906,21 +1906,21 @@ records them in `mulgae-run-manifest.v7`, and a resume composite in
 `mulgae-composite-run-manifest.v4`. A resume records its own refs, never its
 parent's. The parent stays outside `context_refs`, at
 `live_composition.parent` and v5 `parent_run_id`, unless the caller passes
-its ref explicitly. Under EPIC-022 (`TASK-118`), an owned Haepari acquisition
-also snapshots its filtered, deduplicated attribution list once at admission
-into the private `mulgae-haepari-lock-intent.v4` coordination record (outside
-the lock payload and its SHA-256; explicitly excluding `parent_run_ref` from
-Haepari export per `RA-2` while leaving the stored manifest and status
-unchanged) and sends it as the `context_refs` sibling on
-`POST /v1/locks/acquire` only when `/v1/hello` advertises `attribution/v1`
+its ref explicitly. An owned Haepari acquisition also snapshots its filtered,
+deduplicated attribution list once at admission into the private
+`mulgae-haepari-lock-intent.v4` coordination record (outside the lock payload
+and its SHA-256; explicitly excluding `parent_run_ref` from Haepari export per
+`RA-2` while leaving the stored manifest and status unchanged) and sends it as
+the `context_refs` sibling on `POST /v1/locks/acquire` only when `/v1/hello`
+advertises `attribution/v1`
 ([Owned lock attribution](haepari-review-coordination.md#owned-lock-attribution-epic-022)).
 
 **Return.** Refs appear only in `--output aquarium-json` success documents:
 `runs list` rows, `status`, and `inspect`. Native JSON, human output, MCP
 results, request echoes, exports, error documents, stderr, prompts, and other
 diagnostic text never contain them. Among the diagnostic and coordination
-files, only runtime run status v5 and (for EPIC-022 owned lock attribution)
-private `mulgae-haepari-lock-intent.v4` store them (see Recording).
+files, only runtime run status v5 and (for owned lock attribution) private
+`mulgae-haepari-lock-intent.v4` store them (see Recording).
 `runs list --context-ref` filters on them.
 
 **Identity.** Refs never enter the source identity, the target digest, the
@@ -2313,10 +2313,9 @@ identifiers and may appear in native `runs list` output.
   `runs list --context-ref REF`, one exact-match filter. A second
   `--context-ref` on `runs list` is usage exit 2.
 - Storage and outbound coordination: run manifest v7, composite run manifest
-  v4, runtime run status v5, and — under EPIC-022 (`TASK-118`) — the private
-  `mulgae-haepari-lock-intent.v4` coordination intent and capability-gated
-  `POST /v1/locks/acquire` `context_refs` sibling sent only when Haepari
-  advertises `attribution/v1`
+  v4, runtime run status v5, and the private `mulgae-haepari-lock-intent.v4`
+  coordination intent and capability-gated `POST /v1/locks/acquire`
+  `context_refs` sibling sent only when Haepari advertises `attribution/v1`
   ([Owned lock attribution](haepari-review-coordination.md#owned-lock-attribution-epic-022)).
 - Never: native `--output json` of any command; human output; any MCP tool
   result, error, or description; stderr diagnostics, usage-error text, and
@@ -2705,9 +2704,9 @@ is no liveness marker. `omitted_count` is always shown.
 ### Ref storage, identity exclusions, and polling
 
 Refs are recorded once at admission, in run manifest v7 or composite run
-manifest v4 and in runtime run status v5. Under EPIC-022 (`TASK-118`), an
-owned Haepari acquisition additionally persists its frozen attribution decision
-and filtered, deduplicated `context_refs` once at admission in private
+manifest v4 and in runtime run status v5. An owned Haepari acquisition
+additionally persists its frozen attribution decision and filtered,
+deduplicated `context_refs` once at admission in private
 `mulgae-haepari-lock-intent.v4` (outside the lock payload and its SHA-256) and
 exports them on `POST /v1/locks/acquire` only when Haepari advertises
 `attribution/v1`, leaving the full stored manifest and status record unchanged

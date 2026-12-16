@@ -38,6 +38,16 @@ This file records concise shipped outcomes and the planned next stable release.
   status v5, returns them only in `--output aquarium-json` documents, and
   filters `runs list --context-ref` on them. Native JSON, human output, MCP
   results, and exports never contain them.
+- Send capability-gated lock attribution (`[project_ref, aq:mulgae:run:<run-id>,
+  stored context_refs...]`, up to 16 deduplicated refs, excluding
+  `parent_run_ref`) as the `context_refs` sibling on owned Haepari
+  `POST /v1/locks/acquire` requests when Haepari advertises `attribution/v1`
+  (v0.1.2+). Mulgae freezes the attribution decision once at admission in
+  private `mulgae-haepari-lock-intent.v4` outside the four-field lock payload
+  digest, emits one count-only stderr warning when candidate refs drop while
+  preserving the full stored manifest and status, keeps legacy four-field
+  requests byte-identical against controllers without `attribution/v1`, and
+  leaves borrowed grants (`HAEPARI_LOCK_GRANT`) and public outputs unchanged.
 
 ### Changed
 

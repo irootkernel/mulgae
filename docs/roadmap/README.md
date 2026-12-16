@@ -41,7 +41,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-019](#epic-019-zcode-herdr-core-terminal-runtime-migration-via-herdr-zcode) | Completed | Migrate ZCode (`FamilyZcode`) onto Mulgae's shared isolated `herdr-core` terminal runtime via `herdr-zcode`'s `core` runtime, retiring Go-side ZCode Desktop coupling while defaulting new projects to `GLM-5.4` / `max` and preserving ZCode's current model when omitted. |
 | [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | Completed | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
 | [EPIC-021](#epic-021-cockpit-observation-reads-and-correlation-context) | Completed | Let a local cockpit list and observe reviews through an explicit project root, an additive observation output mode, and recorded context refs, while the existing JSON contract keeps its shape. |
-| [EPIC-022](#epic-022-haepari-lock-attribution) | In Progress | Attribute each owned `mulgae-review` lock request to its project, run, and context refs when Haepari advertises `attribution/v1`. |
+| [EPIC-022](#epic-022-haepari-lock-attribution) | Completed | Attribute each owned `mulgae-review` lock request to its project, run, and context refs when Haepari advertises `attribution/v1`. |
 
 ## Adopted execution order
 
@@ -147,8 +147,8 @@ under Master's decisions of 2026-11-28 and 2026-11-29. Both depended on
 explicit acceptance of EPIC-020, which Master gave on 2026-11-29. EPIC-021
 completed TASK-110 through TASK-116, then TASK-120. With EPIC-021 complete and
 Haepari `v0.1.2` (`ddea3fc`, `haepari:EPIC-011`) officially released with
-`attribution/v1`, EPIC-022 runs TASK-117 through TASK-119 in order under D46
-whole-Epic ordering. Gul stays read-only toward Mulgae throughout.
+`attribution/v1`, EPIC-022 completed TASK-117 through TASK-119 in order under
+D46 whole-Epic ordering. Gul stays read-only toward Mulgae throughout.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -1665,7 +1665,9 @@ section still cite interface set Rev 1.0.0 at `a53dd0f`. The dossier says
 EPIC-022 does not wait for EPIC-021 acceptance, while the Initiative gates
 EPIC-022 on this Epic and Haepari EPIC-011 completing (D46). The dossier's
 R4-02 row counts the parent run ref, which the RA-2 decision never exports.
-EPIC-022 reconciles these at entry. The interface-set owner receives the
+EPIC-022 reconciles these at entry (subsequently reconciled in `TASK-117`
+against interface set Rev 1.5.1, D46, and RA-2). The interface-set owner
+receives the
 points listed in the decision record's Consequences. `DF-031` through
 `DF-035` in [deferred feedback](../deferred-feedback/README.md) record the
 remaining defects. `DF-036` records that a timeout failure does not name the
@@ -1674,9 +1676,15 @@ neither its project nor the requirement reason.
 
 ## EPIC-022: Haepari lock attribution
 
-Status: In Progress
+Status: Completed
 
-Detailed SOT: [Haepari lock attribution](../todo/EPIC-022-haepari-lock-attribution.md)
+Canonical Outcomes:
+[Haepari coordination ADR](../architecture-decision-records/haepari-review-coordination.md),
+[Haepari coordination specification](../specs/haepari-review-coordination.md),
+[contracts](../specs/contracts.md), [security](../specs/security.md),
+[implementation guidance](../implementation-tips/README.md#owned-lock-attribution-verification-epic-022),
+and [CHANGELOG](../../CHANGELOG.md) (temporary execution dossier retired at
+Epic closeout).
 
 Entry prerequisites are satisfied under D46 whole-Epic ordering: EPIC-020
 (accepted by Master on 2026-11-29), completed EPIC-021 (including `TASK-114`'s
@@ -1702,8 +1710,72 @@ observer joins the lock holder to a `runs list` row.
 |---|---|---|---|
 | TASK-117 | Completed | Amend the Haepari coordination ADR and specification for officially released Haepari `v0.1.2` (`attribution/v1`), Rev 1.5.1, `mulgae-haepari-lock-intent.v4`, settled `R4-01`, `R4-02`/`RA-2`, and `R4-10`, unchanged borrower/closed-decoder rules, and reconciled context-ref storage in `contracts.md` and `security.md`. | Document readback against the released Haepari `v0.1.2` contract, link and anchor checks, and `git diff --check`. No runtime change. |
 | TASK-118 | Completed | Compute attribution once at admission, persist it in `mulgae-haepari-lock-intent.v4`, and send it only under the advertised `attribution/v1` capability. | Requests with and without the capability, replay of the stored value, capability gain and loss between send and replay (`R4-10`), a root without Git identity, a run with 0 caller refs, a full 16-ref attribution and ambient overflow truncation (`R4-02`/`RA-2`), a borrowed grant, earlier intent versions, and equal key, holder, payload digest, source identity, and prompts with and without attribution. |
-| TASK-119 | Planned | Qualify the integrated candidate against Haepari releases with and without `attribution/v1` (including prior-release borrower compatibility under `R4-01`) and record canonical outcomes for Epic acceptance. | Candidate, guest, and release Haepari checks across CLI, foreground MCP, and asynchronous MCP; `make test` and `make test-grok`; applicable document checks. |
+| TASK-119 | Completed | Qualify the integrated candidate against isolated real Haepari `v0.1.2` (with `attribution/v1`) and `v0.1.1` (without `attribution/v1`) controllers across CLI, foreground MCP, and asynchronous MCP, verify `R4-01` prior-release borrower compatibility (`e29db95`), run `make test-grok`, promote canonical outcomes, and retire the temporary dossier. | `-tags haepari_evidence` real-controller qualification (`TestHaepariLockAttributionV012Evidence` and `TestHaepariLockAttributionV011Evidence`), `make test-grok` (exit 0), single-pass `gaori run full` (`make test`, exit 0, `5517.8s`), build-tag `go vet` matrix, `golangci-lint`, release-notes inspection, relative link checks, and `git diff --check`. |
 
-The Epic is ready for explicit acceptance after the integrated candidate and
-its documented guarantees are verified. Closeout promotes durable outcomes to
-their canonical owners and retires the temporary dossier.
+### Epic acceptance
+
+- [x] `TASK-117` (`5237451`) amended the Haepari coordination ADR, coordination
+      specification, `contracts.md`, and `security.md` against officially
+      released Haepari `v0.1.2` (`ddea3fc`, `attribution/v1`) and interface set
+      v1 Rev 1.5.1 (`1e4a710`), settling `R4-01`, `R4-02`/`RA-2`, and `R4-10`.
+- [x] `TASK-118` (`e01d4db`) implemented `domain.BuildLockAttribution`, private
+      `mulgae-haepari-lock-intent.v4` persistence (preserving `v1`/`v2`/`v3`
+      compatibility and non-blocking regular-file-checked reads),
+      capability-gated `POST /v1/locks/acquire` `context_refs` encoding outside
+      the four-field payload digest, count-only stderr truncation warnings,
+      capability-gain and capability-loss (`R4-10`) replay reconciliation, and
+      full unit plus offline integration tests
+      (`TestIntegrationHaepariLockAttribution`).
+- [x] `TASK-119` qualified the built candidate binary against isolated real
+      Haepari controllers under `-tags haepari_evidence`
+      (`test/e2e/haepari_lock_attribution_evidence_test.go`, short `/tmp`
+      `HAEPARI_HOME` roots with `control.sock <= 103` bytes, leaving host
+      `~/.haepari*` untouched per D52):
+      - Against official Haepari `v0.1.2` (`ddea3fc`, SHA-256
+        `cfd557f6182adcc11bba7e1f132b934aa22363c0c3b37f81937d323a68db4cc5`,
+        `attribution/v1` advertised): CLI, foreground MCP (`run_review`), and
+        asynchronous MCP (`start_review` / `await_review`) exported
+        `[project_ref, aq:mulgae:run:<run-id>, ...]` matching `mulgae runs
+        list`, `GET /v1/locks?lock=mulgae-review&attribution=1` returned the
+        attributed rows, unopted `GET /v1/locks?lock=mulgae-review` omitted
+        `context_refs`, all 14 real `LockReply.current` responses omitted
+        `context_refs`, truncation emitted one count-only stderr line on
+        admission (>16 candidates) and zero on real-controller replay or
+        0-dropped admission with zero sentinel leakage, and pre-EPIC-022 Mulgae
+        `e29db95` (SHA-256
+        `56f63b4a2ff38741e0ce87f1e43ffa525172d5476465c4f05a884b17ed21adec`)
+        passed `R4-01` as a borrower (`HAEPARI_LOCK_GRANT`) against a mixed
+        attributed and unattributed 7-row `v0.1.2` lock page (3 read-only
+        calls, 0 mutations, exit 0, parent attribution intact).
+      - Against prior Haepari `v0.1.1` (`cc50d76`, SHA-256
+        `c63794dff088d05e6236d45a42a69ba70cd1b461b315b56a1ad36d7a9bd727d1`, no
+        `attribution/v1`): CLI (with 16 caller refs), foreground MCP, and
+        asynchronous MCP acquired and released cleanly with byte-identical
+        four-field legacy requests and zero truncation diagnostics.
+- [x] `make test-grok` (covering the `EPIC-021` waived rerun plus `EPIC-022`,
+      with isolated Haepari `v0.1.2` and unset inherited Haepari/Aquarium
+      variables) passed with exit 0 in 13m38s (`make test-herdr`,
+      `TestLiveGrokCapability` on `grok 1.0.112`, and all four
+      `TestE2EGrokReleaseBinaryReview` subtests).
+- [x] Canonical outcomes replace `Detailed SOT`; the ADR, coordination spec,
+      `contracts.md`, `security.md`, `implementation-tips/README.md`, and
+      `CHANGELOG.md` (0 release-note inspector findings) are reconciled to
+      shipped behavior; and the temporary dossier and its `docs/todo/README.md`
+      entry are retired with zero broken links.
+- [x] Single-pass full `make test` gate (`gaori run full`, run
+      `20261215T235152`, isolated Haepari `v0.1.2` on `PATH`, inherited
+      Haepari/Aquarium vars unset, including live ZCode E2E) passed with exit 0
+      in `5517.8s` (1h31m58s, 0 failures, 0 warnings; raw log SHA-256
+      `505c3c6ff835d107560a2589ac22cd4447d1a5f017422ea2df3cb11fb5d9e5ed`), and
+      the Initiative Coordinator recorded explicit EPIC-022 acceptance on
+      Master's behalf under the approved INIT-05 delegated execution plan on
+      2026-12-16 (after `make test`, only this roadmap status/acceptance update
+      changed).
+
+Skipped/unverified legs: the UTM macOS guest qualification leg (`test/vm`) was
+skipped (host macOS isolated real-controller qualification against pinned
+Haepari `v0.1.2` and `v0.1.1` executed instead, keeping real host `~/.haepari*`
+untouched per D52), and release-binary installation, fresh-session `use-mulgae`
+discovery, and `make test-mcp-clients` (MCP consumer surface and
+`skills/use-mulgae` are unchanged in EPIC-022) remain deferred to the separate
+`v0.1.29` release gate.
