@@ -794,15 +794,108 @@ var canonicalV4IntentKeys = map[string]struct{}{
 	"context_refs":      {},
 }
 
-func validateV4IntentRawFields(data []byte, v4 artifactwire.HaepariLockIntentWireV4) (domain.ConstrainedContextRefs, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return domain.ConstrainedContextRefs{}, err
+var canonicalV4PayloadKeys = map[string]struct{}{
+	"lock_id":       {},
+	"request_key":   {},
+	"holder":        {},
+	"queue_seconds": {},
+}
+
+var canonicalV4ReceiptKeys = map[string]struct{}{
+	"operation":   {},
+	"request_id":  {},
+	"grant_id":    {},
+	"state":       {},
+	"recorded_at": {},
+	"force":       {},
+	"reason":      {},
+}
+
+var canonicalV4RequestKeys = map[string]struct{}{
+	"installation_id":   {},
+	"lock_id":           {},
+	"request_id":        {},
+	"request_key":       {},
+	"holder":            {},
+	"state":             {},
+	"sequence":          {},
+	"grant_id":          {},
+	"generation":        {},
+	"slot":              {},
+	"queued_at":         {},
+	"queue_deadline":    {},
+	"granted_at":        {},
+	"liveness_deadline": {},
+	"max_hold_deadline": {},
+	"liveness_seconds":  {},
+	"max_hold_seconds":  {},
+	"ended_at":          {},
+	"reason":            {},
+	"forced":            {},
+}
+
+var canonicalV4NestedObjectKeys = map[string]map[string]struct{}{
+	"payload":          canonicalV4PayloadKeys,
+	"observed_receipt": canonicalV4ReceiptKeys,
+	"observed_request": canonicalV4RequestKeys,
+}
+
+func validateStrictJSONObjectKeys(raw []byte, allowed map[string]struct{}, nested map[string]map[string]struct{}, path string) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
 	}
-	for key := range fields {
-		if _, ok := canonicalV4IntentKeys[key]; !ok {
-			return domain.ConstrainedContextRefs{}, fmt.Errorf("unexpected or non-canonical field %q", key)
+	if tok != json.Delim('{') {
+		return nil, fmt.Errorf("%s must be a JSON object", path)
+	}
+	fields := make(map[string]json.RawMessage)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, err
 		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s key is not a string", path)
+		}
+		if _, dup := fields[key]; dup {
+			return nil, fmt.Errorf("duplicate JSON key %q in %s", key, path)
+		}
+		if _, ok := allowed[key]; !ok {
+			return nil, fmt.Errorf("unexpected or non-canonical field %q in %s", key, path)
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, err
+		}
+		if childAllowed, hasChild := nested[key]; hasChild {
+			trimmed := bytes.TrimSpace(val)
+			if !bytes.Equal(trimmed, []byte("null")) {
+				if _, err := validateStrictJSONObjectKeys(trimmed, childAllowed, nil, path+"."+key); err != nil {
+					return nil, err
+				}
+			}
+		}
+		fields[key] = val
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if endTok != json.Delim('}') {
+		return nil, fmt.Errorf("%s is not terminated", path)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("trailing JSON data after %s", path)
+	}
+	return fields, nil
+}
+
+func validateV4IntentRawFields(data []byte, v4 artifactwire.HaepariLockIntentWireV4) (domain.ConstrainedContextRefs, error) {
+	fields, err := validateStrictJSONObjectKeys(data, canonicalV4IntentKeys, canonicalV4NestedObjectKeys, "v4_intent")
+	if err != nil {
+		return domain.ConstrainedContextRefs{}, err
 	}
 	rawSend, present := fields["send_attribution"]
 	if !present {

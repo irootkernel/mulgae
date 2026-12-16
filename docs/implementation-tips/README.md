@@ -1453,3 +1453,56 @@ from Job success, evidence completeness, native and consumer cleanup, capacity,
 review publication and assessment. Runtime evidence remains with its tool owner;
 promote only a separately approved bounded package when downstream retention
 requires it. No local runtime path or identity becomes canonical evidence.
+
+### Owned lock attribution verification (EPIC-022)
+
+Deterministic offline integration checks run in `make test-int` through
+`TestIntegrationHaepariLockAttribution` in
+`test/e2e/haepari_lock_attribution_integration_test.go`, alongside unit tests in
+`internal/domain`, `internal/ports`, `internal/adapters/filesystem`,
+`internal/adapters/haepari`, and `internal/app/reviewrun`. They verify
+capability-gated `context_refs` export on `POST /v1/locks/acquire`,
+byte-identical four-field legacy requests without `attribution/v1`, symlink
+`project_ref` parity with `mulgae runs list`, 0/14/16 caller refs, single
+count-only stderr truncation warnings, `RA-2` selective-resume `parent_run_ref`
+exclusion, non-Git roots, provider-free no-change reviews, borrowed `v3` grants,
+replay under capability gain and capability loss (`R4-10`), earlier `v1`/`v2`/
+`v3` intent compatibility, and zero sentinel leakage across native JSON, human
+output, MCP results, and coordination errors.
+
+Real-controller qualification uses `TestHaepariLockAttributionV012Evidence` and
+`TestHaepariLockAttributionV011Evidence` in
+`test/e2e/haepari_lock_attribution_evidence_test.go` under the
+`haepari_evidence` build tag against isolated `/tmp` `HAEPARI_HOME` roots
+(`control.sock <= 103` bytes), never reading or mutating host `~/.haepari*`:
+
+```bash
+env -u HAEPARI_HOME -u HAEPARI_LOCK_GRANT -u HAEPARI_PARENT_CONTEXT -u AQUARIUM_CONTEXT \
+  MULGAE_EVIDENCE_HAEPARI_V012=<pinned Haepari v0.1.2 binary> \
+  MULGAE_EVIDENCE_HAEPARI_V011=<pinned Haepari v0.1.1 binary> \
+  MULGAE_EVIDENCE_PRIOR_MULGAE=<pre-EPIC-022 Mulgae binary> \
+  ./dev go test -tags haepari_evidence -count=1 -v \
+  -run '^TestHaepariLockAttributionV01[12]Evidence$' ./test/e2e
+```
+
+For `EPIC-022` `TASK-119`, both tests passed against pinned official Haepari
+`v0.1.2` (`ddea3fc`, binary SHA-256
+`cfd557f6182adcc11bba7e1f132b934aa22363c0c3b37f81937d323a68db4cc5`), prior
+Haepari `v0.1.1` (`cc50d76`, binary SHA-256
+`c63794dff088d05e6236d45a42a69ba70cd1b461b315b56a1ad36d7a9bd727d1`), and
+pre-EPIC-022 Mulgae (`e29db95`, binary SHA-256
+`56f63b4a2ff38741e0ce87f1e43ffa525172d5476465c4f05a884b17ed21adec`) across CLI,
+foreground MCP (`run_review`), and asynchronous MCP (`start_review` /
+`await_review`). Against `v0.1.2`, they verified opted-in
+`GET /v1/locks?lock=mulgae-review&attribution=1` returning
+`[project_ref, aq:mulgae:run:<run-id>, ...]` matching `mulgae runs list`,
+unopted `GET /v1/locks?lock=mulgae-review` omitting `context_refs`, all 14 real
+`LockReply.current` responses omitting `context_refs`, single count-only stderr
+truncation on admission (>16 candidates) and zero warnings on real-controller
+replay or 0-dropped admission with zero sentinel leakage, and `R4-01`
+prior-release borrower compatibility (`e29db95` decoding a mixed attributed and
+unattributed 7-row `v0.1.2` lock page cleanly with 3 read-only calls, 0
+mutations, and parent attribution intact). Against `v0.1.1`, they verified
+byte-identical four-field legacy acquires and clean releases across CLI (even
+with 16 caller refs), foreground MCP, and asynchronous MCP with zero truncation
+diagnostics.

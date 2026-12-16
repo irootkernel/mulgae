@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/irootkernel/mulgae/internal/app/clean"
+	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -132,6 +133,45 @@ func TestCoordinationIntentStoreV4ValidationAndCompatibility(t *testing.T) {
 		}},
 		{"unknown_field", func(m map[string]json.RawMessage) { m["extra"] = json.RawMessage(`1`) }},
 		{"missing_local_drain_state", func(m map[string]json.RawMessage) { delete(m, "local_drain_state") }},
+		{"nested_case_variant_payload_holder", func(m map[string]json.RawMessage) {
+			var p map[string]json.RawMessage
+			_ = json.Unmarshal(m["payload"], &p)
+			p["Holder"] = p["holder"]
+			delete(p, "holder")
+			m["payload"], _ = json.Marshal(p)
+		}},
+		{"nested_case_variant_observed_receipt_state", func(m map[string]json.RawMessage) {
+			granted := record.PersistedAt.Add(time.Second)
+			live, maximum := granted.Add(30*time.Second), granted.Add(time.Hour)
+			withObs := record
+			withObs.ObservedReceipt = &ports.ReviewLockReceipt{Operation: ports.ReviewLockReceiptOperationAcquire, RequestID: "lreq_01", GrantID: "lgrant_01", State: ports.ReviewLockStateGranted, RecordedAt: granted}
+			withObs.ObservedRequest = &ports.ReviewLockRequest{InstallationID: record.InstallationID, LockID: record.ResourceID, RequestID: "lreq_01", RequestKey: record.Payload.RequestKey, Holder: record.Payload.Holder, State: ports.ReviewLockStateGranted, Sequence: 1, GrantID: "lgrant_01", Generation: 1, Slot: 0, QueuedAt: record.PersistedAt, GrantedAt: &granted, LivenessDeadline: &live, MaxHoldDeadline: &maximum, LivenessSeconds: 30, MaxHoldSeconds: 3600}
+			enc, _ := encodeCoordinationIntentWire(withObs)
+			var full map[string]json.RawMessage
+			_ = json.Unmarshal(enc, &full)
+			var r map[string]json.RawMessage
+			_ = json.Unmarshal(full["observed_receipt"], &r)
+			r["State"] = r["state"]
+			delete(r, "state")
+			m["observed_receipt"], _ = json.Marshal(r)
+			m["observed_request"] = full["observed_request"]
+		}},
+		{"nested_case_variant_observed_request_grant_id", func(m map[string]json.RawMessage) {
+			granted := record.PersistedAt.Add(time.Second)
+			live, maximum := granted.Add(30*time.Second), granted.Add(time.Hour)
+			withObs := record
+			withObs.ObservedReceipt = &ports.ReviewLockReceipt{Operation: ports.ReviewLockReceiptOperationAcquire, RequestID: "lreq_01", GrantID: "lgrant_01", State: ports.ReviewLockStateGranted, RecordedAt: granted}
+			withObs.ObservedRequest = &ports.ReviewLockRequest{InstallationID: record.InstallationID, LockID: record.ResourceID, RequestID: "lreq_01", RequestKey: record.Payload.RequestKey, Holder: record.Payload.Holder, State: ports.ReviewLockStateGranted, Sequence: 1, GrantID: "lgrant_01", Generation: 1, Slot: 0, QueuedAt: record.PersistedAt, GrantedAt: &granted, LivenessDeadline: &live, MaxHoldDeadline: &maximum, LivenessSeconds: 30, MaxHoldSeconds: 3600}
+			enc, _ := encodeCoordinationIntentWire(withObs)
+			var full map[string]json.RawMessage
+			_ = json.Unmarshal(enc, &full)
+			var req map[string]json.RawMessage
+			_ = json.Unmarshal(full["observed_request"], &req)
+			req["Grant_ID"] = req["grant_id"]
+			delete(req, "grant_id")
+			m["observed_receipt"] = full["observed_receipt"]
+			m["observed_request"], _ = json.Marshal(req)
+		}},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -146,6 +186,26 @@ func TestCoordinationIntentStoreV4ValidationAndCompatibility(t *testing.T) {
 			}
 		})
 	}
+
+	// Reject duplicate JSON keys at top-level and inside nested payload object.
+	t.Run("duplicate_top_level_key", func(t *testing.T) {
+		dup := bytes.Replace(data, []byte(`"send_attribution": true`), []byte(`"send_attribution": true, "send_attribution": true`), 1)
+		if bytes.Equal(dup, data) {
+			t.Fatal("failed to construct top-level duplicate fixture")
+		}
+		if _, err := decodeCoordinationIntentWire(dup, record.SessionID, record.RunID); err == nil {
+			t.Fatalf("accepted v4 intent with duplicate top-level key: %s", dup)
+		}
+	})
+	t.Run("duplicate_nested_payload_key", func(t *testing.T) {
+		dup := bytes.Replace(data, []byte(`"lock_id": "mulgae-review"`), []byte(`"lock_id": "mulgae-review", "lock_id": "mulgae-review"`), 1)
+		if bytes.Equal(dup, data) {
+			t.Fatal("failed to construct nested duplicate fixture")
+		}
+		if _, err := decodeCoordinationIntentWire(dup, record.SessionID, record.RunID); err == nil {
+			t.Fatalf("accepted v4 intent with duplicate nested payload key: %s", dup)
+		}
+	})
 }
 
 func TestCoordinationIntentStoreV4MaxSizeNonBlockingReaderAndLifecycle(t *testing.T) {
@@ -271,15 +331,17 @@ func TestCleanupStoreHaepariV4ProtectionAndTerminalReceiptGuard(t *testing.T) {
 				case "unverified":
 					record.LocalDrainState = ports.ReviewLocalDrainUnverified
 				case "v4_acquire_replay_granted_receipt_terminal_request":
-					// Normal Haepari acquire replay can pair an initial granted
-					// acquire receipt with a terminal released request.
+					// A v4 intent with a non-terminal acquire receipt paired
+					// with a terminal request lacks paired terminal receipt
+					// proof (HasPairedTerminalObservation == false) and must
+					// stay protected for operator recovery under R4-10.
 					record.ObservedReceipt.Operation = ports.ReviewLockReceiptOperationAcquire
 					record.ObservedReceipt.State = ports.ReviewLockStateGranted
 					record.LocalDrainState = ports.ReviewLocalDrainVerified
 				case "v4_acquire_replay_queued_receipt_terminal_request":
-					// Normal Haepari acquire replay of a queued-then-cancelled
-					// request pairs an initial queued acquire receipt with a
-					// terminal cancelled request.
+					// Same R4-10 guard: non-terminal queued receipt with a
+					// terminal cancelled request lacks paired terminal receipt
+					// proof and must remain protected on v4.
 					record.ObservedReceipt.Operation = ports.ReviewLockReceiptOperationAcquire
 					record.ObservedReceipt.State = ports.ReviewLockStateQueued
 					record.ObservedReceipt.GrantID = ""
@@ -338,8 +400,6 @@ func TestCleanupStoreHaepariV4ProtectionAndTerminalReceiptGuard(t *testing.T) {
 				}
 				wantProtected := kind != "not_started" &&
 					kind != "verified" &&
-					kind != "v4_acquire_replay_granted_receipt_terminal_request" &&
-					kind != "v4_acquire_replay_queued_receipt_terminal_request" &&
 					kind != "v2_acquire_replay_granted_receipt_terminal_request"
 				snapshot, err := store.Observe(context.Background())
 				if err != nil || len(snapshot.Runs) != 1 {
@@ -368,5 +428,170 @@ func TestCleanupStoreHaepariV4ProtectionAndTerminalReceiptGuard(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type capLossCouplingTransport struct {
+	installationID string
+	row            ports.ReviewLockRequest
+}
+
+func (c *capLossCouplingTransport) Hello(context.Context) (ports.ReviewLockInstallation, error) {
+	return ports.ReviewLockInstallation{
+		Protocol:        ports.HaepariProtocolID,
+		ProtocolVersion: ports.HaepariProtocolVersion,
+		InstallationID:  c.installationID,
+		Capabilities:    []string{ports.HaepariCapabilityManagedExecutionV1, ports.HaepariCapabilityAdvisoryLockV1},
+	}, nil
+}
+
+func (c *capLossCouplingTransport) InspectResource(context.Context, string) (ports.ReviewLockResource, error) {
+	return ports.ReviewLockResource{
+		InstallationID:      c.installationID,
+		ResourceID:          ports.HaepariReviewResourceID,
+		Kind:                "lock",
+		ConfigurationDigest: strings.Repeat("a", 64),
+		ConfigRevision:      1,
+		Availability:        "available",
+		Capacity:            1,
+	}, nil
+}
+
+func (c *capLossCouplingTransport) Acquire(context.Context, []byte, domain.ConstrainedContextRefs) (ports.ReviewLockReply, error) {
+	return ports.ReviewLockReply{}, errors.New("capability-loss reconciliation must not call lock.acquire")
+}
+
+func (c *capLossCouplingTransport) Wait(context.Context, string, time.Duration) (ports.ReviewLockReply, error) {
+	return ports.ReviewLockReply{}, errors.New("capability-loss terminal reconciliation must not call lock.wait")
+}
+
+func (c *capLossCouplingTransport) Renew(context.Context, string) (ports.ReviewLockReply, error) {
+	return ports.ReviewLockReply{}, errors.New("unexpected renew")
+}
+
+func (c *capLossCouplingTransport) Release(context.Context, string) (ports.ReviewLockReply, error) {
+	return ports.ReviewLockReply{}, errors.New("unexpected release")
+}
+
+func (c *capLossCouplingTransport) Cancel(context.Context, string) (ports.ReviewLockReply, error) {
+	return ports.ReviewLockReply{}, errors.New("unexpected cancel")
+}
+
+func (c *capLossCouplingTransport) ListLocks(context.Context, string, string, int) (ports.ReviewLockList, error) {
+	return ports.ReviewLockList{
+		InstallationID: c.installationID,
+		Now:            c.row.QueuedAt.Add(2 * time.Second),
+		Requests:       []ports.ReviewLockRequest{c.row},
+	}, nil
+}
+
+type capLossCouplingClock struct{ now time.Time }
+
+func (c capLossCouplingClock) Now() time.Time { return c.now }
+
+// TestCleanupStoreProtectsCapabilityLossRetainedV4Intent couples the real
+// ReviewCoordinator capability-loss path with CleanupStore: a v4 intent holding
+// a non-terminal granted observed_receipt paired with a terminal released
+// observed_request (drain=verified) fails closed in AcquireOrReplay for
+// operator recovery AND is refused deletion by CleanupStore.
+func TestCleanupStoreProtectsCapabilityLossRetainedV4Intent(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []bool{false, true} {
+		mode := "diagnostic"
+		if linked {
+			mode = "linked"
+		}
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			store, root, session, run, diagnostic := cleanupCoordinationFixture(t, linked)
+			_, record := coordinationV4Fixture(t)
+			granted := record.PersistedAt.Add(time.Second)
+			live, maximum, ended := granted.Add(30*time.Second), granted.Add(time.Hour), granted.Add(2*time.Second)
+			record.LocalDrainState = ports.ReviewLocalDrainVerified
+			record.UpdatedAt = ended
+			record.ObservedReceipt = &ports.ReviewLockReceipt{
+				Operation:  ports.ReviewLockReceiptOperationAcquire,
+				RequestID:  "lreq_01",
+				GrantID:    "lgrant_01",
+				State:      ports.ReviewLockStateGranted,
+				RecordedAt: granted,
+			}
+			record.ObservedRequest = &ports.ReviewLockRequest{
+				InstallationID:   record.InstallationID,
+				LockID:           record.ResourceID,
+				RequestID:        "lreq_01",
+				RequestKey:       record.Payload.RequestKey,
+				Holder:           record.Payload.Holder,
+				State:            ports.ReviewLockStateReleased,
+				Sequence:         1,
+				GrantID:          "lgrant_01",
+				Generation:       1,
+				Slot:             0,
+				QueuedAt:         record.PersistedAt,
+				GrantedAt:        &granted,
+				LivenessDeadline: &live,
+				MaxHoldDeadline:  &maximum,
+				LivenessSeconds:  30,
+				MaxHoldSeconds:   3600,
+				EndedAt:          &ended,
+			}
+			if record.HasPairedTerminalObservation() {
+				t.Fatal("fixture unexpectedly reported HasPairedTerminalObservation=true")
+			}
+			raw, err := encodeCoordinationIntentWire(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(diagnostic, artifactwire.HaepariLockIntentFilename), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			coord, err := reviewrun.NewReviewCoordinator(
+				NewCoordinationIntentStore(),
+				&capLossCouplingTransport{installationID: record.InstallationID, row: *record.ObservedRequest},
+				capLossCouplingClock{now: ended.Add(time.Second)},
+				"",
+				false,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sessionID, err := domain.ParseSessionID(session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runID, err := domain.ParseRunID(run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, capLossErr := coord.AcquireOrReplay(context.Background(), reviewrun.ReviewAcquireRequest{
+				Root:      root,
+				SessionID: sessionID,
+				RunID:     runID,
+			})
+			var coordErr *ports.ReviewCoordinationError
+			if !errors.As(capLossErr, &coordErr) || coordErr.Reason != ports.ReviewCoordinationReasonAcquireUncertain {
+				t.Fatalf("expected capability-loss AcquireOrReplay to fail closed for operator recovery, got %v", capLossErr)
+			}
+
+			snapshot, err := store.Observe(context.Background())
+			if err != nil || len(snapshot.Runs) != 1 {
+				t.Fatalf("CleanupStore.Observe: %+v, %v", snapshot.Runs, err)
+			}
+			obs := snapshot.Runs[0]
+			if !(obs.Active || obs.Corrupt || obs.DiagnosticProtected) {
+				t.Fatalf("CleanupStore failed to protect %s capability-loss retained v4 intent: %+v", mode, obs)
+			}
+			tombstone := clean.Tombstone{RunID: run, PlanHash: cleanupTestHash("v4-caploss-coupling-" + mode)}
+			if err := store.Tombstone(context.Background(), tombstone); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.DeleteTombstoned(context.Background(), tombstone); err == nil {
+				t.Fatal("CleanupStore deleted v4 intent retained by capability-loss recovery")
+			}
+			if _, err := os.Lstat(filepath.Join(diagnostic, artifactwire.HaepariLockIntentFilename)); err != nil {
+				t.Fatalf("protected v4 intent file disappeared: %v", err)
+			}
+		})
 	}
 }
