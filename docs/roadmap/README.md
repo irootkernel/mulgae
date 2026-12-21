@@ -42,7 +42,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | Completed | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
 | [EPIC-021](#epic-021-cockpit-observation-reads-and-correlation-context) | Completed | Let a local cockpit list and observe reviews through an explicit project root, an additive observation output mode, and recorded context refs, while the existing JSON contract keeps its shape. |
 | [EPIC-022](#epic-022-haepari-lock-attribution) | Completed | Attribute each owned `mulgae-review` lock request to its project, run, and context refs when Haepari advertises `attribution/v1`. |
-| [EPIC-023](#epic-023-live-review-severity-calibration-proportional-supporting-read-bounds-and-requirement-verdict-semantics) | In Review | Calibrate embedded live-review severity thresholds, proportional supporting-read stopping rules, role false-positive bounds, and explicit `met` versus `partially_met` requirement assessment semantics without changing wire schemas or trust boundaries. |
+| [EPIC-023](#epic-023-live-review-severity-calibration-proportional-supporting-read-bounds-and-requirement-verdict-semantics) | Completed | Calibrate embedded live-review severity thresholds, proportional supporting-read stopping rules, role false-positive bounds, and explicit `met` versus `partially_met` requirement assessment semantics without changing wire schemas or trust boundaries. |
 
 ## Adopted execution order
 
@@ -1790,12 +1790,12 @@ discovery, and `make test-mcp-clients` (MCP consumer surface and
 
 ## EPIC-023: Live-review severity calibration, proportional supporting-read bounds, and requirement verdict semantics
 
-Status: In Review
+Status: Completed
 
-Target Outcome Owners: [live workspace and Git review](../specs/live-workspace-and-git-review.md),
+Canonical Outcomes: [live workspace and Git review](../specs/live-workspace-and-git-review.md),
 [requirements assessment](../specs/review-completeness-and-iteration.md),
 [contracts](../specs/contracts.md), and [CHANGELOG](../../CHANGELOG.md)
-(lightweight two-Task Epic below the dossier threshold).
+(lightweight two-Task Epic below the dossier threshold; no temporary dossier).
 
 Depends on completed EPIC-020 and EPIC-022. Because Markdown is the primary
 initial role-report output (`"Markdown is the primary success form"` in
@@ -1825,15 +1825,33 @@ schema, `LintObjective` rule, recovery authority, or trust boundary.
 
 ### Epic acceptance
 
-- [ ] `TASK-121` updates the embedded live-review severity scale, proportional
+- [x] `TASK-121` (`bca78f7`, with resume-preflight byte-identical golden refresh
+      `23c69c6`) updates the embedded live-review severity scale, proportional
       `supporting_reads` traversal bound, four `assets/roles.yaml` over-reporting
-      sentences, and `requirements.v1.txt` `met` versus `partially_met` verdict
-      semantics while preserving all wire schemas, `LintObjective` rules, and
+      sentences, and `requirements.v1.txt` `met` versus `partially_met` and
+      `unmet` verdict semantics while preserving all wire schemas,
+      `LintObjective` rules, recovery authority, trust boundaries, and
       `catalog_test.go` invariants, with double-idempotent `CHECKSUMS.sha256`
-      generation.
-- [ ] `TASK-122` reconciles canonical specifications and `CHANGELOG.md`
+      generation (`57ecd3c8e036a12e38fe6c24ac8ca52af9e59f9a007e7a16623350612d9e7e58`).
+- [x] `TASK-122` (`6fae488`) reconciles [live workspace and Git review](../specs/live-workspace-and-git-review.md),
+      [requirements assessment](../specs/review-completeness-and-iteration.md),
+      [contracts](../specs/contracts.md), and [CHANGELOG](../../CHANGELOG.md)
       (`v0.1.29 - Unreleased`, including the `resume_policy_changed` boundary on
-      pre-change runs) and passes `make test-offline`, `make test-release`, and
-      isolated `/tmp` candidate-binary verification without touching host
-      installations (live provider release certification and binary installation
-      remain part of the `v0.1.29` release gate).
+      pre-change runs and 0 release-note inspector findings) and passes Tier-1
+      deterministic verification on `6fae488` (`make test-offline` exit 0,
+      `make test-release` exit 0, and isolated `/tmp` candidate-binary
+      `--preflight` verification without touching host installations).
+- [x] INIT-002 Tier-2 dev-binary E2E verification on `6fae488` passed (`S1`
+      3/3 exit 0, `S2` Fixture 1 detecting all 3 defects with 0 noise, Fixture 2
+      with 0 caller-guarded false positives and real bug reporting, and all 5
+      negative security/malformed/symlink/absence/busy cases), isolated live
+      index-requirements reproduction verified `INDEX-MARKER` `verdict=met`,
+      `origin=provider`, and `evaluated_count=1`, and Master recorded explicit
+      final `EPIC-023` acceptance on 2026-12-22.
+
+Deferred / out-of-scope items: live provider release certification
+(`make test-e2e`, `make test-grok`) and release-binary installation remain part
+of the separate `v0.1.29` release gate, and the pre-existing `DF-037`
+`TestE2EZCodeIndexRequirementsInheritSessionSettings` test-evidence preservation
+and harness overhaul in [deferred feedback](../deferred-feedback/README.md) is
+tracked separately outside `EPIC-023`.
