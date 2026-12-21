@@ -256,7 +256,7 @@ func TestZCodeTerminalStartupBudget(t *testing.T) {
 	}{
 		{"review at the default provider timeout", terminalPurposeReview, 60 * time.Minute, 120 * time.Second},
 		{"qualification probe", terminalPurposeQualification, boundedProbeTimeout(60 * time.Minute), 90 * time.Second},
-		{"heartbeat qualification probe", terminalPurposeQualification, boundedProbeTimeout(time.Minute), 30 * time.Second},
+		{"heartbeat qualification probe", terminalPurposeQualification, boundedProbeTimeout(2 * time.Minute), 60 * time.Second},
 	} {
 		got, err := carveTerminalStartupTimeout(tc.total, profile.StartupTimeout(tc.purpose))
 		if err != nil || got != tc.want {

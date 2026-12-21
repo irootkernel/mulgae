@@ -149,22 +149,49 @@ func TestE2EZCodeArtistAndSyntheticHeartbeat(t *testing.T) {
 		t.Log("certified shell-free workspace artist PNG read")
 	})
 	t.Run("synthetic_heartbeat", func(t *testing.T) {
-		observed := observeLiveZCodeLaunches(t, environment, project)
-		result := runLiveMulgae(t, validator, environment, project, 0, "heartbeat", "--provider", "zcode", "--authorize-live-request", "--output", "json")
-		var heartbeat struct {
-			Status    string `json:"status"`
-			Provider  string `json:"provider_id"`
-			Attempted bool   `json:"attempted"`
+		const maxAttempts = 2
+		args := []string{"heartbeat", "--provider", "zcode", "--authorize-live-request", "--output", "json"}
+		var lastFailure string
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			scope := beginLiveE2ELogScope(t, "attempt", fmt.Sprintf("scenario=zcode-synthetic-heartbeat attempt=%d/%d", attempt, maxAttempts))
+			recordLiveGateAttempt(t, environment, "zcode-synthetic-heartbeat", attempt, maxAttempts, args, "started", nil, nil)
+			observed := observeLiveZCodeLaunches(t, environment, project)
+			result := runLiveMulgaeAllowed(t, validator, environment, project, []int{0, 4}, args...)
+			recordLiveGateAttempt(t, environment, "zcode-synthetic-heartbeat", attempt, maxAttempts, args, "terminal", &result, nil)
+			launches := observed()
+			var heartbeat struct {
+				Status     string `json:"status"`
+				Provider   string `json:"provider_id"`
+				ReasonCode string `json:"reason_code"`
+				Attempted  bool   `json:"attempted"`
+			}
+			err := json.Unmarshal(result.Result.Heartbeat, &heartbeat)
+			if result.Exit.Code == 0 {
+				if err != nil || heartbeat.Status != "succeeded" || heartbeat.Provider != "zcode" || !heartbeat.Attempted {
+					scope.end()
+					t.Fatalf("synthetic ZCode heartbeat result=%#v error=%v", heartbeat, err)
+				}
+				scope.status = "passed"
+				scope.end()
+				assertNoProjectProviderLocks(t, project)
+				// ProviderCurrentQualifier.QualifyCurrent admits one bounded operational
+				// qualification retry on a fresh fixture inside the same namespace graph
+				// (internal/app/reviewrun/current_qualifier.go).
+				assertLiveZCodeLaunchesWithRetries(t, launches, liveDefaultZCodeModel, "max", map[string]int{"Read,Write": 1}, 1)
+				t.Log("certified live ZCode heartbeat where logic is assigned only to Grok")
+				return
+			}
+			scope.end()
+			lastFailure = fmt.Sprintf("heartbeat exit=%d status=%q reason=%q", result.Exit.Code, heartbeat.Status, heartbeat.ReasonCode)
+			if !liveHeartbeatRetryable(result) {
+				t.Fatalf("synthetic ZCode heartbeat non-retryable failure: %s (result=%#v err=%v)", lastFailure, heartbeat, err)
+			}
+			if attempt < maxAttempts {
+				t.Logf("[test-e2e] synthetic_heartbeat retryable failure on attempt %d/%d (%s); retrying once after short cooldown", attempt, maxAttempts, lastFailure)
+				time.Sleep(5 * time.Second)
+			}
 		}
-		if err := json.Unmarshal(result.Result.Heartbeat, &heartbeat); err != nil || heartbeat.Status != "succeeded" || heartbeat.Provider != "zcode" || !heartbeat.Attempted {
-			t.Fatalf("synthetic ZCode heartbeat result=%#v error=%v", heartbeat, err)
-		}
-		assertNoProjectProviderLocks(t, project)
-		// ProviderCurrentQualifier.QualifyCurrent admits one bounded operational
-		// qualification retry on a fresh fixture inside the same namespace graph
-		// (internal/app/reviewrun/current_qualifier.go).
-		assertLiveZCodeLaunchesWithRetries(t, observed(), liveDefaultZCodeModel, "max", map[string]int{"Read,Write": 1}, 1)
-		t.Log("certified live ZCode heartbeat where logic is assigned only to Grok")
+		t.Fatal(liveProviderGateFailure(maxAttempts, lastFailure))
 	})
 }
 

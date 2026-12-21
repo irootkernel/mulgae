@@ -838,7 +838,7 @@ func TestGrokRegistryBlocksSpawnAfterProjectConfigDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if candidate.Limits.Timeout() != time.Minute || candidate.Definition.Timeout() != time.Minute ||
+	if candidate.Limits.Timeout() != 2*time.Minute || candidate.Definition.Timeout() != 2*time.Minute ||
 		candidates.providerTimeouts[reviewrun.FamilyGrok] != configuredTimeout {
 		t.Fatal("heartbeat timeout cap changed the configured review timeout")
 	}

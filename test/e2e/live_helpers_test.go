@@ -483,6 +483,18 @@ func liveFocusedAttemptRetryable(envelope liveCommandEnvelope) bool {
 	return retryableProviderResult && (envelope.Exit.Kind == "internal" || envelope.Exit.Kind == "readiness")
 }
 
+// liveHeartbeatRetryable grants a bounded second attempt to live heartbeat
+// certification only when the CLI explicitly reports a retryable readiness stop
+// for a transient provider outage or timeout. Authentication, security,
+// malformed response, cleanup, and non-retryable failures never retry.
+func liveHeartbeatRetryable(envelope liveCommandEnvelope) bool {
+	if envelope.Exit.Kind != "readiness" {
+		return false
+	}
+	return liveRetryableReasonPresent(envelope, "provider_failure") ||
+		liveRetryableReasonPresent(envelope, "provider_timeout")
+}
+
 func liveArtifactSHA256(content []byte) string {
 	sum := sha256.Sum256(content)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -919,6 +931,32 @@ func TestLiveRetryableReasonRequiresMatchingCodeAndAuthority(t *testing.T) {
 	envelope.Reasons[0].Retryable = false
 	if liveRetryableReasonPresent(envelope, "provider_qualification_failed") {
 		t.Fatal("non-retryable qualification reason granted retry authority")
+	}
+}
+
+func TestLiveHeartbeatRetryableRequiresRetryableProviderStop(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		exitKind string
+		reason   liveReason
+		want     bool
+	}{
+		{"retryable provider_failure readiness", "readiness", liveReason{Code: "provider_failure", Retryable: true}, true},
+		{"retryable provider_timeout readiness", "readiness", liveReason{Code: "provider_timeout", Retryable: true}, true},
+		{"non-retryable provider_failure", "readiness", liveReason{Code: "provider_failure", Retryable: false}, false},
+		{"retryable provider_failure wrong exit kind", "security", liveReason{Code: "provider_failure", Retryable: true}, false},
+		{"authentication_required never retries", "readiness", liveReason{Code: "authentication_required", Retryable: true}, false},
+		{"malformed_response never retries", "readiness", liveReason{Code: "heartbeat_response_malformed", Retryable: true}, false},
+		{"cleanup failure never retries", "readiness", liveReason{Code: "heartbeat_cleanup_failed", Retryable: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := liveCommandEnvelope{}
+			env.Exit.Kind = tc.exitKind
+			env.Reasons = []liveReason{tc.reason}
+			if got := liveHeartbeatRetryable(env); got != tc.want {
+				t.Fatalf("liveHeartbeatRetryable(%s) = %t, want %t", tc.name, got, tc.want)
+			}
+		})
 	}
 }
 

@@ -523,10 +523,11 @@ func (source *configuredProductionCandidateSource) newHeartbeatCandidate(ctx con
 	} else {
 		heartbeatSource.config.Providers.ZCode = nil
 	}
+	const heartbeatProbeTimeoutCap = 2 * time.Minute
 	heartbeatSource.providerTimeouts = cloneProviderTimeouts(source.providerTimeouts)
 	for configuredFamily, configuredTimeout := range heartbeatSource.providerTimeouts {
-		if configuredTimeout > time.Minute {
-			heartbeatSource.providerTimeouts[configuredFamily] = time.Minute
+		if configuredTimeout > heartbeatProbeTimeoutCap {
+			heartbeatSource.providerTimeouts[configuredFamily] = heartbeatProbeTimeoutCap
 		}
 	}
 	production, err := heartbeatSource.productionCandidateSource(ctx)
