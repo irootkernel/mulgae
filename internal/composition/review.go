@@ -13,7 +13,6 @@ import (
 	"time"
 
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
-	"github.com/irootkernel/mulgae/internal/adapters/environment"
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	"github.com/irootkernel/mulgae/internal/adapters/haepari"
@@ -47,6 +46,7 @@ func composeReviewRuns(
 	writer ports.SecureFileWriter,
 	publicationStore ports.PublicationStore,
 	warningWriter io.Writer,
+	seams runtimeSeams,
 ) (reviewrun.RunService, error) {
 	if !build.Valid() {
 		return nil, unavailableBuildMetadata(nil)
@@ -55,7 +55,7 @@ func composeReviewRuns(
 		return nil, fmt.Errorf("review composition: invalid dependencies")
 	}
 
-	graph, err := composeProductionRuntimeGraph(ctx, build, root, catalog, validator, projectReader, clock, ids, writer, publicationStore, environment.AccountObserver{})
+	graph, err := composeProductionRuntimeGraph(ctx, build, root, catalog, validator, projectReader, clock, ids, writer, publicationStore, seams)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +66,15 @@ func composeReviewRuns(
 	if err != nil {
 		return nil, errors.Join(err, graph.cleanupRoots())
 	}
-	rawGrant, hasGrant := os.LookupEnv("HAEPARI_LOCK_GRANT")
-	coordination, err := reviewrun.NewReviewCoordinator(filesystem.NewCoordinationIntentStore(), haepari.NewClient(haepari.Config{RawHome: os.Getenv("HAEPARI_HOME"), RawParentContext: os.Getenv("HAEPARI_PARENT_CONTEXT"), RawLockGrant: rawGrant, HasLockGrant: hasGrant}), clock, rawGrant, hasGrant)
+	lookupEnv := seams.envLookup()
+	rawGrant, hasGrant := lookupEnv("HAEPARI_LOCK_GRANT")
+	lockTransport := seams.lockTransport
+	if lockTransport == nil {
+		rawHome, _ := lookupEnv("HAEPARI_HOME")
+		rawParentContext, _ := lookupEnv("HAEPARI_PARENT_CONTEXT")
+		lockTransport = haepari.NewClient(haepari.Config{RawHome: rawHome, RawParentContext: rawParentContext, RawLockGrant: rawGrant, HasLockGrant: hasGrant})
+	}
+	coordination, err := reviewrun.NewReviewCoordinator(filesystem.NewCoordinationIntentStore(), lockTransport, clock, rawGrant, hasGrant)
 	if err != nil {
 		return nil, errors.Join(err, graph.cleanupRoots())
 	}
@@ -673,8 +680,11 @@ func unavailableBuildMetadata(cause error) error {
 	return reviewCompositionFailure(domain.FailureArtifact, "production build provenance is unavailable", cause)
 }
 
-func startupTempRoot() (string, error) {
-	tempRoot := os.Getenv("TMPDIR")
+func startupTempRoot(lookupEnv func(string) (string, bool)) (string, error) {
+	if lookupEnv == nil {
+		lookupEnv = os.LookupEnv
+	}
+	tempRoot, _ := lookupEnv("TMPDIR")
 	if tempRoot == "" {
 		return "", nil
 	}

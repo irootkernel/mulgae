@@ -16,11 +16,9 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
-	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	runtimeadapter "github.com/irootkernel/mulgae/internal/adapters/runtime"
 	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/app/runstatus"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/testsupport/historical"
@@ -34,17 +32,17 @@ type runsCLIPage struct {
 	cursor  *string
 }
 
-// runsCLI runs the real CLI graph from the current directory.
-func runsCLI(t *testing.T, arguments ...string) (int, []byte, []byte) {
+// runsCLI runs the real CLI graph from workingDir without mutating process cwd.
+func runsCLI(t *testing.T, workingDir string, arguments ...string) (int, []byte, []byte) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	exit := Run(append([]string{"mulgae"}, arguments...), strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"})
+	exit := runWithSeams(append([]string{"mulgae"}, arguments...), strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}, sharedTestSeams(t, workingDir))
 	return exit, stdout.Bytes(), stderr.Bytes()
 }
 
-func runsCLIList(t *testing.T, arguments ...string) runsCLIPage {
+func runsCLIList(t *testing.T, workingDir string, arguments ...string) runsCLIPage {
 	t.Helper()
-	exit, stdout, stderr := runsCLI(t, append([]string{"runs", "list", "--output", "json"}, arguments...)...)
+	exit, stdout, stderr := runsCLI(t, workingDir, append([]string{"runs", "list", "--output", "json"}, arguments...)...)
 	var envelope struct {
 		Result struct {
 			Runs         []json.RawMessage `json:"runs"`
@@ -104,37 +102,35 @@ func runsCaseRoot(t *testing.T, id string) (string, historical.Case) {
 }
 
 func TestIntegrationRunsListWiring(t *testing.T) {
+	t.Parallel()
 	empty, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(empty)
-	page := runsCLIList(t)
+	page := runsCLIList(t, empty)
 	if page.exit != 0 || len(page.runs) != 0 || page.runs == nil || page.omitted != 0 || page.cursor != nil {
 		t.Fatalf("empty root = %d %s", page.exit, page.stdout)
 	}
 	if _, err := os.Lstat(filepath.Join(empty, ".mulgae")); !os.IsNotExist(err) {
 		t.Fatalf("runs list created .mulgae: %v", err)
 	}
-	if exit, stdout, stderr := runsCLI(t, "runs", "list"); exit != 0 || string(stdout) != "project: unknown\nomitted: 0\n" || len(stderr) != 0 {
+	if exit, stdout, stderr := runsCLI(t, empty, "runs", "list"); exit != 0 || string(stdout) != "project: unknown\nomitted: 0\n" || len(stderr) != 0 {
 		t.Fatalf("human = %d %q %q", exit, stdout, stderr)
 	}
 
 	root, c := runsCaseRoot(t, "ordinary-v2")
-	t.Chdir(root)
-	inRoot := runsCLIList(t)
+	inRoot := runsCLIList(t, root)
 	if inRoot.exit != 0 || !reflect.DeepEqual(inRoot.rowIDs(t), []string{c.RunID}) {
 		t.Fatalf("ordinary-v2 = %d %s", inRoot.exit, inRoot.stdout)
 	}
-	t.Chdir(empty)
-	explicit := runsCLIList(t, "--project-root", root)
+	explicit := runsCLIList(t, empty, "--project-root", root)
 	var inResult, explicitResult struct {
 		Result json.RawMessage `json:"result"`
 	}
 	if json.Unmarshal(inRoot.stdout, &inResult) != nil || json.Unmarshal(explicit.stdout, &explicitResult) != nil || !bytes.Equal(inResult.Result, explicitResult.Result) {
 		t.Fatalf("explicit root result differs\n in: %s\nout: %s", inRoot.stdout, explicit.stdout)
 	}
-	if exit, _, stderr := runsCLI(t, "runs", "list", "--project-root", root+"/."); exit != 2 || string(stderr) != "mulgae: invalid command usage\nhint: run mulgae help workflows\n" {
+	if exit, _, stderr := runsCLI(t, empty, "runs", "list", "--project-root", root+"/."); exit != 2 || string(stderr) != "mulgae: invalid command usage\nhint: run mulgae help workflows\n" {
 		t.Fatalf("non-canonical root = %d %q", exit, stderr)
 	}
 }
@@ -170,10 +166,7 @@ func (reader failingResolveReader) WithRunView(ctx context.Context, root ports.A
 func controlRunsPage(t *testing.T, root string) runstatus.ListPage {
 	t.Helper()
 	ctx := context.Background()
-	validator, err := jsonschema.New(ctx, builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, validator := mustSharedCompositionTestAssets(t)
 	store, err := filesystem.NewPublicationStore(validator, runtimeadapter.SystemClock{}, runtimeadapter.NewUUIDv7Generator(), filesystem.NewSecureWriter())
 	if err != nil {
 		t.Fatal(err)
@@ -274,6 +267,7 @@ func plantDiagnosticRun(t *testing.T, artifacts, session, run string) {
 // the full enumeration of every listable session whatever the cursor and
 // limit (RV1-R3-F1, D-CO-17, D-CO-18).
 func TestIntegrationRunsListUnlistableSessionKeepsLineageChecks(t *testing.T) {
+	t.Parallel()
 	for _, vector := range []struct {
 		id, source, member string
 		// between sorts between the child and its lineage source.
@@ -289,11 +283,11 @@ func TestIntegrationRunsListUnlistableSessionKeepsLineageChecks(t *testing.T) {
 		{id: "failed-recovery-exact-child", source: "r_019f5a09-5eec-7001-8001-000000000002", member: "recovery/blobs/sha256-6b64cc8a8914907dd671d761bc97f469ab9f1cfb06e667b70d093407920147aa", between: "r_019f5a00-0000-7000-8000-000000000001", directRead: true},
 	} {
 		t.Run(vector.id, func(t *testing.T) {
+			t.Parallel()
 			root, c := runsCaseRoot(t, vector.id)
 			artifacts := filepath.Join(root, ".mulgae")
 			sourcePath := filepath.Join(artifacts, c.SessionID, vector.source, vector.member)
-			t.Chdir(root)
-			baseline := runsCLIList(t, "--limit", "100")
+			baseline := runsCLIList(t, root, "--limit", "100")
 			if baseline.exit != 0 || !containsRunID(baseline.rowIDs(t), c.RunID) {
 				t.Fatalf("baseline = %d %s", baseline.exit, baseline.stdout)
 			}
@@ -301,7 +295,7 @@ func TestIntegrationRunsListUnlistableSessionKeepsLineageChecks(t *testing.T) {
 				t.Run("untampered/"+form, func(t *testing.T) {
 					remove := plantUnlistableSession(t, artifacts, form)
 					defer remove()
-					page := runsCLIList(t, "--limit", "100")
+					page := runsCLIList(t, root, "--limit", "100")
 					if page.exit != 0 || !reflect.DeepEqual(page.runs, baseline.runs) || page.omitted != baseline.omitted+1 {
 						t.Fatalf("with S3 = %d omitted %d (baseline %d)\n%s", page.exit, page.omitted, baseline.omitted, page.stdout)
 					}
@@ -313,10 +307,10 @@ func TestIntegrationRunsListUnlistableSessionKeepsLineageChecks(t *testing.T) {
 			}
 			tamperRunsMember(t, sourcePath)
 			t.Run("tampered precondition", func(t *testing.T) {
-				if exit, stdout, _ := runsCLI(t, "status", "--run", c.RunID, "--output", "json"); exit != 7 {
+				if exit, stdout, _ := runsCLI(t, root, "status", "--run", c.RunID, "--output", "json"); exit != 7 {
 					t.Fatalf("status --run child = %d %s", exit, stdout)
 				}
-				page := runsCLIList(t, "--limit", "100")
+				page := runsCLIList(t, root, "--limit", "100")
 				if page.exit != 0 || containsRunID(page.rowIDs(t), c.RunID) {
 					t.Fatalf("tampered child is a row: %s", page.stdout)
 				}
@@ -332,7 +326,7 @@ func TestIntegrationRunsListUnlistableSessionKeepsLineageChecks(t *testing.T) {
 				t.Run("tampered/"+form, func(t *testing.T) {
 					remove := plantUnlistableSession(t, artifacts, form)
 					defer remove()
-					page := runsCLIList(t, "--limit", "100")
+					page := runsCLIList(t, root, "--limit", "100")
 					if page.exit != 0 || containsRunID(page.rowIDs(t), c.RunID) {
 						t.Fatalf("tampered child is a row with S3: %s", page.stdout)
 					}
@@ -347,7 +341,7 @@ func TestIntegrationRunsListUnlistableSessionKeepsLineageChecks(t *testing.T) {
 				defer remove()
 				cursor, pages, seen := []string{}, 0, []string{}
 				for {
-					page := runsCLIList(t, append([]string{"--limit", "1"}, cursor...)...)
+					page := runsCLIList(t, root, append([]string{"--limit", "1"}, cursor...)...)
 					if page.exit != 0 {
 						t.Fatalf("page %d = %d %s", pages, page.exit, page.stdout)
 					}

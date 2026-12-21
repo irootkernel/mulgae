@@ -26,6 +26,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout c
 // line and exit 10; observation adds one document, request_cancelled under a
 // signal and internal_failure otherwise; an unwritable stdout keeps exit 10.
 func TestObservationStartupFailure(t *testing.T) {
+	t.Parallel()
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	const line = "mulgae: contract validator is unavailable\n"
@@ -58,14 +59,15 @@ func TestObservationStartupFailure(t *testing.T) {
 // startup and fail with the internal_failure document; mcp and every other
 // non-read are rejected before startup; native output is unchanged.
 func TestObservationStartupFromUnavailableDirectory(t *testing.T) {
+	t.Parallel()
 	directory := filepath.Join(t.TempDir(), "gone")
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(directory)
 	if err := os.Remove(directory); err != nil {
 		t.Fatal(err)
 	}
+	seams := runtimeSeams{ctx: t.Context(), workingDir: directory, ambientSet: true}
 	const unavailable = "mulgae: current directory is unavailable\n"
 	usage := observationErrorDocument("invalid_command_usage", false)
 	internal := observationErrorDocument("internal_failure", false)
@@ -84,7 +86,7 @@ func TestObservationStartupFromUnavailableDirectory(t *testing.T) {
 		{[]string{"--output", "aquarium-json"}, usage, "mulgae: invalid command usage\n", 2},
 	} {
 		var stdout, stderr bytes.Buffer
-		exit := Run(append([]string{"mulgae"}, test.arguments...), strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"})
+		exit := runWithSeams(append([]string{"mulgae"}, test.arguments...), strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}, seams)
 		if exit != test.exit || stdout.String() != test.stdout || !strings.HasPrefix(stderr.String(), test.stderr) {
 			t.Fatalf("%q: exit %d stdout %q stderr %q", test.arguments, exit, stdout.String(), stderr.String())
 		}
@@ -94,18 +96,20 @@ func TestObservationStartupFromUnavailableDirectory(t *testing.T) {
 // TestObservationScanSkipsHiddenModes gives the hidden launch and watchdog
 // modes argv that contains the mode; they keep their own handling.
 func TestObservationScanSkipsHiddenModes(t *testing.T) {
+	t.Parallel()
+	seams := runtimeSeams{ctx: t.Context(), ambientSet: true}
 	for _, argv := range [][]string{
 		{"mulgae", "__mulgae_cleanexec_v1", "--output", "aquarium-json"},
 		{"mulgae", "__mulgae_paneexec_v1", "--output", "aquarium-json"},
 	} {
 		var stdout, stderr bytes.Buffer
-		exit := Run(argv, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"})
+		exit := runWithSeams(argv, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}, seams)
 		if exit != 10 || stdout.Len() != 0 || stderr.String() != "mulgae: provider launch boundary failed\n" {
 			t.Fatalf("hidden launch %q: exit=%d, stdout=%q, stderr=%q", argv, exit, stdout.String(), stderr.String())
 		}
 	}
 	var stdout, stderr bytes.Buffer
-	if exit := Run([]string{"mulgae", "__mulgae_herdr_watchdog_v1", "--output", "aquarium-json"}, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}); exit != 10 || stdout.Len() != 0 || stderr.Len() != 0 {
+	if exit := runWithSeams([]string{"mulgae", "__mulgae_herdr_watchdog_v1", "--output", "aquarium-json"}, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}, seams); exit != 10 || stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Fatalf("watchdog: exit=%d, stdout=%q, stderr=%q", exit, stdout.String(), stderr.String())
 	}
 }

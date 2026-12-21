@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/strictjson"
 	"github.com/irootkernel/mulgae/internal/testsupport/historical"
@@ -45,11 +44,12 @@ func decodeStrictJSON(t *testing.T, raw []byte) map[string]any {
 // directory outside the project and checks that the two agree: a success is
 // the native result plus reasons plus the declared members, and a failure
 // carries the native code and exit.
-func observationPair(t *testing.T, validator *jsonschema.Validator, root string, arguments ...string) (observationRead, observationRead) {
+func observationPair(t *testing.T, validator *jsonschema.Validator, neutral, root string, arguments ...string) (observationRead, observationRead) {
 	t.Helper()
+	seams := sharedTestSeams(t, neutral)
 	run := func(format string) observationRead {
 		var stdout, stderr bytes.Buffer
-		exit := Run(append(append([]string{"mulgae"}, arguments...), "--project-root", root, "--output", format), strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"})
+		exit := runWithSeams(append(append([]string{"mulgae"}, arguments...), "--project-root", root, "--output", format), strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}, seams)
 		read := observationRead{exit: exit, stdout: stdout.Bytes(), stderr: stderr.Bytes()}
 		if stdout.Len() != 0 {
 			read.document = decodeStrictJSON(t, stdout.Bytes())
@@ -149,11 +149,9 @@ func observationCorpusRoot(t *testing.T, git bool, ids ...string) (string, []his
 // graph in both modes. It also checks the declared members against the runs
 // listing row and the status revision against the inspect receipt.
 func TestIntegrationObservationCorpus(t *testing.T) {
-	validator, err := jsonschema.New(context.Background(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(t.TempDir())
+	t.Parallel()
+	_, validator := mustSharedCompositionTestAssets(t)
+	neutral := canonicalTestTempDir(t)
 	const diagnosticSession, diagnosticRun = "s_019f5a10-0000-7000-8000-0000000000d1", "r_019f5a10-0000-7000-8000-0000000000d2"
 	for _, git := range []bool{true, false} {
 		name := map[bool]string{true: "git root", false: "plain root"}[git]
@@ -162,11 +160,13 @@ func TestIntegrationObservationCorpus(t *testing.T) {
 			ids = ids[:1]
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			for _, id := range ids {
 				t.Run(id, func(t *testing.T) {
+					t.Parallel()
 					root, cases := observationCorpusRoot(t, git, id)
 					runID := cases[0].RunID
-					_, runs := observationPair(t, validator, root, "runs", "list", "--limit", "100")
+					_, runs := observationPair(t, validator, neutral, root, "runs", "list", "--limit", "100")
 					var row map[string]any
 					if runs.exit == 0 {
 						for _, candidate := range runs.document["data"].(map[string]any)["runs"].([]any) {
@@ -175,10 +175,10 @@ func TestIntegrationObservationCorpus(t *testing.T) {
 							}
 						}
 					}
-					_, status := observationPair(t, validator, root, "status", "--run", runID)
-					_, inspect := observationPair(t, validator, root, "inspect", "--run", runID)
-					observationPair(t, validator, root, "findings", "--run", runID, "--severity", "low")
-					observationPair(t, validator, root, "context")
+					_, status := observationPair(t, validator, neutral, root, "status", "--run", runID)
+					_, inspect := observationPair(t, validator, neutral, root, "inspect", "--run", runID)
+					observationPair(t, validator, neutral, root, "findings", "--run", runID, "--severity", "low")
+					observationPair(t, validator, neutral, root, "context")
 					for _, read := range []observationRead{status, inspect} {
 						if read.exit != 0 || row == nil {
 							continue
@@ -207,11 +207,12 @@ func TestIntegrationObservationCorpus(t *testing.T) {
 				})
 			}
 			t.Run("diagnostic only", func(t *testing.T) {
+				t.Parallel()
 				root, _ := observationCorpusRoot(t, git)
 				plantDiagnosticRun(t, filepath.Join(root, ".mulgae"), diagnosticSession, diagnosticRun)
-				_, status := observationPair(t, validator, root, "status", "--run", diagnosticRun)
-				_, inspect := observationPair(t, validator, root, "inspect", "--run", diagnosticRun)
-				observationPair(t, validator, root, "runs", "list")
+				_, status := observationPair(t, validator, neutral, root, "status", "--run", diagnosticRun)
+				_, inspect := observationPair(t, validator, neutral, root, "inspect", "--run", diagnosticRun)
+				observationPair(t, validator, neutral, root, "runs", "list")
 				reads := []observationRead{status}
 				if git {
 					reads = append(reads, inspect)
@@ -282,15 +283,13 @@ func requireGulCursor(t *testing.T, cursor string) {
 // emitted cursor satisfies Gul's predicate, page and data carry the same
 // value, and the last page's cursor is null, as it is for a one-page inspect.
 func TestIntegrationObservationCursors(t *testing.T) {
-	validator, err := jsonschema.New(context.Background(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(t.TempDir())
+	t.Parallel()
+	_, validator := mustSharedCompositionTestAssets(t)
+	neutral := canonicalTestTempDir(t)
 	var root string
 	page := func(arguments ...string) (any, map[string]any) {
 		t.Helper()
-		_, read := observationPair(t, validator, root, arguments...)
+		_, read := observationPair(t, validator, neutral, root, arguments...)
 		if read.exit != 0 {
 			t.Fatalf("%q = %d %s", arguments, read.exit, read.stdout)
 		}

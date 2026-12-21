@@ -16,6 +16,7 @@ import (
 )
 
 func TestProductionLiveSourcesExcludeAllCredentialRootsAndRuntimeRoots(t *testing.T) {
+	t.Parallel()
 	fixture := canonicalTestTempDir(t)
 	project, _ := ports.NewAnchoredRoot(filepath.Join(fixture, "project"))
 	home := filepath.Join(fixture, "operator")
@@ -81,6 +82,7 @@ func TestProductionLiveSourcesExcludeAllCredentialRootsAndRuntimeRoots(t *testin
 }
 
 func TestLiveSourceBoundariesRejectProjectAncestorOfReviewerHome(t *testing.T) {
+	t.Parallel()
 	fixture := canonicalTestTempDir(t)
 	home := filepath.Join(fixture, "operator")
 	mulgaeDir := filepath.Join(home, ".mulgae")
@@ -436,6 +438,7 @@ func TestLiveSourceBoundariesRejectProjectAncestorOfReviewerHome(t *testing.T) {
 }
 
 func TestProductionLiveControlPlanePathsIncludesDefaultsAndInheritedSockets(t *testing.T) {
+	t.Parallel()
 	home := canonicalTestTempDir(t)
 	privateSubdir := filepath.Join(home, "custom-herdr")
 	if err := os.MkdirAll(privateSubdir, 0o700); err != nil {
@@ -443,10 +446,12 @@ func TestProductionLiveControlPlanePathsIncludesDefaultsAndInheritedSockets(t *t
 	}
 	customSocket := filepath.Join(privateSubdir, "server.sock")
 	tmpSocket := "/private/tmp/mulgae-inherited-test.sock"
-	t.Setenv("HC_SOCKET", customSocket)
-	t.Setenv("HC_TERMINAL_SOCKET", tmpSocket)
+	lookupEnv := envLookupMap(map[string]string{
+		"HC_SOCKET":          customSocket,
+		"HC_TERMINAL_SOCKET": tmpSocket,
+	})
 
-	roots, literals, err := productionLiveControlPlanePaths(home)
+	roots, literals, err := productionLiveControlPlanePaths(home, lookupEnv)
 	if err != nil {
 		t.Fatalf("productionLiveControlPlanePaths() error = %v", err)
 	}
@@ -476,6 +481,7 @@ func TestProductionLiveControlPlanePathsIncludesDefaultsAndInheritedSockets(t *t
 }
 
 func TestProductionLiveControlPlanePathsFailsClosedAndExpandsMissingLeafSymlinks(t *testing.T) {
+	t.Parallel()
 	home := canonicalTestTempDir(t)
 
 	for _, envName := range []string{"HC_SOCKET", "HC_TERMINAL_SOCKET"} {
@@ -490,10 +496,9 @@ func TestProductionLiveControlPlanePathsFailsClosedAndExpandsMissingLeafSymlinks
 			{"non_printable", "/private/tmp/bad\tpath/s.sock"},
 		} {
 			t.Run(envName+"/"+tc.name, func(t *testing.T) {
-				t.Setenv("HC_SOCKET", "")
-				t.Setenv("HC_TERMINAL_SOCKET", "")
-				t.Setenv(envName, tc.val)
-				if _, _, err := productionLiveControlPlanePaths(home); err == nil {
+				t.Parallel()
+				lookupEnv := envLookupMap(map[string]string{envName: tc.val})
+				if _, _, err := productionLiveControlPlanePaths(home, lookupEnv); err == nil {
 					t.Fatalf("productionLiveControlPlanePaths accepted malformed %s=%q", envName, tc.val)
 				}
 			})
@@ -501,9 +506,9 @@ func TestProductionLiveControlPlanePathsFailsClosedAndExpandsMissingLeafSymlinks
 	}
 
 	t.Run("missing-leaf /tmp socket emits both raw and /private/tmp canonical roots and literals", func(t *testing.T) {
-		t.Setenv("HC_SOCKET", "/tmp/mulgae-missing-live-cp/core.sock")
-		t.Setenv("HC_TERMINAL_SOCKET", "")
-		roots, literals, err := productionLiveControlPlanePaths(home)
+		t.Parallel()
+		lookupEnv := envLookupMap(map[string]string{"HC_SOCKET": "/tmp/mulgae-missing-live-cp/core.sock"})
+		roots, literals, err := productionLiveControlPlanePaths(home, lookupEnv)
 		if err != nil {
 			t.Fatalf("productionLiveControlPlanePaths error = %v", err)
 		}
@@ -528,8 +533,7 @@ func TestProductionLiveControlPlanePathsFailsClosedAndExpandsMissingLeafSymlinks
 	})
 
 	t.Run("symlinked ~/.config and ~/.local/state expand missing-tolerantly for default control-plane roots", func(t *testing.T) {
-		t.Setenv("HC_SOCKET", "")
-		t.Setenv("HC_TERMINAL_SOCKET", "")
+		t.Parallel()
 		base := canonicalTestTempDir(t)
 		dotfilesConfig := filepath.Join(base, "dotfiles", "config")
 		dotfilesState := filepath.Join(base, "dotfiles", "state")
@@ -545,7 +549,7 @@ func TestProductionLiveControlPlanePathsFailsClosedAndExpandsMissingLeafSymlinks
 		if err := os.Symlink(dotfilesState, filepath.Join(symHome, ".local", "state")); err != nil {
 			t.Fatal(err)
 		}
-		roots, _, err := productionLiveControlPlanePaths(symHome)
+		roots, _, err := productionLiveControlPlanePaths(symHome, envLookupMap(nil))
 		if err != nil {
 			t.Fatalf("productionLiveControlPlanePaths(symlinked dotfiles) error = %v", err)
 		}
@@ -566,8 +570,7 @@ func TestProductionLiveControlPlanePathsFailsClosedAndExpandsMissingLeafSymlinks
 	})
 
 	t.Run("symlinked ~/.config/herdr-core -> / fails closed via validLivePolicyRoot", func(t *testing.T) {
-		t.Setenv("HC_SOCKET", "")
-		t.Setenv("HC_TERMINAL_SOCKET", "")
+		t.Parallel()
 		base := canonicalTestTempDir(t)
 		badHome := filepath.Join(base, "bad-home")
 		if err := os.MkdirAll(filepath.Join(badHome, ".config"), 0o700); err != nil {
@@ -576,7 +579,7 @@ func TestProductionLiveControlPlanePathsFailsClosedAndExpandsMissingLeafSymlinks
 		if err := os.Symlink("/", filepath.Join(badHome, ".config", "herdr-core")); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := productionLiveControlPlanePaths(badHome); err == nil {
+		if _, _, err := productionLiveControlPlanePaths(badHome, envLookupMap(nil)); err == nil {
 			t.Fatal("productionLiveControlPlanePaths accepted ~/.config/herdr-core -> /")
 		}
 	})

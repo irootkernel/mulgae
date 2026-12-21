@@ -52,7 +52,38 @@ type request struct {
 
 var observerSocket, observePaneLifecycle string
 
+type fixtureConfig struct {
+	ObserverSocket       string `json:"observer_socket"`
+	ObservePaneLifecycle string `json:"observe_pane_lifecycle"`
+}
+
+func loadFixtureConfig() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	raw, err := os.ReadFile(exe + ".fixture.json")
+	if errors.Is(err, os.ErrNotExist) {
+		if resolved, evalErr := filepath.EvalSymlinks(exe); evalErr == nil && resolved != exe {
+			raw, err = os.ReadFile(resolved + ".fixture.json")
+		}
+	}
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		panic(err)
+	}
+	var cfg fixtureConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		panic(err)
+	}
+	observerSocket = cfg.ObserverSocket
+	observePaneLifecycle = cfg.ObservePaneLifecycle
+}
+
 func main() {
+	loadFixtureConfig()
 	if observePaneLifecycle == "journal" {
 		if err := recordInvocation("core-start", ""); err != nil {
 			panic(err)

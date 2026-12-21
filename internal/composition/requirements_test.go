@@ -77,6 +77,7 @@ func requirementsPreflight(t *testing.T, root ports.AnchoredRoot, reader ports.T
 }
 
 func TestRequirementsPreflightAdmitsInputBeforeEveryNoChangeBranch(t *testing.T) {
+	t.Parallel()
 	for _, unborn := range []bool{false, true} {
 		root, reader := requirementsProject(t, !unborn)
 		selectors := [][]string{{"--workspace"}, {"--stage"}}
@@ -114,6 +115,7 @@ func TestRequirementsPreflightAdmitsInputBeforeEveryNoChangeBranch(t *testing.T)
 }
 
 func TestRequirementsPreflightRejectsStrictInputAndBinding(t *testing.T) {
+	t.Parallel()
 	root, reader := requirementsProject(t, true)
 	path := filepath.Join(root.String(), "requirements.json")
 	for _, raw := range []string{`{}`, requirementsFixture + `{}`, strings.Replace(requirementsFixture, `"id":"R"`, `"id":"R","id":"S"`, 1), strings.Replace(requirementsFixture, `"logic"`, `"security"`, 1), strings.Replace(requirementsFixture, `Private requirement phrase.`, `\ud800`, 1)} {
@@ -143,6 +145,7 @@ func TestRequirementsPreflightRejectsStrictInputAndBinding(t *testing.T) {
 }
 
 func TestRequirementsPreflightKeepsUntrackedInputOutsideSelectedGitEvidence(t *testing.T) {
+	t.Parallel()
 	root, reader := requirementsProject(t, false)
 	git := func(args ...string) {
 		t.Helper()

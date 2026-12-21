@@ -143,23 +143,46 @@ optimization into a production singleton.
 
 ## Compiler cache and binary isolation
 
-In [cli_integration_test.go](../../test/e2e/cli_integration_test.go),
-`buildMulgaeBinary` and `buildFakeZCodeWithReport` build through `goBuildEnv`,
-which reuses the inherited or caller-supplied `GOCACHE` when set and falls back
-to one suite-scoped temporary directory (`sharedFallbackGoCache`, initialized
-once via `sync.Once`) only when `GOCACHE` is empty, while preserving
-`GOPROXY=off` and `GOSUMDB=off`. Each fixture build retains a separate output
-binary path, per-fixture `<binary>.native-home` linker override
+In [cli_integration_test.go](../../test/e2e/cli_integration_test.go) and
+[main_test.go](../../test/e2e/main_test.go), `buildMulgaeBinary` and the
+package-scoped fake-provider builders compile through `goBuildEnv`, which reuses
+the inherited or caller-supplied `GOCACHE` when set and falls back to one
+suite-scoped temporary directory (`sharedFallbackGoCache`, initialized once via
+`sync.Once` and cleaned up by `TestMain`) only when `GOCACHE` is empty, while
+preserving `GOPROXY=off` and `GOSUMDB=off`. Each fixture retains a separate
+Mulgae output binary path, per-fixture `<binary>.native-home` linker override
 (`buildNativeHomeOverride`), Git repository, and provider state. Cleanup
 removes only test-owned temporary directories and never deletes a shared
 `GOCACHE` or developer provider home.
 
-A native-home linker override requires a separate final binary without
-requiring an empty compiler cache for every dependency build. Per-fixture
-linker inputs and generated fake-provider code still require linking or
-compilation; account for that work when interpreting timings. Sharing output
-binaries or native homes is not required for this optimization and needs its own
-lifetime justification.
+Static parameterized fake-provider binaries (`test/e2e/testdata/zcode/main.go`
+for `herdr-zcode` and `test/e2e/testdata/herdr/main.go` for `hc`) are compiled
+at most once per `test/e2e` process via `sync.Once` into a package-lifetime
+`os.MkdirTemp` directory cleaned up in `TestMain` (never stored inside a
+caller's `t.TempDir()`, and never calling `t.Fatal` inside `sync.Once` per
+`DF-029`). `installFakeZCodeFixture` and `buildFakeHerdrCore` install each
+precompiled master binary into its per-fixture path by copying (`io.Copy` into
+a temp file renamed to mode `0700`, guaranteeing `Nlink == 1` — never
+hardlinking, because `herdr.ResolveZCodePackage` rejects `st_nlink != 1`) and
+writing a sibling mode-`0600` `<executable>.fixture.json` configuration file
+(`test/e2e/testdata/herdr/main.go` retains its `-ldflags` variables as fallback
+when no fixture JSON is present).
+
+For in-process CLI and stdio MCP verification without subprocess compilation or
+process-global `t.Chdir`/`t.Setenv`/signal churn, `internal/composition` exposes
+unexported package-internal seams (`internal/composition/seams_darwin.go`,
+`runWithSeams`) whose zero value preserves exact production `composition.Run`
+and `captureAmbientContext` behavior. Tests inject per-test `context.Context`,
+working directory, ambient context value, environment lookup (`PATH`,
+`HAEPARI_*`, `TMPDIR`, `HC_SOCKET`, `HC_TERMINAL_SOCKET`), account/runtime
+observers, `TrustedProjectReader`/`ConfigLocalityAttestor`, `ReviewLockTransport`,
+`herdr` base dir, and `RunService`/`PreflightService` overrides to run safely
+under `t.Parallel()` and `-race`.
+
+A native-home linker override still requires a separate per-test Mulgae binary
+without requiring an empty compiler cache for every dependency build. Sharing
+Mulgae output binaries or native homes is not required for this optimization
+and needs its own lifetime justification.
 
 Keep the distinction between the Go compiler cache (`GOCACHE`) and cached test
 results (`-count=1`). Also retain the existing instrumentation claim: `-race` on
@@ -305,10 +328,13 @@ retired in `v0.1.28`).
 - **Per-subtest Git repository creation**: the focused CLI selection still runs
   `git init` and `git commit` subprocesses per subtest to establish real Git
   repositories.
-- **Per-fixture linking and generated fake providers**: shared compiler caches
-  (`GOCACHE`) reuse compiled packages, but each isolated integration fixture
-  still links its own binary with a per-fixture `buildNativeHomeOverride` path
-  and compiles generated fake-provider source.
+- **Per-fixture binary linking and out-of-scope fakes**: shared compiler caches
+  (`GOCACHE`) reuse compiled packages and `test/e2e` compiles its static
+  parameterized fake `herdr-zcode` and `hc` binaries once per test binary
+  (installing copies beside per-fixture `<executable>.fixture.json` files), but
+  each isolated integration fixture still links its own `mulgae` binary with a
+  per-fixture `buildNativeHomeOverride` path and the out-of-scope fake Grok
+  harness still builds per fixture.
 - **Open deferred feedback (`DF-028` and `DF-029`)**:
   [DF-028](../deferred-feedback/README.md#deferred-feedback) records an
   unresolved protected-directory failure under load, including a later

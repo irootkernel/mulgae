@@ -347,7 +347,10 @@ func productionLiveSources(config appconfig.Config, project ports.AnchoredRoot, 
 // productionLiveControlPlanePaths computes the shared herdr-core control-plane
 // roots and literal socket denials applied to every live provider boundary
 // (ZCode and Grok).
-func productionLiveControlPlanePaths(nativeHome string) ([]ports.AnchoredRoot, []ports.AnchoredRoot, error) {
+func productionLiveControlPlanePaths(nativeHome string, lookupEnv func(string) (string, bool)) ([]ports.AnchoredRoot, []ports.AnchoredRoot, error) {
+	if lookupEnv == nil {
+		lookupEnv = os.LookupEnv
+	}
 	homeRoot, err := ports.NewAnchoredRoot(nativeHome)
 	if err != nil {
 		return nil, nil, fmt.Errorf("live control-plane boundaries: invalid native home: %w", err)
@@ -379,7 +382,7 @@ func productionLiveControlPlanePaths(nativeHome string) ([]ports.AnchoredRoot, [
 	}
 	var literals []ports.AnchoredRoot
 	for _, envName := range []string{"HC_SOCKET", "HC_TERMINAL_SOCKET"} {
-		raw := os.Getenv(envName)
+		raw, _ := lookupEnv(envName)
 		if raw == "" {
 			continue
 		}

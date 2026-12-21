@@ -52,6 +52,7 @@ type productionRuntimeGraph struct {
 	templates            review.TemplateSet
 	clock                ports.Clock
 	ids                  review.IdentityGenerator
+	lookupEnv            func(string) (string, bool)
 }
 
 // closeTerminalSession stops the graph-owned isolated herdr-core session and
@@ -107,7 +108,7 @@ func composeProductionRuntimeGraph(
 	ids review.IdentityGenerator,
 	writer ports.SecureFileWriter,
 	publicationStore ports.PublicationStore,
-	accounts appconfig.AccountObserver,
+	seams runtimeSeams,
 ) (_ *productionRuntimeGraph, err error) {
 	if !build.Valid() || ctx == nil || !root.Valid() || catalog == nil || validator == nil || projectReader == nil || clock == nil || ids == nil || writer == nil || publicationStore == nil {
 		return nil, fmt.Errorf("production graph: invalid dependencies")
@@ -115,6 +116,8 @@ func composeProductionRuntimeGraph(
 	if err := ports.ValidateResourceLimits(); err != nil {
 		return nil, fmt.Errorf("production graph: %w", err)
 	}
+	accounts := seams.accountObserver()
+	lookupEnv := seams.envLookup()
 	installedAccount := accounts.ObserveAccount()
 	if installedAccount.Err != nil || !installedAccount.Available || !filepath.IsAbs(installedAccount.Home) || filepath.Clean(installedAccount.Home) != installedAccount.Home {
 		return nil, fmt.Errorf("production graph: installed user home")
@@ -134,7 +137,7 @@ func composeProductionRuntimeGraph(
 	if ancestorErr := rejectProjectAncestorOfReviewerHome(root, policy.config.NativeUser.Home); ancestorErr != nil {
 		return nil, reviewCompositionFailure(domain.FailureSecurityPolicy, "project root must not be an ancestor of reviewer home", ancestorErr)
 	}
-	tempRoot, err := startupTempRoot()
+	tempRoot, err := startupTempRoot(lookupEnv)
 	if err != nil {
 		return nil, fmt.Errorf("production graph: startup temp root: %w", err)
 	}
@@ -154,7 +157,7 @@ func composeProductionRuntimeGraph(
 		}
 		return nil, errors.Join(err, cleanupErr)
 	}
-	graph := &productionRuntimeGraph{build: build, root: root, policy: policy, workspaceRoot: workspaceRoot, namespaceRoot: namespaceRoot, clock: clock, ids: ids}
+	graph := &productionRuntimeGraph{build: build, root: root, policy: policy, workspaceRoot: workspaceRoot, namespaceRoot: namespaceRoot, clock: clock, ids: ids, lookupEnv: lookupEnv}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, graph.cleanupRoots())
@@ -193,11 +196,18 @@ func composeProductionRuntimeGraph(
 	if err != nil {
 		return nil, fmt.Errorf("production graph: native home root: %w", err)
 	}
+	inheritedHCSocket, _ := lookupEnv("HC_SOCKET")
+	ambientTerminalSocket, _ := lookupEnv("HC_TERMINAL_SOCKET")
 	terminalSession, err := herdradapter.NewSession(herdradapter.SessionOptions{
-		Clock:                clock,
-		LaunchBuilder:        processadapter.NewPaneLaunchBuilder(),
-		NativeHome:           nativeHomeRoot,
-		ExcludedResolveRoots: []string{root.String(), workspaceRoot.String(), managedParent.String()},
+		Clock:                    clock,
+		LaunchBuilder:            processadapter.NewPaneLaunchBuilder(),
+		NativeHome:               nativeHomeRoot,
+		ExcludedResolveRoots:     []string{root.String(), workspaceRoot.String(), managedParent.String()},
+		BaseDir:                  seams.herdrBaseDir,
+		InheritedHCSocket:        inheritedHCSocket,
+		HasInheritedSocket:       true,
+		AmbientTerminalSocket:    ambientTerminalSocket,
+		HasAmbientTerminalSocket: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("production graph: terminal session: %w", err)
@@ -296,7 +306,7 @@ func (graph *productionRuntimeGraph) openLiveReview(ctx context.Context, catalog
 	if err != nil {
 		return err
 	}
-	graph.controlPlaneRoots, graph.controlPlaneLiterals, err = productionLiveControlPlanePaths(operatorHome.String())
+	graph.controlPlaneRoots, graph.controlPlaneLiterals, err = productionLiveControlPlanePaths(operatorHome.String(), graph.lookupEnv)
 	if err != nil {
 		return reviewCompositionFailure(domain.FailureSecurityPolicy, "live control-plane boundaries unavailable", err)
 	}

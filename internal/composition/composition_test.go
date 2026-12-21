@@ -31,13 +31,14 @@ import (
 )
 
 func TestMalformedProviderLaunchFailsWithoutPublicOutput(t *testing.T) {
+	t.Parallel()
 	for _, argv := range [][]string{
 		{"mulgae", "__mulgae_cleanexec_v1", "relative"},
 		{"mulgae", "__mulgae_paneexec_v1"},
 		{"mulgae", "__mulgae_paneexec_v1", "relative"},
 	} {
 		var stdout, stderr bytes.Buffer
-		exit := Run(argv, strings.NewReader(""), &stdout, &stderr, BuildOverrides{})
+		exit := runWithSeams(argv, strings.NewReader(""), &stdout, &stderr, BuildOverrides{}, runtimeSeams{ctx: t.Context(), ambientSet: true})
 		if exit != 10 || stdout.Len() != 0 || stderr.String() != "mulgae: provider launch boundary failed\n" {
 			t.Fatalf("malformed launch %q: exit=%d, stdout=%q, stderr=%q", argv, exit, stdout.String(), stderr.String())
 		}
@@ -45,6 +46,7 @@ func TestMalformedProviderLaunchFailsWithoutPublicOutput(t *testing.T) {
 }
 
 func TestPublicationArtifactRootUsesPrivateMulgaeNamespace(t *testing.T) {
+	t.Parallel()
 	projectPath := filepath.Join(t.TempDir(), "project")
 	project, err := ports.NewAnchoredRoot(projectPath)
 	if err != nil {
@@ -60,16 +62,18 @@ func TestPublicationArtifactRootUsesPrivateMulgaeNamespace(t *testing.T) {
 }
 
 func TestRunMCPUsesExplicitRootAndKeepsStdoutProtocolOnly(t *testing.T) {
+	t.Parallel()
 	root := canonicalTestTempDir(t)
+	seams := sharedTestSeams(t, root)
 	var stdout, stderr bytes.Buffer
-	exit := Run([]string{"mulgae", "mcp", "--project-root", root}, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"})
+	exit := runWithSeams([]string{"mulgae", "mcp", "--project-root", root}, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}, seams)
 	if exit != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Fatalf("MCP EOF = exit %d stdout %q stderr %q", exit, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	exit = Run([]string{"mulgae", "mcp", "--project-root", "relative"}, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"})
+	exit = runWithSeams([]string{"mulgae", "mcp", "--project-root", "relative"}, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}, seams)
 	if exit != 2 || stdout.Len() != 0 || stderr.String() != "mulgae: usage: mulgae mcp [--project-root ABSOLUTE_PATH]\n" {
 		t.Fatalf("MCP usage = exit %d stdout %q stderr %q", exit, stdout.String(), stderr.String())
 	}
@@ -80,26 +84,28 @@ func TestRunMCPUsesExplicitRootAndKeepsStdoutProtocolOnly(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	exit = Run([]string{"mulgae", "mcp", "--project-root", file}, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"})
+	exit = runWithSeams([]string{"mulgae", "mcp", "--project-root", file}, strings.NewReader(""), &stdout, &stderr, BuildOverrides{Version: "test"}, seams)
 	if exit != 2 || stdout.Len() != 0 || stderr.String() != "mulgae: MCP project root is unavailable\n" {
 		t.Fatalf("MCP file root = exit %d stdout %q stderr %q", exit, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	exit = Run([]string{"mulgae", "mcp", "--project-root", root}, strings.NewReader("{\n"), &stdout, &stderr, BuildOverrides{Version: "test"})
+	exit = runWithSeams([]string{"mulgae", "mcp", "--project-root", root}, strings.NewReader("{\n"), &stdout, &stderr, BuildOverrides{Version: "test"}, seams)
 	if exit != 10 || stdout.Len() != 0 || stderr.String() != "mulgae: MCP transport failed\n" {
 		t.Fatalf("MCP malformed input = exit %d stdout %q stderr %q", exit, stdout.String(), stderr.String())
 	}
 }
 
 func TestRunMCPPublishesProductionToolSurface(t *testing.T) {
+	t.Parallel()
 	root := canonicalTestTempDir(t)
+	seams := sharedTestSeams(t, root)
 	reader, input := io.Pipe()
 	responses := make(chan []byte, 3)
 	done := make(chan int, 1)
 	go func() {
-		done <- Run([]string{"mulgae", "mcp", "--project-root", root}, reader, mcpCompositionWriter{responses}, io.Discard, BuildOverrides{Version: "test"})
+		done <- runWithSeams([]string{"mulgae", "mcp", "--project-root", root}, reader, mcpCompositionWriter{responses}, io.Discard, BuildOverrides{Version: "test"}, seams)
 	}()
 	request := func(id int, method string) map[string]any {
 		t.Helper()
@@ -170,6 +176,7 @@ func (writer mcpCompositionWriter) Write(value []byte) (int, error) {
 // configured family from its own preference order, so the families partition the
 // roles rather than overlapping on a primary/fallback pair.
 func TestProductionRunPolicyRejectsGrokArtistBeforeRuntimeConstruction(t *testing.T) {
+	t.Parallel()
 	roles, err := adapterconfig.CanonicalRolesConfigForUI(testRoleDefaults(), []string{"zcode", "grok"})
 	if err != nil {
 		t.Fatal(err)
@@ -227,6 +234,7 @@ func (verifier *recordingReviewSpawnVerifier) VerifyProviderSpawn(context.Contex
 }
 
 func TestBuildIdentityFrom(t *testing.T) {
+	t.Parallel()
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	release := &debug.BuildInfo{
 		Main: debug.Module{Path: modulePath, Version: "v1.4.2"},
@@ -287,13 +295,13 @@ func TestBuildIdentityFrom(t *testing.T) {
 }
 
 func TestStartupTempRootCanonicalizesDarwinEnvironmentValue(t *testing.T) {
+	t.Parallel()
 	root := canonicalTestTempDir(t)
 	link := filepath.Join(canonicalTestTempDir(t), "temp-link")
 	if err := os.Symlink(root, link); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TMPDIR", link+string(filepath.Separator))
-	got, err := startupTempRoot()
+	got, err := startupTempRoot(envLookupMap(map[string]string{"TMPDIR": link + string(filepath.Separator)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,8 +309,7 @@ func TestStartupTempRootCanonicalizesDarwinEnvironmentValue(t *testing.T) {
 		t.Fatalf("startup temp root = %q, want %q", got, root)
 	}
 
-	t.Setenv("TMPDIR", "")
-	got, err = startupTempRoot()
+	got, err = startupTempRoot(envLookupMap(map[string]string{"TMPDIR": ""}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,6 +319,7 @@ func TestStartupTempRootCanonicalizesDarwinEnvironmentValue(t *testing.T) {
 }
 
 func TestReviewCompositionPolicyReadFailuresFailClosed(t *testing.T) {
+	t.Parallel()
 	root, err := ports.NewAnchoredRoot(canonicalTestTempDir(t))
 	if err != nil {
 		t.Fatal(err)
@@ -327,6 +335,7 @@ func TestReviewCompositionPolicyReadFailuresFailClosed(t *testing.T) {
 	}
 }
 func TestProductionConfigCredentialFailuresRemainSecurityFailures(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, yaml, reason string
 	}{
@@ -348,6 +357,7 @@ func TestProductionConfigCredentialFailuresRemainSecurityFailures(t *testing.T) 
 }
 
 func TestProviderSpawnRejectsConfigMutationAfterLocalityAttestation(t *testing.T) {
+	t.Parallel()
 	rootPath := canonicalTestTempDir(t)
 	if err := os.Mkdir(filepath.Join(rootPath, ".mulgae"), 0o700); err != nil {
 		t.Fatal(err)
@@ -411,6 +421,7 @@ providers:
 `
 
 func TestReviewCompositionConstructorFailureCleansTemporaryRoots(t *testing.T) {
+	t.Parallel()
 	workspace, err := ports.NewAnchoredRoot(canonicalTestTempDir(t))
 	if err != nil {
 		t.Fatal(err)
@@ -446,6 +457,7 @@ func (home *cleanupTrackingReviewerHome) Close() error {
 }
 
 func TestReviewCompositionCleanupNamespaceParentBoundary(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"empty", "missing", "file", "symlink", "disabled"} {
 		t.Run(state, func(t *testing.T) {
 			namespacePath, workspacePath := canonicalTestTempDir(t), canonicalTestTempDir(t)
@@ -495,6 +507,7 @@ func TestReviewCompositionCleanupNamespaceParentBoundary(t *testing.T) {
 }
 
 func TestReviewCompositionClosesHomeOnlyAfterNamespaceDrain(t *testing.T) {
+	t.Parallel()
 	for _, closeFails := range []bool{false, true} {
 		t.Run(fmt.Sprintf("closeFails=%t", closeFails), func(t *testing.T) {
 			namespacePath, workspacePath := canonicalTestTempDir(t), canonicalTestTempDir(t)
@@ -526,6 +539,7 @@ func TestReviewCompositionClosesHomeOnlyAfterNamespaceDrain(t *testing.T) {
 }
 
 func TestReviewCompositionCleanupPreservesUndrainedNamespace(t *testing.T) {
+	t.Parallel()
 	for _, graphCleanup := range []bool{false, true} {
 		t.Run(fmt.Sprintf("graph=%t", graphCleanup), func(t *testing.T) {
 			namespacePath, workspacePath := canonicalTestTempDir(t), canonicalTestTempDir(t)
@@ -583,6 +597,7 @@ func (failure retainedLiveCleanupFailure) LiveCleanup() *reviewrun.LiveRunCleanu
 }
 
 func TestReviewCompositionRetainsTemporaryRootsUntilLiveCleanupCompletes(t *testing.T) {
+	t.Parallel()
 	namespacePath, workspacePath := canonicalTestTempDir(t), canonicalTestTempDir(t)
 	namespace, _ := ports.NewAnchoredRoot(namespacePath)
 	workspace, _ := ports.NewAnchoredRoot(workspacePath)
@@ -617,6 +632,7 @@ func (service failingReviewPreflightService) PreflightReview(context.Context, re
 }
 
 func TestReviewPreflightCompositionCleansTemporaryRootAfterMaterializationFailure(t *testing.T) {
+	t.Parallel()
 	workspacePath := canonicalTestTempDir(t)
 	workspaceRoot, err := ports.NewAnchoredRoot(workspacePath)
 	if err != nil {
@@ -637,6 +653,7 @@ func TestReviewPreflightCompositionCleansTemporaryRootAfterMaterializationFailur
 }
 
 func TestReviewCompositionCleanupFailureIsArtifactFailureAndPreservesPrimaryError(t *testing.T) {
+	t.Parallel()
 	lockedParent := t.TempDir()
 	lockedPath := filepath.Join(lockedParent, "namespace")
 	if err := os.Mkdir(lockedPath, 0o700); err != nil {
@@ -678,6 +695,7 @@ func TestReviewCompositionCleanupFailureIsArtifactFailureAndPreservesPrimaryErro
 }
 
 func TestUnavailableBuildMetadataIsArtifactFailure(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("missing release provenance")
 	err := unavailableBuildMetadata(cause)
 	if !errors.Is(err, cause) {
@@ -690,6 +708,7 @@ func TestUnavailableBuildMetadataIsArtifactFailure(t *testing.T) {
 }
 
 func TestDeferredReviewRunServiceDoesNotComposeAtConstruction(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("composed on demand")
 	compositions := 0
 	service := reviewrun.NewDeferredRunService(func(context.Context, ports.AnchoredRoot) (reviewrun.RunService, error) {
@@ -709,6 +728,7 @@ func TestDeferredReviewRunServiceDoesNotComposeAtConstruction(t *testing.T) {
 }
 
 func TestDeliverOutputClassifiesInitCommitDeliveryFailure(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		writer     writeFunc
@@ -742,6 +762,7 @@ func canonicalTestTempDir(t *testing.T) string {
 // coincidence: a divergence would let one boundary accept bytes the other
 // rejects.
 func TestStructuredMemberLimitsStayEqual(t *testing.T) {
+	t.Parallel()
 	if jsonschema.MaxInputBytes != ports.PublicationStructuredMemberMaxBytes {
 		t.Fatalf("structured member limits diverged: json validation %d vs publication %d",
 			jsonschema.MaxInputBytes, ports.PublicationStructuredMemberMaxBytes)
@@ -749,6 +770,7 @@ func TestStructuredMemberLimitsStayEqual(t *testing.T) {
 }
 
 func TestRunInitUsesFrozenStartupPath(t *testing.T) {
+	t.Parallel()
 	fixture := canonicalTestTempDir(t)
 	marker := filepath.Join(fixture, "grok-executed")
 	first, later := filepath.Join(fixture, "first"), filepath.Join(fixture, "later")
@@ -765,6 +787,11 @@ func TestRunInitUsesFrozenStartupPath(t *testing.T) {
 	if err := os.Symlink(first, alias); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Grok identity discovery executed the fixture: %v", err)
+		}
+	})
 
 	for _, test := range []struct {
 		name     string
@@ -776,8 +803,8 @@ func TestRunInitUsesFrozenStartupPath(t *testing.T) {
 		{name: "explicit with all stale PATH", source: "override", override: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			project := canonicalTestTempDir(t)
-			t.Chdir(project)
 			path := ":" + fixture + "/missing:relative:" + alias + "//./:" + later + ":"
 			if test.name == "project traversal" {
 				path += project + "/../" + filepath.Base(project)
@@ -785,18 +812,19 @@ func TestRunInitUsesFrozenStartupPath(t *testing.T) {
 			if test.override {
 				path = ":" + fixture + "/missing:relative:"
 			}
-			t.Setenv("PATH", path)
+			seams := sharedTestSeams(t, project)
+			seams.lookupEnv = envLookupMap(map[string]string{"PATH": path})
 			args := []string{"mulgae", "init", "--providers", "grok", "--roles", "logic", "--output", "json"}
 			if test.override {
 				var output, stderr bytes.Buffer
-				if exit := Run([]string{"mulgae", "help"}, strings.NewReader(""), &output, &stderr, BuildOverrides{}); exit != 0 || output.Len() == 0 {
+				if exit := runWithSeams([]string{"mulgae", "help"}, strings.NewReader(""), &output, &stderr, BuildOverrides{}, seams); exit != 0 || output.Len() == 0 {
 					t.Fatalf("help with all-stale PATH = %d, %q, %q", exit, &output, &stderr)
 				}
 				args = append(args, "--grok-executable", filepath.Join(first, "grok"))
 			}
 
 			var output, stderr bytes.Buffer
-			exit := Run(args, strings.NewReader(""), &output, &stderr, BuildOverrides{})
+			exit := runWithSeams(args, strings.NewReader(""), &output, &stderr, BuildOverrides{}, seams)
 			var envelope struct {
 				Result appinit.InitializeProjectResult `json:"result"`
 			}
@@ -832,9 +860,6 @@ func TestRunInitUsesFrozenStartupPath(t *testing.T) {
 				t.Fatalf("init did not record the first physical executable: %s, %v", local, err)
 			}
 		})
-	}
-	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Grok identity discovery executed the fixture: %v", err)
 	}
 }
 

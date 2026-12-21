@@ -64,10 +64,17 @@ func captureAmbientContext(argv []string) mulgae.AmbientContext {
 // Run composes and executes the production command, returning its process exit
 // code to the thin package-main wrapper.
 func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides BuildOverrides) (exitCode int) {
+	return runWithSeams(argv, stdin, stdout, stderr, overrides, runtimeSeams{})
+}
+
+func runWithSeams(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides BuildOverrides, seams runtimeSeams) (exitCode int) {
 	if stderr != nil {
 		stderr = &synchronizedWriter{inner: stderr}
 	}
-	ambient := captureAmbientContext(argv)
+	ambient := seams.ambient
+	if !seams.ambientSet {
+		ambient = captureAmbientContext(argv)
+	}
 	arguments := []string(nil)
 	if len(argv) > 0 {
 		arguments = argv[1:]
@@ -97,14 +104,23 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 	if handled, exitCode := mulgae.HandleVersion(arguments, stdout, stderr, version.Product, version.Version); handled {
 		return exitCode
 	}
-	signal.Ignore(syscall.SIGPIPE)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx := seams.ctx
+	if ctx == nil {
+		signal.Ignore(syscall.SIGPIPE)
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+	}
 	startupFailure := func(line string) int {
 		return observationStartupFailure(ctx, stdout, stderr, observation, version.Version, line)
 	}
 	mcpMode := len(arguments) > 0 && arguments[0] == "mcp"
-	root, err := currentRoot()
+	var root ports.AnchoredRoot
+	if seams.workingDir != "" {
+		root, err = canonicalRoot(seams.workingDir)
+	} else {
+		root, err = currentRoot()
+	}
 	if mcpMode {
 		command, parseErr := mcpentry.Parse(arguments[1:])
 		if parseErr != nil {
@@ -126,14 +142,23 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		return startupFailure("mulgae: runtime resource limits are incompatible\n")
 	}
 
-	catalog := builtin.NewCatalog()
-	validator, err := jsonschema.New(ctx, catalog)
-	if err != nil {
-		return startupFailure("mulgae: embedded contract catalog is unavailable\n")
+	catalog := seams.catalog
+	if catalog == nil {
+		catalog = builtin.NewCatalog()
 	}
-	gitAdapter, err := gittarget.New(gittarget.NewExecRunner())
-	if err != nil {
-		return startupFailure("mulgae: trusted project reader is unavailable\n")
+	validator := seams.validator
+	if validator == nil {
+		validator, err = jsonschema.New(ctx, catalog)
+		if err != nil {
+			return startupFailure("mulgae: embedded contract catalog is unavailable\n")
+		}
+	}
+	var gitAdapter ports.TrustedProjectReader = seams.projectReader
+	if gitAdapter == nil {
+		gitAdapter, err = gittarget.New(gittarget.NewExecRunner())
+		if err != nil {
+			return startupFailure("mulgae: trusted project reader is unavailable\n")
+		}
 	}
 	clock := runtimeadapter.SystemClock{}
 	ids := runtimeadapter.NewUUIDv7Generator()
@@ -190,24 +215,39 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		return startupFailure("mulgae: G008 offline services are unavailable\n")
 	}
 	build, buildErr := buildIdentityFrom(info, overrides.Version, overrides.Revision)
-	startupInspector := environment.NewStartupDiscoveryInspector(os.Getenv("PATH"), root)
+	startupInspector := seams.environmentInspector
+	if startupInspector == nil {
+		startupInspector = environment.NewStartupDiscoveryInspector(seams.getenv("PATH"), root)
+	}
+	providerVersions := seams.providerVersions
+	if providerVersions == nil {
+		providerVersions = environment.NewProviderVersionObserver()
+	}
+	terminalObserver := seams.terminalObserver
+	if terminalObserver == nil {
+		terminalObserver = herdradapter.NewExecutableObserver()
+	}
+	accounts := seams.accountObserver()
 	resumeAdmission, err := composeResumeAdmission(publicationStore, validator, catalog, gitAdapter)
 	if err != nil {
 		return startupFailure("mulgae: recovery admission is unavailable\n")
 	}
-	reviewRuns := reviewrun.NewDeferredRunServiceWithPreflight(func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.RunService, error) {
-		if buildErr != nil {
-			return nil, unavailableBuildMetadata(buildErr)
-		}
-		return composeReviewRuns(reviewContext, build, reviewRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore, stderr)
-	}, func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.PreflightService, error) {
-		return composeReviewPreflight(reviewContext, catalog, reviewRoot, gitAdapter)
-	}, resumeAdmission)
+	reviewRuns := seams.reviewRuns
+	if reviewRuns == nil {
+		reviewRuns = reviewrun.NewDeferredRunServiceWithPreflight(func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.RunService, error) {
+			if buildErr != nil {
+				return nil, unavailableBuildMetadata(buildErr)
+			}
+			return composeReviewRuns(reviewContext, build, reviewRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore, stderr, seams)
+		}, func(reviewContext context.Context, reviewRoot ports.AnchoredRoot) (reviewrun.PreflightService, error) {
+			return composeReviewPreflight(reviewContext, catalog, reviewRoot, gitAdapter)
+		}, resumeAdmission)
+	}
 	heartbeats := deferredHeartbeatService{clock: clock, compose: func(heartbeatContext context.Context, heartbeatRoot ports.AnchoredRoot) (*productionRuntimeGraph, error) {
 		if buildErr != nil {
 			return nil, unavailableBuildMetadata(buildErr)
 		}
-		return composeProductionRuntimeGraph(heartbeatContext, build, heartbeatRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore, environment.AccountObserver{})
+		return composeProductionRuntimeGraph(heartbeatContext, build, heartbeatRoot, catalog, validator, gitAdapter, clock, ids, writer, publicationStore, seams)
 	}}
 	publicationQueries := runstatus.NewPublicationQueryService(queryService)
 	publicationReports := appreport.NewPublicationReportService(reportService)
@@ -227,7 +267,7 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		DoctorPlatform:          doctor.LocalPlatformEvidence{Cell: runtime.GOOS + "-" + runtime.GOARCH, Native: runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"},
 		ConfigSources:           adapterconfig.SourceFactory{},
 		ConfigCodec:             adapterconfig.YAMLCodec{},
-		Accounts:                environment.AccountObserver{},
+		Accounts:                accounts,
 		SelectConfigLocality:    adapterconfig.SelectLocality,
 		NewInitService:          appinit.NewService,
 		ProjectContexts:         projectContexts,
@@ -240,8 +280,8 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides Bui
 		SecureWriter:            writer,
 		TrustedProjectReader:    gitAdapter,
 		EnvironmentInspector:    startupInspector,
-		ProviderVersionObserver: environment.NewProviderVersionObserver(),
-		TerminalRuntimeObserver: herdradapter.NewExecutableObserver(),
+		ProviderVersionObserver: providerVersions,
+		TerminalRuntimeObserver: terminalObserver,
 		Heartbeats:              heartbeats,
 		// SOT defines no canonical non-hidden production evidence source. Doctor
 		// reports that absence without blocking readiness; every review still

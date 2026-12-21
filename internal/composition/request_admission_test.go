@@ -24,6 +24,7 @@ func (admissionNoStdin) TakeCapturedStdin(context.Context, string) ([]byte, erro
 }
 
 func TestProductionLivePreflightAllowsVerifiedUnbornWorkspaceAndStage(t *testing.T) {
+	t.Parallel()
 	rootPath := canonicalTestTempDir(t)
 	command := exec.Command("/usr/bin/git", "-C", rootPath, "init", "--quiet")
 	if raw, err := command.CombinedOutput(); err != nil {
@@ -66,6 +67,7 @@ func TestProductionLivePreflightAllowsVerifiedUnbornWorkspaceAndStage(t *testing
 }
 
 func TestProductionLivePreflightPreservesIndependentBindingAndConfigIdentity(t *testing.T) {
+	t.Parallel()
 	rootPath := canonicalTestTempDir(t)
 	git := func(args ...string) {
 		t.Helper()
@@ -155,6 +157,7 @@ func TestProductionLivePreflightPreservesIndependentBindingAndConfigIdentity(t *
 }
 
 func TestProductionLivePreflightScopesIndexConflicts(t *testing.T) {
+	t.Parallel()
 	rootPath := canonicalTestTempDir(t)
 	git := func(args ...string) string {
 		t.Helper()

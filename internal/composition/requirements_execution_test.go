@@ -156,11 +156,13 @@ func requirementsExecutionApplication(t *testing.T, root ports.AnchoredRoot, rea
 }
 
 func TestRequirementsPreflightHumanAvailabilityMatchesMachineResult(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		git  bool
 	}{{"git", true}, {"non-Git", false}} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			root, reader := requirementsProject(t, false)
 			if !test.git {
 				if err := os.RemoveAll(filepath.Join(root.String(), ".git")); err != nil {
@@ -205,8 +207,10 @@ func TestRequirementsPreflightHumanAvailabilityMatchesMachineResult(t *testing.T
 }
 
 func TestRequirementsPublicAdmissionRejectsBeforeEveryPublicationEffect(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"workspace", "stage", "head", "commit", "diff"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			root, reader := requirementsProject(t, true)
 			application, backend, writer, factory := requirementsExecutionApplication(t, root, reader)
 			target := mcpentry.ReviewTarget{Kind: kind}
@@ -261,8 +265,10 @@ func TestRequirementsPublicAdmissionRejectsBeforeEveryPublicationEffect(t *testi
 }
 
 func TestRequirementsPublicNoChangePublishesInspectableRowsWithoutProviders(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"stage", "head", "commit", "diff"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			root, reader := requirementsProject(t, true)
 			input := filepath.Join(root.String(), "requirements.json")
 			if err := os.WriteFile(input, []byte(requirementsFixture), 0644); err != nil {
@@ -313,6 +319,7 @@ func TestRequirementsPublicNoChangePublishesInspectableRowsWithoutProviders(t *t
 }
 
 func TestRequirementsNonGitEligibilityPreservesObjectiveOnlyExecution(t *testing.T) {
+	t.Parallel()
 	root, reader := requirementsProject(t, false)
 	if err := os.RemoveAll(filepath.Join(root.String(), ".git")); err != nil {
 		t.Fatal(err)
