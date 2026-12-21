@@ -319,10 +319,7 @@ func measurePopulation(t *testing.T, binary, label, project string, population r
 	return readCostPoint{
 		entries:   entries,
 		committed: measureReadCost(t, binary, label+" status committed", 0, status(population.committed)...),
-		// status of a live composite exits 10 at the candidate and at 44bf54a:
-		// the v27 status schema rejects composite_attempts at the top level.
-		// The read runs in full before output validation, so the cost stands.
-		composite: measureReadCost(t, binary, label+" status live composite (exit 10)", 10, status(population.composite)...),
+		composite: measureReadCost(t, binary, label+" status live composite", 0, status(population.composite)...),
 		running:   measureReadCost(t, binary, label+" status running", 0, status(population.running)...),
 		first:     measureReadCost(t, binary, label+" runs list --limit 20", 0, append(list, "--limit", readCostListPage)...),
 		cursor:    measureReadCost(t, binary, label+" runs list --limit 20 --cursor", 0, append(list, "--limit", readCostListPage, "--cursor", *envelope.Result.NextCursor)...),

@@ -345,16 +345,32 @@ work.
   to run resolution; a test makes one session unlistable and reads a run in
   another session successfully.
 
-- `DF-034` Read setup cost exceeds the observer budget: every Mulgae read
-  spends about 1.2 seconds of CPU in the read commands' shared setup before it
-  reads a run (`version` costs 12 ms). At the interface-set cadence (`status`
-  every 10 seconds, `runs list` every 30 seconds) one poll exceeds the
-  2%-of-one-core budget at any run count
+- `DF-034` Closed by `TASK-123` and `TASK-126` (fixed read-setup CPU budget).
+  `TASK-123` replaced eager 118-schema `jschema.Compiler.Compile` and `regexp2`
+  compilation in `jsonschema.New` with concurrency-safe on-demand per-schema
+  `sync.Once` compilation while retaining eager catalog integrity, strict JSON
+  decoding, Draft 2020-12 `$schema`/`$id`/local-`$ref`/format verification, and
+  bidirectional 118-pair validation. `TASK-126` re-ran
+  `TestReadCostMeasurement` (`-tags readcost`, 30 samples after 5 warm-ups on
+  Apple M5 Pro, macOS 27.0.1, shared load average 7.6–17.4): total fixed
+  per-process read CPU (`runs list` without `.mulgae`) dropped from
+  `1,227 ms` p50 / `1,749 ms` p95 to `168.9 ms` p50 / `183.1 ms` p95
+  (`-86.2%`; wall `119.4 / 140.1 ms`). Default `runs list --limit 20` is now
+  within the `600 ms` observer budget at Population A (`N = 120`:
+  `253.2 / 289.5 ms`), Population B (`N = 1,120`: `306.8 / 373.2 ms`,
+  extrapolated crossing `N ≈ 3,831`), cursor pages (`394.3 / 473.5 ms` A;
+  `490.6 / 576.9 ms` B), and lineage `C runs list --limit 100`
+  (`267.4 / 303.9 ms`, down from `1,618 ms` p95). Recorded residuals exceeding
+  the `200 ms` `status` / `600 ms` `runs list` budgets under shared-host load:
+  four of six `status --run` p50 cases (`206.2`–`256.8 ms`; p95 up to
+  `298.7 ms`; only Population A committed `196.2 ms` and running `198.8 ms`
+  are `<= 200 ms` at p50; live composite exits `0`), `runs list --limit 100`
+  (`1,110.8 / 1,377.6 ms` A; `1,144.2 / 1,256.5 ms` B), and non-matching
+  `runs list --context-ref` (`1,464.8 / 2,021.9 ms` A; `1,619.5 / 1,734.9 ms`
+  B), reflecting ~`169 ms` remaining fixed process startup CPU plus per-row
+  verified reads (`10.7 ms/row`). Re-enter only if observer telemetry requires
+  stricter `status` p95 or high-limit/full-scan listing headroom
   ([Cockpit observation read cost](../implementation-tips/README.md#cockpit-observation-read-cost)).
-  Re-entry: a CPU profile of `mulgae context` on an empty Git root and of
-  `runs list` on a root without `.mulgae` locates the setup cost, and a change
-  reduces it; or the interface set changes its cadence. The check is a
-  read-cost measurement within budget.
 
 - `DF-035` Repeated recovery read for unpublished rows: for a `not_published`
   row with retained recovery, `Service.ReadRunListing`
@@ -381,18 +397,25 @@ work.
   failure diagnostics; a test expires the startup deadline and finds it named
   in the runtime diagnostic.
 
-- `DF-037` The index requirements scenario discards its failure evidence:
-  `TestE2EZCodeIndexRequirementsInheritSessionSettings`
-  (`test/e2e/live_zcode_certification_test.go`) clears
-  `MULGAE_E2E_PROJECT_ROOT`, so its project is a removed temporary directory,
-  and it decodes requirement items without `reason`. The EPIC-021 closeout
-  gate saw it fail on 2026-12-14 in two `make test` runs with `INDEX-MARKER`
-  `unverified` and `evaluated_count` 0 and could not recover the cause;
-  capturing it took a diagnostic-only patch to the test. The scenario's pass
-  criteria stay correct without this evidence, so current acceptance does not
-  depend on it. Re-entry: the next change to this scenario or to the live E2E
-  project preservation; a failing run keeps its project and logs the
-  requirement `reason`.
+- `DF-037` Closed by `TASK-126`. Removed `t.Setenv("MULGAE_E2E_PROJECT_ROOT", "")`
+  from `test/e2e/live_zcode_certification_test.go` and
+  `test/e2e/live_coordination_test.go`, extracted shared
+  `prepareLiveScenarioRepositoryRoot` backed by `allocateLiveScenarioProjectRoot`
+  (atomic sequential prefix + sanitized test name, mode `0700`,
+  `EvalSymlinks`-canonicalized under `MULGAE_E2E_PROJECT_ROOT` when set or
+  under `os.MkdirTemp` cleaned up only when `!t.Failed()` and logged on
+  failure), isolated `TestE2EZCodeIndexRequirementsInheritSessionSettings` onto
+  a minimal 3-line `--stage` `index_marker.go` fixture with an unstaged
+  worktree decoy and non-leaking `--objective`, decoded requirement `reason`
+  plus `structured_extraction_status`, `limitations`, and `role_outcomes`, and
+  added the credential- and prose-screened `.mulgae/` failure-diagnostic
+  summarizer (`summarizeLiveFailureDiagnostics`, verified offline by
+  `TestLiveScenarioProjectRootAllocation` and
+  `TestLiveFailureDiagnosticsSummarizer`). Certified live in `gaori run e2e`
+  (`make test-e2e`, run `20261221T205011`, `1,011.8s`, exit `0`;
+  `TestE2EZCodeIndexRequirementsInheritSessionSettings` passed in `446.52s` on
+  attempt 1/1 under `08-TestE2EZCodeIndexRequirementsInheritSessionSettings`).
+  No deferred work remains.
 
 Promote an epic-sized finding to a TODO candidate or an adopted roadmap work
 unit. Do not use this index as a second roadmap or status authority.

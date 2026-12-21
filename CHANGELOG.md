@@ -83,6 +83,11 @@ This file records concise shipped outcomes and the planned next stable release.
   `met` vs. `partially_met`/`unmet` requirement verdicts without wire-schema changes.
 - Reject `--resume-run` against pre-calibration partial runs with `resume_policy_changed`
   because selective-recovery policy binds trusted prompt digests.
+- Compile embedded JSON Schemas lazily per schema on first validation rather than
+  eagerly compiling all 118 schemas on every command invocation, cutting fixed
+  read-command setup CPU by ~86% (`~1.2 s` to `~169 ms` p50) while preserving
+  eager startup catalog integrity, strict JSON decoding, and Draft 2020-12
+  metadata/reference validation.
 
 ### Fixed
 

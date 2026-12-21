@@ -89,6 +89,13 @@ and invocation counts.
 It exports no objective, provider transcript or diagnostic prose. With the
 variable unset, the helper's execution and retry policy is unchanged.
 
+Live E2E scenarios preserve per-scenario mode-`0700` project directories under
+`MULGAE_E2E_PROJECT_ROOT` (`<seq>-<sanitized-test-name>`) or under a temporary
+root that `t.Cleanup` removes only when `!t.Failed()`, logging the preserved
+path and a credential- and prose-screened `.mulgae/` failure summary on
+requirement verdict failures (`DF-037`). See
+[development verification policy](development-verification.md#live-e2e-failure-preservation-and-offline-helper-contract-df-037).
+
 Vulnerability scanning is separate from `make test` and `make test-prepare`.
 Run it manually with the module's declared tool:
 
@@ -506,9 +513,11 @@ with artifact bytes, so real reviews cost more per row.
 | `runs list --limit 100` | 2,295 / 2,423 | 2,591 / 2,987 | 1,801 / 1,946 |
 | `runs list --context-ref` (no match, reads every candidate) | 2,692 / 3,104 | 2,925 / 3,224 | 2,206 / 2,760 |
 
-- Every Mulgae read process spends about 1.2 seconds of CPU before it reads a
-  run. `context` on an empty Git root costs the same, and `version` costs 12
-  ms, so the cost lies in the read commands' shared setup, not in the listing.
+- Under the `TASK-112` baseline, every Mulgae read process spent about 1.2
+  seconds of CPU before reading a run. `context` on an empty Git root cost the
+  same, and `version` cost 12 ms, so the cost lay in the read commands' shared
+  setup, not in the listing. (Replaced by `EPIC-024`'s lazy per-schema
+  compilation below.)
 - Above that fixed cost, one verified publication row costs 11.3 ms (A,
   `--limit 100` minus `--limit 20`, p50). Enumeration costs 66.8 ms per 1,000
   entries (B minus A, first page, p50). A non-matching `--context-ref` filter
@@ -525,16 +534,42 @@ with artifact bytes, so real reviews cost more per row.
   so its cost stands.
 
 The budget allows one poll at most 2% of one core at its cadence: `status` at
-most 200 ms at 10 seconds, and `runs list` at most 600 ms at 30 seconds. Every
-measured read exceeds its budget at A (N = 120), because the fixed cost alone
-exceeds both. No run count meets the budget, so no crossing N exists. Without
-the fixed cost, the unfiltered first page would grow by 0.067 ms per entry,
-and the filtered page would already exceed 600 ms at A.
+most 200 ms at 10 seconds, and `runs list` at most 600 ms at 30 seconds. Under
+the `TASK-112` baseline, every measured read exceeded its budget at A (N = 120)
+because eager 118-schema compilation burned ~1.2 s of fixed setup CPU.
 
-The observer cadence stays as the Aquarium interface set defines it. The
-excess comes from the fixed read-command setup cost that every read shares, so
-reducing that cost is separate work
-([DF-034](../deferred-feedback/README.md#deferred-feedback)).
+`EPIC-024` (`TASK-123` lazy per-schema compilation + `TASK-126` measurement
+with `status` live-composite exit `0`) re-ran `TestReadCostMeasurement` on the
+same hardware class (Apple M5 Pro, macOS 27.0.1, APFS internal case-insensitive
+volume, load average 7.6–17.4, 43,018 artifact bytes per row):
+
+| Invocation | A CPU p50 / p95 ms | B CPU p50 / p95 ms | A wall p50 / p95 ms |
+|---|---|---|---|
+| `runs list`, project without `.mulgae` (fixed cost) | 168.9 / 183.1 | n/a | 119.4 / 140.1 |
+| `status --run`, committed | 196.2 / 209.5 | 206.2 / 241.0 | 144.1 / 173.3 |
+| `status --run`, live composite (exit `0`) | 256.8 / 295.9 | 253.8 / 298.7 | 202.5 / 253.3 |
+| `status --run`, running diagnostic | 198.8 / 236.6 | 237.8 / 278.8 | 162.0 / 207.2 |
+| `runs list --limit 20`, first page | 253.2 / 289.5 | 306.8 / 373.2 | 211.3 / 277.0 |
+| `runs list --limit 20`, cursor page | 394.3 / 473.5 | 490.6 / 576.9 | 321.3 / 442.3 |
+| `runs list --limit 100` | 1,110.8 / 1,377.6 | 1,144.2 / 1,256.5 | 971.0 / 1,380.6 |
+| `runs list --context-ref` (no match, reads every candidate) | 1,464.8 / 2,021.9 | 1,619.5 / 1,734.9 | 1,310.7 / 2,084.2 |
+
+- Fixed read-command setup CPU dropped by `86.2%` (`1,227 ms` → `168.9 ms` p50;
+  `1,749 ms` → `183.1 ms` p95).
+- Unfiltered `runs list --limit 20` is now well within the `600 ms` budget at
+  both A (`289.5 ms` p95) and B (`373.2 ms` p95, crossing extrapolated at
+  `N ≈ 3,831`), as are cursor pages (`473.5 ms` A, `576.9 ms` B) and lineage
+  `C runs list --limit 100` (`303.9 ms` p95 CPU, `273.1 ms` p95 wall).
+- Per-row verified-read CPU is `10.7 ms` (A, `--limit 100` minus `--limit 20`,
+  p50) and enumeration CPU is `53.6 ms` per 1,000 entries (B minus A, first
+  page, p50).
+- `status --run` dropped by ~7x (Population A committed `196.2 ms` p50 and
+  running `198.8 ms` p50 are `<= 200 ms`, while four of six p50 cases reach
+  `206.2`–`256.8 ms` and p95 reaches `209.5`–`298.7 ms` across A/B); high-limit
+  `runs list --limit 100` (`1,110.8 ms` A p50) and non-matching
+  `--context-ref` (`1,464.8 ms` A p50) also exceed the `600 ms` listing budget
+  due to ~`169 ms` remaining fixed process startup CPU plus per-row verified
+  reads (`10.7 ms/row`) ([DF-034](../deferred-feedback/README.md#deferred-feedback)).
 
 ### Haepari queue and holder join
 

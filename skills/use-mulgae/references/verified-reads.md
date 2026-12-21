@@ -229,6 +229,7 @@ waits on `await_review` or the CLI process handle instead.
   poll them.
 - Skip unchanged pages by `revision` and `last_seq`.
 
-Each read process spends about 1.2 seconds of CPU on shared setup, so poll no
-faster than the cadence, and slower when you can. A `--context-ref` filter that
-matches nothing reads every run.
+Each read process still incurs fixed startup CPU (~170 ms p50 after lazy
+per-schema compilation) plus per-row verification cost, so poll no faster than
+the cadence, and slower when you can. A `--context-ref` filter that matches
+nothing reads every run.

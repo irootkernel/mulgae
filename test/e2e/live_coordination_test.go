@@ -67,7 +67,6 @@ func prepareLiveReviewCoordination(t *testing.T) {
 func TestLiveReviewCoordinationPreparesAndCleansController(t *testing.T) {
 	t.Setenv("HAEPARI_HOME", "")
 	t.Setenv("HAEPARI_PARENT_CONTEXT", "")
-	t.Setenv("MULGAE_E2E_PROJECT_ROOT", "")
 	// An absent grant, rather than a present empty grant, selects owned execution.
 	grant, hadGrant := os.LookupEnv("HAEPARI_LOCK_GRANT")
 	if err := os.Unsetenv("HAEPARI_LOCK_GRANT"); err != nil {

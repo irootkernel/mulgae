@@ -5,7 +5,8 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -16,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -28,21 +28,35 @@ import (
 
 const liveDefaultZCodeModel = "account:zai-individual-coding-plan/GLM-5.4"
 
+func liveRandomIndexMarker(t *testing.T, prefix string) string {
+	t.Helper()
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		t.Fatal(err)
+	}
+	return prefix + "-" + hex.EncodeToString(nonce[:])
+}
+
 func TestE2EZCodeIndexRequirementsInheritSessionSettings(t *testing.T) {
-	t.Setenv("MULGAE_E2E_PROJECT_ROOT", "")
 	environment := requireLiveE2EEnvironment(t)
 	validator := newLiveE2EValidator(t)
-	project := initializeLiveE2ERepository(t)
+	project := prepareLiveScenarioRepositoryRoot(t)
+	writeLiveZCodeFixture(t, project, "index_marker.go", []byte("package fixture\n// index baseline\nconst indexState = \"baseline\"\n"))
+	mustLiveGit(t, project, "add", "index_marker.go")
+	mustLiveGit(t, project, "commit", "--quiet", "-m", "baseline")
+
 	runLiveMulgae(t, validator, environment, project, 0, "init", "--providers", "zcode",
 		"--zcode-app-bundle", environment.zcodeAppBundle, "--output", "json")
 	config := readE2EConfig(t, project)
 	config.Providers.ZCode.Model, config.Providers.ZCode.ReasoningEffort = "", ""
 	writeLiveZCodeSharedPolicy(t, project, config)
 
-	marker := appendLiveReadMarker(t, project, "counter.go", "index-only")
-	mustLiveGit(t, project, "add", "counter.go")
-	writeLiveZCodeFixture(t, project, "counter.go", []byte("package report\n\n// Worktree decoy.\n"))
-	input := []byte(`{"schema_version":"mulgae-requirements-input.v1","requirements":[{"id":"INDEX-MARKER","text":"The selected counter.go has an index-only marker.","acceptance_criteria":["Locate the line starting with // index-only marker: in the staged counter.go. Cite the exact line from the index as evidence and include that line in your role report."],"owner_role":"logic"}]}`)
+	marker := liveRandomIndexMarker(t, "index-only")
+	staged := fmt.Sprintf("package fixture\n// index-only marker: %s\nconst indexState = \"staged\"\n", marker)
+	writeLiveZCodeFixture(t, project, "index_marker.go", []byte(staged))
+	mustLiveGit(t, project, "add", "index_marker.go")
+	writeLiveZCodeFixture(t, project, "index_marker.go", []byte("package fixture\n// Worktree decoy.\nconst indexState = \"worktree-decoy\"\n"))
+	input := []byte(`{"schema_version":"mulgae-requirements-input.v1","requirements":[{"id":"INDEX-MARKER","text":"The selected staged index_marker.go contains an index-only marker comment.","acceptance_criteria":["Inspect staged index_marker.go from the Git index (not the unstaged worktree) and locate the line starting with // index-only marker:. Cite that exact line from the staged index as evidence and include it verbatim in your role report."],"owner_role":"logic"}]}`)
 	writeLiveZCodeFixture(t, project, "requirements.json", input)
 	preflight := runLiveMulgae(t, validator, environment, project, 0, "review", "--stage", "--roles", "logic",
 		"--requirements", "requirements.json", "--preflight", "--output", "json")
@@ -55,25 +69,37 @@ func TestE2EZCodeIndexRequirementsInheritSessionSettings(t *testing.T) {
 	observed := observeLiveZCodeLaunches(t, environment, project)
 	run := runLiveZCodeReview(t, validator, environment, project, "zcode-index-requirements-inherited",
 		map[string]string{"logic": "zcode-logic"}, "review", "--stage", "--roles", "logic",
-		"--requirements", "requirements.json", "--expected-project-binding", binding.ProjectBinding, "--output", "json")
+		"--requirements", "requirements.json", "--expected-project-binding", binding.ProjectBinding,
+		"--objective", "Review only the staged Git index change in index_marker.go for the INDEX-MARKER requirement. Inspect the staged index content via Git, never the unstaged worktree decoy, and include the staged index-only marker line verbatim in your role report.",
+		"--output", "json")
+	var (
+		inspectExtractionStatus string
+		requirements            liveRequirementsRead
+		diagnosticsLogged       bool
+	)
+	logDiagnosticsOnce := func() {
+		if diagnosticsLogged {
+			return
+		}
+		diagnosticsLogged = true
+		t.Logf("[test-e2e] DF-037 failure diagnostics:\n%s", summarizeLiveFailureDiagnostics(project, run, inspectExtractionStatus, requirements))
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			logDiagnosticsOnce()
+		}
+	})
 	result := runLiveMulgae(t, validator, environment, project, 0, "inspect", "--run", run.manifest.RunID,
 		"--requirements-limit", "1", "--output", "json")
-	var requirements struct {
-		Availability string `json:"availability"`
-		InputSHA256  string `json:"input_sha256"`
-		Evaluated    int    `json:"evaluated_count"`
-		Items        []struct {
-			ID      string `json:"requirement_id"`
-			Verdict string `json:"verdict"`
-			Origin  string `json:"origin"`
-		} `json:"items"`
-	}
+	inspectExtractionStatus = result.Result.StructuredExtractionStatus
 	if err := json.Unmarshal(result.Result.Requirements, &requirements); err != nil {
 		t.Fatal(err)
 	}
 	if requirements.Availability != "evaluated" || requirements.InputSHA256 != liveArtifactSHA256(input) || requirements.Evaluated != 1 ||
 		len(requirements.Items) != 1 || requirements.Items[0].ID != "INDEX-MARKER" || requirements.Items[0].Verdict != "met" || requirements.Items[0].Origin != "provider" {
-		t.Fatalf("expected a verified provider assessment for the selected index requirement: %#v", requirements)
+		logDiagnosticsOnce()
+		t.Fatalf("expected a verified provider assessment for the selected index requirement: availability=%q evaluated=%d selected=%d items=%#v extraction=%q",
+			requirements.Availability, requirements.Evaluated, requirements.Selected, requirements.Items, inspectExtractionStatus)
 	}
 	attempts := liveAttemptsForRole(run.manifest.Attempts, "logic")
 	if len(attempts) != 1 || attempts[0].InvocationCount != 2 {
@@ -89,7 +115,6 @@ func TestE2EZCodeIndexRequirementsInheritSessionSettings(t *testing.T) {
 }
 
 func TestE2EZCodeArtistAndSyntheticHeartbeat(t *testing.T) {
-	t.Setenv("MULGAE_E2E_PROJECT_ROOT", "")
 	environment := requireLiveE2EEnvironment(t)
 	validator := newLiveE2EValidator(t)
 	project := initializeLiveE2ERepository(t)
@@ -209,11 +234,6 @@ type liveZCodeProcessKey struct {
 	started unix.Timeval
 }
 
-type liveZCodeLaunch struct {
-	model, effort, tools, graph                 string
-	modelSupplied, effortSupplied, projectBound bool
-}
-
 func observeLiveZCodeLaunches(t *testing.T, environment liveE2EEnvironment, project string) func() map[liveZCodeProcessKey]liveZCodeLaunch {
 	t.Helper()
 	js := filepath.Join(filepath.Dir(environment.zcodeCompanion), "herdr-zcode-app.mjs")
@@ -267,57 +287,6 @@ func observeLiveZCodeLaunches(t *testing.T, environment liveE2EEnvironment, proj
 	}
 }
 
-func nativeLiveZCodeLaunch(argv []string, js, neutral, project, managedRoot string, priorGraphs map[string]bool) (liveZCodeLaunch, bool) {
-	if len(argv) < 2 || argv[1] != js || liveArgumentValue(argv, "--cwd") != neutral ||
-		!slices.Contains(argv, "--consume-auth-file") {
-		return liveZCodeLaunch{}, false
-	}
-	authPath := liveArgumentValue(argv, "--auth-file")
-	relative, ok := strings.CutPrefix(authPath, managedRoot+"/")
-	parts := strings.Split(relative, "/")
-	if !ok || len(parts) != 5 || !strings.HasPrefix(parts[0], "mulgae-review-namespaces-") ||
-		priorGraphs[parts[0]] || !strings.HasPrefix(parts[1], "provider-zcode-") || parts[2] != "auth" ||
-		!strings.HasPrefix(parts[3], "iso-") || parts[4] != "auth.json" {
-		return liveZCodeLaunch{}, false
-	}
-	return liveZCodeLaunch{
-		model: liveArgumentValue(argv, "--model"), effort: liveArgumentValue(argv, "--reasoning-effort"),
-		tools: liveArgumentValue(argv, "--tool-allowlist"), graph: parts[0],
-		modelSupplied: slices.Contains(argv, "--model"), effortSupplied: slices.Contains(argv, "--reasoning-effort"),
-		projectBound: slices.Contains(argv, project),
-	}, true
-}
-
-func liveProcessArguments(raw []byte) []string {
-	if len(raw) < 5 {
-		return nil
-	}
-	count := int(binary.LittleEndian.Uint32(raw[:4]))
-	_, rest, found := bytes.Cut(raw[4:], []byte{0})
-	if !found || count == 0 || count > len(rest) {
-		return nil
-	}
-	rest = bytes.TrimLeft(rest, "\x00")
-	args := make([]string, 0, count)
-	for range count {
-		arg, next, found := bytes.Cut(rest, []byte{0})
-		if !found {
-			return nil
-		}
-		args = append(args, string(arg))
-		rest = next
-	}
-	return args
-}
-
-func liveArgumentValue(argv []string, option string) string {
-	i := slices.Index(argv, option)
-	if i >= 0 && i+1 < len(argv) {
-		return argv[i+1]
-	}
-	return ""
-}
-
 func assertLiveZCodeLaunchesWithRetries(t *testing.T, launches map[liveZCodeProcessKey]liveZCodeLaunch, model, effort string, expected map[string]int, maxQualificationRetries int) {
 	t.Helper()
 	counts := make(map[string]int)
@@ -338,124 +307,4 @@ func assertLiveZCodeLaunchesWithRetries(t *testing.T, launches map[liveZCodeProc
 		t.Fatalf("observed companion process counts %v differ from expected tool allowlists %v (max_qualification_retries=%d)", counts, expected, maxQualificationRetries)
 	}
 	t.Logf("observed companion launches by tool allowlist=%v explicit_model=%t explicit_effort=%t", counts, model != "", effort != "")
-}
-
-func liveZCodeLaunchCountsMatch(counts, expected map[string]int, maxQualificationRetries int) bool {
-	if len(counts) != len(expected) {
-		return false
-	}
-	for tools, want := range expected {
-		got, ok := counts[tools]
-		if !ok {
-			return false
-		}
-		if tools == "Read,Write" && maxQualificationRetries > 0 {
-			if got < want || got > want+maxQualificationRetries {
-				return false
-			}
-			continue
-		}
-		if got != want {
-			return false
-		}
-	}
-	return true
-}
-
-func TestLiveZCodeLaunchCountMatching(t *testing.T) {
-	cases := []struct {
-		name                    string
-		counts                  map[string]int
-		expected                map[string]int
-		maxQualificationRetries int
-		want                    bool
-	}{
-		{
-			name:                    "exact_match_zero_retries",
-			counts:                  map[string]int{"Read,Write": 1, "Read,Bash,Write": 1},
-			expected:                map[string]int{"Read,Write": 1, "Read,Bash,Write": 1},
-			maxQualificationRetries: 0,
-			want:                    true,
-		},
-		{
-			name:                    "rejects_plus_one_with_zero_retries",
-			counts:                  map[string]int{"Read,Write": 2},
-			expected:                map[string]int{"Read,Write": 1},
-			maxQualificationRetries: 0,
-			want:                    false,
-		},
-		{
-			name:                    "accepts_single_attempt_with_one_retry_budget",
-			counts:                  map[string]int{"Read,Write": 1},
-			expected:                map[string]int{"Read,Write": 1},
-			maxQualificationRetries: 1,
-			want:                    true,
-		},
-		{
-			name:                    "accepts_bounded_retry_with_one_retry_budget",
-			counts:                  map[string]int{"Read,Write": 2},
-			expected:                map[string]int{"Read,Write": 1},
-			maxQualificationRetries: 1,
-			want:                    true,
-		},
-		{
-			name:                    "rejects_zero_count_with_one_retry_budget",
-			counts:                  map[string]int{"Read,Write": 0},
-			expected:                map[string]int{"Read,Write": 1},
-			maxQualificationRetries: 1,
-			want:                    false,
-		},
-		{
-			name:                    "rejects_exceeding_retry_budget",
-			counts:                  map[string]int{"Read,Write": 3},
-			expected:                map[string]int{"Read,Write": 1},
-			maxQualificationRetries: 1,
-			want:                    false,
-		},
-		{
-			name:                    "rejects_extra_allowlist_key",
-			counts:                  map[string]int{"Read,Write": 1, "Read,Bash,Write": 1},
-			expected:                map[string]int{"Read,Write": 1},
-			maxQualificationRetries: 1,
-			want:                    false,
-		},
-		{
-			name:                    "rejects_wrong_allowlist_key",
-			counts:                  map[string]int{"Read,Grep,Glob,Write": 1},
-			expected:                map[string]int{"Read,Write": 1},
-			maxQualificationRetries: 1,
-			want:                    false,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := liveZCodeLaunchCountsMatch(tc.counts, tc.expected, tc.maxQualificationRetries); got != tc.want {
-				t.Fatalf("liveZCodeLaunchCountsMatch(%v, %v, %d) = %t, want %t", tc.counts, tc.expected, tc.maxQualificationRetries, got, tc.want)
-			}
-		})
-	}
-}
-
-// The live observer matches the production reviewer home and admission path.
-// This check keeps private process environment outside the parsed arguments.
-func TestLiveZCodeLaunchMetadataKeepsScenarioGraph(t *testing.T) {
-	const js = "/operator/bin/herdr-zcode-app.mjs"
-	const neutral = "/operator/.mulgae/home"
-	const source = "/fixture/project"
-	const managed = "/private/tmp/mulgae-provider-namespaces-501"
-	const graph = "mulgae-review-namespaces-123"
-	auth := managed + "/" + graph + "/provider-zcode-logic-abcd/auth/iso-term-abcd/auth.json"
-	arguments := []string{"/usr/bin/node", js, "--cwd", neutral, "--auth-file", auth,
-		"--consume-auth-file", "--additional-dir", source, "--tool-allowlist", "Read,Bash,Write"}
-	var raw [4]byte
-	binary.LittleEndian.PutUint32(raw[:], uint32(len(arguments)))
-	data := append(raw[:], []byte("/usr/bin/node\x00\x00"+strings.Join(arguments, "\x00")+"\x00--model\x00private-env\x00")...)
-	parsed := liveProcessArguments(data)
-	launch, ok := nativeLiveZCodeLaunch(parsed, js, neutral, source, managed, nil)
-	if !ok || launch.graph != graph || !launch.projectBound || launch.modelSupplied || launch.effortSupplied || launch.tools != "Read,Bash,Write" {
-		t.Fatal("managed native process did not preserve the expected omitted-flag and project binding")
-	}
-	if _, ok := nativeLiveZCodeLaunch(parsed, js, neutral, source, managed, map[string]bool{graph: true}); ok {
-		t.Fatal("admitted a pre-existing namespace graph")
-	}
 }

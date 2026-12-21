@@ -6,17 +6,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,173 +30,6 @@ const (
 	liveManifestSchema = "https://mulgae.local/schemas/mulgae-run-manifest.v7.schema.json"
 	liveReviewSchema   = "https://mulgae.local/schemas/mulgae-review-artifact.v6.schema.json"
 )
-
-type liveE2EEnvironment struct {
-	binary         string
-	nativeHome     string
-	zcodeAppBundle string
-	zcodeCompanion string
-}
-
-type liveRoleReportURI struct {
-	Role string `json:"role"`
-	URI  string `json:"uri"`
-}
-
-type liveCommandEnvelope struct {
-	Command string `json:"command"`
-	Exit    struct {
-		Code int    `json:"code"`
-		Kind string `json:"kind"`
-	} `json:"exit"`
-	Result struct {
-		Kind               string              `json:"kind"`
-		SessionID          *string             `json:"session_id"`
-		RunID              *string             `json:"run_id"`
-		RunManifestURI     *string             `json:"run_manifest_uri"`
-		ReviewArtifactURI  *string             `json:"review_artifact_uri"`
-		RoleReportURIs     []liveRoleReportURI `json:"role_report_uris"`
-		Policy             json.RawMessage     `json:"policy"`
-		Doctor             json.RawMessage     `json:"doctor"`
-		Heartbeat          json.RawMessage     `json:"heartbeat"`
-		Requirements       json.RawMessage     `json:"requirements"`
-		Preflight          json.RawMessage     `json:"preflight"`
-		Content            string              `json:"content"`
-		Encoding           string              `json:"encoding"`
-		ContentSHA256      string              `json:"content_sha256"`
-		NextOffset         *int64              `json:"next_offset"`
-		PublicationReceipt string              `json:"publication_receipt"`
-		Receipt            struct {
-			ProjectBinding string `json:"project_binding"`
-		} `json:"receipt"`
-	} `json:"result"`
-	Reasons []liveReason `json:"reasons"`
-}
-
-type liveReason struct {
-	Category    string  `json:"category"`
-	Code        string  `json:"code"`
-	Message     string  `json:"message"`
-	Retryable   bool    `json:"retryable"`
-	ArtifactURI *string `json:"artifact_uri"`
-}
-
-type liveLineage struct {
-	ParentRunID      *string `json:"parent_run_id"`
-	SourceRunID      *string `json:"source_run_id"`
-	SourceReviewID   *string `json:"source_review_id"`
-	SourceFindingRef *string `json:"source_finding_ref"`
-	ReplayMode       *string `json:"replay_mode"`
-}
-
-type liveAttempt struct {
-	AttemptID        string `json:"attempt_id"`
-	Role             string `json:"role"`
-	ProviderInstance string `json:"provider_instance"`
-	SelectedAs       string `json:"selected_as"`
-	State            string `json:"state"`
-	InvocationCount  int    `json:"invocation_count"`
-	ParseState       string `json:"parse_state"`
-	ValidationState  string `json:"validation_state"`
-}
-
-type liveFailure struct {
-	Class      string  `json:"class"`
-	Stage      string  `json:"stage"`
-	ReasonCode string  `json:"reason_code"`
-	AttemptID  *string `json:"attempt_id"`
-}
-
-type liveRoleReport struct {
-	Role             string `json:"role"`
-	Path             string `json:"path"`
-	SHA256           string `json:"sha256"`
-	ByteLength       int    `json:"byte_length"`
-	ProviderInstance string `json:"provider_instance"`
-	AttemptID        string `json:"attempt_id"`
-	ContentType      string `json:"content_type"`
-	Transport        string `json:"transport"`
-}
-
-type liveManifest struct {
-	SchemaVersion       string            `json:"schema_version"`
-	QualificationBlocks []json.RawMessage `json:"qualification_blocks"`
-	Target              struct {
-		SourceIdentitySHA256 string `json:"source_identity_sha256"`
-	} `json:"target"`
-	SessionID                 string           `json:"session_id"`
-	RunID                     string           `json:"run_id"`
-	RunType                   string           `json:"run_type"`
-	ContentVerdict            string           `json:"content_verdict"`
-	CoverageStatus            string           `json:"coverage_status"`
-	StructuredExtractionState string           `json:"structured_extraction_status"`
-	CIDecision                string           `json:"ci_decision"`
-	State                     string           `json:"state"`
-	Sealed                    bool             `json:"sealed"`
-	ImmutableLineage          liveLineage      `json:"immutable_lineage"`
-	SelectedRoles             []string         `json:"selected_roles"`
-	Attempts                  []liveAttempt    `json:"attempts"`
-	Failures                  []liveFailure    `json:"failures"`
-	PublicationStatus         string           `json:"publication_status"`
-	PublicationAuthority      string           `json:"publication_authority"`
-	ExitCode                  int              `json:"exit_code"`
-	RoleReports               []liveRoleReport `json:"role_reports"`
-	FinalReview               struct {
-		Path string `json:"path"`
-	} `json:"final_review"`
-}
-
-type liveRoleOutcome struct {
-	Role             string  `json:"role"`
-	Outcome          string  `json:"outcome"`
-	AttemptID        *string `json:"attempt_id"`
-	ProviderInstance *string `json:"provider_instance"`
-	SelectedVia      *string `json:"selected_via"`
-}
-
-type liveFinding struct {
-	ID               string `json:"id"`
-	Role             string `json:"role"`
-	ProviderInstance string `json:"provider_instance"`
-}
-
-type liveReview struct {
-	SchemaVersion              string            `json:"schema_version"`
-	RunID                      string            `json:"run_id"`
-	ReviewID                   string            `json:"review_id"`
-	RunType                    string            `json:"run_type"`
-	ImmutableLineage           liveLineage       `json:"immutable_lineage"`
-	ContentVerdict             string            `json:"content_verdict"`
-	CoverageStatus             string            `json:"coverage_status"`
-	StructuredExtractionStatus string            `json:"structured_extraction_status"`
-	PublicationStatus          string            `json:"publication_status"`
-	CIDecision                 string            `json:"ci_decision"`
-	RoleOutcomes               []liveRoleOutcome `json:"role_outcomes"`
-	Findings                   []liveFinding     `json:"findings"`
-}
-
-type livePublishedRun struct {
-	envelope liveCommandEnvelope
-	manifest liveManifest
-	review   liveReview
-}
-
-type liveInvocationStatus struct {
-	ProcessState string `json:"process_state"`
-	StartedAt    string `json:"started_at"`
-	CompletedAt  string `json:"completed_at"`
-}
-
-type liveRuntimeEvent struct {
-	Event        string `json:"event"`
-	Component    string `json:"component"`
-	Operation    string `json:"operation"`
-	InvocationID string `json:"invocation_id"`
-	Provider     string `json:"provider"`
-	Outcome      string `json:"outcome"`
-	Termination  string `json:"termination"`
-	ExitCode     *int   `json:"exit_code"`
-}
 
 type liveE2ELogScope struct {
 	t       *testing.T
@@ -372,33 +202,6 @@ func requireLiveExecutable(t *testing.T, environmentName, fallback string) strin
 	return path
 }
 
-func resolveLiveExecutable(environmentName, fallback string) (string, error) {
-	path := envOrDefault(environmentName, "")
-	if path == "" && fallback != "" {
-		var err error
-		path, err = exec.LookPath(fallback)
-		if err != nil {
-			return "", fmt.Errorf("required live provider launcher %q is unavailable: %w", fallback, err)
-		}
-	}
-	if !filepath.IsAbs(path) {
-		resolved, err := filepath.Abs(path)
-		if err != nil {
-			return "", fmt.Errorf("%s is not resolvable: %q: %w", environmentName, path, err)
-		}
-		path = resolved
-	}
-	path = filepath.Clean(path)
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("%s is not an executable file: %q: %w", environmentName, path, err)
-	}
-	if info.IsDir() || info.Mode()&0o111 == 0 {
-		return "", fmt.Errorf("%s is not an executable file: %q", environmentName, path)
-	}
-	return path, nil
-}
-
 func requireLiveDirectory(t *testing.T, environmentName, fallback string) string {
 	t.Helper()
 	path, err := resolveLiveDirectory(environmentName, fallback)
@@ -408,51 +211,19 @@ func requireLiveDirectory(t *testing.T, environmentName, fallback string) string
 	return path
 }
 
-func resolveLiveDirectory(environmentName, fallback string) (string, error) {
-	path := envOrDefault(environmentName, fallback)
-	if !filepath.IsAbs(path) {
-		resolved, err := filepath.Abs(path)
-		if err != nil {
-			return "", fmt.Errorf("%s is not resolvable: %q: %w", environmentName, path, err)
-		}
-		path = resolved
-	}
-	path = filepath.Clean(path)
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("%s is not a directory: %q: %w", environmentName, path, err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("%s is not a directory: %q", environmentName, path)
-	}
-	return path, nil
-}
-
-func envOrDefault(name, fallback string) string {
-	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-		return value
-	}
-	return fallback
+func prepareLiveScenarioRepositoryRoot(t *testing.T) string {
+	t.Helper()
+	prepareLiveReviewCoordination(t)
+	project := allocateLiveScenarioProjectRoot(t)
+	mustLiveGit(t, project, "init", "--quiet")
+	mustLiveGit(t, project, "config", "user.name", "Mulgae Live E2E")
+	mustLiveGit(t, project, "config", "user.email", "mulgae-live-e2e@example.invalid")
+	return project
 }
 
 func initializeLiveE2ERepository(t *testing.T) string {
 	t.Helper()
-	prepareLiveReviewCoordination(t)
-	project := t.TempDir()
-	if preserved := os.Getenv("MULGAE_E2E_PROJECT_ROOT"); preserved != "" {
-		if !filepath.IsAbs(preserved) || filepath.Clean(preserved) != preserved {
-			t.Fatalf("MULGAE_E2E_PROJECT_ROOT is not canonical absolute: %q", preserved)
-		}
-		entries, err := os.ReadDir(preserved)
-		if err != nil || len(entries) != 0 {
-			t.Fatalf("MULGAE_E2E_PROJECT_ROOT must be an existing empty directory: %q: %v", preserved, err)
-		}
-		project = preserved
-		t.Logf("preserving live E2E project at %s", project)
-	}
-	mustLiveGit(t, project, "init", "--quiet")
-	mustLiveGit(t, project, "config", "user.name", "Mulgae Live E2E")
-	mustLiveGit(t, project, "config", "user.email", "mulgae-live-e2e@example.invalid")
+	project := prepareLiveScenarioRepositoryRoot(t)
 	baseline := "package report\n\nimport (\n\t\"errors\"\n\t\"os\"\n\t\"path/filepath\"\n)\n\nfunc ReadReport(base, name string) ([]byte, error) {\n\tif filepath.Base(name) != name {\n\t\treturn nil, errors.New(\"invalid report name\")\n\t}\n\treturn os.ReadFile(filepath.Join(base, name))\n}\n"
 	if err := os.WriteFile(filepath.Join(project, "report.go"), []byte(baseline), 0o600); err != nil {
 		t.Fatal(err)
@@ -545,30 +316,6 @@ func runLiveMulgaeAllowed(t *testing.T, validator *jsonschema.Validator, environ
 		t.Fatalf("mulgae %s envelope does not match process exit: %#v", arguments[0], envelope.Exit)
 	}
 	return envelope
-}
-
-func liveFixtureCommandEnvironment() []string {
-	return append(os.Environ(), "PATH="+liveFixtureStartupPath(os.Getenv("PATH")))
-}
-
-func liveFixtureStartupPath(path string) string {
-	// Mulgae freezes existing physical directories. Shell PATH entries can be
-	// stale or alias the same directory, including GOROOT/bin added by go test.
-	var startupPath []string
-	for _, dir := range filepath.SplitList(path) {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		physical, err := filepath.EvalSymlinks(dir)
-		if err != nil || slices.Contains(startupPath, physical) {
-			continue
-		}
-		info, err := os.Stat(physical)
-		if err == nil && info.IsDir() {
-			startupPath = append(startupPath, physical)
-		}
-	}
-	return strings.Join(startupPath, string(os.PathListSeparator))
 }
 
 func containsLiveExit(values []int, value int) bool {
@@ -742,229 +489,6 @@ func inspectLiveFailureDiagnostics(t *testing.T, project string, attempt int, en
 	return terminalCauses
 }
 
-func liveReasonPresent(envelope liveCommandEnvelope, code string) bool {
-	for _, reason := range envelope.Reasons {
-		if reason.Code == code {
-			return true
-		}
-	}
-	return false
-}
-
-func liveRetryableReasonPresent(envelope liveCommandEnvelope, code string) bool {
-	for _, reason := range envelope.Reasons {
-		if reason.Code == code && reason.Retryable {
-			return true
-		}
-	}
-	return false
-}
-
-// liveFocusedAttemptRetryable grants a bounded second attempt only to the
-// operational stop kinds. A transient qualification failure now surfaces as a
-// retryable readiness stop, so a security-class stop never earns retry
-// authority: it is a genuine transport, lifecycle, or frame-integrity violation.
-func liveFocusedAttemptRetryable(envelope liveCommandEnvelope) bool {
-	retryableProviderResult := liveReasonPresent(envelope, "provider_execution_failed") ||
-		liveReasonPresent(envelope, "readiness_unverified") ||
-		liveRetryableReasonPresent(envelope, "provider_qualification_failed")
-	return retryableProviderResult && (envelope.Exit.Kind == "internal" || envelope.Exit.Kind == "readiness")
-}
-
-func TestLiveRetryableReasonRequiresMatchingCodeAndAuthority(t *testing.T) {
-	envelope := liveCommandEnvelope{}
-	envelope.Reasons = append(envelope.Reasons, liveReason{Code: "provider_qualification_failed", Retryable: true})
-	if !liveRetryableReasonPresent(envelope, "provider_qualification_failed") ||
-		liveRetryableReasonPresent(envelope, "readiness_unverified") {
-		t.Fatal("retryable qualification reason authority was not matched exactly")
-	}
-	envelope.Reasons[0].Retryable = false
-	if liveRetryableReasonPresent(envelope, "provider_qualification_failed") {
-		t.Fatal("non-retryable qualification reason granted retry authority")
-	}
-}
-
-func TestLivePrerequisitePathsFailClosed(t *testing.T) {
-	root := t.TempDir()
-	executable := filepath.Join(root, "provider")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	nonExecutable := filepath.Join(root, "not-executable")
-	if err := os.WriteFile(nonExecutable, []byte("provider\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Run("executable/override_without_path_launcher", func(t *testing.T) {
-		t.Setenv("PATH", "")
-		t.Setenv("MULGAE_E2E_TEST_EXECUTABLE", executable)
-		path, err := resolveLiveExecutable("MULGAE_E2E_TEST_EXECUTABLE", "grok")
-		if err != nil || path != executable {
-			t.Fatalf("resolveLiveExecutable returned %q, %v; want %q", path, err, executable)
-		}
-	})
-	for _, test := range []struct {
-		name  string
-		path  string
-		valid bool
-	}{
-		{name: "executable", path: executable, valid: true},
-		{name: "missing", path: filepath.Join(root, "missing")},
-		{name: "directory", path: root},
-		{name: "non-executable", path: nonExecutable},
-	} {
-		t.Run("executable/"+test.name, func(t *testing.T) {
-			t.Setenv("MULGAE_E2E_TEST_EXECUTABLE", test.path)
-			_, err := resolveLiveExecutable("MULGAE_E2E_TEST_EXECUTABLE", "")
-			if (err == nil) != test.valid {
-				t.Fatalf("resolveLiveExecutable(%q) error = %v, valid=%t", test.path, err, test.valid)
-			}
-		})
-	}
-	for _, test := range []struct {
-		name  string
-		path  string
-		valid bool
-	}{
-		{name: "directory", path: root, valid: true},
-		{name: "missing", path: filepath.Join(root, "missing")},
-		{name: "file", path: executable},
-	} {
-		t.Run("directory/"+test.name, func(t *testing.T) {
-			t.Setenv("MULGAE_E2E_TEST_DIRECTORY", test.path)
-			_, err := resolveLiveDirectory("MULGAE_E2E_TEST_DIRECTORY", "")
-			if (err == nil) != test.valid {
-				t.Fatalf("resolveLiveDirectory(%q) error = %v, valid=%t", test.path, err, test.valid)
-			}
-		})
-	}
-}
-
-func TestLiveFixtureCommandEnvironmentCanonicalizesStartupPath(t *testing.T) {
-	root := canonicalTestTempDir(t)
-	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
-	for _, path := range []string{first, second} {
-		if err := os.Mkdir(path, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	alias := filepath.Join(root, "alias")
-	if err := os.Symlink(first, alias); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(root, "file")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	separator := string(os.PathListSeparator)
-	t.Setenv("PATH", strings.Join([]string{alias, "", filepath.Join(root, "missing"), "relative", file, second, first}, separator))
-
-	command := exec.Cmd{Env: liveFixtureCommandEnvironment()}
-	want := "PATH=" + strings.Join([]string{first, second}, separator)
-	if !slices.Contains(command.Environ(), want) {
-		t.Fatalf("child PATH does not contain the expected canonical directory list %q", want)
-	}
-}
-
-func TestLiveUnavailableWorkflowStagesDoNotGainRetryAuthority(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		exitKind string
-		reason   liveReason
-		retry    bool
-	}{
-		{name: "provider execution transient", exitKind: "internal", reason: liveReason{Code: "provider_execution_failed"}, retry: true},
-		{name: "readiness transient", exitKind: "readiness", reason: liveReason{Code: "readiness_unverified"}, retry: true},
-		{name: "qualified transient", exitKind: "readiness", reason: liveReason{Code: "provider_qualification_failed", Retryable: true}, retry: true},
-		{name: "login required", exitKind: "readiness", reason: liveReason{Code: "provider_login_required"}},
-		{name: "configuration unavailable", exitKind: "configuration", reason: liveReason{Code: "configuration_invalid"}},
-		{name: "artifact unavailable", exitKind: "artifact", reason: liveReason{Code: "artifact_unavailable"}},
-		{name: "security rejected", exitKind: "security", reason: liveReason{Category: "security", Code: "security_rejected"}},
-		{name: "security qualification stop", exitKind: "security", reason: liveReason{Category: "security", Code: "provider_qualification_failed"}, retry: false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			envelope := liveCommandEnvelope{Reasons: []liveReason{test.reason}}
-			envelope.Exit.Kind = test.exitKind
-			if got := liveFocusedAttemptRetryable(envelope); got != test.retry {
-				t.Fatalf("liveFocusedAttemptRetryable() = %t, want %t for %#v", got, test.retry, envelope)
-			}
-		})
-	}
-}
-
-func copyLiveRoleReportInventory(run livePublishedRun) livePublishedRun {
-	copied := run
-	copied.manifest.RoleReports = append([]liveRoleReport(nil), run.manifest.RoleReports...)
-	return copied
-}
-
-func writeLiveRoleReport(t *testing.T, project, sessionID, runID, role string, body []byte) {
-	t.Helper()
-	path := filepath.Join(project, ".mulgae", sessionID, runID, "role-reports", role+".md")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, body, 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func strPtr(value string) *string { return &value }
-
-func TestLiveChildWorkflowRequiresCommittedIdentity(t *testing.T) {
-	sessionID := "s_019f5a09-5eec-7001-8001-000000000001"
-	runID := "r_019f5a09-5eec-7001-8001-000000000001"
-	complete := liveCommandEnvelope{}
-	complete.Result.SessionID = &sessionID
-	complete.Result.RunID = &runID
-	if err := validateLivePublishedEnvelope(complete); err != nil {
-		t.Fatalf("complete child identity rejected: %v", err)
-	}
-	for _, test := range []struct {
-		name   string
-		mutate func(*liveCommandEnvelope)
-	}{
-		{name: "missing session", mutate: func(value *liveCommandEnvelope) { value.Result.SessionID = nil }},
-		{name: "missing run", mutate: func(value *liveCommandEnvelope) { value.Result.RunID = nil }},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			candidate := complete
-			test.mutate(&candidate)
-			if err := validateLivePublishedEnvelope(candidate); err == nil {
-				t.Fatal("incomplete child workflow envelope was accepted")
-			}
-		})
-	}
-}
-
-func TestLiveArtifactURINormalizationIsProjectBound(t *testing.T) {
-	project := t.TempDir()
-	artifact := filepath.Join(project, ".mulgae", "session", "manifest.json")
-	if err := os.MkdirAll(filepath.Dir(artifact), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(artifact, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []string{
-		".mulgae/session/manifest.json",
-		(&url.URL{Scheme: "file", Path: artifact}).String(),
-	} {
-		got, err := normalizeLiveArtifactURI(project, value)
-		if err != nil || got != ".mulgae/session/manifest.json" {
-			t.Fatalf("normalizeLiveArtifactURI(%q) = %q, %v", value, got, err)
-		}
-	}
-	for _, value := range []string{
-		"../manifest.json",
-		"file://remote.example/private/manifest.json",
-		(&url.URL{Scheme: "file", Path: filepath.Join(filepath.Dir(project), "outside.json")}).String(),
-	} {
-		if _, err := normalizeLiveArtifactURI(project, value); err == nil {
-			t.Fatalf("unsafe artifact URI %q was accepted", value)
-		}
-	}
-}
-
 func loadLivePublishedWorkflow(t *testing.T, validator *jsonschema.Validator, project string, envelope liveCommandEnvelope, command string) livePublishedRun {
 	t.Helper()
 	if err := validateLivePublishedEnvelope(envelope); err != nil {
@@ -1068,15 +592,6 @@ func assertLiveRoleReportURIEquality(t *testing.T, left, right []liveRoleReportU
 	}
 }
 
-// liveProviderFamily returns the adapter family of a provider instance, which
-// production planning always names "<family>-<role>".
-func liveProviderFamily(providerInstance string) string {
-	if index := strings.Index(providerInstance, "-"); index > 0 {
-		return providerInstance[:index]
-	}
-	return ""
-}
-
 // Live reports are collected from native assistant responses. Review providers
 // receive no project or copied-workspace report-file write grant.
 func validateLiveRoleReportTransports(run livePublishedRun) error {
@@ -1095,18 +610,6 @@ func assertLiveRoleReportTransports(t *testing.T, run livePublishedRun, label st
 	}
 }
 
-func liveArtifactSHA256(content []byte) string {
-	sum := sha256.Sum256(content)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func validateLivePublishedEnvelope(envelope liveCommandEnvelope) error {
-	if envelope.Result.SessionID == nil || envelope.Result.RunID == nil {
-		return fmt.Errorf("committed P2 session or run identity is absent")
-	}
-	return nil
-}
-
 func readLiveArtifact(t *testing.T, project, uri string) []byte {
 	t.Helper()
 	normalized, err := normalizeLiveArtifactURI(project, uri)
@@ -1118,33 +621,6 @@ func readLiveArtifact(t *testing.T, project, uri string) []byte {
 		t.Fatalf("read live artifact %q: %v", uri, err)
 	}
 	return value
-}
-
-func normalizeLiveArtifactURI(project, uri string) (string, error) {
-	if !filepath.IsAbs(uri) && filepath.Clean(uri) == uri && strings.HasPrefix(uri, ".mulgae/") {
-		return filepath.ToSlash(uri), nil
-	}
-	parsed, err := url.Parse(uri)
-	if err != nil || parsed.Scheme != "file" || parsed.Host != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || !filepath.IsAbs(parsed.Path) {
-		return "", fmt.Errorf("URI is not a local artifact path")
-	}
-	projectPath, err := filepath.EvalSymlinks(project)
-	if err != nil {
-		return "", fmt.Errorf("resolve project: %w", err)
-	}
-	artifactPath, err := filepath.EvalSymlinks(parsed.Path)
-	if err != nil {
-		return "", fmt.Errorf("resolve artifact: %w", err)
-	}
-	relative, err := filepath.Rel(projectPath, artifactPath)
-	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("artifact is outside the live project")
-	}
-	relative = filepath.ToSlash(relative)
-	if !strings.HasPrefix(relative, ".mulgae/") {
-		return "", fmt.Errorf("artifact is outside the private publication root")
-	}
-	return relative, nil
 }
 
 func validateLiveJSON(t *testing.T, validator *jsonschema.Validator, schema string, value []byte, label string) {
@@ -1247,30 +723,6 @@ func validateLiveProviderQualificationHealth(project string, run livePublishedRu
 	return validateLiveQualificationEvents(events, expected)
 }
 
-func readLiveRuntimeEvents(project string, run livePublishedRun) ([]liveRuntimeEvent, error) {
-	if run.envelope.Result.SessionID == nil || run.envelope.Result.RunID == nil {
-		return nil, fmt.Errorf("run has no diagnostic identity")
-	}
-	path := filepath.Join(project, ".mulgae", "diagnostics", *run.envelope.Result.SessionID, *run.envelope.Result.RunID, "mulgae-runtime.jsonl")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read runtime diagnostic log: %w", err)
-	}
-	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
-	events := make([]liveRuntimeEvent, 0, len(lines))
-	for index, line := range lines {
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		var event liveRuntimeEvent
-		if err := json.Unmarshal(line, &event); err != nil {
-			return nil, fmt.Errorf("decode runtime diagnostic event %d: %w", index+1, err)
-		}
-		events = append(events, event)
-	}
-	return events, nil
-}
-
 func validateLiveQualificationEvents(events []liveRuntimeEvent, expected map[string]string) error {
 	// A role owns exactly one candidate, so qualification probes one provider
 	// instance per role and never a family the role does not use.
@@ -1342,23 +794,6 @@ func validateLivePrimaryProcessTerminals(project string, run livePublishedRun, e
 		}
 	}
 	return nil
-}
-
-func liveTerminalProcessState(state string) bool {
-	return state == "succeeded" || state == "failed" || state == "timed_out"
-}
-
-func TestLiveTerminalProcessStateAcceptsCompletedProcesses(t *testing.T) {
-	for _, state := range []string{"succeeded", "failed", "timed_out"} {
-		if !liveTerminalProcessState(state) {
-			t.Fatalf("terminal process state %q was rejected", state)
-		}
-	}
-	for _, state := range []string{"", "pending", "running"} {
-		if liveTerminalProcessState(state) {
-			t.Fatalf("non-terminal process state %q was accepted", state)
-		}
-	}
 }
 
 func assertLiveDoctorPrequalification(t *testing.T, raw json.RawMessage) {

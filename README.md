@@ -894,9 +894,10 @@ cadence, and only while the view is visible:
 - `read-finding` and `read-report` only for a Mac-local view, never polled;
 - unchanged pages skipped by `revision` and `last_seq`.
 
-Each read process spends about 1.2 seconds of CPU on shared setup, so poll no
-faster than the cadence, and slower when you can. A `--context-ref` filter that
-matches nothing reads every run. See
+Each read process still incurs fixed startup CPU (~170 ms p50 after lazy
+per-schema compilation) plus per-row verification cost, so poll no faster than
+the cadence, and slower when you can. A `--context-ref` filter that matches
+nothing reads every run. See
 [Cockpit observation read cost](docs/implementation-tips/README.md#cockpit-observation-read-cost).
 
 ### Context refs

@@ -324,6 +324,55 @@ obligations remain in force (with Cursor, Codex, and AGY review providers and
 `make test-cursor`, `make test-agy`, and `make test-e2e-opt-in` subsequently
 retired in `v0.1.28`).
 
+## Measured outcomes (`EPIC-024`)
+
+Matched before/after measurements on Apple M5 Pro (`darwin/arm64`,
+`go1.27.4`) comparing the `EPIC-024` baseline (`bca78f79` / `e01d4db6` /
+`TASK-112`) against the integrated `TASK-126` candidate (lazy per-schema JSON
+Schema compilation, `test-int` active-package filtering, package-internal
+`composition` seams with `t.Parallel()`, copied `sync.Once` parameterized
+fake-provider binaries, template Git cloning, process-probe seam, and `DF-037`
+live scenario preservation + minimal `--stage` fixture):
+
+| Check | Baseline | Integrated candidate (`TASK-126`) | Delta / notes |
+|---|---:|---:|---|
+| `gaori run offline` (`make test-offline`) | `4,207.2s` (`70.1m`, `20261221T070932`) | `2,249.4s` (`37.5m`, `20261221T200837`, exit `0`) | `-46.5%` (`-1,957.8s`) |
+| `test-prepare` (`internal/architecture`) | `13.7s` | `16.0s` | Includes active-package filter and contract tests |
+| `test-unit` package sum (`48` packages) | `1,029.6s` (`17.2m`) | `648.1s` (`10.8m`) | `-37.1%` (`composition` `379.5s` → `88.5s`; `filesystem` `90.1s` → `33.4s`) |
+| `test-int` package sum | `3,114.7s` (`51.9m`, `49` pkgs / `40` `[no tests to run]`) | `1,525.0s` (`25.4m`, `9` pkgs / `0` `[no tests to run]`) | `-51.0%` (`composition` `713.6s` → `10.8s`; `filesystem` `396.4s` → `53.6s`; `test/e2e` `1,722.6s` → `1,214.2s`) |
+| `gaori run release` (`make test-release`) | `231.2s` (`3.9m`, `20261221T081939`) | `166.2s` (`2.8m`, `20261221T204630`, exit `0`) | `-28.1%` (`releasecheck` `3.021s` + 9 release-fixture scenarios `156.244s`) |
+| `-tags readcost` fixed baseline CPU (`runs list`, no `.mulgae`) | `1,227 ms` p50 / `1,749 ms` p95 | `168.9 ms` p50 / `183.1 ms` p95 | `-86.2%` p50 (wall `119.4 / 140.1 ms`); `runs list --limit 20` A `253.2 / 289.5 ms`, B `306.8 / 373.2 ms` (`N ≈ 3,831` crossing); `status committed` A `196.2 / 209.5 ms`; `status live composite` A `256.8 / 295.9 ms` (exit `0`) |
+| `gaori run e2e` (`make test-e2e`, Master-authorized) | `1,325.1s` (`22.1m`, package sum in `20261215T235152`) | `1,004.4s` pkg sum / `1,011.8s` total (`16.9m`, `20261221T205011`, exit `0`) | `-24.2%` pkg sum (`-23.6%` total): `TestE2EZCodeGrokReviewAggregation` `261.87s`, `TestE2EZCodeIndexRequirementsInheritSessionSettings` `446.52s` (was `545.78s`), `TestE2EZCodeArtistAndSyntheticHeartbeat` `242.70s` (was `448.11s`), `TestLiveReviewCoordinationPreparesAndCleansController` `1.14s`, `TestLiveZCodeCapability` `51.36s`; host homes and operator `default` `herdr-core` unchanged |
+
+### Live E2E failure preservation and offline helper contract (`DF-037`)
+
+In [live_helpers_test.go](../../test/e2e/live_helpers_test.go) (`//go:build darwin && arm64`)
+and [live_test.go](../../test/e2e/live_test.go) (`//go:build darwin && arm64 && live_e2e`):
+
+- Live scenarios allocate isolated Git repositories via
+  `prepareLiveScenarioRepositoryRoot(t)`, which combines
+  `prepareLiveReviewCoordination(t)`, `allocateLiveScenarioProjectRoot(t)`, and
+  baseline `git init`/config.
+- `allocateLiveScenarioProjectRoot(t)` creates a unique mode-`0700`,
+  `EvalSymlinks`-canonicalized `<seq>-<sanitized-test-name>` child directory
+  under `MULGAE_E2E_PROJECT_ROOT` when set (never clearing it across scenarios
+  or subtests), or under `os.MkdirTemp` when unset, cleaning up in `t.Cleanup`
+  only when `!t.Failed()` and logging the preserved scenario root on failure.
+- `TestE2EZCodeIndexRequirementsInheritSessionSettings` runs on a minimal
+  3-line `--stage` `index_marker.go` fixture with an unstaged worktree decoy
+  and a concise non-leaking `--objective`, decodes requirement `reason`,
+  `structured_extraction_status`, `limitations`, and `role_outcomes`, and logs
+  `summarizeLiveFailureDiagnostics` (credential- and prose-screened `.mulgae/`
+  summary covering requirement reasons, `001-initial`/`002-extract` invocation
+  status and runtime events, and validation state without logging secrets,
+  absolute paths, raw provider transcripts, or private source) on failure.
+- The 10 pure-offline `TestLive*` tests and their pure helpers/types live in
+  untagged `test/e2e/live_helpers_test.go` so `make test-unit` executes them on
+  every offline run alongside `TestLiveScenarioProjectRootAllocation` and
+  `TestLiveFailureDiagnosticsSummarizer`, while
+  `TestLiveReviewCoordinationPreparesAndCleansController` stays under
+  `live_e2e`.
+
 ## Known limits
 
 - **Per-subtest Git repository creation**: `internal/entrypoint/mulgae` and
