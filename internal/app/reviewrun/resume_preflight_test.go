@@ -748,3 +748,83 @@ type recoveryOrderingAuthority func() error
 func (authority recoveryOrderingAuthority) NewQualifiedLiveRun(context.Context, ports.LiveReviewExecution, RunSelection) (RunAuthority, error) {
 	return nil, authority()
 }
+
+func TestResumePreflightRejectsPromptLayerDigestDrift(t *testing.T) {
+	source, parent, policy := makeResumeFixture(t, domain.RoleSecurity)
+	catalog := builtin.NewCatalog()
+	requirementsLayer, err := LoadRequirementsPrompt(t.Context(), catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Requirements = requirementsLayer
+	parent.Requirements = []byte(`{"schema_version":"mulgae-requirements-input.v1","requirements":[{"id":"REQ-1","text":"Verify security policy.","acceptance_criteria":["Reject tampered prompt digests."],"owner_role":"security"}]}`)
+	reqDigest := coreapp.RecoveryDigest(parent.Requirements)
+	parent.Inputs.Requirements = &artifactwire.RecoveryRequirements{Path: validation.RequirementsInputPath, SHA256: reqDigest}
+	roster := []domain.Role{domain.RoleLogic, domain.RoleSecurity}
+	admitted, err := validation.DecodeRequirementsInput(parent.Requirements, roster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := PreflightConfiguredPlan(policy.Planner, policy.Timeouts, roster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent.Policy, err = buildResumePolicy(plan, resumePolicyMaterials{
+		templates:    policy.Templates,
+		common:       policy.Common,
+		requirements: policy.Requirements,
+		guide:        []byte("guide"),
+	}, false, admitted.Requirements())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := NewResumeRequest(ResumeRequestInput{ParentRunID: resumeTestRunID, Preflight: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight := func(t *testing.T, input ResumeParentInput) error {
+		t.Helper()
+		verified, err := NewResumeParent(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := ResumeAdmissionService{Parents: resumeFixtureParent{verified}, Projects: source, Policy: resumeFixturePolicy{policy}}
+		_, err = service.PreflightResume(t.Context(), request, source.Root())
+		return err
+	}
+	if err := preflight(t, parent); err != nil {
+		t.Fatalf("matching prompt layers were rejected: %v", err)
+	}
+	for _, layerID := range []string{
+		"builtin:review/live-common",
+		"builtin:output/provider-review-wire",
+		"builtin:roles/security",
+		"builtin:roles/logic",
+		"builtin:review/requirements",
+	} {
+		t.Run(layerID, func(t *testing.T) {
+			stale := parent
+			stale.Policy.Templates = make([]artifactwire.RecoveryTemplate, len(parent.Policy.Templates))
+			matched := 0
+			staleDigest := coreapp.RecoveryDigest([]byte("pre-change:" + layerID))
+			for i, row := range parent.Policy.Templates {
+				row.Layers = slices.Clone(row.Layers)
+				for j := range row.Layers {
+					if row.Layers[j].ID == layerID {
+						row.Layers[j].SHA256 = staleDigest
+						matched++
+					}
+				}
+				stale.Policy.Templates[i] = row
+			}
+			if matched == 0 {
+				t.Fatalf("policy did not bind layer %q", layerID)
+			}
+			err := preflight(t, stale)
+			var failure *domain.Failure
+			if !errors.As(err, &failure) || failure.Reason() != "resume_policy_changed" {
+				t.Fatalf("stale %q digest admitted: %v", layerID, err)
+			}
+		})
+	}
+}

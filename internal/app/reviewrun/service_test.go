@@ -304,6 +304,7 @@ func TestProviderReviewWirePromptRetainsOptionalJSONNestedContract(t *testing.T)
 		`schema_version: exactly "mulgae-provider-review-output.v1"`,
 		"Top level: exactly schema_version, summary, completeness, limitations, findings.",
 		"Each finding has exactly severity, title, description, evidence, recommendation, confidence.",
+		"severity: exactly one of info, low, medium, high, critical, blocker.",
 		"evidence: array of 1..20 objects; each has current and may include visual.",
 		"current has exactly path, line_start, line_end, side, quote.",
 		"side: exactly base, head, worktree, or index.",

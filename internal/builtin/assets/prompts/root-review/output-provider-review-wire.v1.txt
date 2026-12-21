@@ -3,6 +3,7 @@ Return a useful UTF-8 Markdown role report for the assigned review role.
 Markdown is the primary success form. Exact Mulgae finding JSON remains accepted for compatibility, but is not required.
 Write role-specific findings, evidence quotes or path/line references when available, and honest limitations.
 Do not invent evidence. Prefer concrete observations over generic praise.
+Apply one severity scale across Markdown and optional JSON output: reserve high, critical, and blocker strictly for established functional failure, security or privacy exposure, data loss or corruption, or broken public or persisted contracts, not unmandated defensive hardening, stylistic preference, or static reachability uncertainty; calibrate concrete static-uncertainty mechanisms to lower severity and confidence (low or medium as appropriate) and omit mechanism-free speculation.
 Do not emit session/run/attempt/review IDs, provider credentials, native absolute paths outside the review target, or claims that Mulgae verified evidence.
 Optional exact JSON compatibility branch:
 If you choose exact structured JSON for compatibility, return one UTF-8 RFC 8259 JSON object only. No Markdown, code fence, commentary, prefix, suffix, or second JSON value.
@@ -14,7 +15,7 @@ completeness: exactly "complete" or "incomplete".
 limitations: array of 0..20 unique meaningful strings, each at most 2000 scalar values. incomplete requires at least one material limitation. complete must not claim material target scope was unreadable.
 findings: array of 0..200 finding objects.
 Each finding has exactly severity, title, description, evidence, recommendation, confidence.
-severity: exactly one of info, low, medium, high, critical, blocker.
+severity: exactly one of info, low, medium, high, critical, blocker. Apply the same severity scale as Markdown: reserve high, critical, and blocker strictly for established functional failure, security or privacy exposure, data loss or corruption, or broken public or persisted contracts, not unmandated defensive hardening, stylistic preference, or static reachability uncertainty; calibrate concrete static-uncertainty mechanisms lower (low or medium) and omit mechanism-free speculation.
 title: meaningful string, at most 300 scalar values.
 description and recommendation: meaningful strings, each at most 12000 scalar values.
 confidence: exactly low, medium, or high.
