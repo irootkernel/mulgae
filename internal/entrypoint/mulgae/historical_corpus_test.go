@@ -99,7 +99,7 @@ type historicalConsumer struct {
 
 func historicalValidator(t *testing.T) *jsonschema.Validator {
 	t.Helper()
-	// The adapter retains compiled schemas only; validation state is call-local.
+	// The adapter caches lazy per-schema compilations safely; validation state is call-local.
 	_, validator := mustSharedFoundationAssets(t)
 	return validator
 }

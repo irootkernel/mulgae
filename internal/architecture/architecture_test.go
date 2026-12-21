@@ -1103,6 +1103,180 @@ exit 0
 	return path
 }
 
+func TestMakefileTestIntPackageFilterFailsClosed(t *testing.T) {
+	root := repositoryRoot(t)
+	makeBinary, err := exec.LookPath("make")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins, err := os.ReadFile(filepath.Join(root, "tools", "toolchains.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`(?m)^GO_VERSION=(.+)$`).FindStringSubmatch(string(pins))
+	if len(match) != 2 {
+		t.Fatal("missing Go execution pin")
+	}
+
+	writeFakeGo := func(t *testing.T, dir string) string {
+		t.Helper()
+		bin := filepath.Join(dir, "bin")
+		if err := os.MkdirAll(bin, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(bin, "go")
+		script := `#!/bin/sh
+if [ "$1" = "version" ]; then
+	printf 'go version go__PIN__ darwin/arm64\n'
+	exit 0
+fi
+if [ "$1" = "env" ]; then
+	case "$2" in
+		GOOS) printf '%s\n' darwin ;;
+		GOROOT) printf '%s\n' "${0%/bin/go}" ;;
+		GOARCH) printf '%s\n' arm64 ;;
+	esac
+	exit 0
+fi
+if [ "$1" = "list" ]; then
+	if [ -n "$FAKE_LIST_FILE" ]; then
+		cat "$FAKE_LIST_FILE"
+	fi
+	if [ -n "$FAKE_LIST_EXIT" ]; then
+		exit "$FAKE_LIST_EXIT"
+	fi
+	exit 0
+fi
+printf '%s\n' "$*" >> "$FAKE_GO_TEST_LOG" || exit 24
+exit 0
+`
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(script, "__PIN__", match[1])), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	runTestInt := func(t *testing.T, fakeGo, listFile, listExit, testLog string) (string, error) {
+		t.Helper()
+		cmd := exec.Command(makeBinary, "--no-print-directory", "-f", filepath.Join(root, "Makefile"), "GO="+fakeGo, "test-int")
+		cmd.Dir = root
+		cmd.Env = makeTraceEnv(
+			"FAKE_LIST_FILE="+listFile,
+			"FAKE_LIST_EXIT="+listExit,
+			"FAKE_GO_TEST_LOG="+testLog,
+		)
+		out, runErr := cmd.CombinedOutput()
+		return string(out), runErr
+	}
+
+	t.Run("go-list-failure", func(t *testing.T) {
+		dir := t.TempDir()
+		fakeGo := writeFakeGo(t, dir)
+		matchedDir := filepath.Join(dir, "partial matched")
+		if err := os.MkdirAll(matchedDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(matchedDir, "int_test.go"), []byte("package partial\nfunc TestIntegrationPartial(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		listFile := filepath.Join(dir, "list.json")
+		listJSON := fmt.Sprintf(`{"ImportPath":"example.com/partial","Dir":%q,"TestGoFiles":["int_test.go"]}`+"\n", matchedDir)
+		if err := os.WriteFile(listFile, []byte(listJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		testLog := filepath.Join(dir, "go-test.log")
+		output, err := runTestInt(t, fakeGo, listFile, "23", testLog)
+		if err == nil {
+			t.Fatalf("test-int succeeded despite go list failure:\n%s", output)
+		}
+		if strings.Contains(output, "test-int found no packages matching TestIntegration") {
+			t.Fatalf("test-int masked go list failure as empty-match:\n%s", output)
+		}
+		if _, statErr := os.Stat(testLog); !os.IsNotExist(statErr) {
+			t.Fatalf("test-int invoked go test after go list failure: %v", statErr)
+		}
+	})
+
+	t.Run("zero-matching-packages", func(t *testing.T) {
+		dir := t.TempDir()
+		fakeGo := writeFakeGo(t, dir)
+		pkgDir := filepath.Join(dir, "unit only pkg")
+		if err := os.MkdirAll(pkgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkgDir, "unit_test.go"), []byte("package unit\nfunc TestUnitOnly(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Write an inactive file on disk containing TestIntegration to prove only active TestGoFiles/XTestGoFiles are scanned.
+		if err := os.WriteFile(filepath.Join(pkgDir, "tagged_test.go"), []byte("//go:build live_e2e\npackage unit\nfunc TestIntegrationTagged(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		listFile := filepath.Join(dir, "list.json")
+		listJSON := fmt.Sprintf(`{"ImportPath":"example.com/unit","Dir":%q,"TestGoFiles":["unit_test.go"]}`+"\n", pkgDir)
+		if err := os.WriteFile(listFile, []byte(listJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		testLog := filepath.Join(dir, "go-test.log")
+		output, err := runTestInt(t, fakeGo, listFile, "", testLog)
+		if err == nil {
+			t.Fatalf("test-int succeeded with zero matching TestIntegration packages:\n%s", output)
+		}
+		if !strings.Contains(output, "test-int found no packages matching TestIntegration") {
+			t.Fatalf("test-int missing empty-match diagnostic:\n%s", output)
+		}
+		if _, statErr := os.Stat(testLog); !os.IsNotExist(statErr) {
+			t.Fatalf("test-int invoked go test with zero matching packages: %v", statErr)
+		}
+	})
+
+	t.Run("space-safe-active-filter", func(t *testing.T) {
+		dir := t.TempDir()
+		fakeGo := writeFakeGo(t, dir)
+		matchedXDir := filepath.Join(dir, "pkg with spaces")
+		matchedIntDir := filepath.Join(dir, "internal pkg with spaces")
+		skippedDir := filepath.Join(dir, "other pkg")
+		for _, p := range []string{matchedXDir, matchedIntDir, skippedDir} {
+			if err := os.MkdirAll(p, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(matchedXDir, "ext_test.go"), []byte("package demo_test\nfunc TestIntegrationDemo(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(matchedIntDir, "int_test.go"), []byte("package internaldemo\nfunc TestIntegrationInternal(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skippedDir, "unit_test.go"), []byte("package other\nfunc TestUnit(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		listFile := filepath.Join(dir, "list.json")
+		listJSON := fmt.Sprintf(
+			`{"ImportPath":"example.com/matched-x","Dir":%q,"XTestGoFiles":["ext_test.go"]}`+"\n"+
+				`{"ImportPath":"example.com/matched-int","Dir":%q,"TestGoFiles":["int_test.go"]}`+"\n"+
+				`{"ImportPath":"example.com/skipped","Dir":%q,"TestGoFiles":["unit_test.go"]}`+"\n",
+			matchedXDir, matchedIntDir, skippedDir,
+		)
+		if err := os.WriteFile(listFile, []byte(listJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		testLog := filepath.Join(dir, "go-test.log")
+		output, err := runTestInt(t, fakeGo, listFile, "", testLog)
+		if err != nil {
+			t.Fatalf("test-int failed on valid matching package: %v\n%s", err, output)
+		}
+		logBytes, err := os.ReadFile(testLog)
+		if err != nil {
+			t.Fatalf("read go-test log: %v", err)
+		}
+		logLine := strings.TrimSpace(string(logBytes))
+		if !strings.Contains(logLine, "test -p 1 ") || !strings.Contains(logLine, "-run ^TestIntegration") ||
+			!strings.Contains(logLine, "example.com/matched-x") || !strings.Contains(logLine, "example.com/matched-int") ||
+			strings.Contains(logLine, "example.com/skipped") {
+			t.Fatalf("unexpected go test invocation: %q", logLine)
+		}
+	})
+}
+
 func TestE2ELiveFamilyCapabilityAndNoSkipContract(t *testing.T) {
 	root := repositoryRoot(t)
 	data, err := os.ReadFile(filepath.Join(root, "internal", "adapters", "providercli", "registry_live_test.go"))

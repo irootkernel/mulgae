@@ -66,7 +66,30 @@ test-unit:
 	@printf '%s\n' '[test-unit] completed'
 
 test-int:
-	$(GO) test -p 1 -timeout $(TEST_TIMEOUT) -race -count=1 -run '^TestIntegration' ./...
+	@list_json="$$($(GO) list -json ./...)" || exit $$?; \
+		py_filter="$$(printf '%s\n' \
+			'import json, os, re, sys' \
+			'raw = sys.stdin.read()' \
+			'dec = json.JSONDecoder()' \
+			'pat = re.compile(r"(?m)^func TestIntegration")' \
+			'idx, n = 0, len(raw)' \
+			'while idx < n:' \
+			'    while idx < n and raw[idx].isspace():' \
+			'        idx += 1' \
+			'    if idx >= n:' \
+			'        break' \
+			'    pkg, idx = dec.raw_decode(raw, idx)' \
+			'    d = pkg.get("Dir", "")' \
+			'    files = pkg.get("TestGoFiles", []) + pkg.get("XTestGoFiles", [])' \
+			'    for name in files:' \
+			'        with open(os.path.join(d, name), encoding="utf-8") as fh:' \
+			'            if pat.search(fh.read()):' \
+			'                print(pkg["ImportPath"])' \
+			'                break' \
+		)"; \
+		packages="$$(printf '%s\n' "$$list_json" | $(PYTHON) -B -c "$$py_filter")" || exit $$?; \
+		test -n "$$packages" || { echo "test-int found no packages matching TestIntegration" >&2; exit 1; }; \
+		$(GO) test -p 1 -timeout $(TEST_TIMEOUT) -race -count=1 -run '^TestIntegration' $$packages
 	@printf '%s\n' '[test-int] completed'
 
 test-release:

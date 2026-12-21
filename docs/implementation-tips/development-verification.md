@@ -41,8 +41,11 @@ that limitation instead of claiming complete native coverage.
 
 Use a thin Make aggregation for `test-offline`. The individual targets retain
 their current flags, including `-race`, `-count=1` and package serialization
-where currently present. The full gate must not execute the offline aggregate
-and its member stages a second time.
+where currently present. `make test-int` discovers build-constraint-active
+packages declaring `^func TestIntegration` from `go list -json ./...` via the
+pinned Python runtime and fails closed if `go list` fails or matches zero
+packages, avoiding redundant test-binary builds for unit-only packages. The full
+gate must not execute the offline aggregate and its member stages a second time.
 
 Ordinary focused development checks may use the existing narrower commands.
 A focused pass does not establish complete offline verification or release
@@ -101,16 +104,19 @@ its reason, rather than silently counted as another routine Task gate.
 
 In [application_test.go](../../internal/entrypoint/mulgae/application_test.go),
 `sharedFoundationAssets` initializes one package-shared default
-`*builtin.Catalog` (`builtin.NewCatalog()`) and compiled
+`*builtin.Catalog` (`builtin.NewCatalog()`) and catalog-verified
 `*jsonschema.Validator` (`jsonschema.New(context.Background(), catalog)`) once
-via `sync.Once`. Both objects are safe for concurrent read reuse across tests:
+via `sync.Once`. Both objects are safe for concurrent reuse across tests:
 `builtin.Catalog` accessors return defensive copies, and `jsonschema.Validator`
-holds an unmutated map of compiled `*jschema.Schema` instances backed by
-concurrency-safe `ecmaRegexp` (`*regexp2.Regexp`) engines with no mutable
-validation state on the shared schema graph. The same package-scoped
-`sync.Once` fixture reuse applies across `internal/app/publication`,
-`internal/composition`, `internal/app/recovery`, `internal/app/query`,
-`internal/app/reviewrun`, and `internal/adapters/jsonschema` (`pairs_test.go`).
+eagerly verifies catalog integrity, strict JSON syntax, Draft 2020-12
+metadata/references/formats, and bidirectional pairs in `New`, then compiles
+each schema lazily at most once via per-schema `sync.Once` on first validation
+without capturing caller context, backed by concurrency-safe `ecmaRegexp`
+(`*regexp2.Regexp`) engines with no mutable validation state on the compiled
+schema graph. The same package-scoped `sync.Once` fixture reuse applies across
+`internal/app/publication`, `internal/composition`, `internal/app/recovery`,
+`internal/app/query`, `internal/app/reviewrun`, and
+`internal/adapters/jsonschema` (`pairs_test.go`).
 
 A shared initializer must use `context.Background()` and return its value or
 error without retaining a caller's `*testing.T`, cancelled context, temporary

@@ -8,9 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
-
-	jschema "github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -284,7 +283,7 @@ func TestValidationDiagnosticRedactsInputControlledPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	validator := &Validator{schemas: map[string]*jschema.Schema{id: schema}}
+	validator := &Validator{schemas: map[string]*lazySchema{id: {id: mustAssetID(t, id), compiled: schema}}}
 	err = validator.Validate(context.Background(), mustAssetID(t, id), raw)
 	var diagnostic *Diagnostic
 	if !errors.As(err, &diagnostic) {
@@ -377,7 +376,7 @@ func TestValidatorRegexErrorsDoNotBypassApplicators(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compile regexp schema: %v", err)
 			}
-			validator := &Validator{schemas: map[string]*jschema.Schema{id: schema}}
+			validator := &Validator{schemas: map[string]*lazySchema{id: {id: mustAssetID(t, id), compiled: schema}}}
 			requireDiagnosticStage(t, validator.Validate(context.Background(), mustAssetID(t, id), raw), StageRuntime)
 		})
 	}
@@ -414,6 +413,150 @@ func TestValidatorHonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	requireDiagnosticStage(t, validator.Validate(ctx, mustAssetID(t, authoritativePairs[0].schemaID), []byte("{}")), StageContext)
+}
+
+func TestValidatorLazyCompilationBehavior(t *testing.T) {
+	ctx := context.Background()
+	catalog := builtin.NewCatalog()
+	pair := authoritativePairs[0]
+	schemaID := mustAssetID(t, pair.schemaID)
+	exampleID := mustAssetID(t, pair.exampleID)
+	_, exampleRaw, err := catalog.Read(ctx, exampleID)
+	if err != nil {
+		t.Fatalf("read example: %v", err)
+	}
+
+	t.Run("zero compiles on New and single compile on first Validate", func(t *testing.T) {
+		validator, err := New(ctx, catalog)
+		if err != nil {
+			t.Fatalf("New(): %v", err)
+		}
+		if got := validator.compileCount.Load(); got != 0 {
+			t.Fatalf("compileCount after New() = %d, want 0", got)
+		}
+
+		unknownID := mustAssetID(t, "https://mulgae.local/schemas/not-in-catalog.v1.schema.json")
+		requireDiagnosticStage(t, validator.Validate(ctx, unknownID, []byte("{}")), StageSchema)
+		requireDiagnosticStage(t, validator.Validate(ctx, exampleID, []byte("{}")), StageSchema)
+		if got := validator.compileCount.Load(); got != 0 {
+			t.Fatalf("compileCount after unknown schema IDs = %d, want 0", got)
+		}
+
+		if err := validator.Validate(ctx, schemaID, exampleRaw); err != nil {
+			t.Fatalf("Validate() first call: %v", err)
+		}
+		if got := validator.compileCount.Load(); got != 1 {
+			t.Fatalf("compileCount after first Validate() = %d, want 1", got)
+		}
+		if err := validator.Validate(ctx, schemaID, exampleRaw); err != nil {
+			t.Fatalf("Validate() second call: %v", err)
+		}
+		if got := validator.compileCount.Load(); got != 1 {
+			t.Fatalf("compileCount after repeated Validate() = %d, want 1", got)
+		}
+	})
+
+	t.Run("cancelled context before first Validate does not compile or poison", func(t *testing.T) {
+		validator, err := New(ctx, catalog)
+		if err != nil {
+			t.Fatalf("New(): %v", err)
+		}
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+
+		requireDiagnosticStage(t, validator.Validate(cancelled, schemaID, exampleRaw), StageContext)
+		if got := validator.compileCount.Load(); got != 0 {
+			t.Fatalf("compileCount after cancelled Validate() = %d, want 0", got)
+		}
+		if err := validator.Validate(ctx, schemaID, exampleRaw); err != nil {
+			t.Fatalf("Validate() after cancelled attempt failed: %v", err)
+		}
+		if got := validator.compileCount.Load(); got != 1 {
+			t.Fatalf("compileCount after valid Validate() = %d, want 1", got)
+		}
+	})
+
+	t.Run("uncompilable regex fails closed with StageCompile on first Validate", func(t *testing.T) {
+		_, schemaRaw, err := catalog.Read(ctx, schemaID)
+		if err != nil {
+			t.Fatalf("read schema: %v", err)
+		}
+		var document map[string]any
+		if err := json.Unmarshal(schemaRaw, &document); err != nil {
+			t.Fatalf("decode schema: %v", err)
+		}
+		document["pattern"] = "[unterminated"
+		mutated, err := json.Marshal(document)
+		if err != nil {
+			t.Fatalf("encode schema: %v", err)
+		}
+
+		validator, err := New(ctx, catalogOverrideForRaw(t, catalog, schemaID, mutated))
+		if err != nil {
+			t.Fatalf("New() rejected schema before lazy compile: %v", err)
+		}
+		if got := validator.compileCount.Load(); got != 0 {
+			t.Fatalf("compileCount after New() = %d, want 0", got)
+		}
+
+		err = validator.Validate(ctx, schemaID, []byte("{}"))
+		requireDiagnosticStage(t, err, StageCompile)
+		var diag *Diagnostic
+		if !errors.As(err, &diag) || diag.DocumentViolation() {
+			t.Fatalf("StageCompile diagnostic = %#v, want DocumentViolation() == false", diag)
+		}
+		if got := validator.compileCount.Load(); got != 1 {
+			t.Fatalf("compileCount after failed lazy compile = %d, want 1", got)
+		}
+		requireDiagnosticStage(t, validator.Validate(ctx, schemaID, []byte("{}")), StageCompile)
+		if got := validator.compileCount.Load(); got != 1 {
+			t.Fatalf("compileCount after repeated failed lazy compile = %d, want 1", got)
+		}
+	})
+
+	t.Run("concurrent 32 goroutines across overlapping and distinct schemas", func(t *testing.T) {
+		validator, err := New(ctx, catalog)
+		if err != nil {
+			t.Fatalf("New(): %v", err)
+		}
+		const distinctSchemas = 8
+		const workers = 32
+
+		pairs := authoritativePairs[:distinctSchemas]
+		schemaIDs := make([]ports.AssetID, distinctSchemas)
+		exampleIDs := make([]ports.AssetID, distinctSchemas)
+		for i, item := range pairs {
+			schemaIDs[i] = mustAssetID(t, item.schemaID)
+			exampleIDs[i] = mustAssetID(t, item.exampleID)
+		}
+
+		start := make(chan struct{})
+		errs := make(chan error, workers*2)
+		var wg sync.WaitGroup
+		for worker := range workers {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				<-start
+				// Exercise overlapping (worker % 2) and distinct (worker % distinctSchemas) schemas.
+				for _, idx := range []int{worker % 2, worker % distinctSchemas} {
+					if err := validator.ValidatePair(ctx, schemaIDs[idx], exampleIDs[idx]); err != nil {
+						errs <- err
+					}
+				}
+			}(worker)
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+
+		for err := range errs {
+			t.Errorf("concurrent ValidatePair() error: %v", err)
+		}
+		if got := validator.compileCount.Load(); got != distinctSchemas {
+			t.Fatalf("compileCount after 32 concurrent workers = %d, want %d", got, distinctSchemas)
+		}
+	})
 }
 
 func newCatalogError(ctx context.Context, catalog ports.ContractCatalog) error {

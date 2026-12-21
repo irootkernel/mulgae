@@ -11,6 +11,8 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -107,12 +109,22 @@ func (diagnostic *Diagnostic) Error() string {
 	return fmt.Sprintf("json schema %s failure at %s", diagnostic.Stage, diagnostic.Path)
 }
 
-// Validator is an immutable, compiled set of catalog JSON schemas and copied
-// JSON examples. It does not retain caller-provided validation bytes.
+// Validator is a catalog-verified set of JSON schemas compiled lazily per
+// schema on first validation and copied JSON examples. It does not retain
+// caller-provided validation bytes.
 type Validator struct {
-	schemas  map[string]*jschema.Schema
-	examples map[string]catalogExample
-	pairs    map[string]string
+	schemas      map[string]*lazySchema
+	examples     map[string]catalogExample
+	pairs        map[string]string
+	compileCount atomic.Int64
+}
+
+type lazySchema struct {
+	id       ports.AssetID
+	doc      any
+	once     sync.Once
+	compiled *jschema.Schema
+	err      error
 }
 
 type catalogExample struct {
@@ -120,10 +132,12 @@ type catalogExample struct {
 	raw      []byte
 }
 
-// New loads, verifies, and compiles every schema in catalog. Compilation is
-// fail-closed: schemas must be draft 2020-12 resources whose JSON $id exactly
-// matches the catalog AssetID, references must be local fragments, and the
-// compiler's loader always denies external resources.
+// New loads and verifies every schema and JSON example in catalog. Verification
+// is fail-closed: schemas must be draft 2020-12 resources whose JSON $id
+// exactly matches the catalog AssetID, references must be local fragments, and
+// bidirectional file-catalog pairing must be exact. Each schema is compiled
+// lazily once on first Validate or ValidatePair call using an isolated compiler
+// whose loader always denies external resources.
 func New(ctx context.Context, catalog ports.ContractCatalog) (*Validator, error) {
 	if err := contextError(ctx); err != nil {
 		return nil, diagnostic(StageContext, "catalog", ports.AssetID{}, err)
@@ -140,14 +154,11 @@ func New(ctx context.Context, catalog ports.ContractCatalog) (*Validator, error)
 		return nil, diagnostic(StageCatalog, "catalog/list", ports.AssetID{}, errors.New("empty catalog"))
 	}
 
-	compiler := newSchemaCompiler()
-
 	validator := &Validator{
-		schemas:  make(map[string]*jschema.Schema),
+		schemas:  make(map[string]*lazySchema),
 		examples: make(map[string]catalogExample),
 		pairs:    make(map[string]string),
 	}
-	schemas := make([]ports.AssetID, 0)
 	seen := make(map[string]struct{}, len(metadata))
 	schemaSources := make(map[string]string)
 	previousID := ""
@@ -187,24 +198,24 @@ func New(ctx context.Context, catalog ports.ContractCatalog) (*Validator, error)
 			if err := verifySchemaDocument(listed.ID(), doc); err != nil {
 				return nil, diagnostic(StageCatalog, listed.Source().String(), listed.ID(), err)
 			}
-			if err := compiler.AddResource(listed.ID().String(), doc); err != nil {
-				return nil, diagnostic(StageCatalog, listed.Source().String(), listed.ID(), err)
+			validator.schemas[id] = &lazySchema{
+				id:  listed.ID(),
+				doc: doc,
 			}
-			schemas = append(schemas, listed.ID())
-			schemaSources[listed.ID().String()] = listed.Source().String()
+			schemaSources[id] = listed.Source().String()
 		case ports.AssetKindExample:
 			if listed.MediaType() == "application/json" {
 				if _, err := decodeJSON(raw); err != nil {
 					return nil, diagnostic(StageCatalog, listed.Source().String(), listed.ID(), err)
 				}
-				validator.examples[listed.ID().String()] = catalogExample{
+				validator.examples[id] = catalogExample{
 					metadata: listed,
 					raw:      raw,
 				}
 			}
 		}
 	}
-	if len(schemas) == 0 {
+	if len(validator.schemas) == 0 {
 		return nil, diagnostic(StageCatalog, "catalog/list", ports.AssetID{}, errors.New("catalog has no schemas"))
 	}
 	pairs, err := buildPairs(validator.examples, schemaSources)
@@ -212,18 +223,37 @@ func New(ctx context.Context, catalog ports.ContractCatalog) (*Validator, error)
 		return nil, diagnostic(StageCatalog, "examples/file-catalog.v1.valid.json", ports.AssetID{}, err)
 	}
 	validator.pairs = pairs
-
-	for _, schemaID := range schemas {
-		if err := contextError(ctx); err != nil {
-			return nil, diagnostic(StageContext, schemaID.String(), schemaID, err)
-		}
-		compiled, err := compiler.Compile(schemaID.String())
-		if err != nil {
-			return nil, diagnostic(StageCompile, schemaID.String(), schemaID, err)
-		}
-		validator.schemas[schemaID.String()] = compiled
-	}
 	return validator, nil
+}
+
+func (validator *Validator) compiledSchema(entry *lazySchema) (*jschema.Schema, error) {
+	entry.once.Do(func() {
+		if entry.compiled != nil || entry.err != nil {
+			return
+		}
+		validator.compileCount.Add(1)
+		compiler := newSchemaCompiler()
+		id := entry.id.String()
+		if err := compiler.AddResource(id, entry.doc); err != nil {
+			entry.err = err
+			entry.doc = nil
+			return
+		}
+		compiled, err := compiler.Compile(id)
+		entry.doc = nil
+		if err != nil {
+			entry.err = err
+			return
+		}
+		entry.compiled = compiled
+	})
+	if entry.err != nil {
+		return nil, entry.err
+	}
+	if entry.compiled == nil {
+		return nil, errors.New("schema did not compile")
+	}
+	return entry.compiled, nil
 }
 
 // Validate strictly decodes raw as exactly one JSON value before applying the
@@ -249,9 +279,13 @@ func (validator *Validator) Validate(ctx context.Context, schemaID ports.AssetID
 	if !schemaID.Valid() {
 		return diagnostic(StageSchema, "schema", schemaID, errors.New("invalid schema ID"))
 	}
-	schema, exists := validator.schemas[schemaID.String()]
-	if !exists {
+	entry, exists := validator.schemas[schemaID.String()]
+	if !exists || entry == nil {
 		return diagnostic(StageSchema, "schema", schemaID, errors.New("unknown schema ID or kind"))
+	}
+	schema, err := validator.compiledSchema(entry)
+	if err != nil {
+		return diagnostic(StageCompile, schemaID.String(), schemaID, err)
 	}
 	if len(raw) > MaxInputBytes {
 		return diagnostic(StageDecode, "$", schemaID, errors.New("input exceeds maximum size"))
@@ -274,8 +308,9 @@ func (validator *Validator) Validate(ctx context.Context, schemaID ports.AssetID
 }
 
 // ValidatePair validates the one catalog example paired with schemaID by the
-// embedded file catalog. Both IDs must name the compiled schema and
-// copied JSON example captured when the validator was constructed.
+// embedded file catalog. Both IDs must name a catalog-verified schema (compiled
+// lazily on first use) and copied JSON example captured when the validator was
+// constructed.
 func (validator *Validator) ValidatePair(ctx context.Context, schemaID, exampleID ports.AssetID) error {
 	if err := contextError(ctx); err != nil {
 		return diagnostic(StageContext, "$", schemaID, err)
@@ -633,7 +668,6 @@ func decodeJSONValue(decoder *json.Decoder, depth int) (any, error) {
 
 func decodeJSONObject(decoder *json.Decoder, depth int) (map[string]any, error) {
 	object := make(map[string]any)
-	keys := make(map[string]struct{})
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
@@ -643,14 +677,13 @@ func decodeJSONObject(decoder *json.Decoder, depth int) (map[string]any, error) 
 		if !ok {
 			return nil, errors.New("JSON object key is not a string")
 		}
-		if _, duplicate := keys[key]; duplicate {
+		if _, duplicate := object[key]; duplicate {
 			return nil, errors.New("JSON object has a duplicate key")
 		}
 		value, err := decodeJSONValue(decoder, depth)
 		if err != nil {
 			return nil, err
 		}
-		keys[key] = struct{}{}
 		object[key] = value
 	}
 	token, err := decoder.Token()

@@ -4745,11 +4745,13 @@ var (
 )
 
 // sharedFoundationAssets returns the package-shared default embedded Catalog
-// and compiled JSON Schema Validator for ordinary CLI fixtures.
+// and catalog-verified JSON Schema Validator for ordinary CLI fixtures.
 //
 // Lifetime rules:
-//   - *builtin.Catalog and *jsonschema.Validator are immutable after
-//     construction and return defensive copies on reads.
+//   - *builtin.Catalog is immutable after construction and returns defensive
+//     copies on reads; *jsonschema.Validator verifies the catalog in New and
+//     compiles each schema lazily once via per-schema sync.Once without
+//     capturing caller context.
 //   - sharedFoundationAssets uses context.Background() and never retains a
 //     caller's *testing.T, context, temporary path, or cleanup callback
 //     (DF-029).
