@@ -43,6 +43,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-021](#epic-021-cockpit-observation-reads-and-correlation-context) | Completed | Let a local cockpit list and observe reviews through an explicit project root, an additive observation output mode, and recorded context refs, while the existing JSON contract keeps its shape. |
 | [EPIC-022](#epic-022-haepari-lock-attribution) | Completed | Attribute each owned `mulgae-review` lock request to its project, run, and context refs when Haepari advertises `attribution/v1`. |
 | [EPIC-023](#epic-023-live-review-severity-calibration-proportional-supporting-read-bounds-and-requirement-verdict-semantics) | Completed | Calibrate embedded live-review severity thresholds, proportional supporting-read stopping rules, role false-positive bounds, and explicit `met` versus `partially_met` requirement assessment semantics without changing wire schemas or trust boundaries. |
+| [EPIC-024](#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening) | Planned | Eliminate eager 118-schema startup compilation (`DF-034`), add internal `composition` boundary and ambient-state seams for parallel in-process testing, realign unit/integration/E2E tiers onto port fakes without cross-tier duplication, and harden `DF-037` live ZCode E2E evidence preservation and scenario isolation. |
 
 ## Adopted execution order
 
@@ -156,7 +157,18 @@ gate. Its two Tasks execute in order as TASK-121 and TASK-122 to calibrate
 embedded live-review severity thresholds, proportional supporting-read
 traversal, role false-positive bounds, and explicit `met` versus
 `partially_met` requirement assessment semantics while keeping all JSON wire
-schemas, objective lint rules, and trust boundaries unchanged.
+schemas, objective lint rules, and trust boundaries unchanged. Master accepted
+the completed EPIC-023 result on 2026-12-22.
+
+Master adopted EPIC-024 on 2026-12-22 following completed EPIC-023 ahead of the
+`v0.1.29` release gate. Its four Tasks execute sequentially as TASK-123 through
+TASK-126 to switch `jsonschema.Validator` to concurrency-safe per-schema lazy
+compilation (resolving `DF-034`), open package-internal `composition` boundary
+and ambient-state seams for parallel in-process workflow tests, realign the
+unit/integration/E2E pyramid onto port fakes and a `sync.Once` parameterized
+fake-provider binary, and resolve `DF-037` in live ZCode E2E certification.
+Registering EPIC-024 establishes Planned work without changing active runtime
+or gate contracts until each owning Task executes.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -1854,4 +1866,74 @@ Deferred / out-of-scope items: live provider release certification
 of the separate `v0.1.29` release gate, and the pre-existing `DF-037`
 `TestE2EZCodeIndexRequirementsInheritSessionSettings` test-evidence preservation
 and harness overhaul in [deferred feedback](../deferred-feedback/README.md) is
-tracked separately outside `EPIC-023`.
+tracked separately in [EPIC-024](#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening).
+
+## EPIC-024: Test-pyramid realignment, production seams, and live E2E hardening
+
+Status: Planned
+
+Master adopted this work definition on 2026-12-22. Implementation has not
+started.
+
+Depends on: completed EPIC-023 (accepted 2026-12-22), EPIC-022, EPIC-021,
+EPIC-020, and EPIC-015.
+
+Detailed SOT:
+[test-pyramid realignment, production seams, and live E2E hardening dossier](../todo/EPIC-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening.md)
+
+Goal: eliminate the ~`1.2s` eager 118-pair JSON Schema compilation tax
+(`DF-034`) across production read invocations and test runs through fail-closed
+eager catalog registration with concurrency-safe per-schema lazy compilation;
+open narrow package-internal boundary and ambient-state seams in
+`internal/composition` so CLI and MCP workflows run in process under
+`t.Parallel()` with port fakes instead of per-test `go build` subprocesses;
+realign the repository test suite strictly onto `Unit` -> `Integration` ->
+`E2E` tiers without cross-tier duplication while retaining happy and
+fail-closed edge cases per tier; and resolve `DF-037` by preserving
+per-scenario live E2E failure artifacts and logging requirement `reason` and
+extraction diagnostics alongside a minimal index-requirements `--stage` fixture,
+while keeping all public CLI/MCP contracts, JSON Schemas, embedded prompt
+assets, and Seatbelt/credential trust boundaries unchanged.
+
+| Task | Status | Outcome | Verification |
+|---|---|---|---|
+| TASK-123 | Planned | Convert `jsonschema.Validator` (`internal/adapters/jsonschema/validator.go`) from eager 118-schema compilation in `New` to fail-closed eager catalog, SHA-256, Draft 2020-12 `$id`/local-fragment/format, and 118-pair bidirectional `file-catalog` verification with concurrency-safe per-schema `sync.Once` lazy compilation on `Validate` and `ValidatePair` (resolving `DF-034`), filter `Makefile` `test-int` package selection via build-constraint-aware `$(GO) list` metadata to packages declaring `TestIntegration` tests while preserving `test -p 1 `, and update affected verification docs. | Full 118-pair compile/validation unit control (`TestValidatorAcceptsExactAuthoritativePairs`), lazy compile-count (`0` on `New`, `1` on single-schema `Validate`), pre-cancelled context non-poisoning, unknown/uncompilable fail-closed stage diagnostics, 32-goroutine `-race` first-touch concurrency, `internal/architecture` Makefile contract and `FAKE_STAGE_TRACE` checks, matched before/after `composition` timing, `make fmt-check`, `golangci-lint`, and `git diff --check`. |
+| TASK-124 | Planned | Keep public `composition.Run` and `captureAmbientContext` (`internal/composition/run.go`) intact while introducing an unexported `runWithSeams` entrypoint threading `workingDir`, `ambient`, `lookupEnv` (across `PATH`, `HAEPARI_*`, `TMPDIR`, `HC_SOCKET`, `HC_TERMINAL_SOCKET`, and `herdr.SessionOptions`), `accounts`, `mulgae.Dependencies` observer seams (`environmentInspector`, `providerVersions`, `terminalObserver`), `projectReader`, `lockTransport`, and review-runtime seams with nil-default production fallback; enable `t.Parallel()` on isolated in-process `internal/composition` tests (keeping tests that exercise real adapter process-env discovery or Grok terminal qualification sequential with `t.Setenv`); replace per-test generated fake-ZCode/fake-herdr `go build`s in `test/e2e` with a `sync.Once` parameterized binary installed by copying (`Nlink == 1`); shift non-process CLI/MCP workflow duplicates in process while retaining per-test `buildMulgaeBinary`, all 9 `make test-release` scenarios, and OS process/flock/signal contracts in `test/e2e`; and update affected verification docs. | `TestAmbientContextAccessIsConfined`, `TestContextRefRawAccessIsConfined`, `TestMCPContractProjectionOwnership`, `TestMCPCLIImportOwnership`, `TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces`, in-process `composition` seam parity and `t.Parallel()` `-race` suites, `./test/e2e` `-race` (including `Nlink == 1` companion verification), `make test-release`, and matched before/after timings. |
+| TASK-125 | Planned | Keep `internal/app/reviewrun` unit tests on existing `ownerTestTransport` and socket-wiring integration tests on `haeparifixture`, introduce a `sync.Once` baseline template Git repository cloner (with `git update-index -q --refresh` and excluding index/descriptor-immutability suites) for `internal/entrypoint/mulgae` and `internal/adapters/filesystem`, apply conditional package-shared validator reuse only if post-`TASK-123` measurement warrants it, add an unexported process-probe interval seam in `process.Runner`, and update affected verification docs while preserving `GATE-001`, `GATE-002`, and historical corpus controls. | All 11 `GATE-001` tests, all 19 `GATE-002` tests, and all 8 historical corpus consumer families (inherited `TMPDIR` and symlinked temporary parent) under `-p 1 -race -count=1`, focused owning-package race suites, matched before/after timings, and `git diff --check`. |
+| TASK-126 | Planned | Resolve `DF-037` across `test/e2e` (`live_test.go`, `live_zcode_certification_test.go`, `live_coordination_test.go`) via a shared `prepareLiveScenarioRepositoryRoot` helper combining Haepari coordination setup with unique per-call mode-`0700` scenario roots under `MULGAE_E2E_PROJECT_ROOT` (and `!t.Failed()` cleanup on standalone runs) plus decoded `reason`/`limitations`/`002-extract` failure diagnostics; isolate `TestE2EZCodeIndexRequirementsInheritSessionSettings` onto a minimal 3-line `--stage` fixture built on that shared helper while retaining the unstaged worktree decoy and a non-leaking `--objective`; move the 10 pure-offline `TestLive*` tests and referenced pure helpers/types (keeping `TestLiveReviewCoordinationPreparesAndCleansController` under `live_e2e`) into untagged `test/e2e` unit tests; certify the integrated candidate across offline, release, `readcost`, tagged-vet, and Master-authorized `make test-e2e` gates; update `DF-034`/`DF-037` and canonical docs; and retire the temporary dossier. | `gaori run offline` (`make test-offline`), `gaori run release` (`make test-release`), `-tags readcost` read-setup CPU budget verification (`status <= 200ms`, `runs list <= 600ms`), all 10 build-tag `go vet` matrices, unchanged `CHECKSUMS.sha256`, Master-authorized `gaori run e2e` (`make test-e2e`) with untouched host state and `default` `herdr-core`, Markdown link checks, and `git diff --check`. |
+
+### Epic acceptance
+
+- [ ] Every member Task (`TASK-123` through `TASK-126`) has implementation and
+      verification evidence matching its acceptance criteria, including matched
+      before/after timings and explicit retaining-test mappings for any moved
+      test.
+- [ ] `jsonschema.Validator` preserves fail-closed catalog, SHA-256, Draft
+      2020-12 reference/format, and 118-pair pairing checks at construction,
+      compiles individual schemas safely on demand without context-cancellation
+      poisoning or `-race` hazards, passes full 118-pair compilation in
+      `internal/adapters/jsonschema`, and reduces fixed read-command CPU setup
+      within the 2%-of-one-core observer budget (`DF-034` resolved).
+- [ ] Public `composition.Run` and `captureAmbientContext` keep their exact
+      external signature and process-environment scrubbing while internal
+      `runtimeSeams` enables isolated parallel in-process CLI/MCP workflow
+      verification, and all architecture/ownership/Makefile/release-selector
+      guards (`GATE-001`, `GATE-002`, 8/8 historical corpus, byte-identical
+      goldens, and `CHECKSUMS.sha256`) remain intact.
+- [ ] `DF-037` is resolved: failing live E2E scenarios preserve unique
+      mode-`0700` project and `.mulgae/` directories and log requirement
+      `reason`, `limitations`, and `002-extract` runtime diagnostics; the
+      minimal `--stage` fixture retains its unstaged worktree decoy; the 10
+      pure-offline `TestLive*` helpers run in `make test-unit`; and
+      `TestE2ELiveFamilyCapabilityAndNoSkipContract` plus Master-authorized
+      `make test-e2e` pass with zero host or operator `default` `herdr-core`
+      residue.
+- [ ] The integrated candidate passes `make test-offline`, `make test-release`,
+      the 10-tag `go vet` matrix, `-tags readcost` verification, and
+      Master-authorized `make test-e2e`.
+- [ ] Durable outcomes are promoted to `docs/deferred-feedback/README.md`
+      (`DF-034`, `DF-037`), `docs/implementation-tips/development-verification.md`,
+      `docs/implementation-tips/README.md`, and `CHANGELOG.md`; `Detailed SOT`
+      is replaced with `Canonical Outcomes`; the temporary dossier and its
+      `docs/todo/README.md` entry are retired; and Master explicitly accepts
+      `EPIC-024`.
