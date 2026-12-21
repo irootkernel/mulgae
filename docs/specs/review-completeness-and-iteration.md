@@ -153,9 +153,9 @@ another role's assessment.
 
 | Verdict | Meaning and support |
 |---|---|
-| `met` | The reviewer considers all criteria satisfied in the available scope, with verified implementation/support evidence and stated limitations. |
-| `partially_met` | Some criteria have support and others are missing or contradicted; identify both. |
-| `unmet` | The reviewer identifies a missing or contradictory obligation with evidence or a stated examined scope and its limitations. |
+| `met` | Selected source with due verified implementation/support evidence observably satisfies the stated requirement and its acceptance criteria (with honest limitations stated); do not downgrade `met` to `partially_met` over unmandated stylistic preferences, optional future hardening, or out-of-scope improvements. |
+| `partially_met` | Some stated criteria are satisfied with verified evidence while another stated criterion is missing or contradicted; identify both. |
+| `unmet` | The stated requirement is not satisfied or is contradicted, supported by verified evidence or an explicit examined scope and its limitations. |
 | `unverified` | No admissible answer or sufficient evidence is available; retain an explicit reason. |
 
 A requirement quoting itself cannot establish `met`. Mulgae verifies evidence

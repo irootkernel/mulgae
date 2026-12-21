@@ -77,6 +77,12 @@ This file records concise shipped outcomes and the planned next stable release.
   covers the agent awaiting its own review, and a separate observer cadence is
   documented.
 - No child process inherits `AQUARIUM_CONTEXT`.
+- Calibrate live-review severities so `high` and above require established functional,
+  security/privacy, data-loss, or contract failures, reducing `ci.fail_on_severity` noise.
+- Bound change-target supporting reads proportionally, tighten role guides, and define
+  `met` vs. `partially_met`/`unmet` requirement verdicts without wire-schema changes.
+- Reject `--resume-run` against pre-calibration partial runs with `resume_policy_changed`
+  because selective-recovery policy binds trusted prompt digests.
 
 ### Fixed
 

@@ -129,6 +129,20 @@ and native provider permission policies remain uncompacted and byte-exact, and
 structured extraction continues to use compact `review:live-extract-target` v1
 metadata without `reads` or `supporting_reads`.
 
+Live-review prompts apply one calibrated severity scale across primary Markdown
+and optional direct-JSON output: `high`, `critical`, and `blocker` are reserved
+strictly for established functional failure, security or privacy exposure, data
+loss or corruption, or broken public or persisted contracts rather than
+unmandated defensive hardening, stylistic preference, or static reachability
+uncertainty. Concrete static-uncertainty mechanisms are calibrated to lower
+severity and confidence (`low` or `medium` as appropriate), and mechanism-free
+speculation is omitted. On change targets (`stage`, `commit`, `diff`),
+reviewers start from the changed `candidates` entries in `reads` and expand
+`supporting_reads` only as needed to verify plausible affected callers,
+contracts, types, or tests, stopping once the intended change and concrete
+regression risks are established rather than exhaustively traversing unrelated
+files.
+
 Guard admission inspects credential and writable-root file metadata through
 directory descriptors, without following symlinks or reading file contents.
 Regular files with existing hardlink aliases fail admission. Links outside the

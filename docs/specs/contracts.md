@@ -147,9 +147,19 @@ project binding, the effective policy for the original ordered roster, input
 digests and the source comparison basis. Each execution records its admitted
 limits and the effective model and effort when the adapter can verify them.
 The policy records requested settings even when a role fails qualification
-before its first attempt. Objective and artist contents stay outside recovery
-metadata. The requirements identity points to the existing verified input
-bytes. Redacted exports omit private recovery support.
+before its first attempt. The effective policy also binds the exact digests of
+the bound trusted embedded prompt layers for each scheduled role and purpose
+(including `live-review/common.v1.txt`,
+`root-review/output-provider-review-wire.v1.txt`,
+`root-review/repair-provider-review.v1.txt`,
+`root-review/extract-provider-review.v1.txt`, role guides from
+`assets/roles.yaml`, and—when requirements are assigned to a role—
+`live-review/requirements.v1.txt`), so updating any bound layer's bytes causes
+`--resume-run` (and MCP `resume_run_id`) against pre-change partial runs to
+fail closed with `resume_policy_changed`. Objective
+and artist contents stay outside recovery metadata. The requirements identity
+points to the existing verified input bytes. Redacted exports omit private
+recovery support.
 
 The manifest and final carry bound ordinary review results while the recovery
 descriptor remains a private input to eligibility. Publication verifies
@@ -525,6 +535,18 @@ Historical composites without copied evidence retain explicit unavailability.
 Schema validation is necessary but not sufficient. Services also enforce
 trusted field ownership, identity relationships, state transitions, path
 locality, evidence freshness, and publication cardinality.
+
+Embedded live-review prompts (`live-review/common.v1.txt` and
+`root-review/output-provider-review-wire.v1.txt`) calibrate finding severity
+and read-plan traversal without changing any schema version or wire contract:
+both primary Markdown and optional direct-JSON output reserve `high`,
+`critical`, and `blocker` strictly for established functional failure, security
+or privacy exposure, data loss or corruption, or broken public or persisted
+contracts (calibrating concrete static-uncertainty mechanisms to `low` or
+`medium` and omitting mechanism-free speculation), and change targets
+(`stage`, `commit`, `diff`) expand `supporting_reads` proportionally from
+changed `candidates` entries in `reads` rather than exhaustively traversing
+unrelated files.
 
 ## Self-contained composite support
 
@@ -2143,7 +2165,15 @@ support fails closed; an intact old artifact without support remains unavailable
 Provider wire v2 names output v3 and carries an optional
 `mulgae-provider-requirements.v1` section. The provider prompt asks primary
 Markdown reports to record text citations as inline JSON evidence items so
-extraction can preserve the selected source's line endings. Validation separates
+extraction can preserve the selected source's line endings. Without changing
+any wire schema, the prompt also defines explicit verdict rules: `met` applies
+when the selected source with due verified evidence observably satisfies the
+stated requirement and its acceptance criteria (not downgraded to
+`partially_met` over unmandated stylistic preferences, optional future
+hardening, or out-of-scope improvements), `partially_met` applies when some
+stated criteria are satisfied with verified evidence while another stated
+criterion is missing or contradicted, and `unmet` applies when the stated
+requirement is not satisfied or is contradicted. Validation separates
 unbounded assessment prose from bounded finding structure, verifies claims on
 the selected source side while its lease is open, and retains verifier-owned content.
 Complete accepted sections form the trusted in-memory normalized v3 value and
