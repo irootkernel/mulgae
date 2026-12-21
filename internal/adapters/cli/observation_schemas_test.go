@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -31,7 +29,8 @@ func observationSchemaJSON(t *testing.T, stem string) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, raw, err := builtin.NewCatalog().Read(context.Background(), id)
+	catalog, _ := mustSharedCLITestAssets(t)
+	_, raw, err := catalog.Read(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,17 +391,14 @@ func TestObservationRemoteAllowlist(t *testing.T) {
 // TestObservationSchemaSemantics accepts each example and rejects the
 // documents the observation contract excludes.
 func TestObservationSchemaSemantics(t *testing.T) {
-	validator, err := jsonschema.New(context.Background(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog, validator := mustSharedCLITestAssets(t)
 	example := func(t *testing.T, stem string) map[string]any {
 		t.Helper()
 		id, err := ports.ParseAssetID("example:" + stem + ".v1.valid.json")
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, raw, err := builtin.NewCatalog().Read(context.Background(), id)
+		_, raw, err := catalog.Read(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
 		}

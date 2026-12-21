@@ -9,7 +9,6 @@ import (
 	"image"
 	"image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -24,7 +23,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/validation"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -76,20 +74,13 @@ var liveCompositeFixtureVersions = []struct {
 func newLiveCompositeStoreFixtureVersion(t *testing.T, refs *domain.ConstrainedContextRefs) liveCompositeStoreFixture {
 	t.Helper()
 	ctx := t.Context()
-	schema, err := jsonschema.New(ctx, builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	project := mustRoot(t, privateTempRoot(t))
+	catalog, schema := mustSharedFilesystemTestAssets(t)
+	project := mustRoot(t, cloneFilesystemUnbornGitRepo(t))
 	storePath := filepath.Join(project.String(), ".mulgae")
 	if err := os.Mkdir(storePath, 0700); err != nil {
 		t.Fatal(err)
 	}
 	root := mustRoot(t, storePath)
-	command := exec.CommandContext(ctx, "git", "init", "-q", project.String())
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("initialize live source: %v (%s)", err, output)
-	}
 	makePNG := func(size int) []byte {
 		t.Helper()
 		var data bytes.Buffer
@@ -114,7 +105,7 @@ func newLiveCompositeStoreFixtureVersion(t *testing.T, refs *domain.ConstrainedC
 		t.Fatal(err)
 	}
 	policyAsset, _ := ports.ParseAssetID("example:selective-recovery.v1.valid.json")
-	_, raw, err := builtin.NewCatalog().Read(ctx, policyAsset)
+	_, raw, err := catalog.Read(ctx, policyAsset)
 	if err != nil {
 		t.Fatal(err)
 	}

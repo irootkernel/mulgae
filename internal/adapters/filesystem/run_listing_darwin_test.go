@@ -20,7 +20,6 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/testsupport/historical"
@@ -237,10 +236,7 @@ func TestRunListingCandidatePresent(t *testing.T) {
 
 func listingSchemaStore(t *testing.T) (*PublicationStore, *jsonschema.Validator) {
 	t.Helper()
-	schema, err := jsonschema.New(t.Context(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, schema := mustSharedFilesystemTestAssets(t)
 	store, err := NewPublicationStore(schema, publicationStoreTestClock{}, publicationStoreTestIDs{}, NewSecureWriter())
 	if err != nil {
 		t.Fatal(err)

@@ -13,21 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	"github.com/irootkernel/mulgae/internal/app/clean"
 	"github.com/irootkernel/mulgae/internal/app/publication"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 func TestOrdinaryV5VersionPairsAtStoreAndCleanBoundaries(t *testing.T) {
 	ctx := t.Context()
-	catalog := builtin.NewCatalog()
-	validator, err := jsonschema.New(ctx, catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog, validator := mustSharedFilesystemTestAssets(t)
 	readExample := func(t *testing.T, name, version string) map[string]any {
 		t.Helper()
 		id, err := ports.ParseAssetID("example:" + name + "." + version + ".valid.json")

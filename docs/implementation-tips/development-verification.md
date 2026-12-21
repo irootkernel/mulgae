@@ -115,8 +115,9 @@ without capturing caller context, backed by concurrency-safe `ecmaRegexp`
 (`*regexp2.Regexp`) engines with no mutable validation state on the compiled
 schema graph. The same package-scoped `sync.Once` fixture reuse applies across
 `internal/app/publication`, `internal/composition`, `internal/app/recovery`,
-`internal/app/query`, `internal/app/reviewrun`, and
-`internal/adapters/jsonschema` (`pairs_test.go`).
+`internal/app/query`, `internal/app/reviewrun`,
+`internal/adapters/jsonschema` (`pairs_test.go`), `internal/adapters/filesystem`,
+and `internal/adapters/cli`.
 
 A shared initializer must use `context.Background()` and return its value or
 error without retaining a caller's `*testing.T`, cancelled context, temporary
@@ -325,9 +326,18 @@ retired in `v0.1.28`).
 
 ## Known limits
 
-- **Per-subtest Git repository creation**: the focused CLI selection still runs
-  `git init` and `git commit` subprocesses per subtest to establish real Git
-  repositories.
+- **Per-subtest Git repository creation**: `internal/entrypoint/mulgae` and
+  `internal/adapters/filesystem` now clone static baseline Git repositories from
+  package-scoped `sync.Once` templates (built with `context.Background()` and no
+  `*testing.T` capture per `DF-029`, cleaned up by `TestMain`) into canonical
+  `filepath.EvalSymlinks(t.TempDir())` roots and run
+  `git update-index -q --refresh` so cached index stat metadata (`ino`/`mtime`)
+  matches the copied files. Explicit exclusions still initialize fresh Git
+  repositories directly: `internal/adapters/gittarget`, tests asserting
+  workspace/index byte or inode immutability, unborn checkout locality tests
+  (`TestApplicationDoctorAcceptsVerifiedUnbornCheckout`,
+  `TestApplicationHelpRemainsRepositoryIndependent`), and `DF-011`
+  descriptor-stability controls.
 - **Per-fixture binary linking and out-of-scope fakes**: shared compiler caches
   (`GOCACHE`) reuse compiled packages and `test/e2e` compiles its static
   parameterized fake `herdr-zcode` and `hc` binaries once per test binary

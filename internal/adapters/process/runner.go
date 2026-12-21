@@ -15,8 +15,23 @@ import (
 
 // Runner executes direct process requests with an injected observation clock.
 type Runner struct {
-	clock   ports.Clock
-	spooler ports.ContentSpooler
+	clock         ports.Clock
+	spooler       ports.ContentSpooler
+	probeInterval time.Duration
+}
+
+func (runner *Runner) effectiveProbeInterval() time.Duration {
+	if runner != nil && runner.probeInterval > 0 {
+		return runner.probeInterval
+	}
+	return processGroupProbeInterval
+}
+
+func normalizeProbeInterval(interval time.Duration) time.Duration {
+	if interval <= 0 {
+		return processGroupProbeInterval
+	}
+	return interval
 }
 
 var _ ports.ProcessRunner = (*Runner)(nil)

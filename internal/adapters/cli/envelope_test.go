@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -512,12 +513,42 @@ const runsSemanticDocument = `{
   }
 }`
 
-func runsSemanticValidator(t *testing.T) (*jsonschema.Validator, ports.AssetID) {
+var (
+	sharedCLITestAssetsOnce sync.Once
+	sharedCLITestCatalog    *builtin.Catalog
+	sharedCLITestValidator  *jsonschema.Validator
+	sharedCLITestAssetsErr  error
+)
+
+// sharedCLITestAssets initializes one package-shared default embedded Catalog
+// and catalog-verified JSON Schema Validator using context.Background() without
+// retaining any caller *testing.T (DF-029).
+func sharedCLITestAssets() (*builtin.Catalog, *jsonschema.Validator, error) {
+	sharedCLITestAssetsOnce.Do(func() {
+		catalog := builtin.NewCatalog()
+		validator, err := jsonschema.New(context.Background(), catalog)
+		if err != nil {
+			sharedCLITestAssetsErr = err
+			return
+		}
+		sharedCLITestCatalog = catalog
+		sharedCLITestValidator = validator
+	})
+	return sharedCLITestCatalog, sharedCLITestValidator, sharedCLITestAssetsErr
+}
+
+func mustSharedCLITestAssets(t *testing.T) (*builtin.Catalog, *jsonschema.Validator) {
 	t.Helper()
-	validator, err := jsonschema.New(context.Background(), builtin.NewCatalog())
+	catalog, validator, err := sharedCLITestAssets()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return catalog, validator
+}
+
+func runsSemanticValidator(t *testing.T) (*jsonschema.Validator, ports.AssetID) {
+	t.Helper()
+	_, validator := mustSharedCLITestAssets(t)
 	schemaID, err := ports.ParseAssetID(commandResultContractURI)
 	if err != nil {
 		t.Fatal(err)

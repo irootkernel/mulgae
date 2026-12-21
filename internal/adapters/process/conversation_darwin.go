@@ -136,7 +136,7 @@ func (runner *Runner) Converse(ctx context.Context, request ports.ProcessRequest
 	}
 	if launchDirectory != nil {
 		if err := launchDirectory.Close(); err != nil {
-			cleanupErr := cleanupStartedChild(child, child.Process.Pid, stdinWriter, stdoutWriter, stderrWriter)
+			cleanupErr := cleanupStartedChild(child, child.Process.Pid, runner.effectiveProbeInterval(), stdinWriter, stdoutWriter, stderrWriter)
 			cleanupCause := domain.RuntimeDiagnosticCause("")
 			if cleanupErr != nil {
 				cleanupCause = domain.DiagnosticCauseProcessGroupCleanupFailed
@@ -147,7 +147,7 @@ func (runner *Runner) Converse(ctx context.Context, request ports.ProcessRequest
 	}
 	processGroupID, err := captureProcessGroup(child.Process.Pid)
 	if err != nil {
-		cleanupErr := cleanupStartedChild(child, child.Process.Pid, stdinWriter)
+		cleanupErr := cleanupStartedChild(child, child.Process.Pid, runner.effectiveProbeInterval(), stdinWriter)
 		cleanupCause := domain.RuntimeDiagnosticCause("")
 		if cleanupErr != nil {
 			cleanupCause = domain.DiagnosticCauseProcessGroupCleanupFailed
@@ -156,7 +156,7 @@ func (runner *Runner) Converse(ctx context.Context, request ports.ProcessRequest
 			fmt.Errorf("process runner: capture child process group: %w", errors.Join(err, cleanupErr)))
 	}
 	if err := errors.Join(stdoutWriter.Close(), stderrWriter.Close()); err != nil {
-		cleanupErr := cleanupStartedChild(child, processGroupID, stdinWriter)
+		cleanupErr := cleanupStartedChild(child, processGroupID, runner.effectiveProbeInterval(), stdinWriter)
 		cleanupCause := domain.RuntimeDiagnosticCause("")
 		if cleanupErr != nil {
 			cleanupCause = domain.DiagnosticCauseProcessGroupCleanupFailed
@@ -358,7 +358,7 @@ func (runner *Runner) Converse(ctx context.Context, request ports.ProcessRequest
 		if absenceDeadline.IsZero() {
 			absenceDeadline = time.Now().Add(processGroupTeardownTimeout)
 		}
-		if err := verifyProcessGroupAbsent(processGroupID, absenceDeadline); err != nil {
+		if err := verifyProcessGroupAbsent(processGroupID, absenceDeadline, runner.effectiveProbeInterval()); err != nil {
 			teardownErr = errors.Join(teardownErr, err)
 		}
 	}

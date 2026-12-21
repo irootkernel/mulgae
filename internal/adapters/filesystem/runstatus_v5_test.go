@@ -11,8 +11,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -75,10 +73,7 @@ func TestRunStatusV5ReadersDecodeAdmission(t *testing.T) {
 		seventeen[index] = fmt.Sprintf("aq:test:ref:%d", index+1)
 	}
 	null := json.RawMessage("null")
-	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, validator := mustSharedFilesystemTestAssets(t)
 	schemaID, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json")
 	if err != nil {
 		t.Fatal(err)

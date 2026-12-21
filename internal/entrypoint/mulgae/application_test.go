@@ -5017,17 +5017,7 @@ func newFoundationFixtureWithWriter(t *testing.T, secureWriter ports.SecureFileW
 
 func testAnchoredRoot(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	root = filepath.Clean(root)
-	if _, err := ports.NewAnchoredRoot(root); err != nil {
-		t.Fatal(err)
-	}
-	runFoundationGit(t, root, "init", "-q")
-	runFoundationGit(t, root, "-c", "user.name=Mulgae Test", "-c", "user.email=mulgae@example.test", "commit", "--allow-empty", "-q", "-m", "initial")
-	return root
+	return cloneCommittedBaselineGitRepo(t)
 }
 
 func assertFoundationEnvelope(t *testing.T, fixture foundationFixture, result Result, wantExit app.ExitCode) {

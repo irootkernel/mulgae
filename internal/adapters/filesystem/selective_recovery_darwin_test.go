@@ -14,13 +14,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/publication"
 	"github.com/irootkernel/mulgae/internal/app/validation"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -28,10 +26,7 @@ import (
 func ordinaryRecoveryStoreFixture(t *testing.T) publicationStoreTestFixture {
 	t.Helper()
 	fixture := newPublicationStoreFixture(t)
-	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, validator := mustSharedFilesystemTestAssets(t)
 	fixture.store.validator = validator
 	bindOrdinaryRecoveryFixture(t, &fixture, "")
 	return fixture
@@ -48,10 +43,7 @@ func canonicalV6StoreFixture(t *testing.T) publicationStoreTestFixture {
 func canonicalOrdinaryStoreFixture(t *testing.T, refs *domain.ConstrainedContextRefs) publicationStoreTestFixture {
 	t.Helper()
 	fixture := newPublicationStoreFixture(t)
-	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, validator := mustSharedFilesystemTestAssets(t)
 	fixture.store.validator = validator
 	selector, err := ports.NewLiveSourceSelector(domain.LiveSourceStage, "")
 	if err != nil {
@@ -108,7 +100,8 @@ func bindOrdinaryRecoveryFixture(t *testing.T, fixture *publicationStoreTestFixt
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, raw, err := builtin.NewCatalog().Read(t.Context(), id)
+		catalog, _ := mustSharedFilesystemTestAssets(t)
+		_, raw, err := catalog.Read(t.Context(), id)
 		if err != nil {
 			t.Fatal(err)
 		}

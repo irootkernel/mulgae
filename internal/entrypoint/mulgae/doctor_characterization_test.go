@@ -217,11 +217,7 @@ func (reader *doctorBeforeReader) Revalidate(_ context.Context, _ ports.ConfigLo
 func newDoctorBeforeFixture(t *testing.T, families string) *doctorBeforeFixture {
 	t.Helper()
 	base := newFoundationFixtureWithWriter(t, newConfigFaultWriter())
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	runFoundationGit(t, root, "init", "-q")
+	root := cloneUnbornBaselineGitRepo(t)
 	spy := &doctorBeforeSpy{appVersion: "4.0.0", versionState: ports.ProviderVersionObserved, version: "1.0.89"}
 	reader := &doctorBeforeReader{TrustedProjectReader: base.application.projectReader, spy: spy}
 	base.application.inspector, base.application.versionObserver, base.application.projectReader = spy, spy, reader

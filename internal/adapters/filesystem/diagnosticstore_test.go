@@ -17,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
-	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -973,10 +971,7 @@ func TestQualificationDiagnosticStreamsUsePrivateScannerAndSeparatePaths(t *test
 func TestRuntimeDiagnosticRunStatusV5SchemaConformance(t *testing.T) {
 	fixture := newDiagnosticStoreFixture(t)
 	sessionID, runID := fixture.request.SessionID(), fixture.request.RunID()
-	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, validator := mustSharedFilesystemTestAssets(t)
 	id, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json")
 	if err != nil {
 		t.Fatal(err)
@@ -1144,10 +1139,7 @@ func TestDiagnosticV4RejectsMalformedRoleFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, validator := mustSharedFilesystemTestAssets(t)
 	schema, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json")
 	if err != nil {
 		t.Fatal(err)

@@ -636,7 +636,7 @@ func TestRunnerPostOutputReservesTimeAfterEscalation(t *testing.T) {
 			groupPath := filepath.Join(t.TempDir(), "process-group")
 			request, identity := newPostOutputProviderHelperRequest(t, t.TempDir(),
 				"post-output-resistant", []string{groupPath}, 5*time.Second, 1024,
-				100*time.Millisecond, time.Second)
+				50*time.Millisecond, time.Second)
 			if spooled {
 				var err error
 				request, err = ports.NewSpooledStdoutProcessRequest(request)
@@ -675,7 +675,7 @@ func TestRunnerPostOutputConsumesCancellationExactlyOnceAndCompletesTeardown(t *
 	packetBytes := bytes.Repeat([]byte("p"), 512*1024)
 	request, identity := newPostOutputProviderHelperRequestWithPacket(t, t.TempDir(),
 		"post-output-resistant", []string{groupPath}, packetBytes,
-		5*time.Second, 100*time.Millisecond, 800*time.Millisecond)
+		5*time.Second, 50*time.Millisecond, 800*time.Millisecond)
 
 	originalSignal := signalProcessGroup
 	termReached := make(chan struct{})
@@ -735,8 +735,8 @@ func TestRunnerPostOutputConsumesCancellationExactlyOnceAndCompletesTeardown(t *
 
 func TestRunnerBoundedPostOutputLifecycle(t *testing.T) {
 	const (
-		stabilityGrace   = 100 * time.Millisecond
-		terminationGrace = 100 * time.Millisecond
+		stabilityGrace   = 50 * time.Millisecond
+		terminationGrace = 50 * time.Millisecond
 		timeout          = 1500 * time.Millisecond
 	)
 	for _, test := range []struct {
@@ -1366,7 +1366,7 @@ func TestRunnerReapsLeaderExitedDescendantsForEveryTerminalSignal(t *testing.T) 
 		{
 			name:        "timeout",
 			mode:        "silent",
-			timeout:     time.Second,
+			timeout:     400 * time.Millisecond,
 			maxStdout:   1024,
 			termination: ports.ProcessTerminationTimedOut,
 		},
@@ -1679,7 +1679,12 @@ func TestKillProcessGroupEPERMRequiresProvenZombieOnlyMembership(t *testing.T) {
 			probeProcessGroup = func(int) (processGroupMembership, error) {
 				return test.membership, nil
 			}
-			err := killProcessGroup(987654)
+			var err error
+			if test.membership.liveMembers > 0 {
+				err = killProcessGroupBefore(987654, time.Now().Add(40*time.Millisecond), 2*time.Millisecond)
+			} else {
+				err = killProcessGroup(987654)
+			}
 			if test.wantOK {
 				if err != nil {
 					t.Fatal(err)
@@ -1747,12 +1752,92 @@ func TestRunnerRejectsClockRegression(t *testing.T) {
 	}
 }
 
+func TestRunnerProbeIntervalDefaultsAndThreadsIntoHelpers(t *testing.T) {
+	defaultRunner, err := NewRunner(&runnerTestClock{times: []time.Time{time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultRunner.effectiveProbeInterval(); got != processGroupProbeInterval {
+		t.Fatalf("default effectiveProbeInterval() = %s, want %s", got, processGroupProbeInterval)
+	}
+	defaultRunner.probeInterval = -time.Millisecond
+	if got := defaultRunner.effectiveProbeInterval(); got != processGroupProbeInterval {
+		t.Fatalf("negative effectiveProbeInterval() = %s, want %s", got, processGroupProbeInterval)
+	}
+	defaultRunner.probeInterval = 2 * time.Millisecond
+	if got := defaultRunner.effectiveProbeInterval(); got != 2*time.Millisecond {
+		t.Fatalf("custom effectiveProbeInterval() = %s, want 2ms", got)
+	}
+	if got := normalizeProbeInterval(0); got != processGroupProbeInterval {
+		t.Fatalf("normalizeProbeInterval(0) = %s, want %s", got, processGroupProbeInterval)
+	}
+	if got := normalizeProbeInterval(2 * time.Millisecond); got != 2*time.Millisecond {
+		t.Fatalf("normalizeProbeInterval(2ms) = %s, want 2ms", got)
+	}
+
+	originalProbe := probeProcessGroup
+	t.Cleanup(func() {
+		probeProcessGroup = originalProbe
+	})
+
+	for _, test := range []struct {
+		name string
+		call func(deadline time.Time, interval time.Duration) error
+		done processGroupMembership
+	}{
+		{
+			name: "verifyProcessGroupZombieOnlyBefore",
+			call: func(deadline time.Time, interval time.Duration) error {
+				return verifyProcessGroupZombieOnlyBefore(987654, deadline, interval)
+			},
+			done: processGroupMembership{zombieMembers: 1},
+		},
+		{
+			name: "verifyProcessGroupTerminatedBefore",
+			call: func(deadline time.Time, interval time.Duration) error {
+				return verifyProcessGroupTerminatedBefore(987654, deadline, interval)
+			},
+			done: processGroupMembership{zombieMembers: 1},
+		},
+		{
+			name: "verifyProcessGroupAbsent",
+			call: func(deadline time.Time, interval time.Duration) error {
+				return verifyProcessGroupAbsent(987654, deadline, interval)
+			},
+			done: processGroupMembership{},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			probes := 0
+			probeProcessGroup = func(int) (processGroupMembership, error) {
+				probes++
+				if probes < 3 {
+					return processGroupMembership{liveMembers: 1}, nil
+				}
+				return test.done, nil
+			}
+			start := time.Now()
+			if err := test.call(time.Now().Add(processGroupTeardownTimeout), 40*time.Millisecond); err != nil {
+				t.Fatalf("%s error = %v", test.name, err)
+			}
+			elapsed := time.Since(start)
+			if probes != 3 {
+				t.Fatalf("%s probes = %d, want 3", test.name, probes)
+			}
+			if elapsed < 60*time.Millisecond {
+				t.Fatalf("%s elapsed = %s with 40ms probeInterval (2 sleeps), want >= 60ms (proving interval was not ignored for 10ms default)", test.name, elapsed)
+			}
+		})
+	}
+}
+
 func newTestRunner(t *testing.T) *Runner {
 	t.Helper()
 	runner, err := NewRunner(&runnerTestClock{times: []time.Time{time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	runner.probeInterval = 2 * time.Millisecond
 	return runner
 }
 func newStartFailureRequest(t *testing.T, executable, workingDirectory string) ports.ProcessRequest {
@@ -2379,7 +2464,7 @@ func waitForFile(path string, timeout time.Duration) ([]byte, error) {
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("timed out waiting for %s", path)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 
@@ -2396,7 +2481,7 @@ func waitForProcessGroupLeaderZombie(processGroupID int, timeout time.Duration) 
 		if time.Now().After(deadline) {
 			return false
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 
@@ -2996,7 +3081,7 @@ func waitForHelperRelease(path string) bool {
 		if time.Now().After(deadline) {
 			return false
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 

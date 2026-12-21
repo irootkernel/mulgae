@@ -334,7 +334,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 	}
 	if launchDirectory != nil {
 		if err := launchDirectory.Close(); err != nil {
-			cleanupErr := cleanupStartedChild(child, child.Process.Pid, stdinWriter, stdoutWriter, stderrWriter)
+			cleanupErr := cleanupStartedChild(child, child.Process.Pid, runner.effectiveProbeInterval(), stdinWriter, stdoutWriter, stderrWriter)
 			cleanupCause := domain.RuntimeDiagnosticCause("")
 			if cleanupErr != nil {
 				cleanupCause = domain.DiagnosticCauseProcessGroupCleanupFailed
@@ -346,7 +346,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 
 	processGroupID, err := captureProcessGroup(child.Process.Pid)
 	if err != nil {
-		cleanupErr := cleanupStartedChild(child, child.Process.Pid, stdinWriter, stdoutWriter, stderrWriter)
+		cleanupErr := cleanupStartedChild(child, child.Process.Pid, runner.effectiveProbeInterval(), stdinWriter, stdoutWriter, stderrWriter)
 		cleanupCause := domain.RuntimeDiagnosticCause("")
 		if cleanupErr != nil {
 			cleanupCause = domain.DiagnosticCauseProcessGroupCleanupFailed
@@ -355,7 +355,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 			fmt.Errorf("process runner: capture child process group: %w", errors.Join(err, cleanupErr)))
 	}
 	if err := errors.Join(stdoutWriter.Close(), stderrWriter.Close()); err != nil {
-		cleanupErr := cleanupStartedChild(child, processGroupID, stdinWriter)
+		cleanupErr := cleanupStartedChild(child, processGroupID, runner.effectiveProbeInterval(), stdinWriter)
 		cleanupCause := domain.RuntimeDiagnosticCause("")
 		if cleanupErr != nil {
 			cleanupCause = domain.DiagnosticCauseProcessGroupCleanupFailed
@@ -390,7 +390,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 
 	waitResult := make(chan error, 1)
 
-	processGroupTicker := time.NewTicker(processGroupProbeInterval)
+	processGroupTicker := time.NewTicker(runner.effectiveProbeInterval())
 	defer processGroupTicker.Stop()
 
 	var (
@@ -548,11 +548,11 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 	}
 	snapshotTerminalFacts(ctx, timer, &signals)
 	if tearingDown {
-		if err := verifyProcessGroupAbsent(processGroupID, teardownDeadline); err != nil {
+		if err := verifyProcessGroupAbsent(processGroupID, teardownDeadline, runner.effectiveProbeInterval()); err != nil {
 			closeContentArtifact(stdoutArtifact)
 			return processExecutionFailure(domain.DiagnosticCauseProcessGroupCleanupFailed, "", processStdoutBytes(request, &stdout, &stdoutPreview), stderr.bytes, err)
 		}
-	} else if err := verifyProcessGroupAbsentAfterNaturalCompletion(processGroupID); err != nil {
+	} else if err := verifyProcessGroupAbsentAfterNaturalCompletion(processGroupID, runner.effectiveProbeInterval()); err != nil {
 		closeContentArtifact(stdoutArtifact)
 		return processExecutionFailure(domain.DiagnosticCauseProcessGroupCleanupFailed, "", processStdoutBytes(request, &stdout, &stdoutPreview), stderr.bytes, err)
 	}
@@ -1001,9 +1001,9 @@ func (runner *Runner) runBoundedPostOutput(ctx context.Context, outer *time.Time
 	}
 	var absenceErr error
 	if terminalDeadline.IsZero() {
-		absenceErr = verifyProcessGroupAbsentAfterNaturalCompletion(pgid)
+		absenceErr = verifyProcessGroupAbsentAfterNaturalCompletion(pgid, runner.effectiveProbeInterval())
 	} else if !groupAbsent {
-		absenceErr = verifyProcessGroupAbsent(pgid, terminalDeadline)
+		absenceErr = verifyProcessGroupAbsent(pgid, terminalDeadline, runner.effectiveProbeInterval())
 	}
 	if signals.internal != nil || cleanupErr != nil || absenceErr != nil {
 		primary := domain.DiagnosticCauseProviderProcessWaitFailed
@@ -1523,6 +1523,7 @@ func captureProcessGroup(pid int) (int, error) {
 func cleanupStartedChild(
 	child *exec.Cmd,
 	processGroupID int,
+	probeInterval time.Duration,
 	stdinWriter io.WriteCloser,
 	outputWriters ...*os.File,
 ) error {
@@ -1533,7 +1534,7 @@ func cleanupStartedChild(
 	}
 	return errors.Join(
 		errors.Join(closeErrors...),
-		killProcessGroup(processGroupID),
+		killProcessGroupBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout), probeInterval),
 		child.Wait(),
 	)
 }
@@ -1542,10 +1543,10 @@ func cleanupStartedChild(
 // deliberately never consults a leader PID, because that leader may already
 // have exited while descendants retain inherited descriptors.
 func killProcessGroup(processGroupID int) error {
-	return killProcessGroupBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout))
+	return killProcessGroupBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout), processGroupProbeInterval)
 }
 
-func killProcessGroupBefore(processGroupID int, deadline time.Time) error {
+func killProcessGroupBefore(processGroupID int, deadline time.Time, probeInterval time.Duration) error {
 	if processGroupID <= 0 {
 		return fmt.Errorf("process runner: invalid child process group")
 	}
@@ -1558,7 +1559,7 @@ func killProcessGroupBefore(processGroupID int, deadline time.Time) error {
 			return nil
 		}
 		if errors.Is(err, syscall.EPERM) {
-			if verifyErr := verifyProcessGroupZombieOnlyBefore(processGroupID, deadline); verifyErr == nil {
+			if verifyErr := verifyProcessGroupZombieOnlyBefore(processGroupID, deadline, probeInterval); verifyErr == nil {
 				return nil
 			} else {
 				return fmt.Errorf(
@@ -1569,16 +1570,17 @@ func killProcessGroupBefore(processGroupID int, deadline time.Time) error {
 		}
 		return fmt.Errorf("process runner: kill child process group: %w", err)
 	}
-	if err := verifyProcessGroupTerminatedBefore(processGroupID, deadline); err != nil {
+	if err := verifyProcessGroupTerminatedBefore(processGroupID, deadline, probeInterval); err != nil {
 		return err
 	}
 	return nil
 }
 func verifyProcessGroupZombieOnly(processGroupID int) error {
-	return verifyProcessGroupZombieOnlyBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout))
+	return verifyProcessGroupZombieOnlyBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout), processGroupProbeInterval)
 }
 
-func verifyProcessGroupZombieOnlyBefore(processGroupID int, deadline time.Time) error {
+func verifyProcessGroupZombieOnlyBefore(processGroupID int, deadline time.Time, probeInterval time.Duration) error {
+	interval := normalizeProbeInterval(probeInterval)
 	observedMember := false
 	for {
 		membership, err := probeProcessGroup(processGroupID)
@@ -1605,15 +1607,16 @@ func verifyProcessGroupZombieOnlyBefore(processGroupID int, deadline time.Time) 
 				membership.zombieMembers,
 			)
 		}
-		time.Sleep(processGroupProbeInterval)
+		time.Sleep(interval)
 	}
 }
 
 func verifyProcessGroupTerminated(processGroupID int) error {
-	return verifyProcessGroupTerminatedBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout))
+	return verifyProcessGroupTerminatedBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout), processGroupProbeInterval)
 }
 
-func verifyProcessGroupTerminatedBefore(processGroupID int, deadline time.Time) error {
+func verifyProcessGroupTerminatedBefore(processGroupID int, deadline time.Time, probeInterval time.Duration) error {
+	interval := normalizeProbeInterval(probeInterval)
 	for {
 		membership, err := probeProcessGroup(processGroupID)
 		if err != nil {
@@ -1633,18 +1636,19 @@ func verifyProcessGroupTerminatedBefore(processGroupID int, deadline time.Time) 
 				membership.zombieMembers,
 			)
 		}
-		time.Sleep(processGroupProbeInterval)
+		time.Sleep(interval)
 	}
 }
 
-func verifyProcessGroupAbsentAfterNaturalCompletion(processGroupID int) error {
-	return verifyProcessGroupAbsent(processGroupID, time.Now().Add(processGroupTeardownTimeout))
+func verifyProcessGroupAbsentAfterNaturalCompletion(processGroupID int, probeInterval time.Duration) error {
+	return verifyProcessGroupAbsent(processGroupID, time.Now().Add(processGroupTeardownTimeout), probeInterval)
 }
 
-func verifyProcessGroupAbsent(processGroupID int, deadline time.Time) error {
+func verifyProcessGroupAbsent(processGroupID int, deadline time.Time, probeInterval time.Duration) error {
 	if deadline.IsZero() {
 		return errors.New("process runner: missing terminal deadline")
 	}
+	interval := normalizeProbeInterval(probeInterval)
 	for {
 		membership, err := probeProcessGroup(processGroupID)
 		if err != nil {
@@ -1661,7 +1665,7 @@ func verifyProcessGroupAbsent(processGroupID int, deadline time.Time) error {
 				membership.zombieMembers,
 			)
 		}
-		time.Sleep(min(processGroupProbeInterval, time.Until(deadline)))
+		time.Sleep(min(interval, time.Until(deadline)))
 	}
 }
 
