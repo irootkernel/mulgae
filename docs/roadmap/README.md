@@ -42,6 +42,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-020](#epic-020-review-failure-isolation-selective-recovery-and-maintenance) | Completed | Preserve verified results on partial role failure, resume only the missing roles, and simplify review execution and maintenance. |
 | [EPIC-021](#epic-021-cockpit-observation-reads-and-correlation-context) | Completed | Let a local cockpit list and observe reviews through an explicit project root, an additive observation output mode, and recorded context refs, while the existing JSON contract keeps its shape. |
 | [EPIC-022](#epic-022-haepari-lock-attribution) | Completed | Attribute each owned `mulgae-review` lock request to its project, run, and context refs when Haepari advertises `attribution/v1`. |
+| [EPIC-023](#epic-023-live-review-severity-calibration-proportional-supporting-read-bounds-and-requirement-verdict-semantics) | Planned | Calibrate embedded live-review severity thresholds, proportional supporting-read stopping rules, role false-positive bounds, and explicit `met` versus `partially_met` requirement assessment semantics without changing wire schemas or trust boundaries. |
 
 ## Adopted execution order
 
@@ -149,6 +150,13 @@ completed TASK-110 through TASK-116, then TASK-120. With EPIC-021 complete and
 Haepari `v0.1.2` (`ddea3fc`, `haepari:EPIC-011`) officially released with
 `attribution/v1`, EPIC-022 completed TASK-117 through TASK-119 in order under
 D46 whole-Epic ordering. Gul stays read-only toward Mulgae throughout.
+
+EPIC-023 follows completed EPIC-020 and EPIC-022 ahead of the `v0.1.29` release
+gate. Its two Tasks execute in order as TASK-121 and TASK-122 to calibrate
+embedded live-review severity thresholds, proportional supporting-read
+traversal, role false-positive bounds, and explicit `met` versus
+`partially_met` requirement assessment semantics while keeping all JSON wire
+schemas, objective lint rules, and trust boundaries unchanged.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -1779,3 +1787,53 @@ untouched per D52), and release-binary installation, fresh-session `use-mulgae`
 discovery, and `make test-mcp-clients` (MCP consumer surface and
 `skills/use-mulgae` are unchanged in EPIC-022) remain deferred to the separate
 `v0.1.29` release gate.
+
+## EPIC-023: Live-review severity calibration, proportional supporting-read bounds, and requirement verdict semantics
+
+Status: Planned
+
+Target Outcome Owners: [live workspace and Git review](../specs/live-workspace-and-git-review.md),
+[requirements assessment](../specs/review-completeness-and-iteration.md),
+[contracts](../specs/contracts.md), and [CHANGELOG](../../CHANGELOG.md)
+(lightweight two-Task Epic below the dossier threshold).
+
+Depends on completed EPIC-020 and EPIC-022. Because Markdown is the primary
+initial role-report output (`"Markdown is the primary success form"` in
+`internal/builtin/assets/prompts/root-review/output-provider-review-wire.v1.txt`,
+around line 3) and structured extraction forbids changing severities (`"Do not
+invent, add, merge, split, upgrade, downgrade, or reinterpret defects,
+severities, or confidences"` in
+`internal/builtin/assets/prompts/root-review/extract-provider-review.v1.txt`,
+around line 9), live severity and requirement verdicts are fixed during initial
+role-report generation across the live-loaded prompt assets
+(`internal/app/reviewrun/templates.go` and `internal/app/review/live_template.go`).
+
+Goal: calibrate embedded live-review prompts so `high`, `critical`, and
+`blocker` require an established functional failure, security/privacy exposure,
+data loss/corruption, or broken public/persisted contract rather than unmandated
+defensive hardening or static reachability uncertainty; bound proportional
+`supporting_reads` traversal on change targets; refine four over-reporting
+sentences in `assets/roles.yaml` while preserving all existing defect and
+omission checks; and define explicit `met` versus `partially_met` and `unmet`
+verdict semantics in `requirements.v1.txt` without changing any JSON wire
+schema, `LintObjective` rule, recovery authority, or trust boundary.
+
+| Task | Status | Outcome | Verification |
+|---|---|---|---|
+| TASK-121 | Planned | Update `internal/builtin/assets/prompts/live-review/common.v1.txt` (and align `internal/builtin/assets/prompts/root-review/output-provider-review-wire.v1.txt` around `"severity: exactly one of info, low, medium, high, critical, blocker."` at line 17 so Markdown and optional direct-JSON branches apply the identical scale) to define severity thresholds reserving `high` and above for established functional failure, security/privacy exposure, data loss/corruption, or broken public/persisted contracts (calibrating concrete static-uncertainty mechanisms to lower confidence/severity and omitting mechanism-free speculation) and add a proportional `supporting_reads` stopping rule around `"Permitted reads come from both"` (line 6) while preserving `"project-relative"` and `"base, head, worktree, or index"` pinned by `internal/builtin/catalog_test.go`; refine the four broad sentences in `assets/roles.yaml` (`maintainability` around `"Name a design principle only together with"` and `"the specific future change the current structure makes more expensive"` at lines 50 and 56, `documentation` around `"Search the selected source and its supporting context"` at line 88, and `testing` around `"Prioritize behavior the target adds or alters"` and `"Flag existing tests that cannot fail meaningfully."` at lines 105 and 107) so untouched pre-existing helpers/tests and unmandated future refactors are not reported as target defects while concrete regressions and missing required coverage remain reportable; add explicit `met` versus `partially_met` and `unmet` verdict selection rules in `internal/builtin/assets/prompts/live-review/requirements.v1.txt` around `"Verdict is met, partially_met, unmet or unverified."` (line 7) so observable satisfaction of the stated requirement with due evidence selects `met` rather than `partially_met` over unmandated stylistic or future-hardening preferences; and regenerate `internal/builtin/assets/CHECKSUMS.sha256` idempotently twice via `./dev go generate ./internal/app/init && ./dev go generate ./internal/builtin`. | Two consecutive `./dev go generate` runs produce zero diff; focused `-race` tests pass across `./internal/builtin`, `./internal/app/prompt`, `./internal/app/review`, `./internal/app/reviewrun` (verifying both `resume_objective_mismatch` and `resume_policy_changed` guard behavior against partial-coverage parent runs in `resume_preflight.go`), `./internal/roles`, and `./internal/app/roleassets`, alongside `./dev go vet ./...`, `golangci-lint`, `./dev gofmt`, and `git diff --check`. |
+| TASK-122 | Planned | Synchronize [live workspace and Git review](../specs/live-workspace-and-git-review.md), [requirements assessment](../specs/review-completeness-and-iteration.md), [contracts](../specs/contracts.md), and [CHANGELOG](../../CHANGELOG.md) (`v0.1.29 - Unreleased`, noting that the updated trusted prompt digest rejects `--resume-run` across pre-change runs with `resume_policy_changed`), and run deterministic offline and release-fixture verification on the committed candidate without mutating host `~/.local/bin/mulgae` or `~/.mulgae`. | Pass `make test-offline` and `make test-release`, build an isolated `/tmp` candidate binary (`./dev go build -trimpath`) verifying `--preflight` and embedded catalog integrity with zero live-home mutation, verify relative documentation links and release-notes inspection, and pass `git diff --check`. |
+
+### Epic acceptance
+
+- [ ] `TASK-121` updates the embedded live-review severity scale, proportional
+      `supporting_reads` traversal bound, four `assets/roles.yaml` over-reporting
+      sentences, and `requirements.v1.txt` `met` versus `partially_met` verdict
+      semantics while preserving all wire schemas, `LintObjective` rules, and
+      `catalog_test.go` invariants, with double-idempotent `CHECKSUMS.sha256`
+      generation.
+- [ ] `TASK-122` reconciles canonical specifications and `CHANGELOG.md`
+      (`v0.1.29 - Unreleased`, including the `resume_policy_changed` boundary on
+      pre-change runs) and passes `make test-offline`, `make test-release`, and
+      isolated `/tmp` candidate-binary verification without touching host
+      installations (live provider release certification and binary installation
+      remain part of the `v0.1.29` release gate).
