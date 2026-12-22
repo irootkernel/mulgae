@@ -399,10 +399,10 @@ candidate runs `20261221T200837` / `20261221T204630`) against the integrated
 | Check | `EPIC-024` baseline | `EPIC-025` integrated candidate | Delta / notes |
 |---|---:|---:|---|
 | `gaori run offline` (`make test-offline`) | `2,249.4s` (`37.5m`) | `1,843.2s` (`30.7m`, exit `0`) | `-18.1%` (`-406.2s`) |
-| `test-unit` package sum | `648.1s` (`48` pkgs) | `803.2s` (`53` pkgs) | Includes `test/e2e` (`1.419s`, 13 `TestLive*`) and new `binaryfixture` unit controls; likely host load variance |
+| `test-unit` package sum | `648.1s` (`48` pkgs) | `803.2s` (`53` pkgs) | Includes `test/e2e` (`1.419s`, 13 `TestLive*`) and new `binaryfixture` unit controls; host-load variance is an unproven hypothesis |
 | `test-int` package sum | `1,525.0s` (`25.4m`, `9` pkgs) | `948.1s` (`15.8m`, `12` pkgs) | `-37.8%` (`-576.9s`); exact 12 active pkgs (8 internal + 4 `test/integration/*`), `test/e2e` excluded |
 | Offline black-box binary suites (`test/e2e` -> 4 `test/integration/*`) | `1,214.2s` (`20.2m`) | `557.7s` (`9.3m`) | `-54.1%` (`-656.5s`): `releasefixture` `69.079s`, `recovery` `42.039s`, `qualification` `246.332s` (`mulgae=1 fake_grok=1`, 50/50 parallel subtests), `cockpit` `200.253s` |
-| 8 internal integration packages | `310.8s` (`5.2m`) | `390.4s` (`6.5m`) | Unchanged code; likely host load variance and new `-parallel 8` cap |
+| 8 internal integration packages | `310.8s` (`5.2m`) | `390.4s` (`6.5m`) | Unchanged code; host-load variance is an unproven hypothesis |
 | `gaori run release` (`make test-release`) | `166.2s` (`2.8m`) | `68.7s` (`1.1m`, exit `0`) | `-58.7%` (`releasecheck` `2.499s` + `releasefixture` `61.144s`; `61.5s` in `TASK-128`) |
 | `-tags readcost` (`TestReadCostMeasurement`, exit `0`) | `168.9 / 183.1 ms` fixed CPU p50/p95 | `187.6 / 223.5 ms` fixed CPU p50/p95 | Load avg `8.5`–`15.7`; `runs list --limit 20` A `238.8 / 276.8 ms`, B `327.3 / 412.2 ms` (`N ≈ 2,506`, within `600 ms` budget); `DF-034` lazy compilation intact |
 
@@ -426,9 +426,15 @@ Bounded intra-package `t.Parallel()` rules (`-parallel 8` placed after literal
   keeps `"AQUARIUM_"` literals out of non-`_test.go` files (including
   `internal/testsupport/binaryfixture/*.go`, so `withAmbient` stays in
   `*_test.go`).
-- Live-provider gates (`make test-e2e`, `make test-grok`,
-  `make test-mcp-clients`) remain unexecuted under the harness-only `EPIC-015`
-  policy; `-tags haepari_evidence` is compile/vet-verified only.
+- Direct session checks (recorded outside Gaori run artifacts): `-tags readcost`,
+  isolated `GATE-001` (`11/11`), isolated `GATE-002` (`19/19`), historical
+  corpus checks, `make test-vm-driver-compile`, `make test-vm-contract`, and the
+  12x `go vet` matrix.
+- Master subsequently verified a full `make test` pass on 2026-12-22 after
+  fixing a pre-existing `dev` `probe()` timeout livelock (`016a247`).
+  `make test-grok` and `make test-mcp-clients` remain separate
+  release-candidate gates; `-tags haepari_evidence` is compile/vet-verified
+  only.
 
 ## Known limits
 
