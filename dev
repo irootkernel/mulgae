@@ -23,30 +23,40 @@ test -n "$GO_VERSION" && test -n "$PYTHON_VERSION" && test -n "$PRIOR_GO_VERSION
 probe() (
     scratch=$(/usr/bin/mktemp -d /tmp/mulgae-toolchain-probe.XXXXXX) || exit 2
     command_pid= timer_pid=
+    stop_timer() {
+        test -z "$timer_pid" || {
+            # Freeze the timer shell before killing its children so it cannot fork
+            # another sleep or reparent an existing one, then kill and reap it
+            # without invoking bash 3.2 signal traps.
+            kill -STOP "$timer_pid" 2>/dev/null || :
+            /usr/bin/pkill -KILL -P "$timer_pid" 2>/dev/null || :
+            kill -KILL "$timer_pid" 2>/dev/null || :
+            wait "$timer_pid" 2>/dev/null || :
+            timer_pid=
+        }
+    }
     cleanup() {
-        test -z "$command_pid" || kill "$command_pid" 2>/dev/null || :
-        test -z "$timer_pid" || kill "$timer_pid" 2>/dev/null || :
-        test -z "$timer_pid" || wait "$timer_pid" 2>/dev/null || :
+        stop_timer
+        test -z "$command_pid" || {
+            kill -KILL "$command_pid" 2>/dev/null || :
+            wait "$command_pid" 2>/dev/null || :
+            command_pid=
+        }
         /bin/rm -rf "$scratch"
     }
     trap cleanup EXIT
     trap 'exit 2' HUP INT TERM
-    "$@" > "$scratch/out" 2> "$scratch/err" & command_pid=$!
+    "$@" </dev/null > "$scratch/out" 2> "$scratch/err" & command_pid=$!
     (
-        /bin/sleep 10 & sleeper=$!
-        trap 'kill "$sleeper" 2>/dev/null || :; exit' TERM INT HUP
-        wait "$sleeper"
+        /bin/sleep 10
         : > "$scratch/timeout"
         kill -TERM "$command_pid" 2>/dev/null || :
-        /bin/sleep 1 & sleeper=$!
-        wait "$sleeper"
+        /bin/sleep 1
         kill -KILL "$command_pid" 2>/dev/null || :
-    ) & timer_pid=$!
-    status=0; wait "$command_pid" || status=$?
+    ) </dev/null >/dev/null 2>&1 & timer_pid=$!
+    status=0; wait "$command_pid" 2>/dev/null || status=$?
     command_pid=
-    kill "$timer_pid" 2>/dev/null || :
-    wait "$timer_pid" 2>/dev/null || :
-    timer_pid=
+    stop_timer
     test ! -e "$scratch/timeout" || { echo 'toolchain: discovery/version probe timed out' >&2; exit 2; }
     if test "$status" != 0; then cat "$scratch/err" >&2; exit "$status"; fi
     cat "$scratch/out"
