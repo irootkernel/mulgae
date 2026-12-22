@@ -658,7 +658,7 @@ waiting and `context` completing.
 env -u HAEPARI_HOME -u HAEPARI_LOCK_GRANT -u HAEPARI_PARENT_CONTEXT \
   PATH="<isolated haepari dir>:$PATH" \
   ./dev go test -count=1 \
-  -run '^TestIntegrationIsolatedReleaseFixtureObservationMode$' ./test/e2e
+  -run '^TestIntegrationIsolatedReleaseFixtureObservationMode$' ./test/integration/cockpit
 ```
 
 `TestIntegrationObservationCorpus` and `TestIntegrationObservationCursors` in
@@ -669,7 +669,7 @@ historical corpus. The schema drift and allowlist walk tests are in
 ### Context ref tests
 
 Caller refs carry a sentinel token, so a scan can prove where they never
-appear. `TestIntegrationContextRefsBinary` in `test/e2e` drives the built
+appear. `TestIntegrationContextRefsBinary` in `test/integration/cockpit` drives the built
 binary with fake ZCode through the explicit, ambient, and MCP vectors. It
 scans native JSON, human output, stderr, MCP results, and export members for
 the sentinel, compares every read with `AQUARIUM_CONTEXT` unset, valid, and
@@ -1501,7 +1501,7 @@ requires it. No local runtime path or identity becomes canonical evidence.
 
 Deterministic offline integration checks run in `make test-int` through
 `TestIntegrationHaepariLockAttribution` in
-`test/e2e/haepari_lock_attribution_integration_test.go`, alongside unit tests in
+`test/integration/cockpit/haepari_lock_attribution_integration_test.go`, alongside unit tests in
 `internal/domain`, `internal/ports`, `internal/adapters/filesystem`,
 `internal/adapters/haepari`, and `internal/app/reviewrun`. They verify
 capability-gated `context_refs` export on `POST /v1/locks/acquire`,

@@ -14,15 +14,3 @@ func TestMain(m *testing.M) {
 	binaryfixture.CleanupSharedAssets()
 	os.Exit(code)
 }
-
-func ensureFakeZCodeMaster(root string) (string, error) {
-	return binaryfixture.EnsureFakeZCodeMaster(root)
-}
-
-func ensureFakeHerdrCoreMaster(root string) (string, error) {
-	return binaryfixture.EnsureFakeHerdrCoreMaster(root)
-}
-
-func copyExecutableFile(src, dst string) error {
-	return binaryfixture.CopyExecutableFile(src, dst)
-}

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/irootkernel/mulgae/internal/domain"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 type liveE2EEnvironment struct {
@@ -1016,7 +1017,7 @@ func TestLivePrerequisitePathsFailClosed(t *testing.T) {
 }
 
 func TestLiveFixtureCommandEnvironmentCanonicalizesStartupPath(t *testing.T) {
-	root := canonicalTestTempDir(t)
+	root := binaryfixture.CanonicalTestTempDir(t)
 	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
 	for _, path := range []string{first, second} {
 		if err := os.Mkdir(path, 0o700); err != nil {
@@ -1236,7 +1237,7 @@ func TestLiveZCodeLaunchMetadataKeepsScenarioGraph(t *testing.T) {
 func TestLiveGateEvidenceKeepsFailedAttemptWithoutPrivateProse(t *testing.T) {
 	t.Setenv("MULGAE_E2E_FUNCTIONAL_EVIDENCE_DIR", "")
 	recordLiveGateAttempt(t, liveE2EEnvironment{binary: "not-an-executable"}, "disabled", 1, 2, nil, "started", nil, nil)
-	directory := canonicalTestTempDir(t)
+	directory := binaryfixture.CanonicalTestTempDir(t)
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1285,7 +1286,7 @@ func TestLiveScenarioProjectRootAllocation(t *testing.T) {
 	})
 
 	t.Run("preserved_root_sequential_and_sanitized", func(t *testing.T) {
-		root := canonicalTestTempDir(t)
+		root := binaryfixture.CanonicalTestTempDir(t)
 		t.Setenv("MULGAE_E2E_PROJECT_ROOT", root)
 		var first, second string
 		t.Run("child with spaces/and slashes", func(t *testing.T) {
@@ -1364,7 +1365,7 @@ func TestLiveScenarioProjectRootAllocation(t *testing.T) {
 }
 
 func TestLiveFailureDiagnosticsSummarizer(t *testing.T) {
-	project := canonicalTestTempDir(t)
+	project := binaryfixture.CanonicalTestTempDir(t)
 	sessionID := "s_019f5a09-5eec-7001-8001-000000000010"
 	runID := "r_019f5a09-5eec-7001-8001-000000000011"
 	attemptID := "a_019f5a09-5eec-7001-8001-000000000012"

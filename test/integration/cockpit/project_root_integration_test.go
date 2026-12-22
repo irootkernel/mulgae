@@ -1,11 +1,13 @@
 //go:build darwin && arm64
 
-package e2e
+package cockpit
 
 import (
 	"bytes"
 	"regexp"
 	"testing"
+
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 // explicitRootMask hides only the per-invocation request identity and
@@ -23,11 +25,11 @@ func explicitRootReadArguments(run, finding, format string) [][]string {
 	}
 }
 
-func explicitRootSameResult(t *testing.T, label string, want, got binaryResult) {
+func explicitRootSameResult(t *testing.T, label string, want, got binaryfixture.BinaryResult) {
 	t.Helper()
-	if got.exitCode != want.exitCode || !bytes.Equal(got.stderr, want.stderr) ||
-		!bytes.Equal(explicitRootMask.ReplaceAll(got.stdout, []byte(`"$1":""`)), explicitRootMask.ReplaceAll(want.stdout, []byte(`"$1":""`))) {
+	if got.ExitCode != want.ExitCode || !bytes.Equal(got.Stderr, want.Stderr) ||
+		!bytes.Equal(explicitRootMask.ReplaceAll(got.Stdout, []byte(`"$1":""`)), explicitRootMask.ReplaceAll(want.Stdout, []byte(`"$1":""`))) {
 		t.Fatalf("%s differs:\n got exit %d stdout %s stderr %q\nwant exit %d stdout %s stderr %q",
-			label, got.exitCode, got.stdout, got.stderr, want.exitCode, want.stdout, want.stderr)
+			label, got.ExitCode, got.Stdout, got.Stderr, want.ExitCode, want.Stdout, want.Stderr)
 	}
 }

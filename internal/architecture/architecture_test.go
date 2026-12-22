@@ -1324,6 +1324,107 @@ func TestE2ELiveFamilyCapabilityAndNoSkipContract(t *testing.T) {
 	}
 }
 
+func TestE2EHasNoUntaggedOfflineSuites(t *testing.T) {
+	root := repositoryRoot(t)
+	hits, err := e2eUntaggedIntegrationTests(filepath.Join(root, "test", "e2e"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) > 0 {
+		t.Fatalf("test/e2e must not contain untagged TestIntegration* functions (move offline integration tests to test/integration/*): %v", hits)
+	}
+
+	t.Run("rejects-untagged-and-allows-tagged", func(t *testing.T) {
+		dir := t.TempDir()
+		untagged := filepath.Join(dir, "offline_test.go")
+		if err := os.WriteFile(untagged, []byte("//go:build darwin && arm64\n\npackage e2e\n\nimport \"testing\"\n\nfunc TestIntegrationSynthetic(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tagged := filepath.Join(dir, "live_test.go")
+		if err := os.WriteFile(tagged, []byte("//go:build darwin && arm64 && live_e2e\n\npackage e2e\n\nimport \"testing\"\n\nfunc TestIntegrationTagged(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		testdata := filepath.Join(dir, "testdata")
+		if err := os.Mkdir(testdata, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(testdata, "ignored_test.go"), []byte("package ignored\nfunc TestIntegrationIgnored(t *testing.T) {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := e2eUntaggedIntegrationTests(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, []string{"offline_test.go:TestIntegrationSynthetic"}) {
+			t.Fatalf("e2eUntaggedIntegrationTests() = %v, want [offline_test.go:TestIntegrationSynthetic]", got)
+		}
+	})
+}
+
+func e2eUntaggedIntegrationTests(dir string) ([]string, error) {
+	externalTags := []string{"live_e2e", "live_grok", "vm_qualification", "haepari_evidence", "readcost"}
+	var hits []string
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if entry.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		source, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if hasAnyExternalBuildTag(source, externalTags) {
+			return nil
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, source, 0)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil {
+				continue
+			}
+			if strings.HasPrefix(fn.Name.Name, "TestIntegration") {
+				hits = append(hits, filepath.ToSlash(rel)+":"+fn.Name.Name)
+			}
+		}
+		return nil
+	})
+	return hits, err
+}
+
+func hasAnyExternalBuildTag(source []byte, tags []string) bool {
+	for _, line := range strings.Split(string(source), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "package ") {
+			return false
+		}
+		if !strings.HasPrefix(trimmed, "//go:build ") {
+			continue
+		}
+		expr := strings.TrimPrefix(trimmed, "//go:build ")
+		for _, tag := range tags {
+			if regexp.MustCompile(`\b` + regexp.QuoteMeta(tag) + `\b`).MatchString(expr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func repositoryRoot(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
