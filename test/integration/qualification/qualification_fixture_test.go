@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package qualification
 
 import (
 	"archive/zip"
@@ -20,14 +20,10 @@ import (
 	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
-func newQualificationIsolationFixture(t *testing.T, source, binary, zcode, grokProbe, grokReview, grokRole string) (string, []string, string) {
-	t.Helper()
-	return binaryfixture.NewQualificationIsolationFixture(t, source, binary, zcode, grokProbe, grokReview, grokRole)
-}
-
 func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
 	type fixtureCase struct {
 		name, zcodeMode, grokProbe, grokReview, grokRole string
 		partial, stopsBeforeDispatch, hasNoRoleFacts     bool
@@ -75,23 +71,25 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 		)
 	}
 	for _, tc := range cases {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			project, env, log := newQualificationIsolationFixture(t, source, binary, tc.zcodeMode, tc.grokProbe, tc.grokReview, tc.grokRole)
+			t.Parallel()
+			project, env, log := binaryfixture.NewQualificationIsolationFixture(t, source, binary, tc.zcodeMode, tc.grokProbe, tc.grokReview, tc.grokRole)
 			exit := tc.exit
 			if exit == 0 {
 				exit = 4
 			}
-			envelope := loginFixtureCLI(t, binary, project, env, exit, "review", "--workspace", "--roles", "logic,security")
-			if !tc.partial && tc.loginList != "" && !strings.Contains(readReasonMessages(envelope), tc.loginList) {
+			envelope := binaryfixture.LoginFixtureCLI(t, binary, project, env, exit, "review", "--workspace", "--roles", "logic,security")
+			if !tc.partial && tc.loginList != "" && !strings.Contains(binaryfixture.ReadReasonMessages(envelope), tc.loginList) {
 				t.Fatalf("CLI login projection: %#v", envelope)
 			}
-			if tc.cliCode != "" && !hasFixtureReason(envelope, tc.cliCode) {
+			if tc.cliCode != "" && !binaryfixture.HasFixtureReason(envelope, tc.cliCode) {
 				t.Fatalf("CLI legacy projection: %#v", envelope)
 			}
 			if tc.attributedProvider != "" {
 				want := "Provider execution failed at stage provider.execute: role=" + tc.grokRole +
 					" provider=" + tc.attributedProvider + " reason=rate_limit"
-				if !strings.HasPrefix(readReasonMessages(envelope), want) {
+				if !strings.HasPrefix(binaryfixture.ReadReasonMessages(envelope), want) {
 					t.Fatalf("CLI equal-class attribution did not select the reached provider: %#v", envelope)
 				}
 			}
@@ -101,25 +99,25 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 				journal, err := os.ReadFile(log + ".panes")
 				t.Fatalf("peer did not publish: %v; pane journal: %s (%v)", envelope["reasons"], journal, err)
 			}
-			checkQualificationIsolationReadback(t, project, session, run, tc.partial)
-			status := loginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
+			binaryfixture.CheckQualificationIsolationReadback(t, project, session, run, tc.partial)
+			status := binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
 			if tc.stopsBeforeDispatch {
-				requireNoReviewDispatch(t, project, session, run)
+				binaryfixture.RequireNoReviewDispatch(t, project, session, run)
 			}
-			if tc.name == "provider-timeout-prose" && strings.Contains(readReasonMessages(status), "Review attempts 0") {
+			if tc.name == "provider-timeout-prose" && strings.Contains(binaryfixture.ReadReasonMessages(status), "Review attempts 0") {
 				t.Fatalf("provider prose authorized a qualification block: %#v", status)
 			}
 			if !tc.hasNoRoleFacts && (tc.zcodeMode != "exec-login-all" || tc.grokProbe != "") {
-				if !strings.Contains(readReasonMessages(status), "Review attempts 0") {
+				if !strings.Contains(binaryfixture.ReadReasonMessages(status), "Review attempts 0") {
 					t.Fatalf("CLI status omitted qualification reason: %#v", status)
 				}
 			}
 			if tc.partial {
-				checkQualificationCLIReadSurfaces(t, binary, project, env, run, tc.grokRole)
+				binaryfixture.CheckQualificationCLIReadSurfaces(t, binary, project, env, run, tc.grokRole)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			t.Cleanup(cancel)
-			client := startCoordinationMCP(t, ctx, binary, project, env)
+			client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, env)
 			args := map[string]any{"target": map[string]any{"kind": "workspace"}, "roles": []string{"security", "logic"}}
 			checkTerminal := func(terminal map[string]any) {
 				t.Helper()
@@ -148,11 +146,11 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 					}
 					session, run = failure["session_id"].(string), failure["run_id"].(string)
 				}
-				checkQualificationIsolationReadback(t, project, session, run, tc.partial)
+				binaryfixture.CheckQualificationIsolationReadback(t, project, session, run, tc.partial)
 				if tc.stopsBeforeDispatch {
-					requireNoReviewDispatch(t, project, session, run)
+					binaryfixture.RequireNoReviewDispatch(t, project, session, run)
 				}
-				read, err := client.tool("get_run", map[string]any{"run_id": run})
+				read, err := client.Tool("get_run", map[string]any{"run_id": run})
 				if err != nil || read["outcome"] != "success" {
 					t.Fatalf("MCP get_run: %#v %v", read, err)
 				}
@@ -174,7 +172,7 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 						blocked["stage"] != "qualification" || blocked["attempt_count"] != float64(0) {
 						t.Fatalf("unexpected blocked role identity or attempt count: %#v", blocked)
 					}
-					inspection, err := client.tool("inspect_review", map[string]any{"run_id": run})
+					inspection, err := client.Tool("inspect_review", map[string]any{"run_id": run})
 					if err != nil || inspection["outcome"] != "success" {
 						t.Fatalf("MCP inspect_review: %#v %v", inspection, err)
 					}
@@ -183,25 +181,25 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 					}
 				}
 			}
-			foreground, err := client.tool("run_review", args)
+			foreground, err := client.Tool("run_review", args)
 			if err != nil {
 				t.Fatal(err)
 			}
 			checkTerminal(foreground)
-			start, err := client.tool("start_review", args)
+			start, err := client.Tool("start_review", args)
 			if err != nil || start["outcome"] != "success" {
 				t.Fatalf("MCP start: %#v %v", start, err)
 			}
 			id := start["data"].(map[string]any)["invocation_id"]
-			terminal, err := client.tool("await_review", map[string]any{"invocation_id": id})
+			terminal, err := client.Tool("await_review", map[string]any{"invocation_id": id})
 			if err != nil {
 				t.Fatal(err)
 			}
 			checkTerminal(terminal)
 			if tc.zcodeMode == "probe-login-blocked-drain" {
-				requireQualificationDrainBeforeDispatch(t, log)
+				binaryfixture.RequireQualificationDrainBeforeDispatch(t, log)
 			}
-			listed, err := client.tool("list_runs", map[string]any{})
+			listed, err := client.Tool("list_runs", map[string]any{})
 			if err != nil || listed["outcome"] != "success" {
 				t.Fatalf("MCP list_runs: %#v %v", listed, err)
 			}
@@ -209,26 +207,23 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 			if tc.partial && len(runs) != 3 || !tc.partial && len(runs) != 0 {
 				t.Fatalf("MCP listed %d runs, partial=%t", len(runs), tc.partial)
 			}
-			repeated, err := client.tool("await_review", map[string]any{"invocation_id": id})
+			repeated, err := client.Tool("await_review", map[string]any{"invocation_id": id})
 			if err != nil || repeated["outcome"] != terminal["outcome"] ||
 				!reflect.DeepEqual(repeated["data"], terminal["data"]) || !reflect.DeepEqual(repeated["error"], terminal["error"]) {
 				t.Fatalf("terminal await changed its data or error: %#v / %#v (%v)", terminal, repeated, err)
 			}
 			if tc.name == "all-login" {
-				checkQualificationDiagnosticStrictness(t, binary, project, env, session, run)
+				binaryfixture.CheckQualificationDiagnosticStrictness(t, binary, project, env, session, run)
 			}
 		})
 	}
 }
 
-func readReasonMessages(envelope map[string]any) string {
-	return binaryfixture.ReadReasonMessages(envelope)
-}
-
 func TestIntegrationMissingConfiguredExecutablePublishesHealthyRole(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project, env, log := newQualificationIsolationFixture(t, source, binary, "success", "", "", "security")
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project, env, log := binaryfixture.NewQualificationIsolationFixture(t, source, binary, "success", "", "", "security")
 	shared, err := os.ReadFile(filepath.Join(project, ".mulgae", "config.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -245,41 +240,28 @@ func TestIntegrationMissingConfiguredExecutablePublishesHealthyRole(t *testing.T
 	if err := os.Rename(grok, grok+".fixture"); err != nil {
 		t.Fatal(err)
 	}
-	partial := loginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security")
+	partial := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security")
 	view := partial["result"].(map[string]any)
 	run, session := view["run_id"].(string), view["session_id"].(string)
-	status := loginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
+	status := binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
 	if view["run_manifest_uri"] == nil {
 		t.Fatalf("missing Grok prevented partial publication: review=%#v status=%#v", partial, status)
 	}
-	checkQualificationIsolationReadback(t, project, session, run, true)
-	if !hasFixtureReason(status, "provider_unavailable") || !strings.Contains(readReasonMessages(status), "grok-security") ||
-		!strings.Contains(readReasonMessages(status), "Review attempts 0") || len(fakeZCodeReviewObservations(t, log)) != 1 {
+	binaryfixture.CheckQualificationIsolationReadback(t, project, session, run, true)
+	if !binaryfixture.HasFixtureReason(status, "provider_unavailable") || !strings.Contains(binaryfixture.ReadReasonMessages(status), "grok-security") ||
+		!strings.Contains(binaryfixture.ReadReasonMessages(status), "Review attempts 0") || len(binaryfixture.FakeZCodeReviewObservations(t, log)) != 1 {
 		t.Fatalf("missing Grok prevented the healthy role or lost its own block: %#v", status)
 	}
-	loginFixtureCLI(t, binary, project, env, 0, "read-report", "--run", run, "--role", "logic")
-}
-
-func checkQualificationIsolationReadback(t *testing.T, project, session, run string, partial bool) {
-	t.Helper()
-	binaryfixture.CheckQualificationIsolationReadback(t, project, session, run, partial)
-}
-
-func hasFixtureReason(envelope map[string]any, code string) bool {
-	return binaryfixture.HasFixtureReason(envelope, code)
-}
-
-func checkQualificationCLIReadSurfaces(t *testing.T, binary, project string, env []string, run, admittedRole string) {
-	t.Helper()
-	binaryfixture.CheckQualificationCLIReadSurfaces(t, binary, project, env, run, admittedRole)
+	binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "read-report", "--run", run, "--role", "logic")
 }
 
 func TestIntegrationQualificationBlockedArtistExcludesPNG(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
 	for _, mode := range []string{"probe-login-blocked", "success"} {
 		t.Run(mode, func(t *testing.T) {
-			project, env, _ := newQualificationIsolationFixture(t, source, binary, mode, "", "", "logic")
+			project, env, _ := binaryfixture.NewQualificationIsolationFixture(t, source, binary, mode, "", "", "logic")
 			sharedPath, localPath := filepath.Join(project, ".mulgae/config.yaml"), filepath.Join(project, ".mulgae/local.yaml")
 			shared, err := os.ReadFile(sharedPath)
 			if err != nil {
@@ -301,20 +283,20 @@ func TestIntegrationQualificationBlockedArtistExcludesPNG(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mustWriteTestFile(t, sharedPath, shared)
-			mustWriteTestFile(t, localPath, local)
-			mustWriteTestFile(t, filepath.Join(project, "brief.md"), []byte("Review figure.png.\n"))
+			binaryfixture.MustWriteTestFile(t, sharedPath, shared)
+			binaryfixture.MustWriteTestFile(t, localPath, local)
+			binaryfixture.MustWriteTestFile(t, filepath.Join(project, "brief.md"), []byte("Review figure.png.\n"))
 			var imageBytes bytes.Buffer
 			if err := png.Encode(&imageBytes, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
 				t.Fatal(err)
 			}
-			mustWriteTestFile(t, filepath.Join(project, "figure.png"), imageBytes.Bytes())
+			binaryfixture.MustWriteTestFile(t, filepath.Join(project, "figure.png"), imageBytes.Bytes())
 			blocked := mode != "success"
 			exit := 0
 			if blocked {
 				exit = 4
 			}
-			terminal := loginFixtureCLI(t, binary, project, env, exit, "review", "--workspace", "--roles", "logic,artist")
+			terminal := binaryfixture.LoginFixtureCLI(t, binary, project, env, exit, "review", "--workspace", "--roles", "logic,artist")
 			result := terminal["result"].(map[string]any)
 			run := result["run_id"].(string)
 			uri := result["review_artifact_uri"].(string)
@@ -335,7 +317,7 @@ func TestIntegrationQualificationBlockedArtistExcludesPNG(t *testing.T) {
 			if evidenceCount := len(review.Target.LiveSource.BinaryEvidence); blocked && evidenceCount != 0 || !blocked && evidenceCount != 1 {
 				t.Fatalf("artist retained binary evidence count %d, blocked=%t", evidenceCount, blocked)
 			}
-			loginFixtureCLI(t, binary, project, env, 0, "export", "--run", run, "--output-path", "redacted.zip")
+			binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "export", "--run", run, "--output-path", "redacted.zip")
 			archive, err := zip.OpenReader(filepath.Join(project, "redacted.zip"))
 			if err != nil {
 				t.Fatal(err)
@@ -352,31 +334,16 @@ func TestIntegrationQualificationBlockedArtistExcludesPNG(t *testing.T) {
 	}
 }
 
-func checkQualificationDiagnosticStrictness(t *testing.T, binary, project string, env []string, session, run string) {
-	t.Helper()
-	binaryfixture.CheckQualificationDiagnosticStrictness(t, binary, project, env, session, run)
-}
-
-func requireNoReviewDispatch(t *testing.T, project, session, run string) {
-	t.Helper()
-	binaryfixture.RequireNoReviewDispatch(t, project, session, run)
-}
-
 func TestIntegrationQualificationAdapterTimer(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project, env, _ := newQualificationIsolationFixture(t, source, binary, "success", "wait-for-adapter-timer", "", "logic")
-	envelope := loginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security")
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project, env, _ := binaryfixture.NewQualificationIsolationFixture(t, source, binary, "success", "wait-for-adapter-timer", "", "logic")
+	envelope := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security")
 	result := envelope["result"].(map[string]any)
 	session, run := result["session_id"].(string), result["run_id"].(string)
-	checkQualificationIsolationReadback(t, project, session, run, true)
-	status := loginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
-	if !hasFixtureReason(status, "provider_timeout") || !strings.Contains(readReasonMessages(status), "Review attempts 0") {
+	binaryfixture.CheckQualificationIsolationReadback(t, project, session, run, true)
+	status := binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
+	if !binaryfixture.HasFixtureReason(status, "provider_timeout") || !strings.Contains(binaryfixture.ReadReasonMessages(status), "Review attempts 0") {
 		t.Fatalf("genuine adapter expiry did not isolate the timed-out role: %#v", status)
 	}
-}
-
-func requireQualificationDrainBeforeDispatch(t *testing.T, log string) {
-	t.Helper()
-	binaryfixture.RequireQualificationDrainBeforeDispatch(t, log)
 }

@@ -1429,7 +1429,7 @@ The historical corpus retains its separate producer provenance.
 
 ```sh
 ./dev go test -race -count=1 ./internal/entrypoint/mulgae -run '^TestIntegrationPreExistingProjectMigrationAndHistoryCoexistence$'
-./dev go test -race -count=1 ./test/e2e -run '^TestIntegrationPriorStateCLIAndMCP$'
+./dev go test -race -count=1 ./test/integration/qualification -run '^TestIntegrationPriorStateCLIAndMCP$'
 ./dev go test -tags=releasecheck -race -count=1 ./internal/releasecheck -run '^TestTrackedReleaseSurface$'
 ```
 
