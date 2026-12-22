@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
 	"encoding/hex"

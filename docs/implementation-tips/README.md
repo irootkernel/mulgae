@@ -148,7 +148,7 @@ home; it is not the installed release
 artifact and does not replace the releasecheck evidence.
 
 For guarded-admission changes, run
-`TestIntegrationIsolatedReleaseFixtureGuardedAdmission` in `./test/e2e` against
+`TestIntegrationIsolatedReleaseFixtureGuardedAdmission` in `./test/integration/releasefixture` against
 the isolated release fixture. It checks independent CLI/MCP project binding,
 provider-free preflight and no-change, guarded foreground and start/await
 execution, distinct repeated starts, rejection of retired selectors/guards
@@ -237,7 +237,7 @@ run identities, elapsed await behavior, publication/coverage state, and finding
 count without committing client transcripts or `.mulgae/` artifacts.
 
 The integrated review fixture uses independently maintained consumer
-decoders and frozen response projections under `test/e2e/testdata/verified-consumer/`.
+decoders and frozen response projections under `test/integration/releasefixture/testdata/verified-consumer/`.
 Keep these fixtures outside the producer generators: changing a public envelope
 must require a deliberate consumer compatibility decision. The release fixture
 connects project lookup, original-source admission, one start/await pair,
@@ -361,7 +361,7 @@ Run each focused command on one physical line:
 ./dev go test -count=1 ./internal/entrypoint/mcp -run '^TestReviewMappingDirectCompatibility$'
 ./dev go test -count=1 ./internal/composition -run '^TestMCPReviewRequestMappingCompatibility$'
 ./dev go test -count=1 ./internal/app/reviewrun -run '^TestReviewRequestAdmissionCompatibility$'
-./dev go test -count=1 ./test/e2e -run '^TestVerifiedWorkflowFrozenConsumers$'
+./dev go test -count=1 ./test/integration/releasefixture -run '^TestVerifiedWorkflowFrozenConsumers$'
 ./dev go test -count=1 ./internal/entrypoint/mulgae -run '^TestIntegrationHistoricalCorpusConsumers$'
 ```
 

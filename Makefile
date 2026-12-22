@@ -89,7 +89,7 @@ test-int:
 		)"; \
 		packages="$$(printf '%s\n' "$$list_json" | $(PYTHON) -B -c "$$py_filter")" || exit $$?; \
 		test -n "$$packages" || { echo "test-int found no packages matching TestIntegration" >&2; exit 1; }; \
-		$(GO) test -p 1 -v -timeout $(TEST_TIMEOUT) -race -count=1 -run '^TestIntegration' $$packages
+		$(GO) test -p 1 -parallel 8 -v -timeout $(TEST_TIMEOUT) -race -count=1 -run '^TestIntegration' $$packages
 	@printf '%s\n' '[test-int] completed'
 
 test-release:
@@ -144,8 +144,8 @@ test-release:
 		$(GO) test -tags=releasecheck -count=1 ./internal/releasecheck && \
 	release_fixture_ldflags="$$release_ldflags -X 'github.com/irootkernel/mulgae/internal/adapters/environment.buildNativeHomeOverride=$$release_fixture_home'" && \
 	$(GO) build -trimpath -ldflags "$$release_fixture_ldflags" -o "$$release_fixture_binary" . && \
-	MULGAE_E2E_BINARY="$$release_fixture_binary" $(GO) test -v -count=1 \
-		-run '^(TestIntegrationIsolatedReleaseFixtureLiveSelectors|TestIntegrationIsolatedReleaseFixtureCancelsLiveReviewWithoutReplay|TestIntegrationIsolatedReleaseFixtureProjectContext|TestIntegrationIsolatedReleaseFixtureGuardedAdmission|TestIntegrationIsolatedReleaseFixtureVerifiedContent|TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow|TestIntegrationIsolatedReleaseFixtureRequirements|TestIntegrationSelectiveRecoveryCheckpoint|TestIntegrationSelectiveRecoveryRequirements)$$' ./test/e2e
+	MULGAE_E2E_BINARY="$$release_fixture_binary" $(GO) test -parallel 8 -v -count=1 \
+		-run '^(TestIntegrationIsolatedReleaseFixtureLiveSelectors|TestIntegrationIsolatedReleaseFixtureCancelsLiveReviewWithoutReplay|TestIntegrationIsolatedReleaseFixtureProjectContext|TestIntegrationIsolatedReleaseFixtureGuardedAdmission|TestIntegrationIsolatedReleaseFixtureVerifiedContent|TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow|TestIntegrationIsolatedReleaseFixtureRequirements|TestIntegrationSelectiveRecoveryCheckpoint|TestIntegrationSelectiveRecoveryRequirements)$$' ./test/integration/releasefixture
 	@printf '%s\n' '[test-release] completed'
 
 test-e2e:

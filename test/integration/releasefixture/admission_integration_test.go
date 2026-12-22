@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
 	"bufio"
@@ -14,30 +14,33 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestIntegrationIsolatedReleaseFixtureGuardedAdmission(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project := canonicalTestTempDir(t)
-	initializeReviewGitRepository(t, project)
-	nativeHome := integrationNativeHome(t, binary)
-	providerDirectory := canonicalTestTempDir(t)
-	providerLog := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-	appBundle, node, launcher := fakeZCodeAppPaths(providerDirectory)
-	buildFakeZCode(t, source, node, launcher, providerLog, "success")
-	environment := isolatedMulgaeEnvWith(t, nativeHome, providerDirectory)
-	initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic", appBundle)
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project := binaryfixture.CanonicalTestTempDir(t)
+	binaryfixture.InitializeReviewGitRepository(t, project)
+	nativeHome := binaryfixture.IntegrationNativeHome(t, binary)
+	providerDirectory := binaryfixture.CanonicalTestTempDir(t)
+	providerLog := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+	appBundle, node, launcher := binaryfixture.FakeZCodeAppPaths(providerDirectory)
+	binaryfixture.BuildFakeZCode(t, source, node, launcher, providerLog, "success")
+	environment := binaryfixture.IsolatedMulgaeEnvWith(t, nativeHome, providerDirectory)
+	binaryfixture.InitializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic", appBundle)
 	run := func(want int, args ...string) map[string]any {
 		t.Helper()
-		result := runMulgaeBinaryWithEnv(t, binary, project, environment, args...)
-		if result.exitCode != want {
-			logFakeProviderPanic(t, project)
-			t.Fatalf("%v: exit=%d stdout=%s stderr=%s", args, result.exitCode, result.stdout, result.stderr)
+		result := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, args...)
+		if result.ExitCode != want {
+			binaryfixture.LogFakeProviderPanic(t, project)
+			t.Fatalf("%v: exit=%d stdout=%s stderr=%s", args, result.ExitCode, result.Stdout, result.Stderr)
 		}
 		var envelope map[string]any
-		if err := json.Unmarshal(result.stdout, &envelope); err != nil {
-			t.Fatalf("decode %v: %v %s", args, err, result.stdout)
+		if err := json.Unmarshal(result.Stdout, &envelope); err != nil {
+			t.Fatalf("decode %v: %v %s", args, err, result.Stdout)
 		}
 		return envelope
 	}
@@ -88,8 +91,8 @@ func TestIntegrationIsolatedReleaseFixtureGuardedAdmission(t *testing.T) {
 		{"review", "--workspace", "--expected-request-digest", "sha256:" + strings.Repeat("b", 64)},
 		{"followup"}, {"delta"}, {"rerun"}, {"compose"},
 	} {
-		result := runMulgaeBinaryWithEnv(t, binary, project, environment, append(retired, "--output", "json")...)
-		if result.exitCode != 2 || len(result.stdout) != 0 || len(result.stderr) == 0 {
+		result := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, append(retired, "--output", "json")...)
+		if result.ExitCode != 2 || len(result.Stdout) != 0 || len(result.Stderr) == 0 {
 			t.Fatalf("retired grammar admitted: %v: %+v", retired, result)
 		}
 	}
@@ -102,9 +105,8 @@ func TestIntegrationIsolatedReleaseFixtureGuardedAdmission(t *testing.T) {
 	}
 	run(0, "status", "--run", accepted["run_id"].(string), "--output", "json")
 	manifest := filepath.Join(project, ".mulgae", first["session_id"].(string), first["run_id"].(string), "source", "source.json")
-	mustWriteTestFile(t, manifest, []byte("corrupt fixture source metadata"))
+	binaryfixture.MustWriteTestFile(t, manifest, []byte("corrupt fixture source metadata"))
 	run(7, "status", "--run", first["run_id"].(string), "--output", "json")
-
 }
 
 func checkGuardedMCPReview(t *testing.T, binary, project string, environment []string, cliPreflight map[string]any) {

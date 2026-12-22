@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
 	"bufio"
@@ -16,14 +16,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestIntegrationIsolatedReleaseFixtureProjectContext(t *testing.T) {
-	source, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	binary := buildMulgaeBinary(t, source)
+	t.Parallel()
+	binary := binaryfixture.SharedBinary(t)
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +31,7 @@ func TestIntegrationIsolatedReleaseFixtureProjectContext(t *testing.T) {
 	if err := os.Mkdir(project, 0700); err != nil {
 		t.Fatal(err)
 	}
-	initializeReviewGitRepository(t, project)
+	binaryfixture.InitializeReviewGitRepository(t, project)
 	// A configuration read would block. Context must inspect only directory and
 	// gitdir/commondir metadata, even when configuration is unreadable.
 	config := filepath.Join(project, ".git", "config")
@@ -45,7 +44,7 @@ func TestIntegrationIsolatedReleaseFixtureProjectContext(t *testing.T) {
 	before := contextFixtureFiles(t, project)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	environment := isolatedMulgaeEnv(t)
+	environment := binaryfixture.IsolatedMulgaeEnv(t)
 	// No provider or Git executable is reachable during either lookup.
 	for i, value := range environment {
 		if strings.HasPrefix(value, "PATH=") {

@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package recovery
 
 import (
 	"archive/zip"
@@ -25,9 +25,10 @@ import (
 )
 
 func TestIntegrationSelectiveRecoveryRetainsArtistRasterObservation(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project, env, _ := newQualificationIsolationFixture(t, source, binary, "success", "login", "", "logic")
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project, env, _ := binaryfixture.NewQualificationIsolationFixture(t, source, binary, "success", "login", "", "logic")
 	sharedPath, localPath := filepath.Join(project, ".mulgae/config.yaml"), filepath.Join(project, ".mulgae/local.yaml")
 	shared, err := os.ReadFile(sharedPath)
 	if err != nil {
@@ -49,9 +50,9 @@ func TestIntegrationSelectiveRecoveryRetainsArtistRasterObservation(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustWriteTestFile(t, sharedPath, shared)
-	mustWriteTestFile(t, localPath, local)
-	mustWriteTestFile(t, filepath.Join(project, "brief.md"), []byte("Review figure.png.\n"))
+	binaryfixture.MustWriteTestFile(t, sharedPath, shared)
+	binaryfixture.MustWriteTestFile(t, localPath, local)
+	binaryfixture.MustWriteTestFile(t, filepath.Join(project, "brief.md"), []byte("Review figure.png.\n"))
 	makePNG := func(n int) []byte {
 		t.Helper()
 		var pngBytes bytes.Buffer
@@ -62,11 +63,11 @@ func TestIntegrationSelectiveRecoveryRetainsArtistRasterObservation(t *testing.T
 	}
 	original := makePNG(2)
 	path := filepath.Join(project, "figure.png")
-	mustWriteTestFile(t, path, original)
-	parent := loginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,artist")["result"].(map[string]any)
-	mustWriteTestFile(t, path, makePNG(3))
+	binaryfixture.MustWriteTestFile(t, path, original)
+	parent := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,artist")["result"].(map[string]any)
+	binaryfixture.MustWriteTestFile(t, path, makePNG(3))
 	binaryfixture.WriteFakeGrokFixtureConfig(t, config.Providers.Grok.Executable, "", "")
-	child := loginFixtureCLI(t, binary, project, env, 0, "review", "--resume-run", parent["run_id"].(string))["result"].(map[string]any)
+	child := binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "review", "--resume-run", parent["run_id"].(string))["result"].(map[string]any)
 	id, _ := domain.ParseRunID(child["run_id"].(string))
 	root, _ := ports.NewAnchoredRoot(filepath.Join(project, ".mulgae"))
 	validator, err := jsonschema.New(t.Context(), builtin.NewCatalog())
@@ -109,7 +110,7 @@ func TestIntegrationSelectiveRecoveryRetainsArtistRasterObservation(t *testing.T
 	if _, err := service.ReadCompositeSourceImageArtifact(t.Context(), run, review.FinalSHA256(), origin.SourceIdentitySHA256, item.Side, item.Path, other.ExecutionReceipt, item.SHA256); err == nil {
 		t.Fatal("raster accepted another role's observation receipt")
 	}
-	loginFixtureCLI(t, binary, project, env, 0, "export", "--run", id.String(), "--output-path", "redacted.zip")
+	binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "export", "--run", id.String(), "--output-path", "redacted.zip")
 	archive, err := zip.OpenReader(filepath.Join(project, "redacted.zip"))
 	if err != nil {
 		t.Fatal(err)

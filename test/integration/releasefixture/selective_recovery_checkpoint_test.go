@@ -1,9 +1,8 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,17 +20,18 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	adapterruntime "github.com/irootkernel/mulgae/internal/adapters/runtime"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/validation"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project, environment, log := newQualificationIsolationFixture(t, source, binary, "probe-login-blocked", "", "", "logic")
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project, environment, log := binaryfixture.NewQualificationIsolationFixture(t, source, binary, "probe-login-blocked", "", "", "logic")
 	sharedPath := filepath.Join(project, ".mulgae", "config.yaml")
 	localPath := filepath.Join(project, ".mulgae", "local.yaml")
 	shared, err := os.ReadFile(sharedPath)
@@ -57,9 +57,9 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustWriteTestFile(t, sharedPath, shared)
-	mustWriteTestFile(t, localPath, local)
-	ordinary := loginFixtureCLI(t, binary, project, environment, 4, "review", "--workspace", "--roles", "logic,security,maintainability,product,documentation,testing")
+	binaryfixture.MustWriteTestFile(t, sharedPath, shared)
+	binaryfixture.MustWriteTestFile(t, localPath, local)
+	ordinary := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, "review", "--workspace", "--roles", "logic,security,maintainability,product,documentation,testing")
 	run := ordinary["result"].(map[string]any)
 	runID := run["run_id"].(string)
 	support := filepath.Join(project, ".mulgae", run["session_id"].(string), runID, "support", "selective-recovery.json")
@@ -104,7 +104,7 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 		return string(raw)
 	}
 	originalLog := readLog()
-	preflight := loginFixtureCLI(t, binary, project, environment, 0, "review", "--resume-run", runID, "--preflight")
+	preflight := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "review", "--resume-run", runID, "--preflight")
 	facts := preflight["result"].(map[string]any)["preflight"].(map[string]any)
 	if facts["parent_run_id"] != runID || facts["qualification"] != "not_run" {
 		t.Fatalf("resume preflight did not bind the parent: %#v", facts)
@@ -122,12 +122,12 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
-	client := startCoordinationMCP(t, ctx, binary, project, environment)
-	mcpPreflight, err := client.tool("preflight_review", map[string]any{"resume_run_id": runID})
+	client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, environment)
+	mcpPreflight, err := client.Tool("preflight_review", map[string]any{"resume_run_id": runID})
 	if err != nil || mcpPreflight["outcome"] != "success" {
 		t.Fatalf("resume MCP preflight: %#v / %v", mcpPreflight, err)
 	}
-	ordinaryPreflight, err := client.tool("preflight_review", map[string]any{
+	ordinaryPreflight, err := client.Tool("preflight_review", map[string]any{
 		"target": map[string]any{"kind": "workspace"}, "roles": []string{"logic", "security"},
 	})
 	if err != nil || ordinaryPreflight["outcome"] != "success" {
@@ -147,7 +147,7 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 		}
 	}
 	for _, tool := range []string{"preflight_review", "run_review", "start_review"} {
-		response, err := client.tool(tool, map[string]any{"resume_run_id": "latest"})
+		response, err := client.Tool(tool, map[string]any{"resume_run_id": "latest"})
 		if err == nil && response["outcome"] == "success" {
 			t.Fatalf("%s accepted resume_run_id latest: %#v", tool, response)
 		}
@@ -156,17 +156,17 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 		t.Fatal("preflight or rejected resume reached a provider")
 	}
 
-	refused := loginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
+	refused := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
 	refusedResult := refused["result"].(map[string]any)
 	if refusedResult["run_id"] == nil || refusedResult["run_id"] == runID || refusedResult["run_manifest_uri"] != nil ||
-		!hasFixtureReason(refused, "provider_login_required") {
+		!binaryfixture.HasFixtureReason(refused, "provider_login_required") {
 		t.Fatalf("zero accepted resume was not diagnostic-only: %#v", refused)
 	}
 	refusedID := refusedResult["run_id"].(string)
 	if _, err := os.Stat(filepath.Join(project, ".mulgae", refusedResult["session_id"].(string), refusedID, "attempts")); !os.IsNotExist(err) {
 		t.Fatalf("diagnostic resume has committed attempts: %v", err)
 	}
-	diagnostic, err := client.tool("get_run", map[string]any{"run_id": refusedID})
+	diagnostic, err := client.Tool("get_run", map[string]any{"run_id": refusedID})
 	if err != nil || diagnostic["outcome"] != "success" {
 		t.Fatalf("get_run for diagnostic resume: %#v (%v)", diagnostic, err)
 	}
@@ -175,7 +175,7 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 		status["publication_authority"] != false || len(status["role_failures"].([]any)) != 2 {
 		t.Fatalf("diagnostic resume lost the pending-role reasons: %#v", diagnostic)
 	}
-	mcpRefused, err := client.tool("run_review", map[string]any{"resume_run_id": runID})
+	mcpRefused, err := client.Tool("run_review", map[string]any{"resume_run_id": runID})
 	if err != nil || mcpRefused["outcome"] != "error" || mcpRefused["data"] != nil {
 		t.Fatalf("zero accepted MCP resume was not a tool error: %#v (%v)", mcpRefused, err)
 	}
@@ -185,40 +185,40 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 		t.Fatalf("MCP resume lost diagnostic identity or exposed committed URIs: %#v", mcpRefused)
 	}
 
-	_, companion, core := fakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
+	_, companion, core := binaryfixture.FakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
 	t.Run("version-incompatible pending roles", func(t *testing.T) {
-		versionLog := filepath.Join(canonicalTestTempDir(t), "version-provider.jsonl")
-		buildFakeZCodeWithReport(t, source, companion, core, versionLog, "app-version", "", fakeZCodeReportTemplate)
-		blocked := loginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
+		versionLog := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "version-provider.jsonl")
+		binaryfixture.BuildFakeZCodeWithReport(t, source, companion, core, versionLog, "app-version", "", binaryfixture.FakeZCodeReportTemplate)
+		blocked := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
 		view := blocked["result"].(map[string]any)
 		blockedID, _ := view["run_id"].(string)
 		if _, err := domain.ParseRunID(blockedID); err != nil || blockedID == runID || view["run_manifest_uri"] != nil {
 			t.Fatalf("version-incompatible resume did not return a diagnostic run: %#v", blocked)
 		}
-		status := loginFixtureCLI(t, binary, project, environment, 0, "status", "--run", blockedID)
+		status := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "status", "--run", blockedID)
 		for _, role := range []string{"security", "testing"} {
-			if !hasFixtureReason(status, "application_version_incompatible") || !strings.Contains(readReasonMessages(status), "zcode-"+role) {
+			if !binaryfixture.HasFixtureReason(status, "application_version_incompatible") || !strings.Contains(binaryfixture.ReadReasonMessages(status), "zcode-"+role) {
 				t.Fatalf("version-incompatible resume lost its pending role %s: %#v", role, status)
 			}
 		}
-		if count := strings.Count(readReasonMessages(status), "Review attempts 0"); count != 2 {
+		if count := strings.Count(binaryfixture.ReadReasonMessages(status), "Review attempts 0"); count != 2 {
 			t.Fatalf("version-incompatible resume used attempts: %#v", status)
 		}
 	})
 	t.Run("rate-limited pending roles", func(t *testing.T) {
-		rateLog := filepath.Join(canonicalTestTempDir(t), "rate-limited-provider.jsonl")
-		buildFakeZCodeWithReport(t, source, companion, core, rateLog, "probe-rate_limit", "", fakeZCodeReportTemplate)
-		cli := loginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
+		rateLog := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "rate-limited-provider.jsonl")
+		binaryfixture.BuildFakeZCodeWithReport(t, source, companion, core, rateLog, "probe-rate_limit", "", binaryfixture.FakeZCodeReportTemplate)
+		cli := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
 		view := cli["result"].(map[string]any)
 		cliRun, _ := view["run_id"].(string)
 		if _, err := domain.ParseRunID(cliRun); err != nil || cliRun == runID || view["run_manifest_uri"] != nil ||
-			!hasFixtureReason(cli, "provider_qualification_failed") || strings.Count(readReasonMessages(cli), "=rate_limit") != 2 {
+			!binaryfixture.HasFixtureReason(cli, "provider_qualification_failed") || strings.Count(binaryfixture.ReadReasonMessages(cli), "=rate_limit") != 2 {
 			t.Fatalf("rate-limited CLI resume lost diagnostic identity or qualification attribution: %#v", cli)
 		}
 		args := map[string]any{"resume_run_id": runID}
 		assertRateLimit := func(tool string, arguments map[string]any, invocation any) string {
 			t.Helper()
-			response, err := client.tool(tool, arguments)
+			response, err := client.Tool(tool, arguments)
 			if err != nil || response["outcome"] != "error" || response["data"] != nil {
 				t.Fatalf("rate-limited %s: %#v / %v", tool, response, err)
 			}
@@ -232,7 +232,7 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 			return child
 		}
 		foreground := assertRateLimit("run_review", args, nil)
-		start, err := client.tool("start_review", args)
+		start, err := client.Tool("start_review", args)
 		if err != nil || start["outcome"] != "success" {
 			t.Fatalf("start rate-limited resume: %#v / %v", start, err)
 		}
@@ -244,15 +244,15 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	t.Run("mixed provider-local pending blocks", func(t *testing.T) {
 		assertMixedBlockedResume(t, source, binary)
 	})
-	resumeLog := filepath.Join(canonicalTestTempDir(t), "resume-provider.jsonl")
-	buildFakeZCodeWithReport(t, source, companion, core, resumeLog, "success", "", fakeZCodeReportTemplate)
-	completed := loginFixtureCLI(t, binary, project, environment, 0, "review", "--resume-run", runID)
+	resumeLog := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "resume-provider.jsonl")
+	binaryfixture.BuildFakeZCodeWithReport(t, source, companion, core, resumeLog, "success", "", binaryfixture.FakeZCodeReportTemplate)
+	completed := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "review", "--resume-run", runID)
 	composite := completed["result"].(map[string]any)
 	if composite["run_id"] == runID || composite["parent_run_id"] != runID || composite["coverage_status"] != "complete" ||
 		composite["run_manifest_uri"] == nil || len(composite["role_report_uris"].([]any)) != 6 {
 		t.Fatalf("resume did not publish both role reports: %#v", completed)
 	}
-	reviews := fakeZCodeReviewObservations(t, resumeLog)
+	reviews := binaryfixture.FakeZCodeReviewObservations(t, resumeLog)
 	roleCalls := make(map[string]int)
 	for _, call := range reviews {
 		for _, role := range domain.FixedRoleOrder() {
@@ -317,24 +317,24 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	if retained != 4 {
 		t.Fatalf("verified attempts contain %d retained origins, want four", retained)
 	}
-	inspected := loginFixtureCLI(t, binary, project, environment, 0, "inspect", "--run", child.String())
+	inspected := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "inspect", "--run", child.String())
 	inspection := inspected["result"].(map[string]any)
 	if attempts, ok := inspection["composite_attempts"].([]any); !ok || len(attempts) != 6 {
 		t.Fatalf("inspection omitted composite attempt lineage: %#v", inspection)
 	}
-	mcpChild, err := client.tool("get_run", map[string]any{"run_id": child.String()})
+	mcpChild, err := client.Tool("get_run", map[string]any{"run_id": child.String()})
 	if err != nil || mcpChild["outcome"] != "success" {
 		t.Fatalf("get_run for composite: %#v (%v)", mcpChild, err)
 	}
 	if attempts, ok := mcpChild["data"].(map[string]any)["composite_attempts"].([]any); !ok || len(attempts) != 6 {
 		t.Fatalf("MCP get_run omitted composite attempt lineage: %#v", mcpChild)
 	}
-	loginFixtureCLI(t, binary, project, environment, 0, "export", "--run", child.String())
-	loginFixtureCLI(t, binary, project, environment, 0, "read-report", "--run", child.String())
-	loginFixtureCLI(t, binary, project, environment, 0, "read-report", "--run", child.String(), "--role", "logic")
+	binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "export", "--run", child.String())
+	binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "read-report", "--run", child.String())
+	binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "read-report", "--run", child.String(), "--role", "logic")
 
-	buildFakeZCodeWithReport(t, source, companion, core, filepath.Join(canonicalTestTempDir(t), "partial-provider.jsonl"), "resume-partial-repair", "", fakeZCodeReportTemplate)
-	part := loginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
+	binaryfixture.BuildFakeZCodeWithReport(t, source, companion, core, filepath.Join(binaryfixture.CanonicalTestTempDir(t), "partial-provider.jsonl"), "resume-partial-repair", "", binaryfixture.FakeZCodeReportTemplate)
+	part := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
 	partial := part["result"].(map[string]any)
 	partialID := partial["run_id"].(string)
 	if partialID == child.String() || partialID == runID || partial["coverage_status"] != "incomplete" || partial["run_manifest_uri"] == nil ||
@@ -358,7 +358,7 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	if repairs != 1 {
 		t.Fatalf("partial sibling executed %d repairs, want exactly one: %#v", repairs, recovery.Execution.Invocations)
 	}
-	mcpPart, err := client.tool("run_review", map[string]any{"resume_run_id": runID})
+	mcpPart, err := client.Tool("run_review", map[string]any{"resume_run_id": runID})
 	if err != nil || mcpPart["outcome"] != "success" {
 		t.Fatalf("MCP partial resume: %#v (%v)", mcpPart, err)
 	}
@@ -367,8 +367,8 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 		slices.Contains([]any{runID, child.String(), partialID}, mcpPartial["run_id"]) {
 		t.Fatalf("MCP partial resume did not publish a distinct sibling: %#v", mcpPart)
 	}
-	buildFakeZCodeWithReport(t, source, companion, core, filepath.Join(canonicalTestTempDir(t), "chain-provider.jsonl"), "success", "", fakeZCodeReportTemplate)
-	chain := loginFixtureCLI(t, binary, project, environment, 0, "review", "--resume-run", partialID)["result"].(map[string]any)
+	binaryfixture.BuildFakeZCodeWithReport(t, source, companion, core, filepath.Join(binaryfixture.CanonicalTestTempDir(t), "chain-provider.jsonl"), "success", "", binaryfixture.FakeZCodeReportTemplate)
+	chain := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "review", "--resume-run", partialID)["result"].(map[string]any)
 	if chain["parent_run_id"] != partialID || chain["coverage_status"] != "complete" || len(chain["role_report_uris"].([]any)) != 6 {
 		t.Fatalf("chained resume did not complete the original roster: %#v", chain)
 	}
@@ -384,17 +384,17 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mustWriteTestFile(t, path, foreignReport)
+		binaryfixture.MustWriteTestFile(t, path, foreignReport)
 		if location == childDir {
-			loginFixtureCLI(t, binary, project, environment, 7, "read-report", "--run", child.String(), "--role", "logic")
+			binaryfixture.LoginFixtureCLI(t, binary, project, environment, 7, "read-report", "--run", child.String(), "--role", "logic")
 		} else {
-			loginFixtureCLI(t, binary, project, environment, 7, "review", "--resume-run", runID, "--preflight")
+			binaryfixture.LoginFixtureCLI(t, binary, project, environment, 7, "review", "--resume-run", runID, "--preflight")
 		}
-		mustWriteTestFile(t, path, original)
+		binaryfixture.MustWriteTestFile(t, path, original)
 	}
 	// Keep the verified result, then remove only the exact origin namespace
 	// from this isolated fixture to exercise the post-cleanup read state.
-	if err := os.Rename(originDir, filepath.Join(canonicalTestTempDir(t), "removed-origin")); err != nil {
+	if err := os.Rename(originDir, filepath.Join(binaryfixture.CanonicalTestTempDir(t), "removed-origin")); err != nil {
 		t.Fatal(err)
 	}
 	page, err = childService.Inspect(t.Context(), childRun, binding, query.InspectionRequest{QueryKind: "inspect"})
@@ -406,13 +406,13 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 			t.Fatalf("unexpected post-cleanup attempt availability: %+v", attempt)
 		}
 	}
-	loginFixtureCLI(t, binary, project, environment, 0, "read-report", "--run", child.String(), "--role", "logic")
-	loginFixtureCLI(t, binary, project, environment, 0, "export", "--run", child.String(), "--output-path", ".mulgae/exports/after-origin-cleanup.zip")
+	binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "read-report", "--run", child.String(), "--role", "logic")
+	binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "export", "--run", child.String(), "--output-path", ".mulgae/exports/after-origin-cleanup.zip")
 }
 
 func assertMixedBlockedResume(t *testing.T, source, binary string) {
 	t.Helper()
-	project, env, _ := newQualificationIsolationFixture(t, source, binary, "exec-login-blocked", "unavailable", "", "logic")
+	project, env, _ := binaryfixture.NewQualificationIsolationFixture(t, source, binary, "exec-login-blocked", "unavailable", "", "logic")
 	sharedPath := filepath.Join(project, ".mulgae", "config.yaml")
 	localPath := filepath.Join(project, ".mulgae", "local.yaml")
 	shared, err := os.ReadFile(sharedPath)
@@ -433,30 +433,30 @@ func assertMixedBlockedResume(t *testing.T, source, binary string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustWriteTestFile(t, sharedPath, shared)
-	mustWriteTestFile(t, localPath, local)
-	parent := loginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security,testing")
+	binaryfixture.MustWriteTestFile(t, sharedPath, shared)
+	binaryfixture.MustWriteTestFile(t, localPath, local)
+	parent := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security,testing")
 	parentResult := parent["result"].(map[string]any)
 	parentID, _ := parentResult["run_id"].(string)
 	if parentResult["run_manifest_uri"] == nil {
 		t.Fatalf("mixed fixture failed to publish its partial parent: %#v", parent)
 	}
 
-	_, companion, core := fakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
-	versionLog := filepath.Join(canonicalTestTempDir(t), "version-provider.jsonl")
-	buildFakeZCodeWithReport(t, source, companion, core, versionLog, "app-version", "", fakeZCodeReportTemplate)
+	_, companion, core := binaryfixture.FakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
+	versionLog := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "version-provider.jsonl")
+	binaryfixture.BuildFakeZCodeWithReport(t, source, companion, core, versionLog, "app-version", "", binaryfixture.FakeZCodeReportTemplate)
 	if err := os.Remove(config.Providers.Grok.Executable); err != nil {
 		t.Fatal(err)
 	}
-	cli := loginFixtureCLI(t, binary, project, env, 4, "review", "--resume-run", parentID)
+	cli := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--resume-run", parentID)
 	cliResult := cli["result"].(map[string]any)
-	if !hasFixtureReason(cli, "provider_unavailable") || cliResult["run_manifest_uri"] != nil {
+	if !binaryfixture.HasFixtureReason(cli, "provider_unavailable") || cliResult["run_manifest_uri"] != nil {
 		t.Fatalf("mixed resume lacked readiness or exposed a manifest: %#v", cli)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
-	client := startCoordinationMCP(t, ctx, binary, project, env)
-	mcp, err := client.tool("run_review", map[string]any{"resume_run_id": parentID})
+	client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, env)
+	mcp, err := client.Tool("run_review", map[string]any{"resume_run_id": parentID})
 	if err != nil || mcp["outcome"] != "error" || mcp["data"] != nil {
 		t.Fatalf("mixed MCP resume = %#v / %v", mcp, err)
 	}
@@ -479,7 +479,7 @@ func assertMixedBlockedResume(t *testing.T, source, binary string) {
 				t.Fatalf("mixed diagnostic run persisted %s: %v", member, err)
 			}
 		}
-		lookup, err := client.tool("get_run", map[string]any{"run_id": child})
+		lookup, err := client.Tool("get_run", map[string]any{"run_id": child})
 		if err != nil || lookup["outcome"] != "success" {
 			t.Fatalf("read mixed diagnostic run: %#v / %v", lookup, err)
 		}
@@ -500,101 +500,4 @@ func assertMixedBlockedResume(t *testing.T, source, binary string) {
 			t.Fatalf("mixed blocked role reasons = %v, want %v", gotReasons, wantReasons)
 		}
 	}
-}
-
-func TestIntegrationSelectiveRecoveryRetainsOwnedRequirements(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	const quote = "// Next returns the following integer.\nfunc Next(value int) int { return value - 1 }\n"
-	const retainedText = "Retained logic criterion."
-	const pendingText = "Pending security criterion."
-	report := func(id, rationale string) string {
-		t.Helper()
-		evidence := []any{map[string]any{"current": map[string]any{
-			"path": "review.go", "line_start": 5, "line_end": 6, "side": "worktree", "quote": quote,
-		}}}
-		wire, err := json.Marshal(map[string]any{
-			"schema_version": "mulgae-provider-review-output.v3", "summary": "A verified assessment.",
-			"completeness": "complete", "limitations": []any{}, "findings": []any{},
-			"requirements": map[string]any{"schema_version": "mulgae-provider-requirements.v1", "assessments": []any{map[string]any{
-				"requirement_id": id, "verdict": "unmet", "rationale": rationale, "evidence": evidence,
-				"examined_scope": "Selected review.go.", "limitations": []any{}, "reason": "",
-			}}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return "# Requirement assessment\n\n```json\n" + string(wire) + "\n```\n"
-	}
-	project, env, _ := newZCodeLoginFixture(t, source, binary, "exec-login-blocked", "logic,security", report("A", "Original logic answer."))
-	mustWriteTestFile(t, filepath.Join(project, "review.go"), []byte("package review\n\nconst state = \"after\"\n\n"+quote))
-	input := []byte(`{"schema_version":"mulgae-requirements-input.v1","requirements":[
-		{"id":"A","text":"` + retainedText + `","acceptance_criteria":["Check logic."],"owner_role":"logic"},
-		{"id":"B","text":"` + pendingText + `","acceptance_criteria":["Check security."],"owner_role":"security"}]}`)
-	inputPath := filepath.Join(project, "requirements.json")
-	mustWriteTestFile(t, inputPath, input)
-	cli := func(exit int, args ...string) map[string]any {
-		t.Helper()
-		return loginFixtureCLI(t, binary, project, env, exit, args...)["result"].(map[string]any)
-	}
-	binding := cli(0, "context")["project_binding"].(string)
-	parent := cli(4, "review", "--workspace", "--roles", "logic,security", "--requirements", "requirements.json", "--expected-project-binding", binding)
-	parentID := parent["run_id"].(string)
-	items := func(runID string) []any {
-		t.Helper()
-		page := cli(0, "inspect", "--run", runID)["requirements"].(map[string]any)
-		return page["items"].([]any)
-	}
-	prior := items(parentID)
-	if len(prior) != 2 || prior[0].(map[string]any)["origin"] != "provider" || prior[1].(map[string]any)["origin"] != "mulgae_derived" {
-		t.Fatalf("unexpected parent requirements: %#v", prior)
-	}
-	mustWriteTestFile(t, inputPath, []byte("replaced inputs must not reach the provider"))
-	cli(0, "review", "--resume-run", parentID, "--preflight")
-	local, err := os.ReadFile(filepath.Join(project, ".mulgae", "local.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	shared, err := os.ReadFile(filepath.Join(project, ".mulgae", "config.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := adapterconfig.DecodeSplit(shared, local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, companion, core := fakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
-	log := filepath.Join(canonicalTestTempDir(t), "requirements-resume.jsonl")
-	buildFakeZCodeWithReport(t, source, companion, core, log, "success", "", report("B", "New security answer."))
-	child := cli(0, "review", "--resume-run", parentID)
-	result := items(child["run_id"].(string))
-	if len(result) != 2 || result[0].(map[string]any)["content_sha256"] == nil ||
-		result[0].(map[string]any)["content_sha256"] != prior[0].(map[string]any)["content_sha256"] ||
-		result[1].(map[string]any)["origin"] != "provider" || result[1].(map[string]any)["verdict"] != "unmet" {
-		t.Fatalf("retained or newly verified requirement answer missing: %#v (parent %#v)", result, prior)
-	}
-	for _, identity := range []map[string]any{parent, child} {
-		raw, err := os.ReadFile(filepath.Join(project, ".mulgae", identity["session_id"].(string), identity["run_id"].(string), validation.RequirementsInputPath))
-		if err != nil || !bytes.Equal(raw, input) {
-			t.Fatalf("run %s lost the exact admitted requirements input: %v", identity["run_id"], err)
-		}
-	}
-	calls := fakeZCodeReviewObservations(t, log)
-	if len(calls) != 1 || !strings.Contains(calls[0].Prompt, pendingText) || strings.Contains(calls[0].Prompt, retainedText) ||
-		strings.Contains(calls[0].Prompt, "replaced inputs") {
-		t.Fatalf("pending security role received incorrect requirements (%d review invocations)", len(calls))
-	}
-	itemPath := filepath.Join(project, ".mulgae", child["session_id"].(string), child["run_id"].(string), "requirements", "items", "000.json")
-	item, err := os.ReadFile(itemPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustWriteTestFile(t, itemPath, append(bytes.Clone(item), '\n'))
-	loginFixtureCLI(t, binary, project, env, 7, "inspect", "--run", child["run_id"].(string))
-	mustWriteTestFile(t, itemPath, item)
-
-	copiedInput := filepath.Join(project, ".mulgae", child["session_id"].(string), child["run_id"].(string), validation.RequirementsInputPath)
-	mustWriteTestFile(t, copiedInput, bytes.Replace(input, []byte(retainedText), []byte("Changed logic criterion."), 1))
-	loginFixtureCLI(t, binary, project, env, 7, "inspect", "--run", child["run_id"].(string))
-	mustWriteTestFile(t, copiedInput, input)
 }

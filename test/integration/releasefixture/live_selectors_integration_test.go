@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
 	"bufio"
@@ -15,45 +15,48 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project := canonicalTestTempDir(t)
-	initializeReviewGitRepository(t, project)
-	runTestCommand(t, project, "git", "add", "review.go")
-	runTestCommand(t, project, "git", "-c", "user.name=Mulgae E2E", "-c", "user.email=mulgae-e2e@example.invalid", "commit", "-m", "index baseline")
-	mustWriteTestFile(t, filepath.Join(project, "review.go"), []byte("package review\n\nconst state = \"index\"\n"))
-	runTestCommand(t, project, "git", "add", "review.go")
-	mustWriteTestFile(t, filepath.Join(project, "review.go"), []byte("package review\n\nconst state = \"workspace\"\n"))
-	providers := canonicalTestTempDir(t)
-	log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-	mustWriteTestFile(t, log, nil)
-	bundle, node, launcher := fakeZCodeAppPaths(providers)
-	buildFakeZCode(t, source, node, launcher, log, "success")
-	native := integrationNativeHome(t, binary)
-	environment := isolatedMulgaeEnvWith(t, native, providers)
-	initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic", bundle)
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project := binaryfixture.CanonicalTestTempDir(t)
+	binaryfixture.InitializeReviewGitRepository(t, project)
+	binaryfixture.RunTestCommand(t, project, "git", "add", "review.go")
+	binaryfixture.RunTestCommand(t, project, "git", "-c", "user.name=Mulgae E2E", "-c", "user.email=mulgae-e2e@example.invalid", "commit", "-m", "index baseline")
+	binaryfixture.MustWriteTestFile(t, filepath.Join(project, "review.go"), []byte("package review\n\nconst state = \"index\"\n"))
+	binaryfixture.RunTestCommand(t, project, "git", "add", "review.go")
+	binaryfixture.MustWriteTestFile(t, filepath.Join(project, "review.go"), []byte("package review\n\nconst state = \"workspace\"\n"))
+	providers := binaryfixture.CanonicalTestTempDir(t)
+	log := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+	binaryfixture.MustWriteTestFile(t, log, nil)
+	bundle, node, launcher := binaryfixture.FakeZCodeAppPaths(providers)
+	binaryfixture.BuildFakeZCode(t, source, node, launcher, log, "success")
+	native := binaryfixture.IntegrationNativeHome(t, binary)
+	environment := binaryfixture.IsolatedMulgaeEnvWith(t, native, providers)
+	binaryfixture.InitializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic", bundle)
 	for _, selector := range [][]string{{"--workspace"}, {"--stage"}, {"--head"}, {"--commit", "HEAD"}, {"--diff", "HEAD~1..HEAD"}, {"--diff", "HEAD~1...HEAD"}} {
 		t.Run(selector[0]+selector[len(selector)-1], func(t *testing.T) {
-			beforeReviews := len(fakeZCodeReviewObservations(t, log))
+			beforeReviews := len(binaryfixture.FakeZCodeReviewObservations(t, log))
 			arguments := append(append([]string{"review"}, selector...), "--roles", "logic", "--output", "json")
-			plan := runMulgaeBinaryWithEnv(t, binary, project, environment, append(arguments, "--preflight")...)
-			if plan.exitCode != 0 {
-				t.Fatalf("preflight %v: %s %s", selector, plan.stdout, plan.stderr)
+			plan := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, append(arguments, "--preflight")...)
+			if plan.ExitCode != 0 {
+				t.Fatalf("preflight %v: %s %s", selector, plan.Stdout, plan.Stderr)
 			}
-			result := runMulgaeBinaryWithEnv(t, binary, project, environment, arguments...)
-			var envelope commandEnvelope
-			if err := json.Unmarshal(result.stdout, &envelope); err != nil {
+			result := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, arguments...)
+			var envelope binaryfixture.CommandEnvelope
+			if err := json.Unmarshal(result.Stdout, &envelope); err != nil {
 				t.Fatal(err)
 			}
-			if result.exitCode != 0 || envelope.Result.RunID == nil {
-				logFakeProviderPanic(t, project)
-				dumpRuntimeDiagnostics(t, project, envelope)
-				t.Fatalf("selector %v: %s %s", selector, result.stdout, result.stderr)
+			if result.ExitCode != 0 || envelope.Result.RunID == nil {
+				binaryfixture.LogFakeProviderPanic(t, project)
+				binaryfixture.DumpRuntimeDiagnostics(t, project, envelope)
+				t.Fatalf("selector %v: %s %s", selector, result.Stdout, result.Stderr)
 			}
-			afterReviews := fakeZCodeReviewObservations(t, log)
+			afterReviews := binaryfixture.FakeZCodeReviewObservations(t, log)
 			if len(afterReviews) != beforeReviews+1 {
 				t.Fatalf("selector %v review launches = %d, want %d", selector, len(afterReviews)-beforeReviews, 1)
 			}
@@ -64,7 +67,7 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 			if got := afterReviews[len(afterReviews)-1].ToolAllowlist; !slices.Equal(got, wantAllowlist) {
 				t.Fatalf("selector %v toolAllowlist = %v, want %v", selector, got, wantAllowlist)
 			}
-			inspected := runMulgaeBinaryWithEnv(t, binary, project, environment, "inspect", "--run", *envelope.Result.RunID, "--output", "json")
+			inspected := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, "inspect", "--run", *envelope.Result.RunID, "--output", "json")
 			var inspection struct {
 				Result struct {
 					CaptureAvailability string `json:"capture_availability"`
@@ -72,11 +75,11 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 					CaptureIdentity     string `json:"capture_identity"`
 				}
 			}
-			if err := json.Unmarshal(inspected.stdout, &inspection); err != nil {
+			if err := json.Unmarshal(inspected.Stdout, &inspection); err != nil {
 				t.Fatal(err)
 			}
-			if inspected.exitCode != 0 || inspection.Result.CaptureAvailability != "not_captured" || !consumerDigest(inspection.Result.SourceIdentity) || inspection.Result.CaptureIdentity != "" {
-				t.Fatalf("live scope lost explicit source identity: %s", inspected.stdout)
+			if inspected.ExitCode != 0 || inspection.Result.CaptureAvailability != "not_captured" || !consumerDigest(inspection.Result.SourceIdentity) || inspection.Result.CaptureIdentity != "" {
+				t.Fatalf("live scope lost explicit source identity: %s", inspected.Stdout)
 			}
 			runRoot := filepath.Join(project, ".mulgae", *envelope.Result.SessionID, *envelope.Result.RunID)
 			for _, retired := range []string{"target/capture-manifest.json", "target/captured-archive.json", "target/target.txt", "workspace"} {
@@ -87,11 +90,11 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 		})
 	}
 	t.Run("non-Git workspace", func(t *testing.T) {
-		nonGit := canonicalTestTempDir(t)
-		mustWriteTestFile(t, filepath.Join(nonGit, "review.go"), []byte("package review\n"))
-		initializeOfflineProvidersForRoles(t, binary, nonGit, environment, "zcode", "logic", bundle)
-		before := len(fakeZCodeReviewObservations(t, log))
-		preflight := runMulgaeBinaryWithEnv(t, binary, nonGit, environment, "review", "--workspace", "--preflight", "--output", "json")
+		nonGit := binaryfixture.CanonicalTestTempDir(t)
+		binaryfixture.MustWriteTestFile(t, filepath.Join(nonGit, "review.go"), []byte("package review\n"))
+		binaryfixture.InitializeOfflineProvidersForRoles(t, binary, nonGit, environment, "zcode", "logic", bundle)
+		before := len(binaryfixture.FakeZCodeReviewObservations(t, log))
+		preflight := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, nonGit, environment, "review", "--workspace", "--preflight", "--output", "json")
 		var plan struct {
 			Result struct {
 				Preflight struct {
@@ -102,27 +105,27 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 				} `json:"preflight"`
 			} `json:"result"`
 		}
-		if err := json.Unmarshal(preflight.stdout, &plan); err != nil {
+		if err := json.Unmarshal(preflight.Stdout, &plan); err != nil {
 			t.Fatal(err)
 		}
-		if preflight.exitCode != 0 || plan.Result.Preflight.ProjectBinding != "" || plan.Result.Preflight.Capabilities.ProjectBinding != "" || len(fakeZCodeReviewObservations(t, log)) != before {
-			t.Fatalf("non-Git preflight fabricated binding or called a provider: %s %s", preflight.stdout, preflight.stderr)
+		if preflight.ExitCode != 0 || plan.Result.Preflight.ProjectBinding != "" || plan.Result.Preflight.Capabilities.ProjectBinding != "" || len(binaryfixture.FakeZCodeReviewObservations(t, log)) != before {
+			t.Fatalf("non-Git preflight fabricated binding or called a provider: %s %s", preflight.Stdout, preflight.Stderr)
 		}
 		for _, selector := range [][]string{{"--workspace", "--expected-project-binding", "sha256:" + strings.Repeat("a", 64)}, {"--head"}} {
 			args := append([]string{"review"}, selector...)
 			args = append(args, "--preflight", "--output", "json")
-			rejected := runMulgaeBinaryWithEnv(t, binary, nonGit, environment, args...)
-			if rejected.exitCode == 0 || len(fakeZCodeReviewObservations(t, log)) != before {
-				t.Fatalf("non-Git admitted unavailable authority: %s", rejected.stdout)
+			rejected := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, nonGit, environment, args...)
+			if rejected.ExitCode == 0 || len(binaryfixture.FakeZCodeReviewObservations(t, log)) != before {
+				t.Fatalf("non-Git admitted unavailable authority: %s", rejected.Stdout)
 			}
 		}
-		result := runMulgaeBinaryWithEnv(t, binary, nonGit, environment, "review", "--workspace", "--output", "json")
-		var envelope commandEnvelope
-		if err := json.Unmarshal(result.stdout, &envelope); err != nil {
+		result := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, nonGit, environment, "review", "--workspace", "--output", "json")
+		var envelope binaryfixture.CommandEnvelope
+		if err := json.Unmarshal(result.Stdout, &envelope); err != nil {
 			t.Fatal(err)
 		}
-		if result.exitCode != 0 || envelope.Result.RunID == nil || len(fakeZCodeReviewObservations(t, log)) != before+1 {
-			t.Fatalf("non-Git workspace execution failed: %s %s", result.stdout, result.stderr)
+		if result.ExitCode != 0 || envelope.Result.RunID == nil || len(binaryfixture.FakeZCodeReviewObservations(t, log)) != before+1 {
+			t.Fatalf("non-Git workspace execution failed: %s %s", result.Stdout, result.Stderr)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -222,7 +225,7 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 			t.Fatal("rejected execution lost invocation correlation")
 		}
 		tool("await_review", map[string]any{"invocation_id": rejectedStart.InvocationID}, true)
-		if len(fakeZCodeReviewObservations(t, log)) != before+1 {
+		if len(binaryfixture.FakeZCodeReviewObservations(t, log)) != before+1 {
 			t.Fatal("non-Git guard rejection invoked a provider")
 		}
 		started := tool("start_review", arguments, false)
@@ -230,18 +233,18 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 			t.Fatal("non-Git MCP start omitted invocation identity")
 		}
 		completed := tool("await_review", map[string]any{"invocation_id": started.InvocationID}, false)
-		if completed.RunID == "" || completed.TerminalExitCode != 0 || completed.Guarded || completed.ProjectBinding != "" || completed.SourceIdentity != mcpPlan.SourceIdentity || len(fakeZCodeReviewObservations(t, log)) != before+2 {
+		if completed.RunID == "" || completed.TerminalExitCode != 0 || completed.Guarded || completed.ProjectBinding != "" || completed.SourceIdentity != mcpPlan.SourceIdentity || len(binaryfixture.FakeZCodeReviewObservations(t, log)) != before+2 {
 			t.Fatalf("non-Git MCP completion lost authority: %+v", completed)
 		}
 	})
 	t.Run("two-role shared ZCode qualification", func(t *testing.T) {
-		sharedProject := canonicalTestTempDir(t)
-		initializeReviewGitRepository(t, sharedProject)
-		runTestCommand(t, sharedProject, "git", "add", "review.go")
-		initializeOfflineProvidersForRoles(t, binary, sharedProject, environment, "zcode", "logic,security", bundle)
+		sharedProject := binaryfixture.CanonicalTestTempDir(t)
+		binaryfixture.InitializeReviewGitRepository(t, sharedProject)
+		binaryfixture.RunTestCommand(t, sharedProject, "git", "add", "review.go")
+		binaryfixture.InitializeOfflineProvidersForRoles(t, binary, sharedProject, environment, "zcode", "logic,security", bundle)
 		countCapabilities := func() int {
 			count := 0
-			for _, obs := range readFakeZCodeObservations(t, log) {
+			for _, obs := range binaryfixture.ReadFakeZCodeObservations(t, log) {
 				if strings.Contains(obs.Prompt, "Prove readiness by returning exactly one JSON object and nothing else.") {
 					count++
 				}
@@ -249,20 +252,20 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 			return count
 		}
 		beforeCapabilities := countCapabilities()
-		beforeReviews := len(fakeZCodeReviewObservations(t, log))
-		result := runMulgaeBinaryWithEnv(t, binary, sharedProject, environment, "review", "--stage", "--roles", "logic,security", "--output", "json")
-		var envelope commandEnvelope
-		if err := json.Unmarshal(result.stdout, &envelope); err != nil {
+		beforeReviews := len(binaryfixture.FakeZCodeReviewObservations(t, log))
+		result := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, sharedProject, environment, "review", "--stage", "--roles", "logic,security", "--output", "json")
+		var envelope binaryfixture.CommandEnvelope
+		if err := json.Unmarshal(result.Stdout, &envelope); err != nil {
 			t.Fatal(err)
 		}
-		if result.exitCode != 0 || envelope.Result.RunID == nil {
-			logFakeProviderPanic(t, sharedProject)
-			t.Fatalf("two-role shared ZCode review failed: %s %s", result.stdout, result.stderr)
+		if result.ExitCode != 0 || envelope.Result.RunID == nil {
+			binaryfixture.LogFakeProviderPanic(t, sharedProject)
+			t.Fatalf("two-role shared ZCode review failed: %s %s", result.Stdout, result.Stderr)
 		}
 		if got := countCapabilities() - beforeCapabilities; got != 1 {
 			t.Fatalf("two-role ZCode capability probes = %d, want 1 shared probe", got)
 		}
-		afterReviews := fakeZCodeReviewObservations(t, log)
+		afterReviews := binaryfixture.FakeZCodeReviewObservations(t, log)
 		if len(afterReviews) != beforeReviews+2 {
 			t.Fatalf("two-role ZCode review launches = %d, want 2", len(afterReviews)-beforeReviews)
 		}
@@ -273,11 +276,11 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 		}
 	})
 	t.Run("ZCode heartbeat without a logic role route", func(t *testing.T) {
-		heartbeatProject := canonicalTestTempDir(t)
-		mustWriteTestFile(t, filepath.Join(heartbeatProject, "readme.md"), []byte("heartbeat fixture\n"))
-		initializeOfflineProvidersForRoles(t, binary, heartbeatProject, environment, "zcode", "security", bundle)
-		before := len(readFakeZCodeObservations(t, log))
-		observed := runMulgaeBinaryWithEnv(t, binary, heartbeatProject, environment,
+		heartbeatProject := binaryfixture.CanonicalTestTempDir(t)
+		binaryfixture.MustWriteTestFile(t, filepath.Join(heartbeatProject, "readme.md"), []byte("heartbeat fixture\n"))
+		binaryfixture.InitializeOfflineProvidersForRoles(t, binary, heartbeatProject, environment, "zcode", "security", bundle)
+		before := len(binaryfixture.ReadFakeZCodeObservations(t, log))
+		observed := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, heartbeatProject, environment,
 			"heartbeat", "--provider", "zcode", "--authorize-live-request", "--output", "json")
 		var envelope struct {
 			Result struct {
@@ -287,13 +290,13 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 				} `json:"heartbeat"`
 			} `json:"result"`
 		}
-		if err := json.Unmarshal(observed.stdout, &envelope); err != nil {
+		if err := json.Unmarshal(observed.Stdout, &envelope); err != nil {
 			t.Fatal(err)
 		}
-		if observed.exitCode != 0 || !envelope.Result.Heartbeat.Attempted || envelope.Result.Heartbeat.Status != "succeeded" {
-			t.Fatalf("ZCode heartbeat failed: %s %s", observed.stdout, observed.stderr)
+		if observed.ExitCode != 0 || !envelope.Result.Heartbeat.Attempted || envelope.Result.Heartbeat.Status != "succeeded" {
+			t.Fatalf("ZCode heartbeat failed: %s %s", observed.Stdout, observed.Stderr)
 		}
-		after := readFakeZCodeObservations(t, log)
+		after := binaryfixture.ReadFakeZCodeObservations(t, log)
 		if len(after) != before+1 || filepath.Base(after[before].Destination) != "probe.json" || !slices.Equal(after[before].ToolAllowlist, []string{"Read", "Write"}) {
 			t.Fatal("heartbeat did not use one shell-free terminal qualification")
 		}
@@ -302,7 +305,7 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 		}
 	})
 
-	for _, launch := range fakeZCodeReviewObservations(t, log) {
+	for _, launch := range binaryfixture.FakeZCodeReviewObservations(t, log) {
 		if launch.CWD != filepath.Join(native, ".mulgae", "home") || filepath.Base(launch.Destination) != "role-report.md" {
 			t.Fatalf("review used unexpected cwd or destination: %q, %q", launch.CWD, launch.Destination)
 		}

@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
 	"bufio"
@@ -19,13 +19,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestIntegrationIsolatedReleaseFixtureVerifiedContent(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project := canonicalTestTempDir(t)
-	initializeReviewGitRepository(t, project)
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project := binaryfixture.CanonicalTestTempDir(t)
+	binaryfixture.InitializeReviewGitRepository(t, project)
 	claims := []any{}
 	for _, item := range []struct {
 		line  int
@@ -38,22 +41,21 @@ func TestIntegrationIsolatedReleaseFixtureVerifiedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "# logic role report\n\n" + strings.Repeat("Lossless report 🙂\tline\n", 2100) + "\n```json\n" + string(wire) + "\n```\n"
-	nativeHome := integrationNativeHome(t, binary)
-	providerDirectory := canonicalTestTempDir(t)
-	providerLog := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-	bundle, node, launcher := fakeZCodeAppPaths(providerDirectory)
-	buildFakeZCodeWithReport(t, source, node, launcher, providerLog, "success", "", body)
-	environment := isolatedMulgaeEnvWith(t, nativeHome, providerDirectory)
-	initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic", bundle)
+	nativeHome := binaryfixture.IntegrationNativeHome(t, binary)
+	providerDirectory := binaryfixture.CanonicalTestTempDir(t)
+	providerLog := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+	bundle, node, launcher := binaryfixture.FakeZCodeAppPaths(providerDirectory)
+	binaryfixture.BuildFakeZCodeWithReport(t, source, node, launcher, providerLog, "success", "", body)
+	environment := binaryfixture.IsolatedMulgaeEnvWith(t, nativeHome, providerDirectory)
+	binaryfixture.InitializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic", bundle)
 	command := func(want int, args ...string) map[string]any {
 		t.Helper()
-		result := runMulgaeBinaryWithEnv(t, binary, project, environment, args...)
-		if result.exitCode != want {
-
-			t.Fatalf("%v: exit=%d stdout=%s stderr=%s", args, result.exitCode, result.stdout, result.stderr)
+		result := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, args...)
+		if result.ExitCode != want {
+			t.Fatalf("%v: exit=%d stdout=%s stderr=%s", args, result.ExitCode, result.Stdout, result.Stderr)
 		}
 		var envelope map[string]any
-		if err := json.Unmarshal(result.stdout, &envelope); err != nil {
+		if err := json.Unmarshal(result.Stdout, &envelope); err != nil {
 			t.Fatal(err)
 		}
 		return envelope["result"].(map[string]any)

@@ -949,7 +949,7 @@ func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
 		}
 
 		if fixture.argv[0] != "test" || !slices.Contains(fixture.argv, "-count=1") || !slices.Contains(fixture.argv, "-v") ||
-			fixture.argv[len(fixture.argv)-1] != "./test/e2e" {
+			fixture.argv[len(fixture.argv)-1] != "./test/integration/releasefixture" {
 			t.Fatalf("unexpected release fixture test arguments: %q", fixture.argv)
 		}
 		selector, err := regexp.Compile(fixture.argument("-run"))

@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package recovery
 
 import (
 	"bytes"
@@ -13,14 +13,15 @@ import (
 	"time"
 
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 	"github.com/irootkernel/mulgae/internal/testsupport/haeparifixture"
 )
 
 func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
-	root := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, root)
-	project, originalEnv, _ := newZCodeLoginFixture(t, root, binary, "exec-login-blocked", "logic,security", fakeZCodeReportTemplate)
-	parent := loginFixtureCLI(t, binary, project, originalEnv, 4, "review", "--workspace", "--roles", "logic,security")["result"].(map[string]any)
+	root := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project, originalEnv, _ := binaryfixture.NewZCodeLoginFixture(t, root, binary, "exec-login-blocked", "logic,security", binaryfixture.FakeZCodeReportTemplate)
+	parent := binaryfixture.LoginFixtureCLI(t, binary, project, originalEnv, 4, "review", "--workspace", "--roles", "logic,security")["result"].(map[string]any)
 	parentID := parent["run_id"].(string)
 	local, err := os.ReadFile(filepath.Join(project, ".mulgae", "local.yaml"))
 	if err != nil {
@@ -34,22 +35,22 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, node, launcher := fakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
-	start := func(t *testing.T, client *coordinationMCP) string {
+	bundle, node, launcher := binaryfixture.FakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
+	start := func(t *testing.T, client *binaryfixture.CoordinationMCP) string {
 		t.Helper()
-		result, err := client.tool("start_review", map[string]any{"resume_run_id": parentID})
+		result, err := client.Tool("start_review", map[string]any{"resume_run_id": parentID})
 		if err != nil || result["outcome"] != "success" {
 			t.Fatalf("start: %#v %v", result, err)
 		}
 		return result["data"].(map[string]any)["invocation_id"].(string)
 	}
-	cancel := func(t *testing.T, client *coordinationMCP, invocation string) string {
+	cancel := func(t *testing.T, client *binaryfixture.CoordinationMCP, invocation string) string {
 		t.Helper()
-		result, err := client.tool("cancel_review", map[string]any{"invocation_id": invocation})
+		result, err := client.Tool("cancel_review", map[string]any{"invocation_id": invocation})
 		if err != nil || result["outcome"] != "success" {
 			t.Fatalf("cancel: %#v %v", result, err)
 		}
-		result, err = client.tool("await_review", map[string]any{"invocation_id": invocation})
+		result, err = client.Tool("await_review", map[string]any{"invocation_id": invocation})
 		if err != nil || result["outcome"] != "error" || result["data"] != nil {
 			t.Fatalf("await: %#v %v", result, err)
 		}
@@ -58,7 +59,7 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 		if !ok || run == parentID || failure["run_manifest_uri"] != nil {
 			t.Fatalf("lost allocated identity: %#v", result)
 		}
-		status, err := client.tool("get_run", map[string]any{"run_id": run})
+		status, err := client.Tool("get_run", map[string]any{"run_id": run})
 		if err != nil || status["outcome"] != "success" || status["data"].(map[string]any)["run_state"] != "cancelled" || status["data"].(map[string]any)["publication_authority"] != false {
 			t.Fatalf("cancelled resume did not settle as diagnostic: %#v %v", status, err)
 		}
@@ -74,9 +75,9 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 	}
 	t.Run("qualification-unavailable", func(t *testing.T) {
 		controller := haeparifixture.New(t)
-		env := withHaepariHome(originalEnv, controller.Home)
-		buildFakeZCodeWithReport(t, root, node, launcher, filepath.Join(canonicalTestTempDir(t), "provider.jsonl"), "probe-unavailable", "", fakeZCodeReportTemplate)
-		wire := loginFixtureCLI(t, binary, project, env, 4, "review", "--resume-run", parentID)
+		env := binaryfixture.WithHaepariHome(originalEnv, controller.Home)
+		binaryfixture.BuildFakeZCodeWithReport(t, root, node, launcher, filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl"), "probe-unavailable", "", binaryfixture.FakeZCodeReportTemplate)
+		wire := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--resume-run", parentID)
 		all, _ := json.Marshal(wire)
 		result := wire["result"].(map[string]any)
 		if result["run_manifest_uri"] != nil || result["run_id"] == nil || !bytes.Contains(all, []byte("provider_unavailable")) ||
@@ -89,25 +90,25 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 		controller := haeparifixture.New(t)
 		unblock := controller.PauseNextRelease()
 		defer unblock()
-		env := withHaepariHome(originalEnv, controller.Home)
-		log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-		buildFakeZCode(t, root, node, launcher, log, "success")
-		other := canonicalTestTempDir(t)
-		initializeReviewGitRepository(t, other)
-		initializeOfflineProvidersForRoles(t, binary, other, env, "zcode", "logic", bundle)
+		env := binaryfixture.WithHaepariHome(originalEnv, controller.Home)
+		log := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+		binaryfixture.BuildFakeZCode(t, root, node, launcher, log, "success")
+		other := binaryfixture.CanonicalTestTempDir(t)
+		binaryfixture.InitializeReviewGitRepository(t, other)
+		binaryfixture.InitializeOfflineProvidersForRoles(t, binary, other, env, "zcode", "logic", bundle)
 		ctx, finish := context.WithTimeout(context.Background(), time.Minute)
 		t.Cleanup(finish)
-		first := startMulgaeBinaryWithEnv(t, ctx, binary, other, env, "review", "--workspace", "--roles", "logic", "--output", "json")
+		first := binaryfixture.StartMulgaeBinaryWithEnv(t, ctx, binary, other, env, "review", "--workspace", "--roles", "logic", "--output", "json")
 		if err := controller.WaitFor(ctx, "release_pending:"); err != nil {
 			t.Fatal(err)
 		}
-		client := startCoordinationMCP(t, ctx, binary, project, env)
+		client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, env)
 		invocation := start(t, client)
 		if err := controller.WaitFor(ctx, "wait:request-2"); err != nil {
 			t.Fatal(err)
 		}
-		loginFixtureCLI(t, binary, project, env, 0, "clean", "--all")
-		verified := loginFixtureCLI(t, binary, project, env, 0, "inspect", "--run", parentID)
+		binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "clean", "--all")
+		verified := binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "inspect", "--run", parentID)
 		if verified["result"].(map[string]any)["run_id"] != parentID {
 			t.Fatalf("cleanup raced past the queued resume: %#v", verified)
 		}
@@ -118,20 +119,20 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 				t.Fatal("cancelled resume received the first run's grant")
 			}
 		}
-		if calls := fakeZCodeReviewObservations(t, log); len(calls) != 1 {
+		if calls := binaryfixture.FakeZCodeReviewObservations(t, log); len(calls) != 1 {
 			t.Fatalf("queued cancellation reached provider: %d", len(calls))
 		}
 		unblock()
-		assertSuccessfulConcurrentReview(t, other, waitMulgaeBinary(t, first))
+		binaryfixture.AssertSuccessfulConcurrentReview(t, other, binaryfixture.WaitMulgaeBinary(t, first))
 	})
 	t.Run("inflight-cancellation", func(t *testing.T) {
 		controller := haeparifixture.New(t)
-		env := withHaepariHome(originalEnv, controller.Home)
-		log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-		buildFakeZCode(t, root, node, launcher, log, "wait_review")
+		env := binaryfixture.WithHaepariHome(originalEnv, controller.Home)
+		log := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+		binaryfixture.BuildFakeZCode(t, root, node, launcher, log, "wait_review")
 		ctx, finish := context.WithTimeout(context.Background(), time.Minute)
 		t.Cleanup(finish)
-		client := startCoordinationMCP(t, ctx, binary, project, env)
+		client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, env)
 		invocation := start(t, client)
 		for {
 			raw, _ := os.ReadFile(log)
@@ -146,19 +147,19 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 		}
 		run := cancel(t, client, invocation)
 		assertPin(t, run, false)
-		if calls := fakeZCodeReviewObservations(t, log); len(calls) != 1 {
+		if calls := binaryfixture.FakeZCodeReviewObservations(t, log); len(calls) != 1 {
 			t.Fatalf("inflight cancellation started %d review calls", len(calls))
 		}
 	})
 
 	t.Run("cli-inflight-cancellation", func(t *testing.T) {
 		controller := haeparifixture.New(t)
-		env := withHaepariHome(originalEnv, controller.Home)
-		log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-		buildFakeZCode(t, root, node, launcher, log, "wait_review")
+		env := binaryfixture.WithHaepariHome(originalEnv, controller.Home)
+		log := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+		binaryfixture.BuildFakeZCode(t, root, node, launcher, log, "wait_review")
 		ctx, finish := context.WithTimeout(context.Background(), time.Minute)
 		t.Cleanup(finish)
-		running := startMulgaeBinaryWithEnv(t, ctx, binary, project, env, "review", "--resume-run", parentID, "--output", "json")
+		running := binaryfixture.StartMulgaeBinaryWithEnv(t, ctx, binary, project, env, "review", "--resume-run", parentID, "--output", "json")
 		for {
 			raw, _ := os.ReadFile(log)
 			if strings.Contains(string(raw), "Mulgae ROOT REVIEW ROLE GUIDE/") {
@@ -170,20 +171,20 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 			case <-time.After(20 * time.Millisecond):
 			}
 		}
-		if err := running.command.Process.Signal(os.Interrupt); err != nil {
+		if err := running.Command.Process.Signal(os.Interrupt); err != nil {
 			t.Fatal(err)
 		}
-		result := waitMulgaeBinary(t, running)
+		result := binaryfixture.WaitMulgaeBinary(t, running)
 		var wire map[string]any
-		if result.exitCode != 9 || json.Unmarshal(result.stdout, &wire) != nil {
-			t.Fatalf("resume did not return typed cancellation: exit=%d stdout=%s stderr=%s", result.exitCode, result.stdout, result.stderr)
+		if result.ExitCode != 9 || json.Unmarshal(result.Stdout, &wire) != nil {
+			t.Fatalf("resume did not return typed cancellation: exit=%d stdout=%s stderr=%s", result.ExitCode, result.Stdout, result.Stderr)
 		}
 		diagnostic := wire["result"].(map[string]any)
 		run := diagnostic["run_id"].(string)
 		if run == parentID || diagnostic["run_manifest_uri"] != nil || diagnostic["review_artifact_uri"] != nil {
 			t.Fatalf("CLI lost cancellation diagnostic identity: %#v", wire)
 		}
-		status := loginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)["result"].(map[string]any)
+		status := binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)["result"].(map[string]any)
 		if status["kind"] != "diagnostic_status_read" || status["run_state"] != "cancelled" || status["publication_authority"] != false {
 			t.Fatalf("CLI cancelled status: %#v", status)
 		}
@@ -192,13 +193,13 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 
 	t.Run("parent-changed-after-provider-dispatch", func(t *testing.T) {
 		controller := haeparifixture.New(t)
-		env := withHaepariHome(originalEnv, controller.Home)
-		log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-		barrier := canonicalTestTempDir(t)
-		buildFakeZCodeWithBarrier(t, root, node, launcher, log, barrier)
+		env := binaryfixture.WithHaepariHome(originalEnv, controller.Home)
+		log := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+		barrier := binaryfixture.CanonicalTestTempDir(t)
+		binaryfixture.BuildFakeZCodeWithBarrier(t, root, node, launcher, log, barrier)
 		ctx, finish := context.WithTimeout(context.Background(), time.Minute)
 		t.Cleanup(finish)
-		client := startCoordinationMCP(t, ctx, binary, project, env)
+		client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, env)
 		invocation := start(t, client)
 		for {
 			markers, err := filepath.Glob(filepath.Join(barrier, "*.ready"))
@@ -219,10 +220,10 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { mustWriteTestFile(t, path, original) })
-		mustWriteTestFile(t, path, []byte("Changed report before publication."))
-		mustWriteTestFile(t, filepath.Join(barrier, "peer.ready"), []byte("ready"))
-		result, err := client.tool("await_review", map[string]any{"invocation_id": invocation})
+		t.Cleanup(func() { binaryfixture.MustWriteTestFile(t, path, original) })
+		binaryfixture.MustWriteTestFile(t, path, []byte("Changed report before publication."))
+		binaryfixture.MustWriteTestFile(t, filepath.Join(barrier, "peer.ready"), []byte("ready"))
+		result, err := client.Tool("await_review", map[string]any{"invocation_id": invocation})
 		if err != nil || result["outcome"] != "error" || result["data"] != nil {
 			t.Fatalf("parent substitution produced a result: %#v %v", result, err)
 		}
@@ -235,43 +236,44 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 		if _, err := os.Stat(manifest); !os.IsNotExist(err) {
 			t.Fatalf("artifact failure left a committed manifest: %v", err)
 		}
-		if calls := fakeZCodeReviewObservations(t, log); len(calls) != 1 {
+		if calls := binaryfixture.FakeZCodeReviewObservations(t, log); len(calls) != 1 {
 			t.Fatalf("expected one accepted pending call, invoked %d", len(calls))
 		}
 	})
 }
 
 func TestIntegrationSelectiveRecoveryZeroAcceptedProviderFailures(t *testing.T) {
-	root := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, root)
-	project, originalEnv, _ := newZCodeLoginFixture(t, root, binary, "resume-mixed-parent", "logic,security,testing", fakeZCodeReportTemplate)
-	parent := loginFixtureCLI(t, binary, project, originalEnv, 4, "review", "--workspace", "--roles", "logic,security,testing")["result"].(map[string]any)
+	t.Parallel()
+	root := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project, originalEnv, _ := binaryfixture.NewZCodeLoginFixture(t, root, binary, "resume-mixed-parent", "logic,security,testing", binaryfixture.FakeZCodeReportTemplate)
+	parent := binaryfixture.LoginFixtureCLI(t, binary, project, originalEnv, 4, "review", "--workspace", "--roles", "logic,security,testing")["result"].(map[string]any)
 	parentID := parent["run_id"].(string)
-	config := readE2EConfig(t, project)
-	_, node, launcher := fakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
+	config := binaryfixture.ReadE2EConfig(t, project)
+	_, node, launcher := binaryfixture.FakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
 	for _, mode := range []string{"resume-execution-unavailable", "resume-mixed-unavailable"} {
 		t.Run(mode, func(t *testing.T) {
 			controller := haeparifixture.New(t)
-			env := withHaepariHome(originalEnv, controller.Home)
-			log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-			buildFakeZCode(t, root, node, launcher, log, mode)
-			wire := loginFixtureCLI(t, binary, project, env, 4, "review", "--resume-run", parentID)
+			env := binaryfixture.WithHaepariHome(originalEnv, controller.Home)
+			log := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+			binaryfixture.BuildFakeZCode(t, root, node, launcher, log, mode)
+			wire := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--resume-run", parentID)
 			wantLogin := mode == "resume-mixed-unavailable"
 			result := wire["result"].(map[string]any)
 			if result["run_manifest_uri"] != nil || result["review_artifact_uri"] != nil || result["run_id"] == nil ||
-				hasFixtureReason(wire, "provider_login_required") != wantLogin {
+				binaryfixture.HasFixtureReason(wire, "provider_login_required") != wantLogin {
 				t.Fatalf("zero acceptance lost diagnostic exit-4 shape: %#v", wire)
 			}
 			run := result["run_id"].(string)
-			statusWire := loginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
-			if hasFixtureReason(statusWire, "login_required") != wantLogin ||
-				!hasFixtureReason(statusWire, "provider_unavailable") && !hasFixtureReason(statusWire, "provider_turn_failed") {
+			statusWire := binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
+			if binaryfixture.HasFixtureReason(statusWire, "login_required") != wantLogin ||
+				!binaryfixture.HasFixtureReason(statusWire, "provider_unavailable") && !binaryfixture.HasFixtureReason(statusWire, "provider_turn_failed") {
 				t.Fatalf("CLI status omitted terminal role reasons: %#v", statusWire)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			t.Cleanup(cancel)
-			client := startCoordinationMCP(t, ctx, binary, project, env)
-			diagnostic, err := client.tool("get_run", map[string]any{"run_id": run})
+			client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, env)
+			diagnostic, err := client.Tool("get_run", map[string]any{"run_id": run})
 			if err != nil || diagnostic["outcome"] != "success" {
 				t.Fatalf("MCP get_run omitted terminal diagnostic: %#v %v", diagnostic, err)
 			}
@@ -289,7 +291,7 @@ func TestIntegrationSelectiveRecoveryZeroAcceptedProviderFailures(t *testing.T) 
 				seenLogin = seenLogin || failure["reason_code"] == "login_required"
 				seenUnavailable = seenUnavailable || failure["reason_code"] == "provider_unavailable" || failure["reason_code"] == "provider_turn_failed"
 			}
-			if seenLogin != wantLogin || !seenUnavailable || len(fakeZCodeReviewObservations(t, log)) < 2 {
+			if seenLogin != wantLogin || !seenUnavailable || len(binaryfixture.FakeZCodeReviewObservations(t, log)) < 2 {
 				t.Fatalf("missing mixed or execution-only provider facts: %#v", status)
 			}
 			if _, err := os.Stat(filepath.Join(project, ".mulgae", result["session_id"].(string), run, "attempts")); !os.IsNotExist(err) {
@@ -300,49 +302,50 @@ func TestIntegrationSelectiveRecoveryZeroAcceptedProviderFailures(t *testing.T) 
 
 	t.Run("protected-failure-with-login-and-acceptance", func(t *testing.T) {
 		controller := haeparifixture.New(t)
-		env := withHaepariHome(originalEnv, controller.Home)
-		log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-		barrier := canonicalTestTempDir(t)
-		buildFakeZCodeWithReport(t, root, node, launcher, log, "resume-mixed-accepted", barrier, fakeZCodeReportTemplate)
+		env := binaryfixture.WithHaepariHome(originalEnv, controller.Home)
+		log := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+		barrier := binaryfixture.CanonicalTestTempDir(t)
+		binaryfixture.BuildFakeZCodeWithReport(t, root, node, launcher, log, "resume-mixed-accepted", barrier, binaryfixture.FakeZCodeReportTemplate)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		t.Cleanup(cancel)
-		client := startCoordinationMCP(t, ctx, binary, project, env)
-		invocation, err := client.tool("start_review", map[string]any{"resume_run_id": parentID})
+		client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, env)
+		invocation, err := client.Tool("start_review", map[string]any{"resume_run_id": parentID})
 		if err != nil || invocation["outcome"] != "success" {
 			t.Fatalf("start mixed resume: %#v %v", invocation, err)
 		}
 		waitForResumeBarrier(t, ctx, barrier)
 		path := filepath.Join(project, ".mulgae", parent["session_id"].(string), parentID, "role-reports", "logic.md")
-		mustWriteTestFile(t, path, []byte("Changed report before publication."))
-		mustWriteTestFile(t, filepath.Join(barrier, "peer.ready"), []byte("ready"))
+		binaryfixture.MustWriteTestFile(t, path, []byte("Changed report before publication."))
+		binaryfixture.MustWriteTestFile(t, filepath.Join(barrier, "peer.ready"), []byte("ready"))
 		id := invocation["data"].(map[string]any)["invocation_id"]
-		failure, err := client.tool("await_review", map[string]any{"invocation_id": id})
+		failure, err := client.Tool("await_review", map[string]any{"invocation_id": id})
 		assertProtectedResumeMCP(t, failure, err)
 	})
 }
 
 func TestIntegrationSelectiveRecoveryOwnerReplacementOutranksLogin(t *testing.T) {
-	root := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, root)
+	t.Parallel()
+	root := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
 	for _, transport := range []string{"cli", "mcp"} {
 		t.Run(transport, func(t *testing.T) {
-			project, env, _ := newZCodeLoginFixture(t, root, binary, "exec-login-blocked", "logic,security", fakeZCodeReportTemplate)
-			parent := loginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security")["result"].(map[string]any)
-			config := readE2EConfig(t, project)
-			_, node, launcher := fakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
-			barrier := canonicalTestTempDir(t)
-			buildFakeZCodeWithReport(t, root, node, launcher, filepath.Join(canonicalTestTempDir(t), "provider.jsonl"),
-				"resume-login-barrier", barrier, fakeZCodeReportTemplate)
+			project, env, _ := binaryfixture.NewZCodeLoginFixture(t, root, binary, "exec-login-blocked", "logic,security", binaryfixture.FakeZCodeReportTemplate)
+			parent := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,security")["result"].(map[string]any)
+			config := binaryfixture.ReadE2EConfig(t, project)
+			_, node, launcher := binaryfixture.FakeZCodeAppPaths(filepath.Dir(config.Providers.ZCode.AppBundle))
+			barrier := binaryfixture.CanonicalTestTempDir(t)
+			binaryfixture.BuildFakeZCodeWithReport(t, root, node, launcher, filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl"),
+				"resume-login-barrier", barrier, binaryfixture.FakeZCodeReportTemplate)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			t.Cleanup(cancel)
-			var running *runningBinary
-			var client *coordinationMCP
+			var running *binaryfixture.RunningBinary
+			var client *binaryfixture.CoordinationMCP
 			var invocationID any
 			if transport == "cli" {
-				running = startMulgaeBinaryWithEnv(t, ctx, binary, project, env, "review", "--resume-run", parent["run_id"].(string), "--output", "json")
+				running = binaryfixture.StartMulgaeBinaryWithEnv(t, ctx, binary, project, env, "review", "--resume-run", parent["run_id"].(string), "--output", "json")
 			} else {
-				client = startCoordinationMCP(t, ctx, binary, project, env)
-				invocation, err := client.tool("start_review", map[string]any{"resume_run_id": parent["run_id"]})
+				client = binaryfixture.StartCoordinationMCP(t, ctx, binary, project, env)
+				invocation, err := client.Tool("start_review", map[string]any{"resume_run_id": parent["run_id"]})
 				if err != nil || invocation["outcome"] != "success" {
 					t.Fatalf("start resume: %#v %v", invocation, err)
 				}
@@ -356,17 +359,17 @@ func TestIntegrationSelectiveRecoveryOwnerReplacementOutranksLogin(t *testing.T)
 			if err := os.Rename(locks[0], locks[0]+".old"); err != nil {
 				t.Fatal(err)
 			}
-			mustWriteTestFile(t, locks[0], nil)
-			mustWriteTestFile(t, filepath.Join(barrier, "peer.ready"), []byte("ready"))
+			binaryfixture.MustWriteTestFile(t, locks[0], nil)
+			binaryfixture.MustWriteTestFile(t, filepath.Join(barrier, "peer.ready"), []byte("ready"))
 			if transport == "cli" {
-				result := waitMulgaeBinary(t, running)
+				result := binaryfixture.WaitMulgaeBinary(t, running)
 				var wire map[string]any
-				if result.exitCode != 7 || json.Unmarshal(result.stdout, &wire) != nil ||
-					hasFixtureReason(wire, "provider_login_required") || !hasFixtureReason(wire, "artifact_unavailable") {
-					t.Fatalf("CLI login outranked the unverified owner: exit=%d %s / %s", result.exitCode, result.stdout, result.stderr)
+				if result.ExitCode != 7 || json.Unmarshal(result.Stdout, &wire) != nil ||
+					binaryfixture.HasFixtureReason(wire, "provider_login_required") || !binaryfixture.HasFixtureReason(wire, "artifact_unavailable") {
+					t.Fatalf("CLI login outranked the unverified owner: exit=%d %s / %s", result.ExitCode, result.Stdout, result.Stderr)
 				}
 			} else {
-				result, err := client.tool("await_review", map[string]any{"invocation_id": invocationID})
+				result, err := client.Tool("await_review", map[string]any{"invocation_id": invocationID})
 				assertProtectedResumeMCP(t, result, err)
 			}
 			if _, err := os.Stat(filepath.Join(filepath.Dir(locks[0]), "state.json")); err != nil {

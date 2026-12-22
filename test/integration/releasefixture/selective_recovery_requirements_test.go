@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
 	"bytes"
@@ -20,14 +20,16 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/app/validation"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 	"github.com/irootkernel/mulgae/internal/testsupport/haeparifixture"
 )
 
 const replacedResumeRequirements = "INVALID_REPLACEMENT_REQUIREMENTS_SENTINEL"
 
 func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
-	root := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, root)
+	t.Parallel()
+	root := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
 	executable, err := os.ReadFile(binary)
 	if err != nil {
 		t.Fatal(err)
@@ -42,27 +44,27 @@ func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
 
 	for _, transport := range []string{"cli", "mcp"} {
 		t.Run(transport, func(t *testing.T) {
-			project, providers := canonicalTestTempDir(t), canonicalTestTempDir(t)
+			project, providers := binaryfixture.CanonicalTestTempDir(t), binaryfixture.CanonicalTestTempDir(t)
 			git := initializeSelectiveRequirementsGit(t, project, stagedSource)
 			head, index := git("rev-parse", "HEAD"), git("diff", "--cached", "--binary", "--no-ext-diff")
 			if len(index) == 0 {
 				t.Fatal("fixture stage did not select a source change")
 			}
 			requirementsPath := filepath.Join(project, "requirements.json")
-			mustWriteTestFile(t, requirementsPath, input)
+			binaryfixture.MustWriteTestFile(t, requirementsPath, input)
 
-			bundle, companion, core := fakeZCodeAppPaths(providers)
-			journalDir := canonicalTestTempDir(t)
+			bundle, companion, core := binaryfixture.FakeZCodeAppPaths(providers)
+			journalDir := binaryfixture.CanonicalTestTempDir(t)
 			parentLog, childLog := filepath.Join(journalDir, "parent.jsonl"), filepath.Join(journalDir, "child.jsonl")
-			buildFakeZCodeFixture(t, root, companion, core, parentLog, "resume-mixed-parent", "", report, true)
+			binaryfixture.BuildFakeZCodeFixture(t, root, companion, core, parentLog, "resume-mixed-parent", "", report, true)
 			// Keep both observers alive until the attached server drains its panes.
-			startFakeZCodeObserver(t, childLog, "")
+			binaryfixture.StartFakeZCodeObserver(t, childLog, "")
 			controller := haeparifixture.New(t)
-			environment := isolatedMulgaeEnvWithController(t, integrationNativeHome(t, binary), providers, controller.Home)
-			initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", strings.Join(roles, ","), bundle)
+			environment := binaryfixture.IsolatedMulgaeEnvWithController(t, binaryfixture.IntegrationNativeHome(t, binary), providers, controller.Home)
+			binaryfixture.InitializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", strings.Join(roles, ","), bundle)
 			cli := func(exit int, args ...string) map[string]any {
 				t.Helper()
-				return loginFixtureCLI(t, binary, project, environment, exit, args...)["result"].(map[string]any)
+				return binaryfixture.LoginFixtureCLI(t, binary, project, environment, exit, args...)["result"].(map[string]any)
 			}
 			binding := cli(0, "context")["project_binding"].(string)
 			if binding == "" {
@@ -70,10 +72,10 @@ func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			t.Cleanup(cancel)
-			client := startCoordinationMCP(t, ctx, binary, project, environment)
+			client := binaryfixture.StartCoordinationMCP(t, ctx, binary, project, environment)
 			mcp := func(name string, args map[string]any) map[string]any {
 				t.Helper()
-				wire, err := client.tool(name, args)
+				wire, err := client.Tool(name, args)
 				if err != nil || wire["outcome"] != "success" || wire["error"] != nil {
 					t.Fatalf("MCP %s: %#v (%v)", name, wire, err)
 				}
@@ -83,11 +85,11 @@ func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
 				t.Fatalf("attached project binding = %v, want CLI binding %s", got, binding)
 			}
 
-			parentStart := len(readFakeZCodeObservations(t, parentLog))
+			parentStart := len(binaryfixture.ReadFakeZCodeObservations(t, parentLog))
 			var parent map[string]any
 			if transport == "cli" {
-				wire := loginFixtureCLI(t, binary, project, environment, 4, "review", "--stage", "--roles", strings.Join(roles, ","), "--requirements", "requirements.json", "--expected-project-binding", binding)
-				if !hasFixtureReason(wire, "login_required") {
+				wire := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, "review", "--stage", "--roles", strings.Join(roles, ","), "--requirements", "requirements.json", "--expected-project-binding", binding)
+				if !binaryfixture.HasFixtureReason(wire, "login_required") {
 					t.Fatalf("CLI parent omitted the login reason: %#v", wire)
 				}
 				parent = wire["result"].(map[string]any)
@@ -154,9 +156,9 @@ func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
 			if !slices.Equal(sortedStrings(failedRoles), pending) {
 				t.Fatalf("parent execution login failures = %v, want %v", failedRoles, pending)
 			}
-			parentBefore := readFakeZCodeObservations(t, parentLog)
+			parentBefore := binaryfixture.ReadFakeZCodeObservations(t, parentLog)
 			parentCounts := assertSelectiveInvocationJournal(t, parentBefore[parentStart:], roles, roles)
-			mustWriteTestFile(t, requirementsPath, []byte(replacedResumeRequirements))
+			binaryfixture.MustWriteTestFile(t, requirementsPath, []byte(replacedResumeRequirements))
 			private := filepath.Join(project, ".mulgae")
 			privateBefore := contextFixtureFiles(t, private)
 			requestsBefore := controller.HTTPRequestCount()
@@ -182,13 +184,13 @@ func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
 				requirements["input_sha256"] != inputDigest || requirements["selected_count"] != float64(len(roles)) {
 				t.Fatalf("preflight lost the 4/2 roster or inherited requirements: %#v", preflight)
 			}
-			if !reflect.DeepEqual(parentBefore, readFakeZCodeObservations(t, parentLog)) ||
+			if !reflect.DeepEqual(parentBefore, binaryfixture.ReadFakeZCodeObservations(t, parentLog)) ||
 				controller.HTTPRequestCount() != requestsBefore || !reflect.DeepEqual(privateBefore, contextFixtureFiles(t, private)) {
 				t.Fatal("resume preflight called the companion, core or Haepari, or changed the private state")
 			}
 
-			installFakeZCodeFixture(t, root, companion, core, childLog, "success", "", report, true)
-			childStart := len(readFakeZCodeObservations(t, childLog))
+			binaryfixture.InstallFakeZCodeFixture(t, root, companion, core, childLog, "success", "", report, true)
+			childStart := len(binaryfixture.ReadFakeZCodeObservations(t, childLog))
 			var child map[string]any
 			if transport == "cli" {
 				child = cli(0, "review", "--resume-run", parentID, "--expected-project-binding", binding)
@@ -204,7 +206,7 @@ func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
 				child["run_manifest_uri"] == nil || child["coverage_status"] != "complete" || len(child["role_report_uris"].([]any)) != len(roles) {
 				t.Fatalf("resume did not publish the complete composite: %#v", child)
 			}
-			childCalls := readFakeZCodeObservations(t, childLog)[childStart:]
+			childCalls := binaryfixture.ReadFakeZCodeObservations(t, childLog)[childStart:]
 			childCounts := assertSelectiveInvocationJournal(t, childCalls, pending, pending)
 			for _, call := range childCalls {
 				if strings.Contains(call.Prompt, replacedResumeRequirements) {
@@ -220,7 +222,7 @@ func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
 					}
 				}
 			}
-			if !reflect.DeepEqual(parentBefore, readFakeZCodeObservations(t, parentLog)) {
+			if !reflect.DeepEqual(parentBefore, binaryfixture.ReadFakeZCodeObservations(t, parentLog)) {
 				t.Fatal("child invoked the parent companion or core")
 			}
 
@@ -267,7 +269,7 @@ func TestIntegrationSelectiveRecoveryRequirements(t *testing.T) {
 
 func initializeSelectiveRequirementsGit(t *testing.T, project string, staged []byte) func(...string) []byte {
 	t.Helper()
-	home, config, hooks, template := canonicalTestTempDir(t), canonicalTestTempDir(t), canonicalTestTempDir(t), canonicalTestTempDir(t)
+	home, config, hooks, template := binaryfixture.CanonicalTestTempDir(t), binaryfixture.CanonicalTestTempDir(t), binaryfixture.CanonicalTestTempDir(t), binaryfixture.CanonicalTestTempDir(t)
 	git := func(args ...string) []byte {
 		t.Helper()
 		command := exec.Command("/usr/bin/git", append([]string{"-c", "core.hooksPath=" + hooks}, args...)...)
@@ -280,11 +282,11 @@ func initializeSelectiveRequirementsGit(t *testing.T, project string, staged []b
 		return output
 	}
 	source := filepath.Join(project, "review.go")
-	mustWriteTestFile(t, source, []byte("package review\n\nconst state = \"before\"\n"))
+	binaryfixture.MustWriteTestFile(t, source, []byte("package review\n\nconst state = \"before\"\n"))
 	git("init", "--template="+template)
 	git("add", "--", "review.go")
 	git("-c", "user.name=Mulgae E2E", "-c", "user.email=mulgae-e2e@example.invalid", "-c", "commit.gpgSign=false", "commit", "-m", "baseline")
-	mustWriteTestFile(t, source, staged)
+	binaryfixture.MustWriteTestFile(t, source, staged)
 	git("add", "--", "review.go")
 	return git
 }
@@ -344,7 +346,7 @@ func sortedStrings(values []string) []string {
 	return result
 }
 
-func selectiveInvocationRole(t *testing.T, call fakeZCodeObservation) string {
+func selectiveInvocationRole(t *testing.T, call binaryfixture.FakeZCodeObservation) string {
 	t.Helper()
 	if call.Namespace == "" {
 		return "shared"
@@ -357,7 +359,7 @@ func selectiveInvocationRole(t *testing.T, call fakeZCodeObservation) string {
 	return role
 }
 
-func assertSelectiveInvocationJournal(t *testing.T, calls []fakeZCodeObservation, allowed, initial []string) map[string]int {
+func assertSelectiveInvocationJournal(t *testing.T, calls []binaryfixture.FakeZCodeObservation, allowed, initial []string) map[string]int {
 	t.Helper()
 	counts := map[string]int{}
 	var reviewed []string
@@ -450,7 +452,7 @@ func assertSelectiveAttemptOrigins(t *testing.T, child, parent query.Inspection,
 	}
 }
 
-func assertSelectiveRequirementContent(t *testing.T, cli func(int, ...string) map[string]any, client *coordinationMCP, binding string, page query.Inspection, item query.RequirementItem) {
+func assertSelectiveRequirementContent(t *testing.T, cli func(int, ...string) map[string]any, client *binaryfixture.CoordinationMCP, binding string, page query.Inspection, item query.RequirementItem) {
 	t.Helper()
 	id := item.RequirementID
 	args := []string{"read-report", "--run", page.RunID, "--requirement", id,
@@ -481,7 +483,7 @@ func assertSelectiveRequirementContent(t *testing.T, cli func(int, ...string) ma
 		t.Fatalf("MCP inspection did not issue a requirement URI for %s", id)
 	}
 	for uri != "" {
-		wire, err := client.rpc("resources/read", map[string]string{"uri": uri})
+		wire, err := client.RPC("resources/read", map[string]string{"uri": uri})
 		if err != nil {
 			t.Fatal(err)
 		}

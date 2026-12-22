@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
 	"archive/zip"
@@ -20,14 +20,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestIntegrationIsolatedReleaseFixtureRequirements(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project := canonicalTestTempDir(t)
-	initializeReviewGitRepository(t, project)
-	mustWriteTestFile(t, filepath.Join(project, "review.go"), []byte("package review\n\nconst state = \"after\"\n\n// Next returns the following integer.\nfunc Next(value int) int { return value - 1 }\n"))
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project := binaryfixture.CanonicalTestTempDir(t)
+	binaryfixture.InitializeReviewGitRepository(t, project)
+	binaryfixture.MustWriteTestFile(t, filepath.Join(project, "review.go"), []byte("package review\n\nconst state = \"after\"\n\n// Next returns the following integer.\nfunc Next(value int) int { return value - 1 }\n"))
 	inputs := []any{}
 	for _, id := range []string{"A", "B", "C", "D", "E"} {
 		inputs = append(inputs, map[string]any{"id": id, "text": "PRIVATE_INVOCATION_" + id, "acceptance_criteria": []string{"Preserve the selected implementation."}, "owner_role": "logic"})
@@ -55,20 +58,20 @@ func TestIntegrationIsolatedReleaseFixtureRequirements(t *testing.T) {
 	finding := map[string]any{"severity": "low", "title": findingTitle, "description": "Next promises the following integer but subtracts one, returning the preceding integer.", "evidence": []any{map[string]any{"current": map[string]any{"path": "review.go", "line_start": 5, "line_end": 6, "side": "worktree", "quote": findingQuote}}}, "recommendation": "Return value + 1 to match the function contract.", "confidence": "high"}
 	wire, _ := json.Marshal(map[string]any{"schema_version": "mulgae-provider-review-output.v3", "summary": "One ordinary finding and independent requirements assessments.", "completeness": "complete", "limitations": []any{}, "findings": []any{finding}, "requirements": map[string]any{"schema_version": "mulgae-provider-requirements.v1", "assessments": answers}})
 	body := "# Primary role report\n\nPreserve this accepted report.\n\n```json\n" + string(wire) + "\n```\n"
-	providers := canonicalTestTempDir(t)
-	providerLog := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-	bundle, node, launcher := fakeZCodeAppPaths(providers)
-	buildFakeZCodeWithReport(t, source, node, launcher, providerLog, "success", "", body)
-	environment := isolatedMulgaeEnvWith(t, integrationNativeHome(t, binary), providers)
-	initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic", bundle)
+	providers := binaryfixture.CanonicalTestTempDir(t)
+	providerLog := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+	bundle, node, launcher := binaryfixture.FakeZCodeAppPaths(providers)
+	binaryfixture.BuildFakeZCodeWithReport(t, source, node, launcher, providerLog, "success", "", body)
+	environment := binaryfixture.IsolatedMulgaeEnvWith(t, binaryfixture.IntegrationNativeHome(t, binary), providers)
+	binaryfixture.InitializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic", bundle)
 	cli := func(want int, args ...string) map[string]any {
 		t.Helper()
-		result := runMulgaeBinaryWithEnv(t, binary, project, environment, append(args, "--output", "json")...)
-		if result.exitCode != want {
-			t.Fatalf("CLI %v exit=%d stdout=%s stderr=%s", args, result.exitCode, result.stdout, result.stderr)
+		result := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, append(args, "--output", "json")...)
+		if result.ExitCode != want {
+			t.Fatalf("CLI %v exit=%d stdout=%s stderr=%s", args, result.ExitCode, result.Stdout, result.Stderr)
 		}
 		var envelope map[string]any
-		if err := json.Unmarshal(result.stdout, &envelope); err != nil {
+		if err := json.Unmarshal(result.Stdout, &envelope); err != nil {
 			t.Fatal(err)
 		}
 		if envelope["schema_version"] != "mulgae-command-result.v27" {
@@ -425,8 +428,8 @@ func TestIntegrationIsolatedReleaseFixtureRequirements(t *testing.T) {
 		}
 	}
 	cli(0, "clean", "--all")
-	afterClean := runMulgaeBinaryWithEnv(t, binary, project, environment, "inspect", "--run", run, "--output", "json")
-	if afterClean.exitCode == 0 {
+	afterClean := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, "inspect", "--run", run, "--output", "json")
+	if afterClean.ExitCode == 0 {
 		t.Fatal("cleanup left a publicly readable deleted run")
 	}
 	runDirectory := filepath.Dir(filepath.Join(project, filepath.FromSlash(review["review_artifact_uri"].(string))))

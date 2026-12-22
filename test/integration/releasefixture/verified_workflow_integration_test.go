@@ -1,6 +1,6 @@
 //go:build darwin && arm64
 
-package e2e
+package releasefixture
 
 import (
 	"bufio"
@@ -19,21 +19,24 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 // One binary and one attached server carry independent consumer expectations
 // from root lookup through a provider-free run and verified live source evidence.
 func TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow(t *testing.T) {
-	source := repositoryRoot(t)
-	binary := buildMulgaeBinary(t, source)
-	project := canonicalTestTempDir(t)
-	initializeReviewGitRepository(t, project)
-	providers := canonicalTestTempDir(t)
-	logPath := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-	bundle, node, launcher := fakeZCodeAppPaths(providers)
-	buildFakeZCodeWithReport(t, source, node, launcher, logPath, "success", "", liveEvidenceReport())
-	environment := isolatedMulgaeEnvWith(t, integrationNativeHome(t, binary), providers)
-	initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic,maintainability", bundle)
+	t.Parallel()
+	source := binaryfixture.RepositoryRoot(t)
+	binary := binaryfixture.SharedBinary(t)
+	project := binaryfixture.CanonicalTestTempDir(t)
+	binaryfixture.InitializeReviewGitRepository(t, project)
+	providers := binaryfixture.CanonicalTestTempDir(t)
+	logPath := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl")
+	bundle, node, launcher := binaryfixture.FakeZCodeAppPaths(providers)
+	binaryfixture.BuildFakeZCodeWithReport(t, source, node, launcher, logPath, "success", "", binaryfixture.LiveEvidenceReport())
+	environment := binaryfixture.IsolatedMulgaeEnvWith(t, binaryfixture.IntegrationNativeHome(t, binary), providers)
+	binaryfixture.InitializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", "logic,maintainability", bundle)
 	decode := func(raw []byte) verifiedConsumerResult {
 		t.Helper()
 		value, err := decodeVerifiedConsumerResult(raw)
@@ -44,11 +47,11 @@ func TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow(t *testing.T) {
 	}
 	cli := func(want int, args ...string) json.RawMessage {
 		t.Helper()
-		result := runMulgaeBinaryWithEnv(t, binary, project, environment, append(args, "--output", "json")...)
-		if result.exitCode != want {
-			t.Fatalf("CLI %v: exit %d: %s %s", args, result.exitCode, result.stdout, result.stderr)
+		result := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, project, environment, append(args, "--output", "json")...)
+		if result.ExitCode != want {
+			t.Fatalf("CLI %v: exit %d: %s %s", args, result.ExitCode, result.Stdout, result.Stderr)
 		}
-		data, err := decodeVerifiedConsumerEnvelope(result.stdout, "cli", args[0], false)
+		data, err := decodeVerifiedConsumerEnvelope(result.Stdout, "cli", args[0], false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +264,7 @@ func TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow(t *testing.T) {
 		t.Fatal("complete rendered report differs between consumers")
 	}
 	for _, report := range cliInspection.RoleReports {
-		expected := []byte(strings.ReplaceAll(liveEvidenceReport(), "__ROLE__", report.Role))
+		expected := []byte(strings.ReplaceAll(binaryfixture.LiveEvidenceReport(), "__ROLE__", report.Role))
 		if !bytes.Equal(readCLI("read-report", "--run", completed.RunID, "--role", report.Role), expected) || !bytes.Equal(readMCP(report.URI), expected) {
 			t.Fatal("complete original role report changed")
 		}
