@@ -144,30 +144,42 @@ optimization into a production singleton.
 
 ## Compiler cache and binary isolation
 
-In [cli_integration_test.go](../../test/e2e/cli_integration_test.go) and
-[main_test.go](../../test/e2e/main_test.go), `buildMulgaeBinary` and the
-package-scoped fake-provider builders compile through `goBuildEnv`, which reuses
-the inherited or caller-supplied `GOCACHE` when set and falls back to one
-suite-scoped temporary directory (`sharedFallbackGoCache`, initialized once via
-`sync.Once` and cleaned up by `TestMain`) only when `GOCACHE` is empty, while
-preserving `GOPROXY=off` and `GOSUMDB=off`. Each fixture retains a separate
-Mulgae output binary path, per-fixture `<binary>.native-home` linker override
-(`buildNativeHomeOverride`), Git repository, and provider state. Cleanup
-removes only test-owned temporary directories and never deletes a shared
-`GOCACHE` or developer provider home.
+In [build.go](../../internal/testsupport/binaryfixture/build.go), `SharedBinary`
+and the package-scoped fake-provider builders compile through `GoBuildEnv`,
+which reuses the inherited or caller-supplied `GOCACHE` when set and falls back
+to one suite-scoped temporary directory (`fallbackGoCacheDir`, initialized on
+demand and cleaned up by `CleanupSharedAssets` from each package's `TestMain`)
+only when `GOCACHE` is empty, while preserving `GOPROXY=off` and `GOSUMDB=off`.
+`SharedBinary` compiles one package-lifetime `mulgae` binary with a once-seeded
+companion `<binary>.native-home` (`.zcode/v2/{setting,credentials}.json` and
+`.grok/auth.json` at mode `0600`; `.mulgae/home/AGENTS.md` is intentionally not
+pre-seeded so `RENAME_EXCL` first-run creation stays exercised), validates that
+`MULGAE_E2E_BINARY` already has its companion `<binary>.native-home` directory
+(failing closed without creating it or falling back to real `HOME`), and keeps
+`IntegrationNativeHome` strictly read-only. `BuildIsolatedBinary` remains
+available for dedicated per-call binary and `.native-home` isolation tests
+(`TestBuildHelpersReuseCompilerCacheAndIsolateMutableOutputs`). Cleanup removes
+only test-owned temporary directories and never deletes a shared `GOCACHE` or
+developer provider home.
 
-Static parameterized fake-provider binaries (`test/e2e/testdata/zcode/main.go`
-for `herdr-zcode` and `test/e2e/testdata/herdr/main.go` for `hc`) are compiled
-at most once per `test/e2e` process via `sync.Once` into a package-lifetime
-`os.MkdirTemp` directory cleaned up in `TestMain` (never stored inside a
-caller's `t.TempDir()`, and never calling `t.Fatal` inside `sync.Once` per
-`DF-029`). `installFakeZCodeFixture` and `buildFakeHerdrCore` install each
-precompiled master binary into its per-fixture path by copying (`io.Copy` into
-a temp file renamed to mode `0700`, guaranteeing `Nlink == 1` — never
-hardlinking, because `herdr.ResolveZCodePackage` rejects `st_nlink != 1`) and
+Static parameterized fake-provider binaries
+([zcode/main.go](../../internal/testsupport/binaryfixture/testdata/zcode/main.go)
+for `herdr-zcode`,
+[herdr/main.go](../../internal/testsupport/binaryfixture/testdata/herdr/main.go)
+for `hc`, and
+[grok/main.go](../../internal/testsupport/binaryfixture/testdata/grok/main.go)
+for `grok`) are compiled at most once per package process into a
+package-lifetime `os.MkdirTemp` directory cleaned up by
+`binaryfixture.CleanupSharedAssets()` in `TestMain` (never stored inside a
+caller's `t.TempDir()`, and never calling `t.Fatal` inside shared initializers
+per `DF-029`). `InstallFakeZCodeFixture`, `BuildFakeHerdrCore`, and
+`InstallFakeGrokFixture` install each precompiled master binary into its
+per-fixture path by copying (`io.Copy` into a temp file renamed to mode `0700`,
+guaranteeing `Nlink == 1` — never hardlinking, because
+`herdr.ResolveZCodePackage` and live-root checks reject `st_nlink != 1`) and
 writing a sibling mode-`0600` `<executable>.fixture.json` configuration file
-(`test/e2e/testdata/herdr/main.go` retains its `-ldflags` variables as fallback
-when no fixture JSON is present).
+(`herdr/main.go` and `grok/main.go` retain `-ldflags` defaults when no sidecar
+JSON is present).
 
 For in-process CLI and stdio MCP verification without subprocess compilation or
 process-global `t.Chdir`/`t.Setenv`/signal churn, `internal/composition` exposes
@@ -180,10 +192,12 @@ observers, `TrustedProjectReader`/`ConfigLocalityAttestor`, `ReviewLockTransport
 `herdr` base dir, and `RunService`/`PreflightService` overrides to run safely
 under `t.Parallel()` and `-race`.
 
-A native-home linker override still requires a separate per-test Mulgae binary
-without requiring an empty compiler cache for every dependency build. Sharing
-Mulgae output binaries or native homes is not required for this optimization
-and needs its own lifetime justification.
+Since `EPIC-025`, `SharedBinary` compiles one package-shared `mulgae` binary
+with a once-seeded read-only `<binary>.native-home` per consuming package
+process (cleaned up via `CleanupSharedAssets()` in `TestMain`), avoiding per-test
+re-linking without adding any environment-variable override to `InstalledUser()`.
+`BuildIsolatedBinary` remains available strictly when a test intentionally
+mutates `nativeHome` or verifies cache reuse and isolation.
 
 Keep the distinction between the Go compiler cache (`GOCACHE`) and cached test
 results (`-count=1`). Also retain the existing instrumentation claim: `-race` on
@@ -260,20 +274,21 @@ deleting scenarios is not a completion quota.
 
 ### Integration and release scenario overlap assessment (`TASK-073`)
 
-The seven `TestIntegrationIsolatedReleaseFixture*` scenarios in
-`test/e2e/cli_integration_test.go` (`LiveSelectors`,
+Since `EPIC-025`, all nine release-fixture scenarios (`LiveSelectors`,
 `CancelsLiveReviewWithoutReplay`, `ProjectContext`, `GuardedAdmission`,
-`VerifiedContent`, `VerifiedWorkflow`, and `Requirements`) execute in both
-`make test-int` and `make test-release` under distinct build and artifact
-conditions:
+`VerifiedContent`, `VerifiedWorkflow`, `Requirements`,
+`SelectiveRecoveryCheckpoint`, and `SelectiveRecoveryRequirements`) live in
+`test/integration/releasefixture` and execute in both `make test-int` and
+`make test-release` under distinct build and artifact conditions:
 
-1. **`make test-int` (per-test unstripped development binaries)**: runs the Go
-   test binary under `-race -p 1` with `MULGAE_E2E_BINARY` unset. Each scenario
-   invokes `buildMulgaeBinary`, which builds a separate unstripped binary
+1. **`make test-int` (package-shared unstripped development binary)**: runs the
+   Go test binary under `-p 1 -parallel 8 -race` with `MULGAE_E2E_BINARY` unset.
+   `binaryfixture.SharedBinary` builds one unstripped binary per package
    (without `-trimpath`), stamps synthetic linker metadata
    (`main.buildVersion=v1.4.2`,
    `main.buildRevision=0123456789abcdef0123456789abcdef01234567`), and binds a
-   per-test `<binary>.native-home` via `buildNativeHomeOverride`.
+   once-seeded read-only companion `<binary>.native-home` via
+   `buildNativeHomeOverride`.
 2. **`make test-release` Step 1 (`./internal/releasecheck` on installed `GOBIN/mulgae`)**:
    installs the unmodified production binary with `$(GO) install -trimpath` and
    real `RELEASE_VERSION` / `HEAD` revision linker flags (without
@@ -285,21 +300,22 @@ conditions:
    `main.buildVersion=$(RELEASE_VERSION)`, real
    `main.buildRevision=$$(git rev-parse HEAD)`, and `buildNativeHomeOverride`
    inside the guarded mode-`0700` `mulgae-release.*` temporary root, then runs
-   all seven scenarios against that single prebuilt binary via
-   `MULGAE_E2E_BINARY`.
+   all nine scenarios under `-parallel 8` against that single prebuilt binary
+   via `MULGAE_E2E_BINARY`.
 
-All seven scenarios are retained in `make test-release`: Step 2 proves that a
+All nine scenarios are retained in `make test-release`: Step 2 proves that a
 single `-trimpath` binary stamped with the real `RELEASE_VERSION` and `HEAD`
 commit revision (and injected via `MULGAE_E2E_BINARY`) satisfies
 `buildIdentityFrom` and every end-to-end CLI/MCP live-selector, cancellation,
-project-context, guarded-admission, verified-content, verified-workflow, and
-requirements contract without reading the operator's real `HOME`. Neither
-`make test-int` (no `-trimpath`, synthetic version/revision, per-test builds)
-nor `internal/releasecheck` (version/help/buildinfo only) establishes that
-claim alone. Reusing the single `release_fixture_binary` in `make test-release`
-and the shared compiler cache from `TASK-072` in `make test-int` already
-eliminates redundant cold-compilation overhead without reducing scenario
-coverage.
+project-context, guarded-admission, verified-content, verified-workflow,
+requirements, and selective-recovery contract without reading the operator's
+real `HOME`. Neither `make test-int` (no `-trimpath`, synthetic
+version/revision, package-shared build) nor `internal/releasecheck`
+(version/help/buildinfo only) establishes that claim alone. Reusing the single
+`release_fixture_binary` in `make test-release`, the package-shared
+`SharedBinary` and fake-provider masters from `EPIC-025`, and the shared
+compiler cache from `TASK-072` in `make test-int` eliminates redundant
+compilation and linking overhead without reducing scenario coverage.
 
 ## Measured outcomes (`EPIC-015`)
 
@@ -373,6 +389,47 @@ and [live_test.go](../../test/e2e/live_test.go) (`//go:build darwin && arm64 && 
   `TestLiveReviewCoordinationPreparesAndCleansController` stays under
   `live_e2e`.
 
+## Measured outcomes (`EPIC-025`)
+
+Matched before/after measurements on Apple M5 Pro (`darwin/arm64`, `go1.27.4`)
+comparing the `EPIC-024` baseline (`c18a9e4`, `git_dirty: true`, `TASK-126`
+candidate runs `20261221T200837` / `20261221T204630`) against the integrated
+`EPIC-025` candidate (`be13e99`, runs `20261222T062427` / `20261222T065510`):
+
+| Check | `EPIC-024` baseline | `EPIC-025` integrated candidate | Delta / notes |
+|---|---:|---:|---|
+| `gaori run offline` (`make test-offline`) | `2,249.4s` (`37.5m`) | `1,843.2s` (`30.7m`, exit `0`) | `-18.1%` (`-406.2s`) |
+| `test-unit` package sum | `648.1s` (`48` pkgs) | `803.2s` (`53` pkgs) | Includes `test/e2e` (`1.419s`, 13 `TestLive*`) and new `binaryfixture` unit controls; likely host load variance |
+| `test-int` package sum | `1,525.0s` (`25.4m`, `9` pkgs) | `948.1s` (`15.8m`, `12` pkgs) | `-37.8%` (`-576.9s`); exact 12 active pkgs (8 internal + 4 `test/integration/*`), `test/e2e` excluded |
+| Offline black-box binary suites (`test/e2e` -> 4 `test/integration/*`) | `1,214.2s` (`20.2m`) | `557.7s` (`9.3m`) | `-54.1%` (`-656.5s`): `releasefixture` `69.079s`, `recovery` `42.039s`, `qualification` `246.332s` (`mulgae=1 fake_grok=1`, 50/50 parallel subtests), `cockpit` `200.253s` |
+| 8 internal integration packages | `310.8s` (`5.2m`) | `390.4s` (`6.5m`) | Unchanged code; likely host load variance and new `-parallel 8` cap |
+| `gaori run release` (`make test-release`) | `166.2s` (`2.8m`) | `68.7s` (`1.1m`, exit `0`) | `-58.7%` (`releasecheck` `2.499s` + `releasefixture` `61.144s`; `61.5s` in `TASK-128`) |
+| `-tags readcost` (`TestReadCostMeasurement`, exit `0`) | `168.9 / 183.1 ms` fixed CPU p50/p95 | `187.6 / 223.5 ms` fixed CPU p50/p95 | Load avg `8.5`–`15.7`; `runs list --limit 20` A `238.8 / 276.8 ms`, B `327.3 / 412.2 ms` (`N ≈ 2,506`, within `600 ms` budget); `DF-034` lazy compilation intact |
+
+Bounded intra-package `t.Parallel()` rules (`-parallel 8` placed after literal
+`test -p 1 ` in `Makefile` `test-int` and added to `test-release`):
+
+- Eligible (`24` scenarios plus `50` subtests in
+  `TestIntegrationQualificationIsolationCLIAndMCP`): zero `t.Setenv`/`os.Setenv`/
+  `os.Unsetenv`/`t.Chdir`/`os.Chdir`, independent `CanonicalTestTempDir` and
+  `haeparifixture` socket, read-only shared `nativeHome`, and no tight
+  timer-expiry or signal/flock settling assertion.
+- Serial (`8` scenarios): `CancelsLiveReviewWithoutReplay`,
+  `SelectiveRecoveryTerminalAndCoordination`, `QualificationAdapterTimer`,
+  `IndependentProcessesDoNotShareProviderLocks`,
+  `PublicationLockCancellationPreservesTypedFailureAndArtifacts`,
+  `ObservationMode`, `ObservedReviewBinary`, and `RunsList`.
+- Architecture guards: `TestE2EHasNoUntaggedOfflineSuites` prevents untagged
+  `TestIntegration*` regressions in `test/e2e`; `TestTestSupportDependencyDirection`
+  permits `internal/testsupport/**` sibling imports while blocking external
+  production and `fakeprovider` imports; `TestAmbientContextAccessIsConfined`
+  keeps `"AQUARIUM_"` literals out of non-`_test.go` files (including
+  `internal/testsupport/binaryfixture/*.go`, so `withAmbient` stays in
+  `*_test.go`).
+- Live-provider gates (`make test-e2e`, `make test-grok`,
+  `make test-mcp-clients`) remain unexecuted under the harness-only `EPIC-015`
+  policy; `-tags haepari_evidence` is compile/vet-verified only.
+
 ## Known limits
 
 - **Per-subtest Git repository creation**: `internal/entrypoint/mulgae` and
@@ -387,29 +444,24 @@ and [live_test.go](../../test/e2e/live_test.go) (`//go:build darwin && arm64 && 
   (`TestApplicationDoctorAcceptsVerifiedUnbornCheckout`,
   `TestApplicationHelpRemainsRepositoryIndependent`), and `DF-011`
   descriptor-stability controls.
-- **Per-fixture binary linking and out-of-scope fakes**: shared compiler caches
-  (`GOCACHE`) reuse compiled packages and `test/e2e` compiles its static
-  parameterized fake `herdr-zcode` and `hc` binaries once per test binary
-  (installing copies beside per-fixture `<executable>.fixture.json` files), but
-  each isolated integration fixture still links its own `mulgae` binary with a
-  per-fixture `buildNativeHomeOverride` path and the out-of-scope fake Grok
-  harness still builds per fixture. Planned
-  [EPIC-025](../roadmap/README.md#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization)
-  (`TASK-127` through `TASK-131`) tracks extracting package-shared read-only-home
-  `mulgae` and `.fixture.json`-parameterized fake-Grok `sync.Once` masters into
-  `internal/testsupport/binaryfixture`, splitting the 32 offline
-  `TestIntegration*` tests out of `test/e2e` into
-  `test/integration/{releasefixture,recovery,qualification,cockpit}`, and
-  enabling bounded intra-package `t.Parallel()` (`-parallel 8` across 24
-  isolated scenarios while keeping 8 timing/signal-sensitive scenarios serial)
-  with `Makefile` `test -p 1 ` intact.
+- **Pre-existing `SIGKILL` and fixture namespace leftovers**:
+  `TestIntegrationIsolatedReleaseFixtureRunsList` (`test/integration/cockpit`)
+  and `TestReadCostMeasurement` (`test/e2e`, `-tags readcost`, five calls)
+  intentionally send `SIGKILL` via `KillReviewAtBarrier`, so Mulgae cannot
+  clean up each killed invocation's
+  `/private/tmp/mulgae-provider-namespaces-<uid>/mulgae-review-namespaces-*`
+  and empty `/private/tmp/mulgae-zcode/<id>` directories (pre-existing
+  behavior). In addition, `TMPDIR` retains pre-existing `mulgae-content-*` and
+  `mulgae-provider-namespaces-*` directories from offline runs (same pattern
+  present before `EPIC-025`). Ordinary test runs leave zero stray `mulgae` or
+  test `herdr-core` processes, an empty `/private/tmp/mgh-<uid>`, and zero
+  `mulgae-binary-fixtures-*` or `mulgae-fixture-gocache-*` directories.
 - **Open deferred feedback (`DF-028` and `DF-029`)**:
   [DF-028](../deferred-feedback/README.md#deferred-feedback) records an
   unresolved protected-directory failure under load, including a later
   serialized observation; preserve the rejection, report any occurrence, and do
-  not assume that global parallelism is safe (planned
-  [EPIC-025](../roadmap/README.md#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization)
-  keeps `Makefile` `-p 1` package serialization separate from `DF-028`).
+  not assume that global parallelism is safe (`EPIC-025` kept `Makefile` `-p 1`
+  package serialization separate from `DF-028`).
   [DF-029](../deferred-feedback/README.md#deferred-feedback) remains open with
   its standing rule that shared initialization and worker goroutines must never
   retain or invoke a caller's `*testing.T` fatal handler.

@@ -124,7 +124,12 @@ composition remain supported. These guards preserve existing product contracts.
 | `internal/roles` | Role document schema, parsing, and whole-catalog validation |
 | `internal/app/roleassets` | Single application-layer reader of the role document |
 | `skills` | Optional, source-distributed AI-agent operating guidance; not a runtime authority or embedded binary asset |
-| `test/e2e` | Black-box binary integration, artist fixture, and live-provider E2E tests |
+| `internal/testsupport/binaryfixture` | Shared black-box `mulgae` binaries (`SharedBinary`, `BuildIsolatedBinary`), read-only `IntegrationNativeHome`, `DF-029` cleanup, copied (`Nlink == 1`) fake `herdr-zcode`/`hc`/`grok` masters with `.fixture.json` config, and subprocess/MCP/qualification/cockpit harnesses (test-only; excluded from `test/vm` `production_inputs`) |
+| `test/integration/releasefixture` | Exact-binary release-contract scenarios run by both `make test-int` and `make test-release` (`MULGAE_E2E_BINARY`), plus frozen verified-consumer fixtures |
+| `test/integration/recovery` | Offline selective-recovery, owned-requirements, raster artist retention, and terminal/coordination integration tests |
+| `test/integration/qualification` | Provider qualification isolation (`50`-subtest matrix), login/heartbeat projection, prior-state continuations, and lock-contention integration tests |
+| `test/integration/cockpit` | Cockpit `--output aquarium-json`, observed review, `runs list`, `context_refs`, and Haepari coordination/attribution integration tests |
+| `test/e2e` | Purified external/live and build-tagged certification package (`live_e2e`, `live_grok`, `vm_qualification`, `haepari_evidence`, `readcost`) plus `13` offline `TestLive*` unit tests (zero `TestIntegration*` functions) |
 
 ### Internal file responsibilities
 
