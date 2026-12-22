@@ -27,10 +27,18 @@ verification.
 ## Verification simplification
 
 [EPIC-015](../roadmap/README.md#epic-015-development-verification-simplification)
+and [EPIC-024](../roadmap/README.md#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening)
 delivered the [development verification policy](development-verification.md),
 including `make test-offline`, `gaori run offline`, proportional verification
-guidance, shared immutable CLI test assets, reused integration compiler caches,
-and assertion simplification.
+guidance, shared immutable CLI test assets, lazy per-schema JSON Schema
+compilation (`DF-034`), internal `composition` in-process testing seams, reused
+integration compiler caches and fake-provider binaries, `DF-037` live scenario
+failure preservation, and assertion simplification. Planned
+[EPIC-025](../roadmap/README.md#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization)
+tracks follow-up package splitting of the 32 offline `TestIntegration*` suites
+out of `./test/e2e` into `./test/integration/*` with package-shared `mulgae` and
+fake-Grok binaries; current `./test/e2e` commands below remain authoritative
+until each owning `EPIC-025` Task lands.
 
 ## Local checks
 

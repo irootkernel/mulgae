@@ -288,6 +288,14 @@ work.
   serialized race integration run. The test and active source paths were
   unchanged throughout the Epic; two immediate serialized reruns on the
   same candidate passed. The cause remains unknown and this entry stays open.
+  Planned [EPIC-025](../roadmap/README.md#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization)
+  explicitly preserves `Makefile` `test -p 1 ` package serialization across
+  `test-unit` and `test-int` (restricting concurrency to bounded intra-package
+  `t.Parallel()` under `-parallel 8` on isolated per-test repositories);
+  because `DF-028` also occurred once serially with an unknown cause, any
+  `unsafe_source` occurrence during `EPIC-025` verification must be reported
+  here rather than dismissed by rerun while `DF-028` remains an independent
+  diagnostic track.
 
 - `DF-029` Qualification fakes on worker goroutines: since TASK-058 runs
   distinct-family qualification concurrently, `t.Fatal` calls in existing

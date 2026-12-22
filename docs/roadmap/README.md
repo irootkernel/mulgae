@@ -44,6 +44,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-022](#epic-022-haepari-lock-attribution) | Completed | Attribute each owned `mulgae-review` lock request to its project, run, and context refs when Haepari advertises `attribution/v1`. |
 | [EPIC-023](#epic-023-live-review-severity-calibration-proportional-supporting-read-bounds-and-requirement-verdict-semantics) | Completed | Calibrate embedded live-review severity thresholds, proportional supporting-read stopping rules, role false-positive bounds, and explicit `met` versus `partially_met` requirement assessment semantics without changing wire schemas or trust boundaries. |
 | [EPIC-024](#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening) | Completed | Eliminate eager 118-schema startup compilation (`DF-034`), add internal `composition` boundary and ambient-state seams for parallel in-process testing, realign unit/integration/E2E tiers onto port fakes without cross-tier duplication, and harden `DF-037` live ZCode E2E evidence preservation and scenario isolation. |
+| [EPIC-025](#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization) | Planned | Split the 32 offline black-box `TestIntegration*` tests out of `test/e2e` into four domain `test/integration/*` packages backed by package-shared `mulgae` and parameterized fake-Grok `sync.Once` binaries (`internal/testsupport/binaryfixture`) and bounded intra-package `t.Parallel()` without changing production trust boundaries or `-p 1`. |
 
 ## Adopted execution order
 
@@ -171,6 +172,22 @@ the integrated candidate passed `make test-offline`, `make test-release`,
 `-tags readcost`, the 10-tag `go vet` matrix, and full `make test`, the
 temporary dossier is retired, and Master accepted the completed EPIC-024 result
 on 2026-12-22.
+
+Master adopted EPIC-025 on 2026-12-22 following completed EPIC-024 ahead of the
+`v0.1.29` release gate. Its five Tasks execute sequentially as TASK-127 through
+TASK-131 to extract `internal/testsupport/binaryfixture` with package-shared
+read-only-home `mulgae` binaries and copied (`Nlink == 1`) `.fixture.json`
+parameterized fake-Grok masters, stage `binaryfixture` in the `test/vm`
+working-tree test overlay so `make test-vm-contract` stays green, split all 32
+offline `TestIntegration*` suites out of `test/e2e` into four domain
+`test/integration/*` packages while keeping `test/e2e` scoped to live and
+build-tagged external gates, enable bounded intra-package `t.Parallel()`
+(`-parallel 8`) across the 24 isolated scenarios (plus 50 qualification
+subtests) while keeping the 8 timer/signal/flock/settling-sensitive scenarios
+serial, retain all 9 `releasefixture` scenarios across both `make test-int` and
+`make test-release`, and keep `Makefile` `-p 1` intact separate from `DF-028`.
+Registering EPIC-025 establishes Planned work without changing active runtime
+or gate contracts until each owning Task executes.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -1968,6 +1985,90 @@ Deferred / out-of-scope items: live multi-provider release-candidate gates
 (`make test-grok`, `make test-mcp-clients`) and release-binary installation
 remain part of the separate `v0.1.29` release gate; the embedded help prose
 line `internal/builtin/assets/help/workflows.md:236` is deferred to the next
-intentional embedded-asset change; and further offline `test/e2e` package
-splitting / shared fixture-binary / `DF-028` parallelism reduction is deferred
-to separate design review.
+intentional embedded-asset change; offline `test/e2e` package splitting,
+package-shared fixture binaries, and bounded intra-package `t.Parallel()` are
+tracked in [EPIC-025](#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization);
+and `DF-028` cross-package `-p 1` relaxation remains tracked separately in
+[deferred feedback](../deferred-feedback/README.md).
+
+## EPIC-025: Offline integration package splitting, shared fixture binaries, and bounded parallelization
+
+Status: Planned
+
+Master adopted this work definition on 2026-12-22. Implementation has not
+started.
+
+Depends on: completed EPIC-024 (accepted 2026-12-22), EPIC-023, EPIC-022,
+EPIC-021, EPIC-020, and EPIC-015.
+
+Detailed SOT:
+[offline integration package splitting, shared fixture binaries, and bounded parallelization dossier](../todo/EPIC-025-offline-integration-splitting-and-shared-fixture-binaries.md)
+
+Goal: eliminate the remaining `20.2`–`24.2m` (`1,214s`–`1,452s`, ~`80%` of
+`make test-int`) offline `test/e2e` bottleneck and purify `test/e2e` for live
+and build-tagged external certification by extracting
+`internal/testsupport/binaryfixture` (`SharedBinary` with once-seeded read-only
+`nativeHome` credentials + `BuildIsolatedBinary`, `DF-029`-compliant `sync.Once`
+lifecycle, `go.mod`-walking `RepositoryRoot`, `test/vm` overlay staging, and
+copied `Nlink == 1` `.fixture.json`-parameterized fake-ZCode and fake-Grok
+masters replacing 32 per-test `mulgae` links and 58 per-subtest fake-Grok
+`go build` calls in `make test-int`), splitting all 32 offline
+`TestIntegration*` tests 1-to-1 into `test/integration/{releasefixture,recovery,qualification,cockpit}`,
+and enabling bounded intra-package `t.Parallel()` (`-parallel 8`) on the 24
+isolated scenarios (plus 50 qualification subtests) while keeping the 8
+timer/signal/flock/settling-window scenarios serial, retaining all 9
+`releasefixture` scenarios in both `make test-int` and `make test-release`, and
+leaving `native_user.go`, `CHECKSUMS.sha256`, public CLI/MCP contracts,
+Seatbelt boundaries, and `Makefile` `test -p 1 ` (`DF-028`) unchanged.
+
+| Task | Status | Outcome | Verification |
+|---|---|---|---|
+| TASK-127 | Planned | Create `internal/testsupport/binaryfixture` (`//go:build darwin && arm64`) owning `SharedBinary` (seeding `.zcode/v2/{setting,credentials}.json` and `.grok/auth.json` once without pre-seeding `.mulgae/home/AGENTS.md`, and requiring an existing `<binary>.native-home` companion directory when `MULGAE_E2E_BINARY` is set), read-only `IntegrationNativeHome`, `go.mod`-walking `RepositoryRoot`, `BuildIsolatedBinary`, `CleanupSharedAssets` (`DF-029`), relocated `testdata/{zcode,herdr,grok}` with `.fixture.json` runtime configuration and copied (`Nlink == 1`) `EnsureFakeGrokMaster`, and shared subprocess, `CoordinationMCP`, read-only-home `NewQualificationIsolationFixture`, `LiveEvidenceReport`, and cockpit helpers (keeping `"AQUARIUM_"` literals out of non-`_test.go` files per `TestAmbientContextAccessIsConfined`); update `test/vm/prepare.py` and `test/vm/contract_test.py` so `binaryfixture` is excluded from `production_inputs` (verified via path-predicate and receipt assertions) and stages in the working-tree test overlay; move `TestBuildHelpersReuseCompilerCacheAndIsolateMutableOutputs` and `TestCurrentCommandResultContractAuthority` into `binaryfixture` unit tests; and wire existing `test/e2e` callers onto `binaryfixture`. | `./dev go test -p 1 -race -count=1 ./internal/architecture ./internal/testsupport/binaryfixture` (covering single-link `SharedBinary` reuse, fail-closed missing `<binary>.native-home` on `MULGAE_E2E_BINARY`, `BuildIsolatedBinary` compiler-cache reuse, and `EnsureFakeGrokMaster` `Nlink == 1` + `.fixture.json` mode switching), focused `./test/e2e` `-race` smoke tests, `make test-vm-contract`, `make test-vm-driver-compile`, untagged + 11 `-tags` `go vet` matrix (`releasecheck`, `live_e2e`, `live_e2e live_grok`, `liveprovider`, `live_zcode_herdr`, `live_herdr`, `mcpclientcheck`, `mcpclientcheck requirementsclientcheck`, `vm_qualification`, `haepari_evidence`, `readcost`), `make fmt-check`, `golangci-lint`, and `git diff --check`. |
+| TASK-128 | Planned | Extract `test/integration/releasefixture` (9 `TestIntegration*` release-fixture scenarios `#01`–`#09` using `binaryfixture.RepositoryRoot(t)` in `context_integration_test.go` + 3 `TestVerifiedConsumer*` unit tests `#U03`–`#U05` + relocated `testdata/verified-consumer`, enabling `t.Parallel()` on 8 scenarios and keeping `TestIntegrationIsolatedReleaseFixtureCancelsLiveReviewWithoutReplay` serial) and `test/integration/recovery` (5 non-release selective-recovery `TestIntegration*` scenarios `#10`–`#14`, switching `#11`'s pre-resume rebuild to a `grok.fixture.json` update, enabling `t.Parallel()` on 4 scenarios, and keeping `TestIntegrationSelectiveRecoveryTerminalAndCoordination` serial), add `-parallel 8` to `Makefile` `test-int` (after `test -p 1 `) and `test-release`, update `Makefile` `test-release` (`line 148`) and `TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces` (`internal/architecture/architecture_test.go:952`) from `./test/e2e` to `./test/integration/releasefixture` while preserving the exact 9-scenario `-run` selector and negative `RetainsOwnedRequirements` check, and update moved `releasefixture` command/path references in `docs/implementation-tips/README.md`. | Red/green `TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces` mutation check, `./dev go test -p 1 -parallel 8 -race -count=1 ./internal/architecture ./test/integration/releasefixture ./test/integration/recovery`, `make test-release` (`releasecheck` + 9 prebuilt `MULGAE_E2E_BINARY` scenarios in `./test/integration/releasefixture`), `make fmt-check`, `golangci-lint`, and `git diff --check`. |
+| TASK-129 | Planned | Extract `test/integration/qualification` (9 qualification, login, heartbeat, prior-state, and lock-contention `TestIntegration*` scenarios `#15`–`#23` from `qualification_fixture_test.go` and `cli_integration_test.go`), update `TestIntegrationPriorStateCLIAndMCP`'s command path in `docs/implementation-tips/README.md`, ensure `NewQualificationIsolationFixture` uses `SharedBinary`, read-only `IntegrationNativeHome` (zero `.grok/auth.json` writes), and copied `EnsureFakeGrokMaster` + `grok.fixture.json` (eliminating 54 per-subtest fake-Grok `go build` calls in this package), and enable `t.Parallel()` on the 6 isolated scenarios (`#15`–`#17`, `#19`–`#21`) plus all 50 subtests of `TestIntegrationQualificationIsolationCLIAndMCP` under `-parallel 8` while keeping `#18` (`AdapterTimer`), `#22` (`IndependentProcessesDoNotShareProviderLocks`), and `#23` (`PublicationLockCancellation`) serial. | Deterministic build-count verification (`1` `mulgae` build and `1` fake-Grok master build across the package run), `./dev go test -p 1 -parallel 8 -v -race -count=1 ./test/integration/qualification`, `./dev go test -p 1 -race -count=1 ./internal/architecture`, `make fmt-check`, `golangci-lint`, and `git diff --check`. |
+| TASK-130 | Planned | Extract `test/integration/cockpit` (9 observation, `runs list`, `context_refs`, and Haepari coordination/attribution `TestIntegration*` scenarios `#24`–`#32` + `project_root_integration_test.go`, enabling `t.Parallel()` on `#27`–`#32` while keeping `#24` `ObservationMode`, `#25` `ObservedReviewBinary`, and `#26` `RunsList` serial and keeping `withAmbient` in `*_test.go`), update moved `cockpit` command/path references in `docs/implementation-tips/README.md`, purify `test/e2e` so zero `TestIntegration*` functions remain in untagged files (retaining `13` `TestLive*` unit tests in `live_helpers_test.go` and all `12` build-tagged `live_e2e` / `live_grok` / `vm_qualification` / `haepari_evidence` / `readcost` tests), and add an `internal/architecture` guard preventing offline `TestIntegration*` regressions in `test/e2e`. | Verify `Makefile` `test-int` selects the exact 12 active packages (8 internal: `internal/adapters/{filesystem,gittarget,process}`, `internal/app/{publication,review,reviewrun}`, `internal/composition`, `internal/entrypoint/mulgae` + 4 `test/integration/*`) and excludes `test/e2e`, pass `./dev go test -p 1 -parallel 8 -v -race -count=1 ./internal/architecture ./test/integration/cockpit ./test/e2e`, pass untagged + all 11 `-tags` `go vet` / compile checks (`releasecheck`, `live_e2e`, `live_e2e live_grok`, `liveprovider`, `live_zcode_herdr`, `live_herdr`, `mcpclientcheck`, `mcpclientcheck requirementsclientcheck`, `vm_qualification`, `haepari_evidence`, `readcost`), `make test-vm-driver-compile`, `make test-vm-contract`, `make fmt-check`, `golangci-lint`, and `git diff --check`. |
+| TASK-131 | Planned | Execute integrated deterministic and release certification on the complete candidate (`gaori run offline` / `make test-offline`, `gaori run release` / `make test-release`, `-tags readcost`, `make test-vm-driver-compile`, `make test-vm-contract`, `GATE-001` 11/11, `GATE-002` 19/19, 8/8 historical corpus, unchanged `CHECKSUMS.sha256`, and post-run `ps` / `/private/tmp` zero-leak checks), promote matched before/after stage and per-package timings and harness/parallelism rules to `docs/implementation-tips/development-verification.md`, `docs/implementation-tips/README.md`, and `docs/architecture/README.md`, and prepare `EPIC-025` for explicit Epic acceptance. | `gaori run offline` (`exit 0`), `gaori run release` (`exit 0`), `-tags readcost` (`exit 0`), `make test-vm-driver-compile` (`exit 0`), `make test-vm-contract` (`exit 0`), untagged + 11 `-tags` `go vet` + `golangci-lint` (`0` issues), relative Markdown link/anchor verification (`0` errors), and `git diff --check` (`exit 0`). |
+
+### Epic acceptance
+
+- [ ] Every member Task (`TASK-127` through `TASK-131`) has implementation and
+      verification evidence, matched before/after timing observations, and an
+      audited 1-to-1 preservation proof across all 32 `TestIntegration*`
+      functions, 18 offline unit tests, and 12 build-tagged gate tests (`0`
+      dropped scenarios or subtests).
+- [ ] `environment.InstalledUser()` (`native_user.go`), public CLI/MCP
+      contracts, JSON Schemas, `CHECKSUMS.sha256`
+      (`57ecd3c8e036a12e38fe6c24ac8ca52af9e59f9a007e7a16623350612d9e7e58`),
+      Seatbelt profiles, `Makefile` `test -p 1 ` (`DF-028`), `GATE-001` (11/11),
+      `GATE-002` (19/19), and all 8 historical compatibility corpus families
+      remain unchanged and green.
+- [ ] `SharedBinary` seeds `.zcode/v2/{setting,credentials}.json` and
+      `.grok/auth.json` once per package via `DF-029`-compliant `sync.Once` +
+      `TestMain` cleanup (without pre-seeding `AGENTS.md` or overwriting
+      credentials across helpers, and failing closed when `MULGAE_E2E_BINARY`
+      lacks `<binary>.native-home`), and `EnsureFakeGrokMaster` installs
+      `Nlink == 1` copies configured via `grok.fixture.json`, reducing
+      `make test-int` subprocess builds from 32 `mulgae` + 58 fake-Grok
+      `go build` calls to 1 `sync.Once` build per consuming package while
+      retaining `BuildIsolatedBinary` unit controls.
+- [ ] `Makefile` `test-int` executes the 12 active integration packages (8
+      internal + 4 `test/integration/{releasefixture,recovery,qualification,cockpit}`)
+      under `-parallel 8` and excludes `test/e2e`; `make test-release` executes
+      `internal/releasecheck` plus all 9 scenarios in
+      `./test/integration/releasefixture` via `MULGAE_E2E_BINARY`;
+      `test/vm/prepare.py` stages `internal/testsupport/binaryfixture` in the
+      working-tree test overlay; and `internal/architecture` guards prevent
+      untagged `TestIntegration*` regressions in `test/e2e` while keeping live
+      ZCode, Grok, Herdr, and VM targets intact on `./test/e2e`.
+- [ ] The integrated candidate passes `gaori run offline` (`make test-offline`),
+      `gaori run release` (`make test-release`), `-tags readcost`,
+      `make test-vm-driver-compile`, `make test-vm-contract`, and untagged + all
+      11 `-tags` `go vet` / `golangci-lint` checks with zero leaked processes or
+      temporary namespaces (with any unexecuted live-provider gates disclosed
+      per `EPIC-015` policy).
+- [ ] Durable verification rules and measured outcomes are promoted to
+      `docs/implementation-tips/development-verification.md`,
+      `docs/implementation-tips/README.md`, and `docs/architecture/README.md`,
+      `Detailed SOT` is replaced with `Canonical Outcomes`, the temporary
+      dossier and its `docs/todo/README.md` entry are retired in the approved
+      closeout diff, and Master explicitly accepts `EPIC-025`.

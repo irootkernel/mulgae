@@ -393,12 +393,23 @@ and [live_test.go](../../test/e2e/live_test.go) (`//go:build darwin && arm64 && 
   (installing copies beside per-fixture `<executable>.fixture.json` files), but
   each isolated integration fixture still links its own `mulgae` binary with a
   per-fixture `buildNativeHomeOverride` path and the out-of-scope fake Grok
-  harness still builds per fixture.
+  harness still builds per fixture. Planned
+  [EPIC-025](../roadmap/README.md#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization)
+  (`TASK-127` through `TASK-131`) tracks extracting package-shared read-only-home
+  `mulgae` and `.fixture.json`-parameterized fake-Grok `sync.Once` masters into
+  `internal/testsupport/binaryfixture`, splitting the 32 offline
+  `TestIntegration*` tests out of `test/e2e` into
+  `test/integration/{releasefixture,recovery,qualification,cockpit}`, and
+  enabling bounded intra-package `t.Parallel()` (`-parallel 8` across 24
+  isolated scenarios while keeping 8 timing/signal-sensitive scenarios serial)
+  with `Makefile` `test -p 1 ` intact.
 - **Open deferred feedback (`DF-028` and `DF-029`)**:
   [DF-028](../deferred-feedback/README.md#deferred-feedback) records an
   unresolved protected-directory failure under load, including a later
   serialized observation; preserve the rejection, report any occurrence, and do
-  not assume that global parallelism is safe.
+  not assume that global parallelism is safe (planned
+  [EPIC-025](../roadmap/README.md#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization)
+  keeps `Makefile` `-p 1` package serialization separate from `DF-028`).
   [DF-029](../deferred-feedback/README.md#deferred-feedback) remains open with
   its standing rule that shared initialization and worker goroutines must never
   retain or invoke a caller's `*testing.T` fatal handler.
