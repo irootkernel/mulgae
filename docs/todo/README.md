@@ -11,9 +11,7 @@ the AGY review provider.)
 
 ## Adopted active dossiers
 
-- [EPIC-024](../roadmap/README.md#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening):
-  [Test-pyramid realignment, production seams, and live E2E hardening](EPIC-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening.md)
-  (temporary execution SOT for `TASK-123` through `TASK-126`).
+None currently active.
 
 Execute the Epics and their Tasks in the order owned by the
 [roadmap](../roadmap/README.md#adopted-execution-order). Adoption does not imply

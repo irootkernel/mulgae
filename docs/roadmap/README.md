@@ -43,7 +43,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-021](#epic-021-cockpit-observation-reads-and-correlation-context) | Completed | Let a local cockpit list and observe reviews through an explicit project root, an additive observation output mode, and recorded context refs, while the existing JSON contract keeps its shape. |
 | [EPIC-022](#epic-022-haepari-lock-attribution) | Completed | Attribute each owned `mulgae-review` lock request to its project, run, and context refs when Haepari advertises `attribution/v1`. |
 | [EPIC-023](#epic-023-live-review-severity-calibration-proportional-supporting-read-bounds-and-requirement-verdict-semantics) | Completed | Calibrate embedded live-review severity thresholds, proportional supporting-read stopping rules, role false-positive bounds, and explicit `met` versus `partially_met` requirement assessment semantics without changing wire schemas or trust boundaries. |
-| [EPIC-024](#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening) | In Progress | Eliminate eager 118-schema startup compilation (`DF-034`), add internal `composition` boundary and ambient-state seams for parallel in-process testing, realign unit/integration/E2E tiers onto port fakes without cross-tier duplication, and harden `DF-037` live ZCode E2E evidence preservation and scenario isolation. |
+| [EPIC-024](#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening) | Completed | Eliminate eager 118-schema startup compilation (`DF-034`), add internal `composition` boundary and ambient-state seams for parallel in-process testing, realign unit/integration/E2E tiers onto port fakes without cross-tier duplication, and harden `DF-037` live ZCode E2E evidence preservation and scenario isolation. |
 
 ## Adopted execution order
 
@@ -160,15 +160,17 @@ traversal, role false-positive bounds, and explicit `met` versus
 schemas, objective lint rules, and trust boundaries unchanged. Master accepted
 the completed EPIC-023 result on 2026-12-22.
 
-Master adopted EPIC-024 on 2026-12-22 following completed EPIC-023 ahead of the
-`v0.1.29` release gate. Its four Tasks execute sequentially as TASK-123 through
-TASK-126 to switch `jsonschema.Validator` to concurrency-safe per-schema lazy
-compilation (resolving `DF-034`), open package-internal `composition` boundary
-and ambient-state seams for parallel in-process workflow tests, realign the
-unit/integration/E2E pyramid onto port fakes and a `sync.Once` parameterized
-fake-provider binary, and resolve `DF-037` in live ZCode E2E certification.
-Registering EPIC-024 establishes Planned work without changing active runtime
-or gate contracts until each owning Task executes.
+EPIC-024 follows completed EPIC-023 ahead of the `v0.1.29` release gate. Its
+four Tasks (`TASK-123` through `TASK-126`) and post-certification Epic
+remediations (`e381e1f`, `476bb57`) are complete: `jsonschema.Validator` uses
+concurrency-safe per-schema lazy compilation (`DF-034` resolved for fixed read
+setup), package-internal `composition` seams and `t.Parallel()` realign offline
+tests alongside copied `sync.Once` fake-provider binaries and template Git
+cloning, `DF-037` live ZCode failure preservation and diagnostics are certified,
+the integrated candidate passed `make test-offline`, `make test-release`,
+`-tags readcost`, the 10-tag `go vet` matrix, and full `make test`, the
+temporary dossier is retired, and Master accepted the completed EPIC-024 result
+on 2026-12-22.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -1870,15 +1872,25 @@ tracked separately in [EPIC-024](#epic-024-test-pyramid-realignment-production-s
 
 ## EPIC-024: Test-pyramid realignment, production seams, and live E2E hardening
 
-Status: In Progress
+Status: Completed
 
-Master adopted this work definition on 2026-12-22. Implementation is active.
+Master adopted this work definition and accepted the completed Epic result on
+2026-12-22 after `TASK-123` (`ce52910`), `TASK-124` (`ec23148`), `TASK-125`
+(`c18a9e4`), `TASK-126` (`50fea9d`), and Epic-level remediations (`e381e1f`
+raising the heartbeat probe timeout cap to `2m`/`60s` startup carve with one
+bounded retryable live-heartbeat retry, and `476bb57` streaming `test-int`
+progress via `-v`).
 
 Depends on: completed EPIC-023 (accepted 2026-12-22), EPIC-022, EPIC-021,
 EPIC-020, and EPIC-015.
 
-Detailed SOT:
-[test-pyramid realignment, production seams, and live E2E hardening dossier](../todo/EPIC-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening.md)
+Canonical Outcomes:
+- [deferred feedback](../deferred-feedback/README.md) (`DF-034`, `DF-037`)
+- [development verification policy](../implementation-tips/development-verification.md)
+  (`Measured outcomes (EPIC-024)`, `Live E2E failure preservation and offline helper contract (DF-037)`)
+- [implementation tips](../implementation-tips/README.md#cockpit-observation-read-cost)
+  (post-`EPIC-024` read-cost table and local checks)
+- [CHANGELOG](../../CHANGELOG.md) (`v0.1.29 - Unreleased`)
 
 Goal: eliminate the ~`1.2s` eager 118-pair JSON Schema compilation tax
 (`DF-034`) across production read invocations and test runs through fail-closed
@@ -1903,36 +1915,59 @@ assets, and Seatbelt/credential trust boundaries unchanged.
 
 ### Epic acceptance
 
-- [ ] Every member Task (`TASK-123` through `TASK-126`) has implementation and
-      verification evidence matching its acceptance criteria, including matched
-      before/after timings and explicit retaining-test mappings for any moved
-      test.
-- [ ] `jsonschema.Validator` preserves fail-closed catalog, SHA-256, Draft
+- [x] Every member Task (`TASK-123` `ce52910`, `TASK-124` `ec23148`, `TASK-125`
+      `c18a9e4`, `TASK-126` `50fea9d`, plus Epic remediations `e381e1f` and
+      `476bb57`) has implementation, independent evaluation (`TE-123`–`TE-126`),
+      cross-family static review (`herdr-review(claude, opus, xhigh)`),
+      matched before/after timings, and explicit 1-to-1 retaining-test mappings
+      for all 11 moved tests (0 dropped coverage).
+- [x] `jsonschema.Validator` preserves fail-closed catalog, SHA-256, Draft
       2020-12 reference/format, and 118-pair pairing checks at construction,
       compiles individual schemas safely on demand without context-cancellation
       poisoning or `-race` hazards, passes full 118-pair compilation in
       `internal/adapters/jsonschema`, and reduces fixed read-command CPU setup
-      within the 2%-of-one-core observer budget (`DF-034` resolved).
-- [ ] Public `composition.Run` and `captureAmbientContext` keep their exact
+      by `86.2%` (`1,227/1,749 ms` -> `168.9/183.1 ms` p50/p95, bringing
+      `runs list --limit 20` within `600 ms` through `N ≈ 3,831`; `DF-034`
+      closed with transparent residual disclosure for shared-host `status`
+      p50/p95 and high-limit/full-scan listings).
+- [x] Public `composition.Run` and `captureAmbientContext` keep their exact
       external signature and process-environment scrubbing while internal
       `runtimeSeams` enables isolated parallel in-process CLI/MCP workflow
       verification, and all architecture/ownership/Makefile/release-selector
-      guards (`GATE-001`, `GATE-002`, 8/8 historical corpus, byte-identical
-      goldens, and `CHECKSUMS.sha256`) remain intact.
-- [ ] `DF-037` is resolved: failing live E2E scenarios preserve unique
-      mode-`0700` project and `.mulgae/` directories and log requirement
-      `reason`, `limitations`, and `002-extract` runtime diagnostics; the
-      minimal `--stage` fixture retains its unstaged worktree decoy; the 10
+      guards (`GATE-001` 11/11, `GATE-002` 19/19, 8/8 historical corpus,
+      byte-identical goldens, and unchanged `CHECKSUMS.sha256`
+      `57ecd3c8e036a12e38fe6c24ac8ca52af9e59f9a007e7a16623350612d9e7e58`)
+      remain intact (`internal/builtin/assets/help/workflows.md:236` prose
+      refresh intentionally deferred to the next embedded-asset change to keep
+      checksums unchanged).
+- [x] `DF-037` is resolved: failing live E2E scenarios preserve unique
+      mode-`0700` project and `.mulgae/` directories and log credential- and
+      prose-screened requirement `reason`, `limitations`, and `status.json`
+      `i_<uuidv7>`-correlated `001-initial`/`002-extract` runtime diagnostics;
+      the minimal `--stage` fixture retains its unstaged worktree decoy; the 10
       pure-offline `TestLive*` helpers run in `make test-unit`; and
       `TestE2ELiveFamilyCapabilityAndNoSkipContract` plus Master-authorized
       `make test-e2e` pass with zero host or operator `default` `herdr-core`
       residue.
-- [ ] The integrated candidate passes `make test-offline`, `make test-release`,
-      the 10-tag `go vet` matrix, `-tags readcost` verification, and
-      Master-authorized `make test-e2e`.
-- [ ] Durable outcomes are promoted to `docs/deferred-feedback/README.md`
+- [x] The integrated candidate passes `gaori run offline` (`make test-offline`
+      `20261221T200837`, `2,249.4s`, `-46.5%`), `gaori run release`
+      (`make test-release` `20261221T204630`, `166.2s`, `-28.1%`), the 10-tag
+      `go vet` matrix (10/10), `-tags readcost` verification, Master-authorized
+      `gaori run e2e` (`make test-e2e` `20261221T205011`, `1,011.8s`), and
+      Master's full `make test` pass on `e381e1f` (~`67m`), plus
+      `./internal/architecture` (`24.9s`) on `476bb57`.
+- [x] Durable outcomes are promoted to `docs/deferred-feedback/README.md`
       (`DF-034`, `DF-037`), `docs/implementation-tips/development-verification.md`,
-      `docs/implementation-tips/README.md`, and `CHANGELOG.md`; `Detailed SOT`
-      is replaced with `Canonical Outcomes`; the temporary dossier and its
-      `docs/todo/README.md` entry are retired; and Master explicitly accepts
-      `EPIC-024`.
+      `docs/implementation-tips/README.md`, `README.md`,
+      `skills/use-mulgae/references/verified-reads.md`, and `CHANGELOG.md`;
+      `Detailed SOT` is replaced with `Canonical Outcomes`; the temporary
+      dossier and its `docs/todo/README.md` entry are retired; and Master
+      explicitly accepted `EPIC-024` on 2026-12-22.
+
+Deferred / out-of-scope items: live multi-provider release-candidate gates
+(`make test-grok`, `make test-mcp-clients`) and release-binary installation
+remain part of the separate `v0.1.29` release gate; the embedded help prose
+line `internal/builtin/assets/help/workflows.md:236` is deferred to the next
+intentional embedded-asset change; and further offline `test/e2e` package
+splitting / shared fixture-binary / `DF-028` parallelism reduction is deferred
+to separate design review.
