@@ -89,7 +89,7 @@ test-int:
 		)"; \
 		packages="$$(printf '%s\n' "$$list_json" | $(PYTHON) -B -c "$$py_filter")" || exit $$?; \
 		test -n "$$packages" || { echo "test-int found no packages matching TestIntegration" >&2; exit 1; }; \
-		$(GO) test -p 1 -timeout $(TEST_TIMEOUT) -race -count=1 -run '^TestIntegration' $$packages
+		$(GO) test -p 1 -v -timeout $(TEST_TIMEOUT) -race -count=1 -run '^TestIntegration' $$packages
 	@printf '%s\n' '[test-int] completed'
 
 test-release:
