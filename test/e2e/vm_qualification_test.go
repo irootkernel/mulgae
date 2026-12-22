@@ -659,7 +659,7 @@ func vmStartOwnedReview(t *testing.T, ctx context.Context, binary, project strin
 	wait := func() binaryResult {
 		t.Helper()
 		<-done
-		result := binaryResult{stdout: running.stdout.Bytes(), stderr: running.stderr.Bytes()}
+		result := binaryResult{stdout: running.inner.Stdout.Bytes(), stderr: running.inner.Stderr.Bytes()}
 		if waitErr != nil {
 			var exitError *exec.ExitError
 			if !errors.As(waitErr, &exitError) {

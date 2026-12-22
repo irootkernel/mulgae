@@ -18,7 +18,8 @@ func testSupportViolations(files fs.FS) ([]string, error) {
 			if err != nil {
 				return err
 			}
-			if importNamespace(imported, modulePath+"internal/testsupport") || importNamespace(imported, modulePath+"internal/adapters/fakeprovider") {
+			if importNamespace(imported, modulePath+"internal/testsupport") && !strings.HasPrefix(path, "internal/testsupport/") ||
+				importNamespace(imported, modulePath+"internal/adapters/fakeprovider") {
 				violations = append(violations, path+": production-test-double: "+strconv.Quote(imported))
 			}
 		}
@@ -53,6 +54,7 @@ func TestTestSupportDependencyControls(t *testing.T) {
 		{"main.go", modulePath + "internal/testsupportish"},
 		{"main.go", modulePath + "internal/adapters/fakeproviderish"},
 		{"main.go", "example.org/internal/testsupport"},
+		{"internal/testsupport/binaryfixture/process.go", modulePath + "internal/testsupport/haeparifixture"},
 		{"internal/app/read_test.go", modulePath + "internal/testsupport/historical"},
 		{"internal/app/review/fake_test.go", modulePath + "internal/adapters/fakeprovider"},
 		{"internal/adapters/filesystem/read.go", modulePath + "internal/adapters/workspace"},
@@ -62,6 +64,12 @@ func TestTestSupportDependencyControls(t *testing.T) {
 			requireOwnershipViolations(t, got, err)
 		})
 	}
+	t.Run("testsupport still rejects fakeprovider", func(t *testing.T) {
+		const path = "internal/testsupport/binaryfixture/process.go"
+		imported := modulePath + "internal/adapters/fakeprovider"
+		got, err := testSupportViolations(ownershipImportFixture(path, "", "_", imported))
+		requireOwnershipViolations(t, got, err, path+": production-test-double: "+strconv.Quote(imported))
+	})
 	t.Run("malformed source", func(t *testing.T) {
 		got, err := testSupportViolations(ownershipImportFixture("main.go", "", "_", "context"))
 		requireOwnershipViolations(t, got, err)

@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,7 +21,42 @@ var reviewMode = "success"
 var inputPaths = regexp.MustCompile(`at (/\S+) (?:using|from).*? to (/\S+)`)
 var noncePattern = regexp.MustCompile(`(?m)^MULGAE_COMPLETE:[0-9a-f]+$`)
 
+type fixtureConfig struct {
+	QualificationMode string `json:"qualification_mode"`
+	ReviewMode        string `json:"review_mode"`
+}
+
+func applyFixtureConfig() {
+	exe, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	raw, err := os.ReadFile(exe + ".fixture.json")
+	if errors.Is(err, os.ErrNotExist) {
+		if resolved, evalErr := filepath.EvalSymlinks(exe); evalErr == nil && resolved != exe {
+			raw, err = os.ReadFile(resolved + ".fixture.json")
+		}
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		panic(err)
+	}
+	var loaded fixtureConfig
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		panic(err)
+	}
+	if loaded.QualificationMode != "" {
+		qualificationMode = loaded.QualificationMode
+	}
+	if loaded.ReviewMode != "" {
+		reviewMode = loaded.ReviewMode
+	}
+}
+
 func main() {
+	applyFixtureConfig()
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		version := "1.0.89"
 		if qualificationMode == "version" {

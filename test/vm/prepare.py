@@ -19,6 +19,16 @@ def git(root: Path, *args: str) -> bytes:
     return subprocess.run(["git", "-C", str(root), *args], check=True, stdout=subprocess.PIPE).stdout
 
 
+def is_production_input(name: str) -> bool:
+    if name.startswith("internal/testsupport/binaryfixture/"):
+        return False
+    return (name in {"go.mod", "go.sum", "main.go", "Makefile", "dev", "tools/toolchains.env", "tools/mise.toml"}
+            or name.startswith("assets/") and not name.endswith("_test.go")
+            or name.startswith("internal/") and
+            (name.endswith(".go") and (not name.endswith("_test.go") or name.startswith(("internal/adapters/herdr/", "internal/adapters/providercli/", "internal/mcpclientcheck/")))
+             or name.startswith("internal/builtin/assets/")))
+
+
 def prepare(root: Path, output: Path, commit: str, go: str, reuse: Path | None = None,
             haepari: Path | None = None) -> dict:
     toolchains = require_python(root)
@@ -37,12 +47,7 @@ def prepare(root: Path, output: Path, commit: str, go: str, reuse: Path | None =
         metadata, raw_name = record.split(b"\t", 1)
         mode, kind, object_id = metadata.split()
         name = raw_name.decode("utf-8")
-        production = (name in {"go.mod", "go.sum", "main.go", "Makefile", "dev", "tools/toolchains.env", "tools/mise.toml"}
-                      or name.startswith("assets/") and not name.endswith("_test.go")
-                      or name.startswith("internal/") and
-                      (name.endswith(".go") and (not name.endswith("_test.go") or name.startswith(("internal/adapters/herdr/", "internal/adapters/providercli/", "internal/mcpclientcheck/")))
-                       or name.startswith("internal/builtin/assets/")))
-        if not production:
+        if not is_production_input(name):
             continue
         _relative_paths([name])
         if kind != b"blob" or mode not in (b"100644", b"100755"):
@@ -56,12 +61,13 @@ def prepare(root: Path, output: Path, commit: str, go: str, reuse: Path | None =
 
     # The test overlay is deliberately separate from committed production input.
     overlay = [p.relative_to(root).as_posix() for p in (root/"test/e2e").rglob("*.go") if not p.is_dir()]
+    overlay += [p.relative_to(root).as_posix() for p in (root/"internal/testsupport/binaryfixture").rglob("*.go") if not p.is_dir()]
     overlay += [str(p.relative_to(root)) for p in (root/"test/vm").glob("*")
                 if p.is_file() and p.suffix in {".py", ".sh", ".md"}]
     overlay.append("Makefile")
     for name in sorted(set(overlay + SKILL_SELECTED_FILES)):
         _relative_paths([name])
-        target_name = "source/"+name if name.startswith("test/e2e/") or name == "Makefile" else name
+        target_name = "source/"+name if name.startswith(("test/e2e/", "internal/testsupport/binaryfixture/")) or name == "Makefile" else name
         destination = output/target_name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(regular_bytes(root/name))

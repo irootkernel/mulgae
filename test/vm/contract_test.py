@@ -833,16 +833,19 @@ emit({"code": "INVALID_REQUEST", "message": "unsupported scripted command", "ret
         with mock.patch.object(prepare.subprocess, "run", side_effect=stub_go_install):
             receipt = prepare.prepare(REPO_ROOT, prepared_dir, head_commit, "")
 
-        # QA-E-003: herdr tests and test/e2e/testdata/herdr/main.go must be staged.
+        # QA-E-003: herdr tests and binaryfixture fake herdr main.go must be staged as overlay, not production input.
+        self.assertFalse(prepare.is_production_input("internal/testsupport/binaryfixture/testdata/herdr/main.go"))
+        self.assertFalse(prepare.is_production_input("internal/testsupport/binaryfixture/build.go"))
         for rel in (
             "source/internal/adapters/herdr/live_herdr_darwin_test.go",
             "source/internal/adapters/herdr/testmain_darwin_test.go",
-            "source/test/e2e/testdata/herdr/main.go",
+            "source/internal/testsupport/binaryfixture/testdata/herdr/main.go",
         ):
             self.assertIn(rel, receipt["files"])
             self.assertTrue((prepared_dir / rel).is_file(), f"missing staged file {rel}")
         self.assertIn("internal/adapters/herdr/live_herdr_darwin_test.go", receipt["production_inputs"])
-        self.assertIn("test/e2e/testdata/herdr/main.go", receipt["test_overlay_files"])
+        self.assertFalse(any(name.startswith("internal/testsupport/binaryfixture/") for name in receipt["production_inputs"]))
+        self.assertIn("internal/testsupport/binaryfixture/testdata/herdr/main.go", receipt["test_overlay_files"])
 
         # QA-E-002: prepared_dir has tools/toolchains.env only under source/.
         self.assertFalse((prepared_dir / "tools/toolchains.env").exists())

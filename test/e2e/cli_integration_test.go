@@ -6,66 +6,33 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
-	adaptercli "github.com/irootkernel/mulgae/internal/adapters/cli"
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
-	"github.com/irootkernel/mulgae/internal/adapters/herdr"
 	"github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 	"github.com/irootkernel/mulgae/internal/testsupport/haeparifixture"
-	"github.com/irootkernel/mulgae/internal/testsupport/zcodefixture"
 )
 
 const productName = "mulgae"
 
 func currentCommandResultContractURI(t *testing.T) string {
 	t.Helper()
-	var contractURI string
-	for _, specification := range adaptercli.CommandSpecs() {
-		requestURI, fragment, found := strings.Cut(specification.RequestContractURI(), "#")
-		wantFragment := "/$defs/requests/" + string(specification.Command())
-		if !found || requestURI == "" || fragment != wantFragment {
-			t.Fatalf("command %q request contract = %q, want current command-result request fragment %q", specification.Command(), specification.RequestContractURI(), wantFragment)
-		}
-		if contractURI == "" {
-			contractURI = requestURI
-		} else if requestURI != contractURI {
-			t.Fatalf("command %q request contract base = %q, want %q", specification.Command(), requestURI, contractURI)
-		}
-		declaredOutput := false
-		for _, outputURI := range specification.OutputContractURIs() {
-			if outputURI == contractURI {
-				declaredOutput = true
-				break
-			}
-		}
-		if !declaredOutput {
-			t.Fatalf("command %q does not declare current command-result output contract %q", specification.Command(), contractURI)
-		}
-	}
-	if contractURI == "" {
-		t.Fatal("CLI registry has no command-result contract authority")
-	}
-	return contractURI
+	return binaryfixture.CurrentCommandResultContractURI(t)
 }
 
 func TestIntegrationReviewExecutionLoginCLIAndMCP(t *testing.T) {
@@ -287,130 +254,30 @@ func TestIntegrationZCodeQualificationAndHeartbeatLoginProjection(t *testing.T) 
 
 func newZCodeLoginFixture(t *testing.T, source, binary, mode, roles, report string) (string, []string, string) {
 	t.Helper()
-	project, providers := canonicalTestTempDir(t), canonicalTestTempDir(t)
-	initializeReviewGitRepository(t, project)
-	log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-	bundle, node, launcher := fakeZCodeAppPaths(providers)
-	buildFakeZCodeWithReport(t, source, node, launcher, log, mode, "", report)
-	environment := isolatedMulgaeEnvWith(t, integrationNativeHome(t, binary), providers)
-	environment = withHaepariHome(environment, haeparifixture.New(t).Home)
-	initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode", roles, bundle)
-	return project, environment, log
+	return binaryfixture.NewZCodeLoginFixture(t, source, binary, mode, roles, report)
 }
 
 func loginFixtureCLI(t *testing.T, binary, project string, environment []string, exit int, args ...string) map[string]any {
 	t.Helper()
-	result := runMulgaeBinaryWithEnv(t, binary, project, environment, append(args, "--output", "json")...)
-	var envelope map[string]any
-	if result.exitCode != exit || json.Unmarshal(result.stdout, &envelope) != nil ||
-		envelope["schema_version"] != "mulgae-command-result.v27" {
-		logFakeProviderPanic(t, project)
-		t.Fatalf("CLI %v: exit=%d want=%d stdout=%s stderr=%s", args, result.exitCode, exit, result.stdout, result.stderr)
-	}
-	return envelope
+	return binaryfixture.LoginFixtureCLI(t, binary, project, environment, exit, args...)
 }
 
 func requireLoginFixtureCLIReasons(t *testing.T, envelope map[string]any, diagnostic bool) {
 	t.Helper()
-	provider := "zcode-security"
-	if envelope["result"].(map[string]any)["kind"] != "review_started" {
-		t.Fatalf("review result kind = %#v", envelope)
-	}
-	code := "login_required"
-	if diagnostic {
-		code = "provider_login_required"
-	}
-	login, incomplete := false, false
-	for _, raw := range envelope["reasons"].([]any) {
-		reason := raw.(map[string]any)
-		if reason["code"] == "required_role_incomplete" {
-			incomplete = true
-		}
-		if reason["code"] != code {
-			continue
-		}
-		message := reason["message"].(string)
-		login = (strings.Contains(message, provider) || diagnostic && strings.Contains(message, "zcode-logic")) &&
-			strings.Contains(message, "Authenticate outside Mulgae") && reason["category"] == "readiness" && reason["retryable"] == false
-		if diagnostic && reason["artifact_uri"] == nil || !diagnostic && reason["artifact_uri"] != nil {
-			t.Fatalf("wrong login reason URI: %#v", reason)
-		}
-	}
-	if !login || incomplete == diagnostic {
-		t.Fatalf("CLI login reasons = %#v", envelope["reasons"])
-	}
+	binaryfixture.RequireLoginFixtureCLIReasons(t, envelope, diagnostic)
 }
 
 func assertMixedLoginFixture(t *testing.T, project, session, run, transport string, wire, result map[string]any) {
 	t.Helper()
-	if transport == "cli" {
-		requireLoginFixtureCLIReasons(t, wire, true)
-		if result["run_manifest_uri"] != nil || result["review_artifact_uri"] != nil {
-			t.Fatalf("diagnostic run claims publication: %#v", result)
-		}
-	} else if wire["outcome"] != "error" || wire["data"] != nil || result["class"] != "readiness" ||
-		result["code"] != "provider_login_required" || result["stage"] != "execution" || result["retryable"] != false ||
-		result["message"] != "Authenticate outside Mulgae, then rerun: zcode-security" {
-		t.Fatalf("mixed MCP login = %#v", wire)
-	}
-	assertRuntimeDiagnosticStatus(t, project, session, run, domain.RunFailed, "")
-	if _, err := os.Stat(filepath.Join(project, ".mulgae", session, run)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("mixed login installed a publication directory: %v", err)
-	}
-	log := readRuntimeDiagnosticLog(t, project, session, run)
-	got := make(map[string]string)
-	for line := range bytes.Lines(log) {
-		var event struct {
-			Event, Role, Provider, Failure string
-			SessionID                      string `json:"session_id"`
-			RunID                          string `json:"run_id"`
-		}
-		if err := json.Unmarshal(line, &event); err != nil {
-			t.Fatal(err)
-		}
-		if event.Event == "role_exhausted" && event.RunID == run && event.SessionID == session {
-			got[event.Role+"/"+event.Provider] = event.Failure
-		}
-	}
-	if !reflect.DeepEqual(got, map[string]string{"logic/zcode-logic": "quota", "security/zcode-security": "login_required"}) {
-		t.Fatalf("mixed diagnostic role facts = %#v", got)
-	}
+	binaryfixture.AssertMixedLoginFixture(t, project, session, run, transport, wire, result)
 }
 
-type fixturePaneEvent struct {
-	Event, Namespace string
-	Drain            *fixtureQualificationDrain
-}
-
-type fixtureQualificationDrain struct {
-	Pane, NamespaceRoot, RuntimeRoot, Socket string
-	PID                                      int
-}
+type fixturePaneEvent = binaryfixture.FixturePaneEvent
+type fixtureQualificationDrain = binaryfixture.FixtureQualificationDrain
 
 func requireFixtureLoginPanes(t *testing.T, log string, wantSecurityPane bool) {
 	t.Helper()
-	data, err := os.ReadFile(log + ".panes")
-	if err != nil {
-		t.Fatal(err)
-	}
-	started, removed := make(map[string]int), make(map[string]int)
-	for line := range bytes.Lines(data) {
-		var row fixturePaneEvent
-		if err := json.Unmarshal(line, &row); err != nil {
-			t.Fatal(err)
-		}
-		if strings.HasPrefix(row.Namespace, "provider-zcode-security-") {
-			switch row.Event {
-			case "started":
-				started[row.Namespace]++
-			case "removed":
-				removed[row.Namespace]++
-			}
-		}
-	}
-	if wantSecurityPane && len(started) != 3 || !wantSecurityPane && len(started) != 0 || !reflect.DeepEqual(started, removed) {
-		t.Fatalf("security pane start/drain mismatch: %v / %v", started, removed)
-	}
+	binaryfixture.RequireFixtureLoginPanes(t, log, wantSecurityPane)
 }
 
 func TestIntegrationPriorStateCLIAndMCP(t *testing.T) {
@@ -706,12 +573,6 @@ func assertReceiptBoundReports(t *testing.T, binary, project string, environment
 	}
 }
 
-func TestCurrentCommandResultContractAuthority(t *testing.T) {
-	if _, err := ports.ParseAssetID(currentCommandResultContractURI(t)); err != nil {
-		t.Fatalf("current command-result contract URI is invalid: %v", err)
-	}
-}
-
 type versionOutput struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
@@ -939,167 +800,48 @@ func TestIntegrationPublicationLockCancellationPreservesTypedFailureAndArtifacts
 }
 
 func commandEnvelopeHasReason(envelope commandEnvelope, code string) bool {
-	for _, reason := range envelope.Reasons {
-		if reason.Code == code {
-			return true
-		}
-	}
-	return false
+	return binaryfixture.CommandEnvelopeHasReason(envelope, code)
 }
 
 func snapshotTestTreeMaterial(t *testing.T, root string) map[string]string {
 	t.Helper()
-	material := make(map[string]string)
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path == root {
-			return nil
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		name := filepath.ToSlash(relative)
-		if entry.IsDir() {
-			material[name] = "directory"
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		digest := sha256.Sum256(data)
-		material[name] = hex.EncodeToString(digest[:])
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return material
+	return binaryfixture.SnapshotTestTreeMaterial(t, root)
 }
 
 func environmentValue(t *testing.T, environment []string, name string) string {
 	t.Helper()
-	prefix := name + "="
-	for _, value := range environment {
-		if strings.HasPrefix(value, prefix) {
-			return strings.TrimPrefix(value, prefix)
-		}
-	}
-	t.Fatalf("environment omits %s", name)
-	return ""
+	return binaryfixture.EnvironmentValue(t, environment, name)
 }
 
 func initializeOfflineProviders(t *testing.T, binary, project string, environment []string, providers, zcodeAppBundle string) {
-	initializeOfflineProvidersForRoles(t, binary, project, environment, providers, "security", zcodeAppBundle)
+	t.Helper()
+	binaryfixture.InitializeOfflineProviders(t, binary, project, environment, providers, zcodeAppBundle)
 }
 
 func initializeOfflineProvidersForRoles(t *testing.T, binary, project string, environment []string, providers, roles, zcodeAppBundle string) {
 	t.Helper()
-	arguments := []string{"init", "--providers", providers, "--roles", roles, "--zcode-app-bundle", zcodeAppBundle}
-	initialized := runMulgaeBinaryWithEnv(t, binary, project, environment, arguments...)
-	if initialized.exitCode != 0 {
-		t.Fatalf("initialize offline providers: exit=%d stdout=%q stderr=%q", initialized.exitCode, initialized.stdout, initialized.stderr)
-	}
+	binaryfixture.InitializeOfflineProvidersForRoles(t, binary, project, environment, providers, roles, zcodeAppBundle)
 }
 
-// dumpRuntimeDiagnostics logs the runtime diagnostic stream a review left
-// behind so an integration failure stays inspectable from the test output.
 func dumpRuntimeDiagnostics(t *testing.T, project string, envelope commandEnvelope) {
 	t.Helper()
-	if envelope.Result.SessionID == nil || envelope.Result.RunID == nil {
-		return
-	}
-	log, err := os.ReadFile(filepath.Join(
-		project, ".mulgae", "diagnostics", *envelope.Result.SessionID, *envelope.Result.RunID, "mulgae-runtime.jsonl",
-	))
-	if err != nil {
-		return
-	}
-	t.Logf("runtime diagnostics:\n%s", log)
+	binaryfixture.DumpRuntimeDiagnostics(t, project, envelope)
 }
 
 func readRuntimeDiagnosticLog(t *testing.T, project, session, run string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(project, ".mulgae", "diagnostics", session, run, "mulgae-runtime.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
+	return binaryfixture.ReadRuntimeDiagnosticLog(t, project, session, run)
 }
 
 func assertRuntimeDiagnosticStatus(t *testing.T, project, session, run string, wantState domain.RunState, wantP2 string) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(project, ".mulgae", "diagnostics", session, run, "status.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var status struct {
-		State domain.RunState `json:"state"`
-		P2URI string          `json:"p2_uri"`
-	}
-	if err := json.Unmarshal(data, &status); err != nil || status.State != wantState || status.P2URI != wantP2 {
-		t.Fatalf("runtime diagnostic status = %#v, %v; want %s/%q", status, err, wantState, wantP2)
-	}
+	binaryfixture.AssertRuntimeDiagnosticStatus(t, project, session, run, wantState, wantP2)
 }
 
-type commandRoleReportURI struct {
-	Role string `json:"role"`
-	URI  string `json:"uri"`
-}
+type commandRoleReportURI = binaryfixture.CommandRoleReportURI
+type commandEnvelope = binaryfixture.CommandEnvelope
+type manifestRoleReport = binaryfixture.ManifestRoleReport
 
-type commandEnvelope struct {
-	SchemaVersion string `json:"schema_version"`
-	Command       string `json:"command"`
-	Request       struct {
-		RequestState string `json:"request_state"`
-		OutputFormat string `json:"output_format"`
-	} `json:"request"`
-	Exit struct {
-		Code int    `json:"code"`
-		Kind string `json:"kind"`
-	} `json:"exit"`
-	Result struct {
-		Kind                string                 `json:"kind"`
-		SessionID           *string                `json:"session_id"`
-		RunID               *string                `json:"run_id"`
-		ReviewID            *string                `json:"review_id"`
-		RootRunID           *string                `json:"root_run_id"`
-		RecoveryRunIDs      []string               `json:"recovery_run_ids"`
-		ReconciliationState string                 `json:"reconciliation_state"`
-		RetrySafe           bool                   `json:"retry_safe"`
-		PublicationStatus   string                 `json:"publication_status"`
-		CoverageStatus      string                 `json:"coverage_status"`
-		CIDecision          string                 `json:"ci_decision"`
-		RunManifestURI      *string                `json:"run_manifest_uri"`
-		ReviewArtifactURI   *string                `json:"review_artifact_uri"`
-		PromptManifestURI   *string                `json:"prompt_manifest_uri"`
-		RoleReportURIs      []commandRoleReportURI `json:"role_report_uris"`
-	} `json:"result"`
-	Reasons []struct {
-		Category    string  `json:"category"`
-		Code        string  `json:"code"`
-		Message     string  `json:"message"`
-		Retryable   bool    `json:"retryable"`
-		ArtifactURI *string `json:"artifact_uri"`
-	} `json:"reasons"`
-}
-
-type manifestRoleReport struct {
-	Role             string `json:"role"`
-	Path             string `json:"path"`
-	SHA256           string `json:"sha256"`
-	ByteLength       int    `json:"byte_length"`
-	ProviderInstance string `json:"provider_instance"`
-	AttemptID        string `json:"attempt_id"`
-	ContentType      string `json:"content_type"`
-	Transport        string `json:"transport"`
-}
-
-// publishedRoleReport is the exact transport, provider instance, and bytes one
-// committed role report must carry.
 type publishedRoleReport struct {
 	transport        string
 	providerInstance string
@@ -1108,593 +850,107 @@ type publishedRoleReport struct {
 
 func readManifestRoleReports(t *testing.T, project string, envelope commandEnvelope) []manifestRoleReport {
 	t.Helper()
-	if envelope.Result.RunManifestURI == nil {
-		t.Fatalf("command envelope lacks a committed run manifest: %#v", envelope.Result)
-	}
-	manifestBytes, err := os.ReadFile(filepath.Join(project, *envelope.Result.RunManifestURI))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest struct {
-		RoleReports []manifestRoleReport `json:"role_reports"`
-	}
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		t.Fatalf("decode manifest role reports: %v", err)
-	}
-	return manifest.RoleReports
+	return binaryfixture.ReadManifestRoleReports(t, project, envelope)
 }
 
-// assertPublishedRoleReports pins the provider output transport recorded for
-// each committed role report and the exact bytes that transport carried. Under
-// the staged_file transport the published body is the provider-staged file, so
-// a role that stages one body while printing another must publish the staged
-// one.
 func assertPublishedRoleReports(t *testing.T, project string, envelope commandEnvelope, want map[string]publishedRoleReport) {
 	t.Helper()
-	reports := readManifestRoleReports(t, project, envelope)
-	if len(reports) != len(want) {
-		t.Fatalf("published role reports = %d, want %d: %#v", len(reports), len(want), reports)
-	}
-	uris := make(map[string]string, len(envelope.Result.RoleReportURIs))
-	for _, uri := range envelope.Result.RoleReportURIs {
-		uris[uri.Role] = uri.URI
-	}
-	for _, report := range reports {
-		expected, ok := want[report.Role]
-		if !ok {
-			t.Fatalf("unexpected published role report %#v", report)
-		}
-		if report.Transport != expected.transport || report.ProviderInstance != expected.providerInstance {
-			t.Fatalf("role %q published transport/provider = %q/%q, want %q/%q",
-				report.Role, report.Transport, report.ProviderInstance, expected.transport, expected.providerInstance)
-		}
-		uri, ok := uris[report.Role]
-		if !ok {
-			t.Fatalf("role %q has no published report URI: %#v", report.Role, envelope.Result.RoleReportURIs)
-		}
-		content, err := os.ReadFile(filepath.Join(project, uri))
-		if err != nil {
-			t.Fatalf("read published role report %q: %v", uri, err)
-		}
-		if string(content) != expected.content {
-			t.Fatalf("role %q published report = %q, want %q", report.Role, content, expected.content)
-		}
-		if bytes.Contains(content, []byte("Standard output is ignored under the staged file transport.")) {
-			t.Fatalf("role %q published the ignored ZCode stdout envelope: %s", report.Role, content)
+	converted := make(map[string]binaryfixture.PublishedRoleReport, len(want))
+	for role, report := range want {
+		converted[role] = binaryfixture.PublishedRoleReport{
+			Transport:        report.transport,
+			ProviderInstance: report.providerInstance,
+			Content:          report.content,
 		}
 	}
+	binaryfixture.AssertPublishedRoleReports(t, project, envelope, converted)
 }
 
 func assertCommandRoleReportInventory(t *testing.T, project string, envelope commandEnvelope) {
 	t.Helper()
-	if envelope.Result.SessionID == nil || envelope.Result.RunID == nil || envelope.Result.RunManifestURI == nil || envelope.Result.ReviewArtifactURI == nil {
-		t.Fatalf("command envelope lacks committed identity for role-report checks: %#v", envelope.Result)
-	}
-	manifestBytes, err := os.ReadFile(filepath.Join(project, *envelope.Result.RunManifestURI))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reviewBytes, err := os.ReadFile(filepath.Join(project, *envelope.Result.ReviewArtifactURI))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest struct {
-		RoleReports []manifestRoleReport `json:"role_reports"`
-	}
-	var review struct {
-		RoleOutcomes []struct {
-			Role             string  `json:"role"`
-			Outcome          string  `json:"outcome"`
-			AttemptID        *string `json:"attempt_id"`
-			ProviderInstance *string `json:"provider_instance"`
-		} `json:"role_outcomes"`
-	}
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		t.Fatalf("decode manifest for role reports: %v", err)
-	}
-	if err := json.Unmarshal(reviewBytes, &review); err != nil {
-		t.Fatalf("decode review for role reports: %v", err)
-	}
-	expectedRoles := make([]string, 0, len(review.RoleOutcomes))
-	outcomesByRole := make(map[string]struct {
-		AttemptID        *string
-		ProviderInstance *string
-	}, len(review.RoleOutcomes))
-	for _, outcome := range review.RoleOutcomes {
-		outcomesByRole[outcome.Role] = struct {
-			AttemptID        *string
-			ProviderInstance *string
-		}{AttemptID: outcome.AttemptID, ProviderInstance: outcome.ProviderInstance}
-		if outcome.Outcome == "completed" || outcome.Outcome == "degraded" {
-			expectedRoles = append(expectedRoles, outcome.Role)
-		}
-	}
-	if len(manifest.RoleReports) != len(expectedRoles) || len(envelope.Result.RoleReportURIs) != len(expectedRoles) {
-		t.Fatalf("role report cardinality mismatch: outcomes=%v manifest=%d uris=%d", expectedRoles, len(manifest.RoleReports), len(envelope.Result.RoleReportURIs))
-	}
-	prefix := ".mulgae/" + *envelope.Result.SessionID + "/" + *envelope.Result.RunID + "/role-reports/"
-	for index, role := range expectedRoles {
-		report := manifest.RoleReports[index]
-		uri := envelope.Result.RoleReportURIs[index]
-		outcome := outcomesByRole[role]
-		if report.Role != role || uri.Role != role || report.Path != "role-reports/"+role+".md" ||
-			report.ContentType != "text/markdown" || report.ByteLength <= 0 ||
-			report.Transport != "stdout" ||
-			outcome.AttemptID == nil || outcome.ProviderInstance == nil ||
-			report.AttemptID != *outcome.AttemptID || report.ProviderInstance != *outcome.ProviderInstance ||
-			uri.URI != prefix+role+".md" {
-			t.Fatalf("role report identity mismatch at %d: role=%q report=%#v uri=%#v outcome=%#v", index, role, report, uri, outcome)
-		}
-		content, err := os.ReadFile(filepath.Join(project, uri.URI))
-		if err != nil {
-			t.Fatalf("read role report %q: %v", uri.URI, err)
-		}
-		if len(content) != report.ByteLength {
-			t.Fatalf("role report %q byte length = %d, want %d", role, len(content), report.ByteLength)
-		}
-		sum := sha256.Sum256(content)
-		digest := "sha256:" + hex.EncodeToString(sum[:])
-		if digest != report.SHA256 {
-			t.Fatalf("role report %q digest = %q, want %q", role, digest, report.SHA256)
-		}
-	}
+	binaryfixture.AssertCommandRoleReportInventory(t, project, envelope)
 }
 
-type fakeZCodeObservation struct {
-	Argv          []string `json:"argv"`
-	CWD           string   `json:"cwd"`
-	Prompt        string   `json:"prompt"`
-	Destination   string   `json:"destination"`
-	ToolAllowlist []string `json:"tool_allowlist"`
-	Purpose       string   `json:"purpose,omitempty"`
-	Namespace     string   `json:"namespace,omitempty"`
-	// AquariumContextPresent reports whether the provider process saw the
-	// ambient caller-context variable; Mulgae must never pass it on.
-	AquariumContextPresent bool `json:"aquarium_context_present"`
-}
+type fakeZCodeObservation = binaryfixture.FakeZCodeObservation
 
 func initializeReviewGitRepository(t *testing.T, directory string) {
 	t.Helper()
-	mustWriteTestFile(t, filepath.Join(directory, "roadmap.md"), []byte("# Roadmap\nReview the linked design.\n"))
-	mustWriteTestFile(t, filepath.Join(directory, "docs", "linked.md"), []byte("# Linked design\nThe review must preserve immutable inputs.\n"))
-	mustWriteTestFile(t, filepath.Join(directory, "review.go"), []byte("package review\n\nconst state = \"before\"\n"))
-	runTestCommand(t, directory, "git", "init")
-	runTestCommand(t, directory, "git", "add", ".")
-	runTestCommand(t, directory, "git", "-c", "user.name=Mulgae E2E", "-c", "user.email=mulgae-e2e@example.invalid", "commit", "-m", "baseline")
-	mustWriteTestFile(t, filepath.Join(directory, "review.go"), []byte("package review\n\nconst state = \"after\"\n"))
+	binaryfixture.InitializeReviewGitRepository(t, directory)
 }
 
-// The offline provider returns this complete body through native assistant text.
-const fakeZCodeReportTemplate = "# __ROLE__ role report\n\n" +
-	"Native assistant transport carried this __ROLE__ body.\n\n" +
-	"```json\n" +
-	"{\"schema_version\":\"mulgae-provider-review-output.v1\",\"summary\":\"No __ROLE__ findings.\"," +
-	"\"completeness\":\"complete\",\"limitations\":[],\"findings\":[]}\n" +
-	"```\n"
+const fakeZCodeReportTemplate = binaryfixture.FakeZCodeReportTemplate
 
 func buildFakeZCode(t *testing.T, root, binary, launcher, logPath, mode string) {
 	t.Helper()
-	buildFakeZCodeWithReport(t, root, binary, launcher, logPath, mode, "", fakeZCodeReportTemplate)
+	binaryfixture.BuildFakeZCode(t, root, binary, launcher, logPath, mode)
 }
 
 func fakeZCodeAppPaths(root string) (string, string, string) {
-	return filepath.Join(root, "ZCode.app"), filepath.Join(root, "bin", "herdr-zcode"), filepath.Join(root, "bin", "hc")
+	return binaryfixture.FakeZCodeAppPaths(root)
 }
 
 func buildFakeZCodeWithBarrier(t *testing.T, root, binary, launcher, logPath, barrier string) {
 	t.Helper()
-	buildFakeZCodeWithReport(t, root, binary, launcher, logPath, "success", barrier, fakeZCodeReportTemplate)
+	binaryfixture.BuildFakeZCodeWithBarrier(t, root, binary, launcher, logPath, barrier)
 }
 
 func buildFakeZCodeWithReport(t *testing.T, root, binary, launcher, logPath, mode, barrier, reportBody string) {
 	t.Helper()
-	buildFakeZCodeFixture(t, root, binary, launcher, logPath, mode, barrier, reportBody, false)
+	binaryfixture.BuildFakeZCodeWithReport(t, root, binary, launcher, logPath, mode, barrier, reportBody)
 }
 
 func buildFakeZCodeFixture(t *testing.T, root, binary, launcher, logPath, mode, barrier, reportBody string, journal bool) {
 	t.Helper()
-	startFakeZCodeObserver(t, logPath, barrier)
-	installFakeZCodeFixture(t, root, binary, launcher, logPath, mode, barrier, reportBody, journal)
+	binaryfixture.BuildFakeZCodeFixture(t, root, binary, launcher, logPath, mode, barrier, reportBody, journal)
 }
 
 func installFakeZCodeFixture(t *testing.T, root, binary, launcher, logPath, mode, barrier, reportBody string, journal bool) {
 	t.Helper()
-	bundle, expected, err := zcodefixture.Create(filepath.Dir(filepath.Dir(binary)))
-	if err != nil || expected != binary {
-		t.Fatalf("create companion fixture: %v", err)
-	}
-	paneObservation := ""
-	switch {
-	case journal:
-		paneObservation = "journal"
-	case mode == "probe-login-blocked-drain":
-		paneObservation = "drain"
-	case strings.HasPrefix(mode, "exec-login-") || strings.HasPrefix(mode, "probe-login-"):
-		paneObservation = "1"
-	}
-	buildFakeHerdrCore(t, root, launcher, fakeZCodeObserverSocket(logPath), paneObservation)
-	master, err := ensureFakeZCodeMaster(root)
-	if err != nil {
-		t.Fatalf("build fake ZCode: %v", err)
-	}
-	if err := copyExecutableFile(master, binary); err != nil {
-		t.Fatalf("install fake ZCode copy: %v", err)
-	}
-	cfgPayload, err := json.Marshal(struct {
-		BarrierDirectory string `json:"barrier_directory"`
-		AppBundle        string `json:"app_bundle"`
-		Mode             string `json:"mode"`
-		Journal          bool   `json:"journal"`
-		ObserverSocket   string `json:"observer_socket"`
-		ReportBody       string `json:"report_body"`
-	}{
-		BarrierDirectory: barrier,
-		AppBundle:        bundle,
-		Mode:             mode,
-		Journal:          journal,
-		ObserverSocket:   fakeZCodeObserverSocket(logPath),
-		ReportBody:       reportBody,
-	})
-	if err != nil {
-		t.Fatalf("marshal fake ZCode fixture config: %v", err)
-	}
-	mustWriteTestFile(t, binary+".fixture.json", cfgPayload)
-	resolved, err := herdr.ResolveZCodePackage(herdr.ResolveOptions{OverridePath: binary, HasOverride: true})
-	if err != nil {
-		t.Fatalf("fixture companion verification: %v", err)
-	}
-	if err := herdr.VerifyZCodeAppBundle(bundle); err != nil {
-		t.Fatalf("verify fixture bundle: %v", err)
-	}
-	if _, err := herdr.ObserveZCodeCompanion(t.Context(), resolved, bundle); err != nil {
-		t.Fatalf("fixture companion diagnostics: %v", err)
-	}
+	binaryfixture.InstallFakeZCodeFixture(t, root, binary, launcher, logPath, mode, barrier, reportBody, journal)
 }
 
 func buildFakeHerdrCore(t *testing.T, root, path, socket, paneObservation string) {
 	t.Helper()
-	master, err := ensureFakeHerdrCoreMaster(root)
-	if err != nil {
-		t.Fatalf("build fake herdr-core: %v", err)
-	}
-	if err := copyExecutableFile(master, path); err != nil {
-		t.Fatalf("install fake herdr-core copy: %v", err)
-	}
-	cfgPayload, err := json.Marshal(struct {
-		ObserverSocket       string `json:"observer_socket"`
-		ObservePaneLifecycle string `json:"observe_pane_lifecycle"`
-	}{
-		ObserverSocket:       socket,
-		ObservePaneLifecycle: paneObservation,
-	})
-	if err != nil {
-		t.Fatalf("marshal fake herdr-core fixture config: %v", err)
-	}
-	mustWriteTestFile(t, path+".fixture.json", cfgPayload)
+	binaryfixture.BuildFakeHerdrCore(t, root, path, socket, paneObservation)
 }
 
 func readFakeZCodeObservations(t *testing.T, path string) []fakeZCodeObservation {
 	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read fake ZCode observations: %v", err)
-	}
-	var observations []fakeZCodeObservation
-	if len(data) == 0 {
-		return observations
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		var observation fakeZCodeObservation
-		if err := json.Unmarshal([]byte(line), &observation); err != nil {
-			t.Fatalf("decode fake ZCode observation %q: %v", line, err)
-		}
-		observations = append(observations, observation)
-	}
-	return observations
+	return binaryfixture.ReadFakeZCodeObservations(t, path)
 }
 
-// fakeZCodeReviewObservations returns only the review launches of the fake
-// ZCode: capability probes carry no staged destination and are excluded.
 func fakeZCodeReviewObservations(t *testing.T, path string) []fakeZCodeObservation {
 	t.Helper()
-	reviews := make([]fakeZCodeObservation, 0, 2)
-	for _, observation := range readFakeZCodeObservations(t, path) {
-		if len(observation.Argv) == 2 && observation.Argv[1] == "--version" {
-			continue
-		}
-		if strings.Contains(observation.Prompt, "Prove readiness by returning exactly one JSON object and nothing else.") {
-			continue
-		}
-		reviews = append(reviews, observation)
-	}
-	return reviews
+	return binaryfixture.FakeZCodeReviewObservations(t, path)
 }
 
 func mustWriteTestFile(t *testing.T, path string, contents []byte) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		t.Fatalf("create test file directory %q: %v", path, err)
-	}
-	if err := os.WriteFile(path, contents, 0600); err != nil {
-		t.Fatalf("write test file %q: %v", path, err)
-	}
+	binaryfixture.MustWriteTestFile(t, path, contents)
 }
 
 func runTestCommand(t *testing.T, directory, name string, arguments ...string) {
 	t.Helper()
-	command := exec.Command(name, arguments...)
-	command.Dir = directory
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("run %s %q: %v\n%s", name, arguments, err, output)
-	}
+	binaryfixture.RunTestCommand(t, directory, name, arguments...)
 }
 
 func assertNullResultFields(t *testing.T, result map[string]json.RawMessage, fields []string) {
 	t.Helper()
-	for _, field := range fields {
-		if got, present := result[field]; !present || !bytes.Equal(got, []byte("null")) {
-			t.Fatalf("result.%s = %s, want exact null", field, got)
-		}
-	}
+	binaryfixture.AssertNullResultFields(t, result, fields)
 }
 
-var (
-	fallbackGoCacheOnce sync.Once
-	fallbackGoCacheDir  string
-)
-
-func sharedFallbackGoCache() string {
-	fallbackGoCacheOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "mulgae-e2e-gocache-*")
-		if err == nil {
-			if resolved, evalErr := filepath.EvalSymlinks(dir); evalErr == nil {
-				dir = resolved
-			}
-			fallbackGoCacheDir = filepath.Clean(dir)
-		}
-	})
-	return fallbackGoCacheDir
-}
-
-// goBuildEnv and buildMulgaeBinary share compilation artifacts in GOCACHE
-// across test builds while keeping output binaries, per-fixture .native-home
-// linker overrides (buildNativeHomeOverride), repositories, and provider state
-// isolated per test. Offline module settings (GOPROXY=off, GOSUMDB=off) and
-// caller-confined GOCACHE settings (docs/gating-rules.md) are preserved; test
-// cleanup removes only owned temporary directories and never deletes a shared
-// GOCACHE. Passing -race to go test does not automatically instrument a child
-// binary built without -race.
 func goBuildEnv(base []string) []string {
-	env := make([]string, 0, len(base)+3)
-	var goCache string
-	hasGoCache := false
-	hasHome := false
-	for _, entry := range base {
-		if value, ok := strings.CutPrefix(entry, "GOCACHE="); ok {
-			hasGoCache = true
-			goCache = strings.TrimSpace(value)
-			continue
-		}
-		if value, ok := strings.CutPrefix(entry, "HOME="); ok && strings.TrimSpace(value) != "" {
-			hasHome = true
-		}
-		if strings.HasPrefix(entry, "GOPROXY=") || strings.HasPrefix(entry, "GOSUMDB=") {
-			continue
-		}
-		env = append(env, entry)
-	}
-	if hasGoCache && goCache != "" && goCache != "off" {
-		env = append(env, "GOCACHE="+goCache)
-	} else if hasGoCache || !hasHome {
-		if fallback := sharedFallbackGoCache(); fallback != "" {
-			env = append(env, "GOCACHE="+fallback)
-		}
-	}
-	return append(env, "GOPROXY=off", "GOSUMDB=off")
+	return binaryfixture.GoBuildEnv(base)
 }
 
-func buildMulgaeBinary(t *testing.T, root string) string {
+func buildMulgaeBinary(t *testing.T, _ string) string {
 	t.Helper()
-	if binary := os.Getenv("MULGAE_E2E_BINARY"); binary != "" {
-		if info, err := os.Stat(binary); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-			t.Fatalf("MULGAE_E2E_BINARY is not an executable file: %q: %v", binary, err)
-		}
-		return binary
-	}
-	buildDirectory, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(buildDirectory, "mulgae")
-	nativeHome := binary + ".native-home"
-	if err := os.Mkdir(nativeHome, 0700); err != nil {
-		t.Fatal(err)
-	}
-	ldflags := "-X main.buildVersion=v1.4.2 -X main.buildRevision=0123456789abcdef0123456789abcdef01234567 -X github.com/irootkernel/mulgae/internal/adapters/environment.buildNativeHomeOverride=" + nativeHome
-	build := exec.Command("go", "build", "-ldflags", ldflags, "-o", binary, ".")
-	build.Dir = root
-	build.Env = goBuildEnv(os.Environ())
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build Mulgae binary: %v\n%s", err, output)
-	}
-	return binary
-}
-
-func TestBuildHelpersReuseCompilerCacheAndIsolateMutableOutputs(t *testing.T) {
-	confinedCache := canonicalTestTempDir(t)
-	envFirst := goBuildEnv([]string{
-		"HOME=/tmp/home",
-		"GOCACHE=" + confinedCache,
-		"GOPROXY=https://proxy.golang.org",
-		"GOSUMDB=sum.golang.org",
-	})
-	envSecond := goBuildEnv([]string{
-		"HOME=/tmp/home",
-		"GOCACHE=" + confinedCache,
-	})
-	if got := environmentValue(t, envFirst, "GOCACHE"); got != confinedCache {
-		t.Fatalf("goBuildEnv confined GOCACHE = %q, want %q", got, confinedCache)
-	}
-	if got := environmentValue(t, envSecond, "GOCACHE"); got != confinedCache {
-		t.Fatalf("goBuildEnv repeated GOCACHE = %q, want %q", got, confinedCache)
-	}
-	if got := environmentValue(t, envFirst, "GOPROXY"); got != "off" {
-		t.Fatalf("goBuildEnv GOPROXY = %q, want off", got)
-	}
-	if got := environmentValue(t, envFirst, "GOSUMDB"); got != "off" {
-		t.Fatalf("goBuildEnv GOSUMDB = %q, want off", got)
-	}
-	fallbackOff := environmentValue(t, goBuildEnv([]string{"HOME=/tmp/home", "GOCACHE=off"}), "GOCACHE")
-	fallbackEmpty := environmentValue(t, goBuildEnv([]string{"HOME=/tmp/home", "GOCACHE="}), "GOCACHE")
-	if fallbackOff == "" || fallbackOff == "off" || fallbackOff != fallbackEmpty {
-		t.Fatalf("goBuildEnv fallback GOCACHE = %q / %q, want one shared directory", fallbackOff, fallbackEmpty)
-	}
-
-	root := repositoryRoot(t)
-	cacheDir := canonicalTestTempDir(t)
-	t.Setenv("GOCACHE", cacheDir)
-	t.Setenv("MULGAE_E2E_BINARY", "")
-
-	if initial := snapshotTestTreeMaterial(t, cacheDir); len(initial) != 0 {
-		t.Fatalf("controlled GOCACHE before first build = %d entries, want 0", len(initial))
-	}
-
-	var (
-		binaryA, nativeHomeA, zcodeA string
-		binaryB, nativeHomeB, zcodeB string
-		cacheAfterFirst              map[string]string
-		cacheAfterSecond             map[string]string
-	)
-	t.Run("independent fixture builds share cache and isolate outputs", func(t *testing.T) {
-		binaryA = buildMulgaeBinary(t, root)
-		nativeHomeA = integrationNativeHome(t, binaryA)
-		_, zcodeA, launcherA := fakeZCodeAppPaths(canonicalTestTempDir(t))
-		buildFakeZCode(t, root, zcodeA, launcherA, filepath.Join(canonicalTestTempDir(t), "zcode-a.jsonl"), "success")
-
-		cacheAfterFirst = snapshotTestTreeMaterial(t, cacheDir)
-		if len(cacheAfterFirst) == 0 {
-			t.Fatal("first fixture build did not populate controlled GOCACHE")
-		}
-
-		binaryB = buildMulgaeBinary(t, root)
-		nativeHomeB = integrationNativeHome(t, binaryB)
-		_, zcodeB, launcherB := fakeZCodeAppPaths(canonicalTestTempDir(t))
-		buildFakeZCode(t, root, zcodeB, launcherB, filepath.Join(canonicalTestTempDir(t), "zcode-b.jsonl"), "success")
-
-		cacheAfterSecond = snapshotTestTreeMaterial(t, cacheDir)
-		for path, digest := range cacheAfterFirst {
-			if got, ok := cacheAfterSecond[path]; !ok || got != digest {
-				t.Fatalf("second build did not preserve cached artifact %q: got=%q ok=%t want=%q", path, got, ok, digest)
-			}
-		}
-		addedBySecond := len(cacheAfterSecond) - len(cacheAfterFirst)
-		t.Logf("controlled GOCACHE entries: after_first=%d after_second=%d added_by_second=%d", len(cacheAfterFirst), len(cacheAfterSecond), addedBySecond)
-		if addedBySecond >= len(cacheAfterFirst) {
-			t.Fatalf("second build added %d cache entries vs %d initial entries; expected dependency cache reuse", addedBySecond, len(cacheAfterFirst))
-		}
-
-		if binaryA == binaryB || zcodeA == zcodeB || nativeHomeA == nativeHomeB {
-			t.Fatalf("fixtures shared mutable output paths: binary=%q/%q zcode=%q/%q nativeHome=%q/%q", binaryA, binaryB, zcodeA, zcodeB, nativeHomeA, nativeHomeB)
-		}
-		for _, copied := range []string{zcodeA, zcodeB, launcherA, launcherB} {
-			var stat unix.Stat_t
-			if err := unix.Lstat(copied, &stat); err != nil {
-				t.Fatalf("lstat copied fixture binary %q: %v", copied, err)
-			}
-			if stat.Nlink != 1 {
-				t.Fatalf("copied fixture binary %q Nlink = %d, want 1", copied, stat.Nlink)
-			}
-		}
-
-		credentialsBPath := filepath.Join(nativeHomeB, ".zcode", "v2", "credentials.json")
-		beforeCredentialsB, err := os.ReadFile(credentialsBPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		mustWriteTestFile(t, filepath.Join(nativeHomeA, "mutable-sentinel.txt"), []byte("mutated-a"))
-		mustWriteTestFile(t, filepath.Join(nativeHomeA, ".zcode", "v2", "credentials.json"), []byte(`{"mutated":true}`))
-
-		if _, err := os.Stat(filepath.Join(nativeHomeB, "mutable-sentinel.txt")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("nativeHomeA mutation leaked into nativeHomeB: %v", err)
-		}
-		afterCredentialsB, err := os.ReadFile(credentialsBPath)
-		if err != nil || !bytes.Equal(afterCredentialsB, beforeCredentialsB) {
-			t.Fatalf("nativeHomeB credentials changed after mutating nativeHomeA: err=%v got=%q", err, afterCredentialsB)
-		}
-	})
-
-	for _, ownedPath := range []string{binaryA, nativeHomeA, zcodeA, binaryB, nativeHomeB, zcodeB} {
-		if _, err := os.Stat(ownedPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("subtest cleanup left owned fixture path %q: %v", ownedPath, err)
-		}
-	}
-	if afterSubtestCleanup := snapshotTestTreeMaterial(t, cacheDir); !reflect.DeepEqual(afterSubtestCleanup, cacheAfterSecond) {
-		t.Fatalf("subtest cleanup modified shared GOCACHE: got %d entries, want %d", len(afterSubtestCleanup), len(cacheAfterSecond))
-	}
-
-	var failedOutput, failedNativeHome string
-	t.Run("failed build removes owned temp dir and preserves shared cache", func(t *testing.T) {
-		buildDir := canonicalTestTempDir(t)
-		failedOutput = filepath.Join(buildDir, "broken-mulgae")
-		failedNativeHome = failedOutput + ".native-home"
-		if err := os.Mkdir(failedNativeHome, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		brokenSource := filepath.Join(canonicalTestTempDir(t), "broken.go")
-		mustWriteTestFile(t, brokenSource, []byte("package main\nfunc main() { undefinedSymbol() }\n"))
-
-		build := exec.Command("go", "build", "-o", failedOutput, brokenSource)
-		build.Dir = root
-		build.Env = goBuildEnv(os.Environ())
-		if output, err := build.CombinedOutput(); err == nil {
-			t.Fatalf("broken build unexpectedly succeeded:\n%s", output)
-		}
-		if _, err := os.Stat(failedOutput); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("failed build produced output binary %q: %v", failedOutput, err)
-		}
-	})
-
-	for _, ownedPath := range []string{failedOutput, failedNativeHome} {
-		if _, err := os.Stat(ownedPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("failed-build subtest cleanup left owned path %q: %v", ownedPath, err)
-		}
-	}
-	afterFailure := snapshotTestTreeMaterial(t, cacheDir)
-	for path, digest := range cacheAfterSecond {
-		if got, ok := afterFailure[path]; !ok || got != digest {
-			t.Fatalf("failed build or cleanup corrupted cached artifact %q: got=%q ok=%t want=%q", path, got, ok, digest)
-		}
-	}
+	return binaryfixture.SharedBinary(t)
 }
 
 func integrationNativeHome(t *testing.T, binary string) string {
 	t.Helper()
-	isolated := binary + ".native-home"
-	if info, err := os.Stat(isolated); err == nil && info.IsDir() {
-		writeFakeZCodeAccountState(t, isolated)
-		return isolated
-	}
-	t.Fatalf("isolated native home unavailable beside E2E binary: %q", isolated)
-	return ""
-}
-
-func writeFakeZCodeAccountState(t *testing.T, home string) {
-	t.Helper()
-	v2 := filepath.Join(home, ".zcode", "v2")
-	if err := os.MkdirAll(v2, 0700); err != nil {
-		t.Fatalf("create fake ZCode account state: %v", err)
-	}
-	mustWriteTestFile(t, filepath.Join(v2, "setting.json"), []byte(`{"providerFamilyDomain":"zai","providerFamilyConnectionSelections":{"zai":{"kind":"individual-coding-plan"}}}
-`))
-	credentials := map[string]string{
-		"oauth:zai:user_info": `{"user_id":"fake-account"}`,
-		"account-provider:coding-plan:account:zai-individual-coding-plan:account:fake-account:api-key": "fake-zcode-api-key",
-	}
-	encoded, err := json.Marshal(credentials)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustWriteTestFile(t, filepath.Join(v2, "credentials.json"), encoded)
+	return binaryfixture.IntegrationNativeHome(t, binary)
 }
 
 func mustAssetID(t *testing.T, value string) ports.AssetID {
@@ -1712,19 +968,7 @@ func terminalLF(value []byte) []byte {
 
 func readE2EConfig(t *testing.T, project string) adapterconfig.Config {
 	t.Helper()
-	projectData, err := os.ReadFile(filepath.Join(project, ".mulgae", "config.yaml"))
-	if err != nil {
-		t.Fatalf("read project config: %v", err)
-	}
-	localData, err := os.ReadFile(filepath.Join(project, ".mulgae", "local.yaml"))
-	if err != nil {
-		t.Fatalf("read local config: %v", err)
-	}
-	config, err := adapterconfig.DecodeSplit(projectData, localData)
-	if err != nil {
-		t.Fatalf("decode Config v2 pair: %v", err)
-	}
-	return config
+	return binaryfixture.ReadE2EConfig(t, project)
 }
 
 type binaryResult struct {
@@ -1734,229 +978,97 @@ type binaryResult struct {
 }
 
 type runningBinary struct {
+	inner   *binaryfixture.RunningBinary
 	command *exec.Cmd
-	stdout  bytes.Buffer
-	stderr  bytes.Buffer
 }
 
 func runMulgaeBinary(t *testing.T, binary, workingDirectory string, arguments ...string) binaryResult {
 	t.Helper()
-	return runMulgaeBinaryWithEnv(t, binary, workingDirectory, isolatedMulgaeEnv(t), arguments...)
+	got := binaryfixture.RunMulgaeBinary(t, binary, workingDirectory, arguments...)
+	return binaryResult{stdout: got.Stdout, stderr: got.Stderr, exitCode: got.ExitCode}
 }
 
 func runMulgaeBinaryWithEnv(t *testing.T, binary, workingDirectory string, environment []string, arguments ...string) binaryResult {
 	t.Helper()
-	command := exec.Command(binary, arguments...)
-	command.Dir = workingDirectory
-	command.Env = environment
-	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	err := command.Run()
-	result := binaryResult{stdout: stdout.Bytes(), stderr: stderr.Bytes()}
-	if err == nil {
-		return result
-	}
-	var exitError *exec.ExitError
-	if !errors.As(err, &exitError) {
-		t.Fatalf("run Mulgae %q: %v", arguments, err)
-	}
-	result.exitCode = exitError.ExitCode()
-	return result
+	got := binaryfixture.RunMulgaeBinaryWithEnv(t, binary, workingDirectory, environment, arguments...)
+	return binaryResult{stdout: got.Stdout, stderr: got.Stderr, exitCode: got.ExitCode}
 }
 
 func startMulgaeBinaryWithEnv(t *testing.T, ctx context.Context, binary, workingDirectory string, environment []string, arguments ...string) *runningBinary {
 	t.Helper()
-	running := &runningBinary{command: exec.CommandContext(ctx, binary, arguments...)}
-	running.command.Dir = workingDirectory
-	running.command.Env = environment
-	running.command.Stdout = &running.stdout
-	running.command.Stderr = &running.stderr
-	if err := running.command.Start(); err != nil {
-		t.Fatalf("start Mulgae %q: %v", arguments, err)
-	}
-	return running
+	inner := binaryfixture.StartMulgaeBinaryWithEnv(t, ctx, binary, workingDirectory, environment, arguments...)
+	return &runningBinary{inner: inner, command: inner.Command}
 }
 
 func waitMulgaeBinary(t *testing.T, running *runningBinary) binaryResult {
 	t.Helper()
-	if running == nil || running.command == nil {
+	if running == nil || running.inner == nil {
 		t.Fatal("wait for nil Mulgae process")
 	}
-	err := running.command.Wait()
-	result := binaryResult{stdout: running.stdout.Bytes(), stderr: running.stderr.Bytes()}
-	if err == nil {
-		return result
-	}
-	var exitError *exec.ExitError
-	if !errors.As(err, &exitError) {
-		t.Fatalf("wait for Mulgae: %v", err)
-	}
-	result.exitCode = exitError.ExitCode()
-	return result
+	got := binaryfixture.WaitMulgaeBinary(t, running.inner)
+	return binaryResult{stdout: got.Stdout, stderr: got.Stderr, exitCode: got.ExitCode}
 }
 
 func assertSuccessfulConcurrentReview(t *testing.T, project string, result binaryResult) commandEnvelope {
 	t.Helper()
-	if result.exitCode != 0 || len(result.stderr) != 0 {
-		t.Fatalf("concurrent review = exit %d stdout %q stderr %q", result.exitCode, result.stdout, result.stderr)
-	}
-	var envelope commandEnvelope
-	if err := json.Unmarshal(result.stdout, &envelope); err != nil {
-		t.Fatalf("decode concurrent review: %v: %q", err, result.stdout)
-	}
-	if envelope.Exit.Code != 0 || envelope.Exit.Kind != "success" ||
-		envelope.Result.SessionID == nil || envelope.Result.RunID == nil ||
-		envelope.Result.RunManifestURI == nil || envelope.Result.ReviewArtifactURI == nil {
-		t.Fatalf("concurrent review did not publish a successful result: %#v", envelope)
-	}
-	assertCommandRoleReportInventory(t, project, envelope)
-	return envelope
+	return binaryfixture.AssertSuccessfulConcurrentReview(t, project, binaryfixture.BinaryResult{
+		Stdout:   result.stdout,
+		Stderr:   result.stderr,
+		ExitCode: result.exitCode,
+	})
 }
 
 func isolatedMulgaeEnv(t *testing.T) []string {
 	t.Helper()
-	root := t.TempDir()
-	return []string{
-		"HOME=" + root,
-		"HAEPARI_HOME=" + haeparifixture.New(t).Home,
-		"TMPDIR=" + root,
-		"XDG_CACHE_HOME=" + root,
-		"XDG_CONFIG_HOME=" + root,
-		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
-		"NO_PROXY=*",
-		"GOPROXY=off",
-		"GOSUMDB=off",
-	}
+	return binaryfixture.IsolatedMulgaeEnv(t)
 }
+
 func isolatedMulgaeEnvWith(t *testing.T, home, providerDirectory string) []string {
 	t.Helper()
-	return isolatedMulgaeEnvWithController(t, home, providerDirectory, haeparifixture.New(t).Home)
+	return binaryfixture.IsolatedMulgaeEnvWith(t, home, providerDirectory)
 }
 
 func isolatedMulgaeEnvWithController(t *testing.T, home, providerDirectory, controllerHome string) []string {
 	t.Helper()
-	return []string{
-		"HAEPARI_HOME=" + controllerHome,
-		"HOME=" + home,
-		"TMPDIR=" + canonicalTestTempDir(t),
-		"XDG_CACHE_HOME=" + canonicalTestTempDir(t),
-		"XDG_CONFIG_HOME=" + canonicalTestTempDir(t),
-		"PATH=" + filepath.Join(providerDirectory, "bin") + ":" + providerDirectory + ":/usr/bin",
-		"NO_PROXY=*",
-		"GOPROXY=off",
-		"GOSUMDB=off",
-	}
+	return binaryfixture.IsolatedMulgaeEnvWithController(t, home, providerDirectory, controllerHome)
 }
 
 func sharedMulgaeProcessEnv(t *testing.T, home, providerDirectory, runtimeRoot string, useXDG bool) []string {
 	t.Helper()
-	environment := []string{
-		"HAEPARI_HOME=" + haeparifixture.New(t).Home,
-		"HOME=" + home,
-		"TMPDIR=" + runtimeRoot,
-		"XDG_CACHE_HOME=" + canonicalTestTempDir(t),
-		"XDG_CONFIG_HOME=" + canonicalTestTempDir(t),
-		"PATH=" + filepath.Join(providerDirectory, "bin") + ":" + providerDirectory + ":/usr/bin",
-		"NO_PROXY=*",
-		"GOPROXY=off",
-		"GOSUMDB=off",
-	}
-	if useXDG {
-		return append(environment, "XDG_RUNTIME_DIR="+runtimeRoot)
-	}
-	return append(environment, "XDG_RUNTIME_DIR=")
+	return binaryfixture.SharedMulgaeProcessEnv(t, home, providerDirectory, runtimeRoot, useXDG)
 }
 
 func withHaepariHome(environment []string, home string) []string {
-	result := make([]string, 0, len(environment)+1)
-	for _, value := range environment {
-		if !strings.HasPrefix(value, "HAEPARI_HOME=") {
-			result = append(result, value)
-		}
-	}
-	return append(result, "HAEPARI_HOME="+home)
+	return binaryfixture.WithHaepariHome(environment, home)
 }
 
 func uniqueStrings(values ...string) []string {
-	seen := make(map[string]bool, len(values))
-	unique := make([]string, 0, len(values))
-	for _, value := range values {
-		if !seen[value] {
-			seen[value] = true
-			unique = append(unique, value)
-		}
-	}
-	return unique
+	return binaryfixture.UniqueStrings(values...)
 }
 
 func clearProviderBarrier(t *testing.T, barrier string) {
 	t.Helper()
-	entries, err := os.ReadDir(barrier)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ready") {
-			t.Fatalf("unexpected provider barrier entry %q", entry.Name())
-		}
-		if err := os.Remove(filepath.Join(barrier, entry.Name())); err != nil {
-			t.Fatal(err)
-		}
-	}
+	binaryfixture.ClearProviderBarrier(t, barrier)
 }
 
 func canonicalTestTempDir(t *testing.T) string {
 	t.Helper()
-	path, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return filepath.Clean(path)
+	return binaryfixture.CanonicalTestTempDir(t)
 }
 
 func assertNoProjectProviderLocks(t *testing.T, project string) {
 	t.Helper()
-	if _, err := os.Lstat(filepath.Join(project, "locks")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Mulgae created a provider-lock namespace in the review target: %v", err)
-	}
+	binaryfixture.AssertNoProjectProviderLocks(t, project)
 }
 
 func assertNoGlobalProviderLockNamespace(t *testing.T, runtimeRoot string, useXDG bool) {
 	t.Helper()
-	for _, path := range []string{
-		filepath.Join(runtimeRoot, "mulgae"),
-		filepath.Join(runtimeRoot, "mulgae-"+strconv.Itoa(os.Geteuid())),
-	} {
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("Mulgae created global provider lock namespace %q (XDG=%t): %v", path, useXDG, err)
-		}
-	}
-	entries, err := os.ReadDir(runtimeRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".mulgae-lane-") && strings.HasSuffix(entry.Name(), ".guard") {
-			t.Fatalf("Mulgae created global provider lock guard %q (XDG=%t)", entry.Name(), useXDG)
-		}
-	}
+	binaryfixture.AssertNoGlobalProviderLockNamespace(t, runtimeRoot, useXDG)
 }
 
 func repositoryRoot(t *testing.T) string {
 	t.Helper()
-	workingDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := filepath.Abs(filepath.Join(workingDirectory, "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
-		t.Fatalf("repository root %q: %v", root, err)
-	}
-	return root
+	return binaryfixture.RepositoryRoot(t)
 }
 
 type compositionProjectReader struct {
@@ -1975,90 +1087,15 @@ func (reader *compositionProjectReader) ReadFileAtCommit(context.Context, ports.
 }
 
 func fakeZCodeObserverSocket(log string) string {
-	sum := sha256.Sum256([]byte(log))
-	return filepath.Join(os.TempDir(), "zcode-observer-"+hex.EncodeToString(sum[:8])+".sock")
+	return binaryfixture.FakeZCodeObserverSocket(log)
 }
 
 func startFakeZCodeObserver(t *testing.T, logPath, barrierPath string) {
 	t.Helper()
-	listener, err := net.Listen("unix", fakeZCodeObserverSocket(logPath))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	done := make(chan struct{})
-	t.Cleanup(func() { _ = listener.Close(); <-done })
-	go func() {
-		defer close(done)
-		for {
-			connection, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer connection.Close()
-				var err error
-				var request struct {
-					Observation fakeZCodeObservation
-					Barrier     bool
-					PID         int
-					PaneEvent   string                     `json:"pane_event"`
-					Namespace   string                     `json:"namespace"`
-					Drain       *fixtureQualificationDrain `json:"drain"`
-				}
-				if json.NewDecoder(connection).Decode(&request) != nil {
-					return
-				}
-				mu.Lock()
-				if request.PaneEvent != "" {
-					var file *os.File
-					file, err = os.OpenFile(logPath+".panes", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-					if err == nil {
-						err = errors.Join(json.NewEncoder(file).Encode(fixturePaneEvent{Event: request.PaneEvent, Namespace: request.Namespace, Drain: request.Drain}), file.Close())
-					}
-				} else if request.Barrier {
-					err = os.WriteFile(filepath.Join(barrierPath, strconv.Itoa(request.PID)+".ready"), []byte("ready"), 0600)
-				} else {
-					var file *os.File
-					file, err = os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-					if err == nil {
-						err = errors.Join(json.NewEncoder(file).Encode(request.Observation), file.Close())
-					}
-				}
-				mu.Unlock()
-				if err != nil {
-					return
-				}
-				if request.Barrier {
-					deadline := time.Now().Add(15 * time.Second)
-					for time.Now().Before(deadline) {
-						markers, readErr := filepath.Glob(filepath.Join(barrierPath, "*.ready"))
-						if readErr == nil && len(markers) >= 2 {
-							break
-						}
-						time.Sleep(10 * time.Millisecond)
-					}
-				}
-				_ = json.NewEncoder(connection).Encode(true)
-			}()
-		}
-	}()
+	binaryfixture.StartFakeZCodeObserver(t, logPath, barrierPath)
 }
 
 func logFakeProviderPanic(t *testing.T, project string) {
 	t.Helper()
-	_ = filepath.WalkDir(filepath.Join(project, ".mulgae", "diagnostics"), func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.Contains(entry.Name(), "stderr") {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err == nil {
-			for _, line := range bytes.Split(data, []byte{'\n'}) {
-				if bytes.HasPrefix(line, []byte("panic:")) {
-					t.Logf("fake provider panic: %s", line)
-				}
-			}
-		}
-		return nil
-	})
+	binaryfixture.LogFakeProviderPanic(t, project)
 }

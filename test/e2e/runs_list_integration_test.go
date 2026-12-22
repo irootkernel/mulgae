@@ -4,26 +4,23 @@ package e2e
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 	"github.com/irootkernel/mulgae/internal/testsupport/haeparifixture"
 )
 
-var runsPathOnly = []string{"PATH=/usr/bin:/bin"}
+var runsPathOnly = binaryfixture.RunsPathOnly
 
 type runsFixture struct {
 	t      *testing.T
@@ -32,266 +29,86 @@ type runsFixture struct {
 	native string
 }
 
-type runsResult struct {
-	ProjectRef     *string          `json:"project_ref"`
-	ProjectBinding *string          `json:"project_binding"`
-	Runs           []map[string]any `json:"runs"`
-	OmittedCount   *int             `json:"omitted_count"`
-	NextCursor     *string          `json:"next_cursor"`
-	Revision       *string          `json:"revision"`
+type runsResult = binaryfixture.RunsResult
+type runsEnvelope = binaryfixture.RunsEnvelope
+
+func (fixture runsFixture) inner() binaryfixture.RunsFixture {
+	return binaryfixture.RunsFixture{T: fixture.t, Source: fixture.source, Binary: fixture.binary, Native: fixture.native}
 }
 
-type runsEnvelope struct {
-	Exit struct {
-		Code int `json:"code"`
-	} `json:"exit"`
-	Reasons []struct {
-		Code string `json:"code"`
-	} `json:"reasons"`
-	Result runsResult `json:"result"`
-}
-
-func (result runsResult) row(id string) (map[string]any, bool) {
-	for _, row := range result.Runs {
-		if row["run_id"] == id {
-			return row, true
-		}
-	}
-	return nil, false
-}
-
-// provider builds the offline ZCode fixture in providers, replacing any
-// earlier build there, and returns the isolated review env and bundle.
 func (fixture runsFixture) provider(providers, mode, barrier string) ([]string, string) {
-	t := fixture.t
-	t.Helper()
-	bundle, node, launcher := fakeZCodeAppPaths(providers)
-	buildFakeZCodeWithReport(t, fixture.source, node, launcher, filepath.Join(canonicalTestTempDir(t), "provider.jsonl"), mode, barrier, fakeZCodeReportTemplate)
-	return isolatedMulgaeEnvWith(t, fixture.native, providers), bundle
+	fixture.t.Helper()
+	return fixture.inner().Provider(providers, mode, barrier)
 }
 
 func runsTree(t *testing.T, root string) map[string]string {
 	t.Helper()
-	result := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) && path == root {
-			return filepath.SkipAll
-		}
-		if err != nil {
-			return err
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		value := info.Mode().String() + " " + info.ModTime().UTC().Format(time.RFC3339Nano)
-		if info.Mode().IsRegular() {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			sum := sha256.Sum256(raw)
-			value += " " + hex.EncodeToString(sum[:])
-		}
-		result[path] = value
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return result
+	return binaryfixture.RunsTree(t, root)
 }
 
 func decodeRuns(t *testing.T, result binaryResult) runsEnvelope {
 	t.Helper()
-	var envelope runsEnvelope
-	if err := json.Unmarshal(result.stdout, &envelope); err != nil {
-		t.Fatalf("runs list output: %v %s %s", err, result.stdout, result.stderr)
-	}
-	return envelope
+	return binaryfixture.DecodeRuns(t, binaryfixture.BinaryResult{Stdout: result.stdout, Stderr: result.stderr, ExitCode: result.exitCode})
 }
 
-// list runs runs list under env -i PATH=/usr/bin:/bin from a new directory
-// with --project-root, checks that the in-root run gives the same result and
-// that the artifact tree is byte-identical around both calls (D52, §4.15).
 func (fixture runsFixture) list(project string, arguments ...string) runsEnvelope {
-	t := fixture.t
-	t.Helper()
-	artifacts := filepath.Join(project, ".mulgae")
-	before := runsTree(t, artifacts)
-	flagged := append(append([]string{"runs", "list", "--output", "json"}, arguments...), "--project-root", project)
-	outside := runMulgaeBinaryWithEnv(t, fixture.binary, canonicalTestTempDir(t), runsPathOnly, flagged...)
-	inside := runMulgaeBinaryWithEnv(t, fixture.binary, project, runsPathOnly, append([]string{"runs", "list", "--output", "json"}, arguments...)...)
-	if after := runsTree(t, artifacts); !reflect.DeepEqual(before, after) {
-		t.Fatalf("runs list %v changed the artifact tree", arguments)
-	}
-	outsideEnvelope, insideEnvelope := decodeRuns(t, outside), decodeRuns(t, inside)
-	if outside.exitCode != inside.exitCode || !reflect.DeepEqual(outsideEnvelope.Result, insideEnvelope.Result) || len(outside.stderr) != len(inside.stderr) {
-		t.Fatalf("runs list %v differs by cwd:\n out %d %s\n  in %d %s", arguments, outside.exitCode, outside.stdout, inside.exitCode, inside.stdout)
-	}
-	if outside.exitCode == 0 {
-		if strings.Contains(string(outside.stdout), project) {
-			t.Fatalf("runs list output names the project root: %s", outside.stdout)
-		}
-	}
-	return outsideEnvelope
+	fixture.t.Helper()
+	return fixture.inner().List(project, arguments...)
 }
 
 func (fixture runsFixture) review(project string, environment []string, exit int, arguments ...string) string {
-	t := fixture.t
-	t.Helper()
-	result := runMulgaeBinaryWithEnv(t, fixture.binary, project, environment, append(arguments, "--output", "json")...)
-	var envelope struct {
-		Result struct {
-			RunID *string `json:"run_id"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(result.stdout, &envelope); err != nil || result.exitCode != exit || envelope.Result.RunID == nil {
-		logFakeProviderPanic(t, project)
-		t.Fatalf("review %v: exit %d (want %d) stdout %s stderr %s", arguments, result.exitCode, exit, result.stdout, result.stderr)
-	}
-	return *envelope.Result.RunID
+	fixture.t.Helper()
+	return fixture.inner().Review(project, environment, exit, arguments...)
 }
 
 func (fixture runsFixture) status(project, runID string) (int, map[string]any) {
-	t := fixture.t
-	t.Helper()
-	result := runMulgaeBinaryWithEnv(t, fixture.binary, project, runsPathOnly, "status", "--run", runID, "--output", "json")
-	var envelope struct {
-		Result map[string]any `json:"result"`
-	}
-	if err := json.Unmarshal(result.stdout, &envelope); err != nil {
-		t.Fatalf("status %s: %v %s %s", runID, err, result.stdout, result.stderr)
-	}
-	return result.exitCode, envelope.Result
+	fixture.t.Helper()
+	return fixture.inner().Status(project, runID)
 }
 
 func gitText(t *testing.T, directory string, arguments ...string) string {
 	t.Helper()
-	command := exec.Command("/usr/bin/git", arguments...)
-	command.Dir = directory
-	output, err := command.Output()
-	if err != nil {
-		t.Fatalf("git %v: %v", arguments, err)
-	}
-	return strings.TrimSpace(string(output))
+	return binaryfixture.GitText(t, directory, arguments...)
 }
 
 func runsProjectRefOracle(t *testing.T, directory string) string {
 	t.Helper()
-	common := gitText(t, directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	command := exec.Command("/bin/realpath", common)
-	output, err := command.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256([]byte(strings.TrimSpace(string(output))))
-	return "aq:git:repo:" + hex.EncodeToString(sum[:])
+	return binaryfixture.RunsProjectRefOracle(t, directory)
 }
 
 func commitReviewTarget(t *testing.T, project string) {
 	t.Helper()
-	runTestCommand(t, project, "git", "add", "review.go")
-	runTestCommand(t, project, "git", "-c", "user.name=Mulgae E2E", "-c", "user.email=mulgae-e2e@example.invalid", "commit", "-m", "review target")
+	binaryfixture.CommitReviewTarget(t, project)
 }
 
 func waitForBarrier(t *testing.T, barrier string) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if markers, _ := filepath.Glob(filepath.Join(barrier, "*.ready")); len(markers) > 0 {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("provider never reached the barrier")
+	binaryfixture.WaitForBarrier(t, barrier)
 }
 
-// newDiagnosticRun returns the one run the action adds to the project's
-// runtime diagnostics.
 func newDiagnosticRun(t *testing.T, project string, action func()) string {
 	t.Helper()
-	before := diagnosticRunIDs(t, project)
-	action()
-	for id := range diagnosticRunIDs(t, project) {
-		if _, old := before[id]; !old {
-			return id
-		}
-	}
-	t.Fatal("the review left no diagnostic run")
-	return ""
+	return binaryfixture.NewDiagnosticRun(t, project, action)
 }
 
 func releaseProviderBarrier(t *testing.T, barrier string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(barrier, "release.ready"), []byte("ready"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	binaryfixture.ReleaseProviderBarrier(t, barrier)
 }
 
-// interruptQueuedReview pauses the lock release of one review so that it
-// keeps the review lock, interrupts a second review while it waits in the lock
-// queue, and then lets the holder finish with holderExit. The interrupted run
-// records cancelled; a review interrupted at its provider records failed
-// instead.
 func interruptQueuedReview(t *testing.T, binary, project string, environment []string, holderExit int, target ...string) string {
 	t.Helper()
-	controller := haeparifixture.New(t)
-	unblock := controller.PauseNextRelease()
-	defer unblock()
-	queue := withHaepariHome(environment, controller.Home)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	arguments := append(append([]string{"review"}, target...), "--roles", "logic", "--output", "json")
-	holder := startMulgaeBinaryWithEnv(t, ctx, binary, project, queue, arguments...)
-	if err := controller.WaitFor(ctx, "release_pending:"); err != nil {
-		t.Fatal(err)
-	}
-	run := newDiagnosticRun(t, project, func() {
-		waiting := startMulgaeBinaryWithEnv(t, ctx, binary, project, queue, arguments...)
-		if err := controller.WaitFor(ctx, "wait:request-2"); err != nil {
-			t.Fatal(err)
-		}
-		if err := waiting.command.Process.Signal(syscall.SIGINT); err != nil {
-			t.Fatal(err)
-		}
-		waitMulgaeBinary(t, waiting)
-	})
-	unblock()
-	if result := waitMulgaeBinary(t, holder); result.exitCode != holderExit {
-		t.Fatalf("lock holder review = %d (want %d) %s", result.exitCode, holderExit, result.stderr)
-	}
-	return run
+	return binaryfixture.InterruptQueuedReview(t, binary, project, environment, holderExit, target...)
 }
 
-// killReviewAtBarrier SIGKILLs a review while its provider waits at the
-// barrier and then releases the orphaned provider. The run stays running. A
-// killed review never releases its grant, so it gets its own controller.
 func killReviewAtBarrier(t *testing.T, binary, project string, environment []string, barrier string, target ...string) string {
 	t.Helper()
-	clearProviderBarrier(t, barrier)
-	own := withHaepariHome(environment, haeparifixture.New(t).Home)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	return newDiagnosticRun(t, project, func() {
-		running := startMulgaeBinaryWithEnv(t, ctx, binary, project, own, append(append([]string{"review"}, target...), "--roles", "logic", "--output", "json")...)
-		waitForBarrier(t, barrier)
-		if err := running.command.Process.Signal(syscall.SIGKILL); err != nil {
-			t.Fatal(err)
-		}
-		_ = running.command.Wait()
-		releaseProviderBarrier(t, barrier)
-	})
+	return binaryfixture.KillReviewAtBarrier(t, binary, project, environment, barrier, target...)
 }
 
 func diagnosticRunIDs(t *testing.T, project string) map[string]string {
 	t.Helper()
-	runs := map[string]string{}
-	sessions, _ := filepath.Glob(filepath.Join(project, ".mulgae", "diagnostics", "s_*", "r_*"))
-	for _, path := range sessions {
-		runs[filepath.Base(path)] = filepath.Base(filepath.Dir(path))
-	}
-	return runs
+	return binaryfixture.DiagnosticRunIDs(t, project)
 }
 
 func TestIntegrationIsolatedReleaseFixtureRunsList(t *testing.T) {
@@ -333,7 +150,7 @@ func TestIntegrationIsolatedReleaseFixtureRunsList(t *testing.T) {
 
 		page := fixture.list(project, "--limit", "100")
 		for id, want := range expected {
-			row, ok := page.Result.row(id)
+			row, ok := page.Result.Row(id)
 			if !ok {
 				t.Fatalf("run %s is not a row", id)
 			}
@@ -345,7 +162,7 @@ func TestIntegrationIsolatedReleaseFixtureRunsList(t *testing.T) {
 				t.Fatalf("run %s row = %v", id, row)
 			}
 		}
-		row, ok := fixture.list(unborn).Result.row(unbornRun)
+		row, ok := fixture.list(unborn).Result.Row(unbornRun)
 		if !ok || row["scope"] != "stage" || row["head_state"] != "unborn" || row["head_oid"] != nil || row["base_oid"] != nil {
 			t.Fatalf("unborn stage row = %v", row)
 		}
@@ -386,7 +203,7 @@ func TestIntegrationIsolatedReleaseFixtureRunsList(t *testing.T) {
 			if id == stale {
 				owner = project
 			}
-			row, ok := pages[owner].Result.row(id)
+			row, ok := pages[owner].Result.Row(id)
 			if !ok || row["diagnostic_only"] != true || row["kind"] != "diagnostic_status_read" || row["run_state"] != state || row["publication_status"] != nil {
 				t.Fatalf("run %s row = %v, want diagnostic %s", id, row, state)
 			}
@@ -406,7 +223,7 @@ func TestIntegrationIsolatedReleaseFixtureRunsList(t *testing.T) {
 			}
 			mustWriteTestFile(t, filepath.Join(window, "validation", "final-candidate.json"), []byte("{}"))
 			page := fixture.list(project, "--limit", "100")
-			row, ok := page.Result.row(stale)
+			row, ok := page.Result.Row(stale)
 			_, status := fixture.status(project, stale)
 			if !ok || row["kind"] != "diagnostic_status_read" || row["run_state"] != status["run_state"] || row["last_seq"] != status["last_seq"] {
 				t.Fatalf("manifestless window row = %v, status %v", row, status)
@@ -427,8 +244,8 @@ func TestIntegrationIsolatedReleaseFixtureRunsList(t *testing.T) {
 		fixed, _ := fixture.provider(providers, "success", "")
 		childRun := fixture.review(resumeProject, fixed, 0, "review", "--resume-run", parentRun)
 		page := fixture.list(resumeProject, "--limit", "100")
-		parentRow, parentOK := page.Result.row(parentRun)
-		childRow, childOK := page.Result.row(childRun)
+		parentRow, parentOK := page.Result.Row(parentRun)
+		childRow, childOK := page.Result.Row(childRun)
 		if !parentOK || !childOK || childRow["parent_run_id"] != parentRun || childRow["parent_run_ref"] != parentRow["run_ref"] || childRow["run_type"] != "composite" {
 			t.Fatalf("resume rows: parent %v, child %v", parentRow, childRow)
 		}
@@ -439,7 +256,7 @@ func TestIntegrationIsolatedReleaseFixtureRunsList(t *testing.T) {
 				} `json:"result"`
 			}
 			if json.Unmarshal(unchanged.stdout, &envelope) == nil && envelope.Result.RunID != nil {
-				row, ok := page.Result.row(*envelope.Result.RunID)
+				row, ok := page.Result.Row(*envelope.Result.RunID)
 				if ok && row["diagnostic_only"] != true {
 					t.Fatalf("a resume with no newly accepted role is not diagnostic-only: %v", row)
 				}
@@ -700,7 +517,7 @@ func TestIntegrationIsolatedReleaseFixtureRunsListHaepariQueue(t *testing.T) {
 	controller.Restart(t)
 	holderOf("after restart")
 	after := fixture.list(queued, "--limit", "100")
-	if row, ok := after.Result.row(queuedRow["run_id"].(string)); !ok || row["publication_status"] != "committed" {
+	if row, ok := after.Result.Row(queuedRow["run_id"].(string)); !ok || row["publication_status"] != "committed" {
 		t.Fatalf("queued run after completion = %v", row)
 	}
 }

@@ -5,8 +5,6 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -14,9 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -25,20 +21,10 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/ports"
-	"github.com/irootkernel/mulgae/internal/strictjson"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
-type observationHandshake struct {
-	Version     string `json:"version"`
-	ReadSchemas []struct {
-		Command string `json:"command"`
-		Schema  string `json:"schema"`
-	} `json:"read_schemas"`
-	Errors []struct {
-		Code     string `json:"code"`
-		ExitCode int    `json:"exit_code"`
-	} `json:"errors"`
-}
+type observationHandshake = binaryfixture.ObservationHandshake
 
 type observationBinary struct {
 	t         *testing.T
@@ -46,6 +32,16 @@ type observationBinary struct {
 	validator *jsonschema.Validator
 	version   string
 	exits     map[string]int
+}
+
+func (o observationBinary) inner() binaryfixture.ObservationBinary {
+	return binaryfixture.ObservationBinary{
+		T:         o.t,
+		Binary:    o.binary,
+		Validator: o.validator,
+		Version:   o.version,
+		Exits:     o.exits,
+	}
 }
 
 type observedRead struct {
@@ -69,191 +65,75 @@ func (read observedRead) cursor() any {
 	return page["next_cursor"]
 }
 
-// observe runs one read as Gul does: env -i PATH=/usr/bin:/bin from a new
-// directory, the read's argv, then --output aquarium-json --project-root.
 func (o observationBinary) observe(root string, arguments ...string) observedRead {
 	o.t.Helper()
-	return o.check(runMulgaeBinaryWithEnv(o.t, o.binary, canonicalTestTempDir(o.t), runsPathOnly, o.argv(root, arguments...)...), arguments)
+	got := o.inner().Observe(root, arguments...)
+	return observedRead{binaryResult: binaryResult{stdout: got.Stdout, stderr: got.Stderr, exitCode: got.ExitCode}, document: got.Document}
 }
 
 func (o observationBinary) argv(root string, arguments ...string) []string {
-	return append(slices.Clone(arguments), "--output", "aquarium-json", "--project-root", root)
+	return o.inner().Argv(root, arguments...)
 }
 
-// check requires one schema-valid document: the read's document on success,
-// otherwise the error document whose code's exit is the process exit.
 func (o observationBinary) check(result binaryResult, arguments []string) observedRead {
-	t := o.t
-	t.Helper()
-	read := observedRead{binaryResult: result}
-	if bytes.Count(result.stdout, []byte("\n")) != 1 || !bytes.HasSuffix(result.stdout, []byte("\n")) {
-		t.Fatalf("%q: stdout is not one document: exit %d %q %q", arguments, result.exitCode, result.stdout, result.stderr)
-	}
-	if err := strictjson.DecodeObject(result.stdout, &read.document); err != nil {
-		t.Fatalf("%q: %v: %s", arguments, err, result.stdout)
-	}
-	schema, _ := read.document["schema"].(string)
-	id, err := ports.ParseAssetID("https://mulgae.local/schemas/mulgae-" + strings.TrimSuffix(strings.TrimPrefix(schema, "mulgae."), "/v1") + ".v1.schema.json")
-	if err != nil {
-		t.Fatalf("%q: schema %q: %v", arguments, schema, err)
-	}
-	if err := o.validator.Validate(context.Background(), id, bytes.TrimSuffix(result.stdout, []byte("\n"))); err != nil {
-		t.Fatalf("%q: %s is invalid: %v\n%s", arguments, schema, err, result.stdout)
-	}
-	if read.document["tool_version"] != o.version {
-		t.Fatalf("%q: tool_version %v", arguments, read.document["tool_version"])
-	}
-	if result.exitCode == 0 {
-		if schema == "mulgae.error/v1" {
-			t.Fatalf("%q: exit 0 with an error document", arguments)
-		}
-		return read
-	}
-	code := read.code()
-	want := `{"schema":"mulgae.error/v1","tool_version":` + strconv.Quote(o.version) + `,"error":{"code":"` + code + `","retryable":` + strconv.FormatBool(code == "request_cancelled") + "}}\n"
-	if exit, ok := o.exits[code]; !ok || exit != result.exitCode || string(result.stdout) != want {
-		t.Fatalf("%q: exit %d with %s", arguments, result.exitCode, result.stdout)
-	}
-	return read
+	o.t.Helper()
+	got := o.inner().Check(binaryfixture.BinaryResult{Stdout: result.stdout, Stderr: result.stderr, ExitCode: result.exitCode}, arguments)
+	return observedRead{binaryResult: binaryResult{stdout: got.Stdout, stderr: got.Stderr, exitCode: got.ExitCode}, document: got.Document}
 }
 
 func (o observationBinary) requireError(read observedRead, code string) {
 	o.t.Helper()
-	if read.code() != code {
-		o.t.Fatalf("error %q (exit %d), want %q", read.code(), read.exitCode, code)
-	}
+	o.inner().RequireError(binaryfixture.ObservedRead{BinaryResult: binaryfixture.BinaryResult{Stdout: read.stdout, Stderr: read.stderr, ExitCode: read.exitCode}, Document: read.document}, code)
 }
 
-var observationCursorToken = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$`)
-
-// requireObservationCursor applies Gul's cursor predicate: a bounded token of
-// the safe alphabet, split as <base64url>.<hex>, whose payload is strict JSON
-// with no absolute path and no ref.
 func requireObservationCursor(t *testing.T, cursor string) {
 	t.Helper()
-	if len(cursor) > 4096 || !observationCursorToken.MatchString(cursor) {
-		t.Fatalf("cursor %q fails the token rule", cursor)
-	}
-	payload, digest, ok := strings.Cut(cursor, ".")
-	if _, err := hex.DecodeString(digest); !ok || err != nil || digest == "" {
-		t.Fatalf("cursor %q has no hex digest", cursor)
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
-		t.Fatalf("cursor %q payload: %v", cursor, err)
-	}
-	var object map[string]any
-	if err := strictjson.DecodeObject(raw, &object); err != nil {
-		t.Fatalf("cursor %q payload: %v", cursor, err)
-	}
-	var visit func(any)
-	visit = func(value any) {
-		switch typed := value.(type) {
-		case string:
-			if strings.HasPrefix(typed, "/") || strings.Contains(typed, "aq:") {
-				t.Fatalf("cursor %q payload holds %q", cursor, typed)
-			}
-		case map[string]any:
-			for _, child := range typed {
-				visit(child)
-			}
-		case []any:
-			for _, child := range typed {
-				visit(child)
-			}
-		}
-	}
-	visit(object)
+	binaryfixture.RequireObservationCursor(t, cursor)
 }
 
-// holdStoreLock takes LOCK_EX on the publication store lock and returns its
-// release.
 func holdStoreLock(t *testing.T, path string) func() {
 	t.Helper()
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatalf("hold store lock: %v", err)
-	}
-	return func() {
-		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
-		_ = file.Close()
-	}
+	return binaryfixture.HoldStoreLock(t, path)
 }
 
-// waitForOpenFile polls lsof until the process has path open.
 func waitForOpenFile(t *testing.T, running *runningBinary, path string) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		output, _ := exec.Command("/usr/sbin/lsof", "-p", strconv.Itoa(running.command.Process.Pid), "-Fn").Output()
-		if slices.Contains(strings.Split(string(output), "\n"), "n"+path) {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("process %d never opened %s", running.command.Process.Pid, path)
+	binaryfixture.WaitForOpenFile(t, &binaryfixture.RunningBinary{Command: running.command}, path)
 }
 
-// Gul's synthetic consumer values at 062c52b.
-const gulRunA, gulRunB = "r_0190f000-0000-7000-8000-00000000000a", "r_0190f000-0000-7000-8000-00000000000b"
+const gulRunA, gulRunB = binaryfixture.GulRunA, binaryfixture.GulRunB
 
-var gulReceiptA, gulReceiptB = "sha256:" + strings.Repeat("a", 64), "sha256:" + strings.Repeat("b", 64)
+var gulReceiptA, gulReceiptB = binaryfixture.GulReceiptA, binaryfixture.GulReceiptB
 
-const gulRunsCursor = "eyJvZmZzZXQiOjMsInNjaGVtYV92ZXJzaW9uIjoxLCJzY29wZSI6eyJsaW1pdCI6MjAsInF1ZXJ5X2tpbmQiOiJydW5zIn19.6fd4e9f369df0b19560b25e2cf7d78cce1645a5a8599be39ab24425374d2b1b8"
-const gulFindingsCursor = "eyJvZmZzZXQiOjMsInNjaGVtYV92ZXJzaW9uIjoxLCJzY29wZSI6eyJsaW1pdCI6MTAwLCJtaW5pbXVtX3NldmVyaXR5IjoibG93IiwicHJvamVjdF9iaW5kaW5nIjoic2hhMjU2OmNjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2MiLCJwdWJsaWNhdGlvbl9yZWNlaXB0Ijoic2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJxdWVyeV9raW5kIjoiZmluZGluZ3MiLCJydW5faWQiOiJyXzAxOTBmMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwYiJ9fQ.461c3f119baecbe49c92fa3971fd8dbb09108478df3ee31eb6ff856192b703b1"
+const gulRunsCursor = binaryfixture.GulRunsCursor
+const gulFindingsCursor = binaryfixture.GulFindingsCursor
 
 type gulReplayBody struct {
 	name      string
 	arguments []string
 }
 
-// gulReplayBodies rebuilds Gul's 12 consumer bodies at 062c52b in the order
-// its argv builder emits them.
 func gulReplayBodies(runA, runB, receiptA, receiptB, runsCursor, findingsCursor string) []gulReplayBody {
-	return []gulReplayBody{
-		{"runs-page-1", []string{"runs", "list", "--limit", "20"}},
-		{"runs-page-2", []string{"runs", "list", "--limit", "20", "--cursor", runsCursor}},
-		{"status-a", []string{"status", "--run", runA}},
-		{"status-b", []string{"status", "--run", runB}},
-		{"inspect-a", []string{"inspect", "--run", runA, "--expected-publication-receipt", receiptA, "--severity", "low", "--limit", "100"}},
-		{"inspect-b", []string{"inspect", "--run", runB, "--expected-publication-receipt", receiptB, "--severity", "low", "--limit", "100"}},
-		{"findings-b-page-2", []string{"findings", "--run", runB, "--expected-publication-receipt", receiptB, "--severity", "low", "--limit", "100", "--cursor", findingsCursor}},
-		{"read-finding-f001", []string{"read-finding", "--run", runB, "--finding", "F001", "--expected-publication-receipt", receiptB}},
-		{"read-finding-f001-continuation", []string{"read-finding", "--run", runB, "--finding", "F001", "--expected-publication-receipt", receiptB, "--offset", "64", "--expected-content-sha256", "sha256:" + strings.Repeat("f", 64)}},
-		{"read-finding-f002", []string{"read-finding", "--run", runB, "--finding", "F002", "--expected-publication-receipt", receiptB}},
-		{"read-report-role", []string{"read-report", "--run", runB, "--role", "security", "--expected-publication-receipt", receiptB}},
-		{"read-report-requirement", []string{"read-report", "--run", runB, "--requirement", "REQ-1", "--expected-publication-receipt", receiptB}},
+	raw := binaryfixture.GulReplayBodies(runA, runB, receiptA, receiptB, runsCursor, findingsCursor)
+	out := make([]gulReplayBody, len(raw))
+	for i, body := range raw {
+		out[i] = gulReplayBody{name: body.Name, arguments: body.Arguments}
 	}
+	return out
 }
 
-// replayGul runs the bodies in order against root and requires each body's
-// expected error code; an empty code requires success.
 func (o observationBinary) replayGul(root string, bodies []gulReplayBody, codes map[string]string) map[string]observedRead {
-	t := o.t
-	t.Helper()
-	if len(codes) != len(bodies) {
-		t.Fatalf("%d expected codes for %d bodies", len(codes), len(bodies))
+	o.t.Helper()
+	raw := make([]binaryfixture.GulReplayBody, len(bodies))
+	for i, body := range bodies {
+		raw[i] = binaryfixture.GulReplayBody{Name: body.name, Arguments: body.arguments}
 	}
-	reads := map[string]observedRead{}
-	for _, body := range bodies {
-		code, ok := codes[body.name]
-		if !ok {
-			t.Fatalf("no expected code for %s", body.name)
-		}
-		read := o.observe(root, body.arguments...)
-		if code == "" {
-			if read.exitCode != 0 {
-				t.Fatalf("%s = %d %s", body.name, read.exitCode, read.stdout)
-			}
-		} else if read.code() != code {
-			t.Fatalf("%s = %d %s, want %s", body.name, read.exitCode, read.stdout, code)
-		}
-		reads[body.name] = read
+	reads := o.inner().ReplayGul(root, raw, codes)
+	out := make(map[string]observedRead, len(reads))
+	for name, read := range reads {
+		out[name] = observedRead{binaryResult: binaryResult{stdout: read.Stdout, stderr: read.Stderr, exitCode: read.ExitCode}, document: read.Document}
 	}
-	return reads
+	return out
 }
 
 // The release binary serves every observation read as Gul runs it, replays

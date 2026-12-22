@@ -9,7 +9,6 @@ import (
 	"image/png"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestIntegrationSelectiveRecoveryRetainsArtistRasterObservation(t *testing.T) {
@@ -65,11 +65,7 @@ func TestIntegrationSelectiveRecoveryRetainsArtistRasterObservation(t *testing.T
 	mustWriteTestFile(t, path, original)
 	parent := loginFixtureCLI(t, binary, project, env, 4, "review", "--workspace", "--roles", "logic,artist")["result"].(map[string]any)
 	mustWriteTestFile(t, path, makePNG(3))
-	build := exec.Command("go", "build", "-o", config.Providers.Grok.Executable, "./test/e2e/testdata/grok")
-	build.Dir, build.Env = source, goBuildEnv(os.Environ())
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("refresh pending Grok fixture: %v %s", err, out)
-	}
+	binaryfixture.WriteFakeGrokFixtureConfig(t, config.Providers.Grok.Executable, "", "")
 	child := loginFixtureCLI(t, binary, project, env, 0, "review", "--resume-run", parent["run_id"].(string))["result"].(map[string]any)
 	id, _ := domain.ParseRunID(child["run_id"].(string))
 	root, _ := ports.NewAnchoredRoot(filepath.Join(project, ".mulgae"))

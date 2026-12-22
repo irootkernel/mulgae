@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,49 +10,31 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
-// contextRefsSentinel marks every ref these tests record. No native, human,
-// export or persisted surface outside the declared homes may contain it.
-const contextRefsSentinel = "zq7sent"
-
-// contextRefsMask masks the per-invocation members of a native result:
-// Mulgae identities, digests, timestamps and request identities.
-var contextRefsMask = regexp.MustCompile(`"(request_id|completed_at|started_at|created_at|updated_at)":"[^"]*"|[a-z]{1,3}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z`)
-
-// contextRefsReport gives each role one low finding on the committed head,
-// so every read and export has a finding to show.
-const contextRefsReport = "# __ROLE__ role report\n\n```json\n" +
-	`{"schema_version":"mulgae-provider-review-output.v1","summary":"One __ROLE__ finding.","completeness":"complete","limitations":[],"findings":[{"severity":"low","title":"__ROLE__ fixture finding","description":"The committed state is fixed.","evidence":[{"current":{"path":"review.go","line_start":3,"line_end":3,"side":"head","quote":"const state = \"after\"\n"}}],"recommendation":"Keep the state.","confidence":"high"}]}` + "\n```\n"
+const contextRefsSentinel = binaryfixture.ContextRefsSentinel
+const contextRefsReport = binaryfixture.ContextRefsReport
 
 func maskContextRefsOutput(raw []byte) string {
-	return string(contextRefsMask.ReplaceAll(raw, []byte("<masked>")))
+	return binaryfixture.MaskContextRefsOutput(raw)
 }
 
 func contextRefsSequence(prefix string, count int) []string {
-	values := make([]string, count)
-	for index := range values {
-		values[index] = fmt.Sprintf("aq:%s:%s:%02d", contextRefsSentinel, prefix, index+1)
-	}
-	return values
+	return binaryfixture.ContextRefsSequence(prefix, count)
 }
 
 func contextRefsFlags(values []string) []string {
-	flags := []string{}
-	for _, value := range values {
-		flags = append(flags, "--context-ref", value)
-	}
-	return flags
+	return binaryfixture.ContextRefsFlags(values)
 }
 
 func ambientDocument(refs []any) string {
-	raw, _ := json.Marshal(map[string]any{"v": 1, "refs": refs})
-	return string(raw)
+	return binaryfixture.AmbientDocument(refs)
 }
 
 func withAmbient(environment []string, value string) []string {
@@ -157,38 +138,14 @@ func (harness *contextRefsHarness) assertNoProviderSawAmbient() {
 	}
 }
 
-// scanSentinels fails when any collected output holds a sentinel ref or its
-// JSON-escaped form.
 func scanSentinels(t *testing.T, label string, outputs ...[]byte) {
 	t.Helper()
-	for _, output := range outputs {
-		if bytes.Contains(output, []byte(contextRefsSentinel)) {
-			t.Fatalf("%s output holds a context ref: %s", label, output)
-		}
-	}
+	binaryfixture.ScanSentinels(t, label, outputs...)
 }
 
 func exportMembers(t *testing.T, path string) map[string][]byte {
 	t.Helper()
-	reader, err := zip.OpenReader(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	members := map[string][]byte{}
-	for _, file := range reader.File {
-		handle, err := file.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var data bytes.Buffer
-		if _, err := data.ReadFrom(handle); err != nil {
-			t.Fatal(err)
-		}
-		_ = handle.Close()
-		members[file.Name] = data.Bytes()
-	}
-	return members
+	return binaryfixture.ExportMembers(t, path)
 }
 
 // TestIntegrationContextRefsBinary is X-1 through X-7 through the built

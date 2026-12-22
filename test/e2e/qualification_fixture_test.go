@@ -7,11 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"image"
 	"image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -19,68 +17,12 @@ import (
 	"time"
 
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
-	"github.com/irootkernel/mulgae/internal/domain"
-	"github.com/irootkernel/mulgae/internal/testsupport/haeparifixture"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func newQualificationIsolationFixture(t *testing.T, source, binary, zcode, grokProbe, grokReview, grokRole string) (string, []string, string) {
 	t.Helper()
-	project, providers := canonicalTestTempDir(t), canonicalTestTempDir(t)
-	initializeReviewGitRepository(t, project)
-	bundle, companion, core := fakeZCodeAppPaths(providers)
-	log := filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-	installMode := zcode
-	if zcode == "app-version" {
-		installMode = "success"
-	}
-	buildFakeZCodeWithReport(t, source, companion, core, log, installMode, "", fakeZCodeReportTemplate)
-	grok := filepath.Join(providers, "bin", "grok")
-	build := exec.Command("go", "build", "-ldflags", "-X main.qualificationMode="+grokProbe+" -X main.reviewMode="+grokReview, "-o", grok, "./test/e2e/testdata/grok")
-	build.Dir, build.Env = source, goBuildEnv(os.Environ())
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build fake Grok: %v\n%s", err, output)
-	}
-	home := integrationNativeHome(t, binary)
-	if err := os.MkdirAll(filepath.Join(home, ".grok"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	mustWriteTestFile(t, filepath.Join(home, ".grok", "auth.json"), []byte(`{"api_key":"fixture-credential"}`))
-	environment := append(withHaepariHome(isolatedMulgaeEnvWith(t, home, providers), haeparifixture.New(t).Home), "MULGAE_HERDR_CORE_BIN="+core)
-	initializeOfflineProvidersForRoles(t, binary, project, environment, "zcode,grok", "logic,security", bundle)
-	if installMode != zcode {
-		// This fixture models a compatible installation replaced by an
-		// independently observed older application version after init.
-		log = filepath.Join(canonicalTestTempDir(t), "provider.jsonl")
-		buildFakeZCodeWithReport(t, source, companion, core, log, zcode, "", fakeZCodeReportTemplate)
-	}
-	configPath := filepath.Join(project, ".mulgae", "config.yaml")
-	localPath := filepath.Join(project, ".mulgae", "local.yaml")
-	shared, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	local, err := os.ReadFile(localPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := adapterconfig.DecodeSplit(shared, local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.Roles.Logic.PrimaryProvider, config.Roles.Security.PrimaryProvider = "zcode", "zcode"
-	if grokRole == "logic" {
-		config.Roles.Logic.PrimaryProvider = "grok"
-	} else {
-		config.Roles.Security.PrimaryProvider = "grok"
-	}
-	config.Providers.Grok.Timeout, config.Providers.ZCode.Timeout = "1m", "1m"
-	shared, local, err = adapterconfig.EncodeSplit(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustWriteTestFile(t, configPath, shared)
-	mustWriteTestFile(t, localPath, local)
-	return project, environment, log
+	return binaryfixture.NewQualificationIsolationFixture(t, source, binary, zcode, grokProbe, grokReview, grokRole)
 }
 
 func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
@@ -280,13 +222,7 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 }
 
 func readReasonMessages(envelope map[string]any) string {
-	var messages strings.Builder
-	for _, raw := range envelope["reasons"].([]any) {
-		if message, ok := raw.(map[string]any)["message"].(string); ok {
-			messages.WriteString(message)
-		}
-	}
-	return messages.String()
+	return binaryfixture.ReadReasonMessages(envelope)
 }
 
 func TestIntegrationMissingConfiguredExecutablePublishesHealthyRole(t *testing.T) {
@@ -326,56 +262,16 @@ func TestIntegrationMissingConfiguredExecutablePublishesHealthyRole(t *testing.T
 
 func checkQualificationIsolationReadback(t *testing.T, project, session, run string, partial bool) {
 	t.Helper()
-	path := filepath.Join(project, ".mulgae", session, run, "manifest.json")
-	raw, err := os.ReadFile(path)
-	if !partial {
-		if !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("diagnostic run has a manifest: %v", err)
-		}
-		assertRuntimeDiagnosticStatus(t, project, session, run, domain.RunFailed, "")
-		return
-	}
-	var manifest struct {
-		SchemaVersion       string            `json:"schema_version"`
-		CoverageStatus      string            `json:"coverage_status"`
-		SelectedRoles       []string          `json:"selected_roles"`
-		Attempts            []json.RawMessage `json:"attempts"`
-		QualificationBlocks []json.RawMessage `json:"qualification_blocks"`
-	}
-	if err != nil || json.Unmarshal(raw, &manifest) != nil ||
-		manifest.SchemaVersion != "mulgae-run-manifest.v7" || manifest.CoverageStatus != "incomplete" ||
-		len(manifest.SelectedRoles) != 2 || len(manifest.Attempts) != 1 || len(manifest.QualificationBlocks) != 1 {
-		t.Fatalf("v5 partial roster: %s (%v)", raw, err)
-	}
+	binaryfixture.CheckQualificationIsolationReadback(t, project, session, run, partial)
 }
 
 func hasFixtureReason(envelope map[string]any, code string) bool {
-	for _, row := range envelope["reasons"].([]any) {
-		if row.(map[string]any)["code"] == code {
-			return true
-		}
-	}
-	return false
+	return binaryfixture.HasFixtureReason(envelope, code)
 }
 
 func checkQualificationCLIReadSurfaces(t *testing.T, binary, project string, env []string, run, admittedRole string) {
 	t.Helper()
-	page := loginFixtureCLI(t, binary, project, env, 0, "inspect", "--run", run)
-	if !strings.Contains(readReasonMessages(page), "Review attempts 0") {
-		t.Fatalf("CLI inspect omitted qualification reason: %#v", page)
-	}
-	report := loginFixtureCLI(t, binary, project, env, 0, "read-report", "--run", run, "--role", admittedRole)
-	if len(report["reasons"].([]any)) != 0 {
-		t.Fatal("successful read-report acquired unrelated review reasons")
-	}
-	loginFixtureCLI(t, binary, project, env, 0, "report", "--run", run, "--output-path", "rendered.md")
-	raw, err := os.ReadFile(filepath.Join(project, "rendered.md"))
-	if err != nil || !bytes.Contains(raw, []byte("login_required")) {
-		t.Fatalf("rendered report lost typed qualification reason: %v", err)
-	}
-	if err := os.Remove(filepath.Join(project, "rendered.md")); err != nil {
-		t.Fatal(err)
-	}
+	binaryfixture.CheckQualificationCLIReadSurfaces(t, binary, project, env, run, admittedRole)
 }
 
 func TestIntegrationQualificationBlockedArtistExcludesPNG(t *testing.T) {
@@ -458,51 +354,12 @@ func TestIntegrationQualificationBlockedArtistExcludesPNG(t *testing.T) {
 
 func checkQualificationDiagnosticStrictness(t *testing.T, binary, project string, env []string, session, run string) {
 	t.Helper()
-	path := filepath.Join(project, ".mulgae", "diagnostics", session, run, "status.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wire map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		t.Fatal(err)
-	}
-	rows := wire["role_failures"]
-	wire["schema_version"] = json.RawMessage(`"mulgae-runtime-run-status.v3"`)
-	delete(wire, "role_failures")
-	// v3 predates the v5 admission members.
-	for _, member := range []string{"context_refs", "parent_run_id", "scope", "base_oid", "head_oid", "head_state"} {
-		delete(wire, member)
-	}
-	legacy, err := json.Marshal(wire)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustWriteTestFile(t, path, legacy)
-	loginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
-	for _, injected := range []json.RawMessage{json.RawMessage("[]"), json.RawMessage("null"), rows} {
-		wire["role_failures"] = injected
-		invalid, err := json.Marshal(wire)
-		if err != nil {
-			t.Fatal(err)
-		}
-		mustWriteTestFile(t, path, invalid)
-		for _, command := range []string{"status", "inspect"} {
-			if parsed := runMulgaeBinaryWithEnv(t, binary, project, env, command, "--run", run, "--output", "json"); parsed.exitCode == 0 {
-				t.Fatalf("CLI %s accepted role_failures in diagnostic v3", command)
-			}
-		}
-	}
+	binaryfixture.CheckQualificationDiagnosticStrictness(t, binary, project, env, session, run)
 }
 
 func requireNoReviewDispatch(t *testing.T, project, session, run string) {
 	t.Helper()
-	events := readRuntimeDiagnosticLog(t, project, session, run)
-	for _, event := range []string{"attempt_created", "provider_invocation_prepared", "publication_preparation_started"} {
-		if bytes.Contains(events, []byte(`"event":"`+event+`"`)) {
-			t.Fatalf("rejected qualification allowed %s", event)
-		}
-	}
+	binaryfixture.RequireNoReviewDispatch(t, project, session, run)
 }
 
 func TestIntegrationQualificationAdapterTimer(t *testing.T) {
@@ -521,31 +378,5 @@ func TestIntegrationQualificationAdapterTimer(t *testing.T) {
 
 func requireQualificationDrainBeforeDispatch(t *testing.T, log string) {
 	t.Helper()
-	data, err := os.ReadFile(log + ".panes")
-	if err != nil {
-		t.Fatal(err)
-	}
-	removed, verified := map[string]bool{}, map[string]bool{}
-	for line := range bytes.Lines(data) {
-		var event fixturePaneEvent
-		if err := json.Unmarshal(line, &event); err != nil {
-			t.Fatal(err)
-		}
-		switch event.Event {
-		case "removed":
-			removed[event.Namespace] = true
-		case "qualification_drained_before_review":
-			drain := event.Drain
-			generation := strings.TrimPrefix(event.Namespace, "provider-zcode-security-")
-			if !removed[event.Namespace] || verified[event.Namespace] || drain == nil || len(generation) != 32 ||
-				drain.Pane == "" || drain.PID <= 0 || filepath.Base(drain.NamespaceRoot) != event.Namespace ||
-				filepath.Base(drain.RuntimeRoot) != generation[:16] || drain.Socket != filepath.Join(drain.RuntimeRoot, "fixture.sock") {
-				t.Fatalf("invalid proof at admitted peer dispatch: %#v", event)
-			}
-			verified[event.Namespace] = true
-		}
-	}
-	if len(verified) != 3 || !reflect.DeepEqual(removed, verified) {
-		t.Fatalf("missing rejected-generation proof at CLI, run_review or await_review dispatch: removed=%v verified=%v", removed, verified)
-	}
+	binaryfixture.RequireQualificationDrainBeforeDispatch(t, log)
 }
