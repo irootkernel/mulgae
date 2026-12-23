@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,29 @@ func TestGrokTerminalFlagsMinimalRequirementsAndDisposableHomes(t *testing.T) {
 	wantGrokHome := filepath.Join(fx.namespaceRoot, "home", ".grok")
 	if envMap["GROK_HOME"] != wantGrokHome {
 		t.Fatalf("GROK_HOME = %q, want %q", envMap["GROK_HOME"], wantGrokHome)
+	}
+	if _, present := envMap["GROK_AGENT_HOST_BACKEND"]; present {
+		t.Fatalf("GROK_AGENT_HOST_BACKEND should not be set, got %q", envMap["GROK_AGENT_HOST_BACKEND"])
+	}
+	if _, present := envMap["GROK_AGENT_HOST_SOCKET"]; present {
+		t.Fatalf("GROK_AGENT_HOST_SOCKET should be omitted when unset, got %q", envMap["GROK_AGENT_HOST_SOCKET"])
+	}
+	if _, present := envMap["GROK_AGENT_HOST_RUNTIME_DIR"]; present {
+		t.Fatalf("GROK_AGENT_HOST_RUNTIME_DIR should be omitted when unset, got %q", envMap["GROK_AGENT_HOST_RUNTIME_DIR"])
+	}
+	invWithHost := inv
+	invWithHost.GrokAgentHostSocket = "/private/tmp/mulgae-grok-501/0123456789abcdef/s-12345678.sock"
+	invWithHost.GrokAgentHostRuntimeDir = "/private/tmp/mulgae-grok-rt-501/0123456789abcdef/rt"
+	envWithHost, err := profile.PrepareDisposableHomes(invWithHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envWithHostMap := credentialSourceEnvironment(envWithHost)
+	if envWithHostMap["GROK_AGENT_HOST_SOCKET"] != invWithHost.GrokAgentHostSocket {
+		t.Fatalf("GROK_AGENT_HOST_SOCKET = %q, want %q", envWithHostMap["GROK_AGENT_HOST_SOCKET"], invWithHost.GrokAgentHostSocket)
+	}
+	if envWithHostMap["GROK_AGENT_HOST_RUNTIME_DIR"] != invWithHost.GrokAgentHostRuntimeDir {
+		t.Fatalf("GROK_AGENT_HOST_RUNTIME_DIR = %q, want %q", envWithHostMap["GROK_AGENT_HOST_RUNTIME_DIR"], invWithHost.GrokAgentHostRuntimeDir)
 	}
 	reqPath := filepath.Join(wantGrokHome, "requirements.toml")
 	reqBytes, err := os.ReadFile(reqPath)
@@ -1628,4 +1652,276 @@ func TestSafePrivateSingleLinkCredentialSourceRejectsForeignUIDHardlinkAndEmpty(
 	if safePrivateSingleLinkCredentialSource(empty) {
 		t.Fatal("safePrivateSingleLinkCredentialSource accepted 0-byte credential file")
 	}
+}
+
+func TestGrokTerminalPrepareHostShortSocketBashGateAllowlistAndCleanup(t *testing.T) {
+	fx := newTerminalTestFixture(t)
+	profile := grokTerminalProfile{}
+	ctx := context.Background()
+
+	def, err := NewRuntimeDefinition(FamilyGrok, "grok_host", "2.0.25", "/bin/echo", "", "grok_host", []string{"/bin/echo"}, nil, fx.neutralCWD.String(), 2*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("standalone invocation cleans up short socket dir via cleanup func", func(t *testing.T) {
+		inv := terminalProfileInvocation{
+			Definition:   def,
+			Purpose:      terminalPurposeQualification,
+			NeutralCWD:   fx.neutralCWD,
+			NativeHome:   fx.nativeHome,
+			SourceRoot:   fx.sourceRoot,
+			HasLiveScope: false,
+		}
+		prep, err := profile.PrepareHost(ctx, &inv)
+		if err != nil {
+			t.Fatalf("PrepareHost: %v", err)
+		}
+		if prep.cleanup == nil {
+			t.Fatal("standalone PrepareHost returned nil cleanup")
+		}
+		if !prep.runtimeTemp.Valid() || filepath.Dir(prep.runtimeTemp.String()) != grokRuntimeTempParent() {
+			t.Fatalf("runtimeTemp = %q, want child of %q", prep.runtimeTemp.String(), grokRuntimeTempParent())
+		}
+		if !prep.managedRuntimeTempParent.Valid() || prep.managedRuntimeTempParent.String() != grokRuntimeTempParent() {
+			t.Fatalf("managedRuntimeTempParent = %q, want %q", prep.managedRuntimeTempParent.String(), grokRuntimeTempParent())
+		}
+		if inv.GrokAgentHostSocket == "" || len(inv.GrokAgentHostSocket) >= grokMaxSocketPathBytes {
+			t.Fatalf("GrokAgentHostSocket = %q (len=%d), want non-empty and < %d", inv.GrokAgentHostSocket, len(inv.GrokAgentHostSocket), grokMaxSocketPathBytes)
+		}
+		if filepath.Dir(inv.GrokAgentHostSocket) != prep.runtimeTemp.String() {
+			t.Fatalf("socket %q not inside runtimeTemp %q", inv.GrokAgentHostSocket, prep.runtimeTemp.String())
+		}
+		if err := prep.cleanup(); err != nil {
+			t.Fatalf("cleanup: %v", err)
+		}
+		if _, err := os.Lstat(prep.runtimeTemp.String()); !os.IsNotExist(err) {
+			t.Fatalf("standalone Grok runtimeTemp survived cleanup: %v", err)
+		}
+	})
+
+	t.Run("namespace invocation drains short socket dir and allowlists literal socket under BashGate", func(t *testing.T) {
+		nsBaseDir := filepath.Join(fx.root, "grok-ns")
+		nsFactory, err := NewNamespaceFactory(nsBaseDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound, err := nsFactory.AcquireProviderNamespace(ctx, "grok_host", FamilyGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease := bound.(*namespaceLease)
+		inv := terminalProfileInvocation{
+			Definition:    def,
+			Purpose:       terminalPurposeReview,
+			LiveScope:     domain.LiveSourceStage,
+			HasLiveScope:  true,
+			Namespace:     lease,
+			NamespaceRoot: lease.root,
+			NeutralCWD:    fx.neutralCWD,
+			NativeHome:    fx.nativeHome,
+			SourceRoot:    fx.sourceRoot,
+		}
+		prep, err := profile.PrepareHost(ctx, &inv)
+		if err != nil {
+			_, _ = bound.DrainTerminal(ctx)
+			t.Fatalf("PrepareHost(stage): %v", err)
+		}
+		if prep.cleanup != nil {
+			_, _ = bound.DrainTerminal(ctx)
+			t.Fatal("namespace-owned PrepareHost should rely on DrainTerminal instead of per-call cleanup")
+		}
+		writableRoot, err := ports.NewAnchoredRoot(lease.root)
+		if err != nil {
+			_, _ = bound.DrainTerminal(ctx)
+			t.Fatal(err)
+		}
+		base, err := ports.NewLiveReadOnlyBoundaryWithRuntimeTemp(
+			[]ports.AnchoredRoot{fx.sourceRoot, fx.neutralCWD},
+			[]ports.AnchoredRoot{fx.credRoot},
+			writableRoot,
+			prep.runtimeTemp,
+		)
+		if err != nil {
+			_, _ = bound.DrainTerminal(ctx)
+			t.Fatal(err)
+		}
+		boundary, err := profile.ConfigureBoundary(base, inv)
+		if err != nil {
+			_, _ = bound.DrainTerminal(ctx)
+			t.Fatal(err)
+		}
+		if !boundary.BashGate() {
+			_, _ = bound.DrainTerminal(ctx)
+			t.Fatal("stage scope did not enable BashGate")
+		}
+		allowed := boundary.BashGateAllowedUnixSockets()
+		wantDefault := ports.DefaultBashGateAllowedUnixSockets()
+		if len(allowed) != len(wantDefault)+1 {
+			_, _ = bound.DrainTerminal(ctx)
+			t.Fatalf("BashGateAllowedUnixSockets = %v, want %v + [%s]", allowed, wantDefault, inv.GrokAgentHostSocket)
+		}
+		foundSock := false
+		for _, r := range allowed {
+			if r.String() == inv.GrokAgentHostSocket {
+				foundSock = true
+			}
+		}
+		if !foundSock {
+			_, _ = bound.DrainTerminal(ctx)
+			t.Fatalf("BashGateAllowedUnixSockets %v missing %q", allowed, inv.GrokAgentHostSocket)
+		}
+		if _, err := bound.DrainTerminal(ctx); err != nil {
+			t.Fatalf("DrainTerminal: %v", err)
+		}
+		if _, err := os.Lstat(prep.runtimeTemp.String()); !os.IsNotExist(err) {
+			t.Fatalf("namespace Grok runtimeTemp survived DrainTerminal: %v", err)
+		}
+	})
+}
+
+func TestVerifyUnpackedGrokRuntimeDir(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	makeValid := func(t *testing.T) (string, string) {
+		t.Helper()
+		rtDir := t.TempDir()
+		hashDir := filepath.Join(rtDir, hash)
+		binDir := filepath.Join(hashDir, "node", "bin")
+		if err := os.MkdirAll(binDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(hashDir, ".unpacked"), []byte("ok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(binDir, "node"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return rtDir, hashDir
+	}
+
+	rtDir, _ := makeValid(t)
+	if ok, err := verifyUnpackedGrokRuntimeDir(rtDir); err != nil || !ok {
+		t.Fatalf("valid unpacked dir = (%t, %v), want (true, nil)", ok, err)
+	}
+
+	t.Run("rejects empty rtDir", func(t *testing.T) {
+		if ok, err := verifyUnpackedGrokRuntimeDir(t.TempDir()); err != nil || ok {
+			t.Fatalf("empty dir = (%t, %v), want (false, nil)", ok, err)
+		}
+	})
+	t.Run("rejects non-executable node", func(t *testing.T) {
+		dir, hashDir := makeValid(t)
+		if err := os.Chmod(filepath.Join(hashDir, "node", "bin", "node"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := verifyUnpackedGrokRuntimeDir(dir); err != nil || ok {
+			t.Fatalf("non-executable node = (%t, %v), want (false, nil)", ok, err)
+		}
+	})
+	t.Run("rejects symlink node", func(t *testing.T) {
+		dir, hashDir := makeValid(t)
+		nodePath := filepath.Join(hashDir, "node", "bin", "node")
+		_ = os.Remove(nodePath)
+		if err := os.Symlink("/bin/sh", nodePath); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := verifyUnpackedGrokRuntimeDir(dir); err != nil || ok {
+			t.Fatalf("symlink node = (%t, %v), want (false, nil)", ok, err)
+		}
+	})
+	t.Run("rejects missing .unpacked marker", func(t *testing.T) {
+		dir, hashDir := makeValid(t)
+		if err := os.Remove(filepath.Join(hashDir, ".unpacked")); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := verifyUnpackedGrokRuntimeDir(dir); err != nil || ok {
+			t.Fatalf("missing .unpacked = (%t, %v), want (false, nil)", ok, err)
+		}
+	})
+	t.Run("accepts unpacked runtime alongside .host and .lock dotfiles", func(t *testing.T) {
+		dir, _ := makeValid(t)
+		for _, dotName := range []string{".host-" + hash + "@macos", ".lock-" + hash} {
+			if err := os.WriteFile(filepath.Join(dir, dotName), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ok, err := verifyUnpackedGrokRuntimeDir(dir); err != nil || !ok {
+			t.Fatalf("unpacked runtime with dotfiles = (%t, %v), want (true, nil)", ok, err)
+		}
+	})
+	t.Run("rejects unexpected extra directory", func(t *testing.T) {
+		dir, _ := makeValid(t)
+		if err := os.Mkdir(filepath.Join(dir, "extra"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := verifyUnpackedGrokRuntimeDir(dir); err != nil || ok {
+			t.Fatalf("extra directory = (%t, %v), want (false, nil)", ok, err)
+		}
+	})
+}
+
+func TestParseDarwinProcArgsArgvAndGrokAgentHostMatch(t *testing.T) {
+	buildProcArgs2 := func(execPath string, argv []string, envp []string) []byte {
+		var buf bytes.Buffer
+		var argcBytes [4]byte
+		binary.LittleEndian.PutUint32(argcBytes[:], uint32(len(argv)))
+		buf.Write(argcBytes[:])
+		buf.WriteString(execPath)
+		buf.Write([]byte{0, 0, 0})
+		for _, a := range argv {
+			buf.WriteString(a)
+			buf.WriteByte(0)
+		}
+		for _, e := range envp {
+			buf.WriteString(e)
+			buf.WriteByte(0)
+		}
+		return buf.Bytes()
+	}
+
+	sock := "/private/tmp/mulgae-grok-501/0123456789abcdef/s-12345678.sock"
+	otherSock := "/private/tmp/mulgae-grok-501/fedcba9876543210/s-87654321.sock"
+
+	t.Run("parses argv only and ignores envp containing socket path", func(t *testing.T) {
+		raw := buildProcArgs2("/bin/sh", []string{"/bin/sh", "-c", "sleep 10"}, []string{"GROK_AGENT_HOST_SOCKET=" + sock, "MULGAE_TERMINAL_PROFILE_SENTINEL=abc"})
+		argv := parseDarwinProcArgsArgv(raw)
+		want := []string{"/bin/sh", "-c", "sleep 10"}
+		if !reflect.DeepEqual(argv, want) {
+			t.Fatalf("parseDarwinProcArgsArgv = %q, want %q", argv, want)
+		}
+		if _, ok := isGrokAgentHostDaemonArgv(argv, sock); ok {
+			t.Fatal("rogue shell carrying socket only in envp must not match daemon drain")
+		}
+	})
+
+	t.Run("matches exact supervisor argv", func(t *testing.T) {
+		argv := []string{"/bin/sh", "-c", "trap : HUP", "grok-agent-host-supervisor", sock, "remote.json", "99"}
+		isSup, ok := isGrokAgentHostDaemonArgv(argv, sock)
+		if !ok || !isSup {
+			t.Fatalf("supervisor match = (%t, %t), want (true, true)", isSup, ok)
+		}
+		if _, otherOK := isGrokAgentHostDaemonArgv(argv, otherSock); otherOK {
+			t.Fatal("supervisor matched a different invocation socket path")
+		}
+	})
+
+	t.Run("matches exact node daemon argv", func(t *testing.T) {
+		argv := []string{"/tmp/rt/node/bin/node", "/tmp/rt/host-dist/bin/xai-grok-agent-host.cjs", "--listen", "unix://" + sock, "--stop-on-stdin-close"}
+		isSup, ok := isGrokAgentHostDaemonArgv(argv, sock)
+		if !ok || isSup {
+			t.Fatalf("node daemon match = (%t, %t), want (false, true)", isSup, ok)
+		}
+		if _, otherOK := isGrokAgentHostDaemonArgv(argv, otherSock); otherOK {
+			t.Fatal("node daemon matched a different invocation socket path")
+		}
+	})
+
+	t.Run("rejects unrelated processes", func(t *testing.T) {
+		if _, ok := isGrokAgentHostDaemonArgv([]string{"/bin/sleep", "20"}, sock); ok {
+			t.Fatal("unrelated sleep matched daemon drain")
+		}
+		if _, ok := isGrokAgentHostDaemonArgv([]string{"grok-agent-host-supervisor", "other"}, sock); ok {
+			t.Fatal("supervisor without exact socket matched daemon drain")
+		}
+	})
 }

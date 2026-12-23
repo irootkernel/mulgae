@@ -312,22 +312,25 @@ complete format and examples. Reference: https://github.com/tmdgusya/lora
 - Run an exact focused test first when practical. Use an explicit package and
   anchored `-run` expression for a dynamically selected Go test.
 - Use focused Go tests or `make test-prepare`, `make test-unit`, `make test-int`,
-  `make test-offline`, `make test-release`, or `make test-e2e` while iterating
-  or when a narrower Task claim is in scope. Preserve valid checks when their
-  tested inputs and assumptions remain unchanged; after a correction, rerun the
-  invalidated checks rather than repeating `make test-offline` after every Task,
-  and refresh broader suites when shared changes or unresolved failures
+  `make test-release`, `make test-e2e` (`make test-e2e-system`), or
+  `make test-deploy` (`make test-deploy-int`, `make test-deploy-e2e`) while
+  iterating or when a narrower Task claim is in scope. See `TESTING.md` for the
+  `aquarium-test-contract/v1` two-axis stage contract. Preserve valid checks when
+  their tested inputs and assumptions remain unchanged; after a correction,
+  rerun the invalidated checks rather than repeating full suites after every
+  Task, and refresh broader suites when shared changes or unresolved failures
   invalidate the prior result.
-- Run `make test-offline` (`test-prepare`, `test-unit`, and `test-int` once each
-  in order) on the integrated candidate before claiming complete deterministic
-  offline development verification, and add `make test-release` when the build,
-  release harness, or installed-binary surface is affected.
-- Run `make test` before claiming complete release readiness. It is the complete
-  release gate and runs `test-offline` once followed by `test-release` and
-  mandatory `test-e2e` (live ZCode certification through one two-role review
-  plus independent capability probes). The separately adopted release-candidate
-  obligation covers both active providers (`zcode` and `grok`, including
-  `make test-grok` and `make test-herdr`) on the release candidate.
+- Run `make test` (`test-prepare`, `test-unit`, `test-int`, and `test-e2e` ->
+  `test-e2e-system`, which includes `test-release`, VM contract/driver compile
+  checks, live ZCode capability/coordination probes, and one core two-role ZCode
+  live review) as the routine development gate. `test-prepare` is strictly
+  read-only on tracked files (`fmt-check` and asset-checksum drift checks), and
+  `test-unit` / `test-int` run hermetically without external network access.
+- Run `make test` followed by `make test-deploy` (`test-deploy-int` read-cost
+  campaign -> `test-deploy-e2e` covering `test-zcode-extended`, `test-grok` with
+  `test-herdr`, and `test-mcp-clients`) when closing out an Epic or Initiative
+  and before claiming complete release readiness across both active providers
+  (`zcode` and `grok`). No `make test-offline` target exists.
 - A patch-only release may use a reduced exact-commit gate when Master explicitly
   states that `make test` has already passed, accepts responsibility for relying
   on that result, and explicitly requests release after only a patch-version
@@ -349,7 +352,8 @@ complete format and examples. Reference: https://github.com/tmdgusya/lora
   is not satisfied, run `make test`.
 - The retired Codex opt-in target (`make test-e2e-opt-in`) was removed with the
   Codex review provider; the active two-provider release obligation is
-  `make test` (ZCode) plus `make test-grok` (including `make test-herdr`).
+  `make test` plus `make test-deploy` (or standalone `make test-zcode-extended`,
+  `make test-grok` including `make test-herdr`, and `make test-mcp-clients`).
 - Do not call a change release-ready when mandatory ZCode live checks were
   skipped, except under the explicit patch-only release rule above with the
   user's full-gate waiver recorded. Distinguish test success from commit, tag,
@@ -363,7 +367,7 @@ complete format and examples. Reference: https://github.com/tmdgusya/lora
 
 ##### Gaori Test Evidence
 
-The standard test and release requirements in
+The standard test and release requirements in `TESTING.md` and
 `docs/implementation-tips/README.md` are authoritative for the normal workflow.
 The explicit patch-only waiver above is an agent-specific override when Master
 supplies the required authorization.
@@ -376,11 +380,15 @@ running it through Gaori from the repository root:
 - preparation and static checks: `gaori run prepare`
 - unit tests: `gaori run unit`
 - integration tests: `gaori run integration`
-- complete offline development gate: `gaori run offline`
 - release-binary checks: `gaori run release`
-- mandatory ZCode live E2E checks: `gaori run e2e`
+- mandatory core ZCode live E2E system checks: `gaori run e2e` (`gaori run e2e-system`)
+- routine complete development gate: `gaori run full`
+- deploy integration read-cost campaign: `gaori run deploy-int`
+- extended ZCode live E2E checks: `gaori run zcode-extended`
 - standalone Grok live E2E checks (includes `make test-herdr`): `gaori run grok`
-- complete release gate: `gaori run full`
+- installed MCP client checks: `gaori run mcp-clients`
+- deploy E2E aggregate: `gaori run deploy-e2e`
+- epic/initiative closeout & release deploy gate: `gaori run deploy`
 
 For a dynamically selected Go test, use an explicit parser and tags:
 

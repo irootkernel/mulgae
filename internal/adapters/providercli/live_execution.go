@@ -160,6 +160,131 @@ func revalidateLiveRuntimeTempRoot(nativePath, expected string, retained os.File
 	return ports.NewAnchoredRoot(canonical)
 }
 
+// ensureGrokRuntimeTemp runs under terminalMu before host preparation. It
+// allocates a short private child under grokRuntimeTempParent so Grok's
+// GROK_AGENT_HOST_SOCKET stays well under macOS SUN_LEN.
+func (lease *namespaceLease) ensureGrokRuntimeTemp() (ports.AnchoredRoot, error) {
+	if lease.grokRuntimeTempOwner != nil {
+		return lease.liveGrokRuntimeTempRoot()
+	}
+	nativePath := grokRuntimeTempPath(lease.generation)
+	if nativePath == "" {
+		return ports.AnchoredRoot{}, fmt.Errorf("invalid Grok runtime generation")
+	}
+	owner, root, err := allocateShortRuntimeDir(grokRuntimeTempParent(), filepath.Base(nativePath), "Grok runtime temp")
+	if owner != nil {
+		lease.grokRuntimeTempOwner = owner
+	}
+	if err != nil {
+		if owner == nil {
+			lease.terminalErr = errors.Join(lease.terminalErr, err)
+		}
+		return ports.AnchoredRoot{}, err
+	}
+	return root, nil
+}
+
+func (lease *namespaceLease) liveGrokRuntimeTempRoot() (ports.AnchoredRoot, error) {
+	if lease == nil || lease.grokRuntimeTempOwner == nil {
+		return ports.AnchoredRoot{}, fmt.Errorf("missing Grok runtime directory identity")
+	}
+	owner := lease.grokRuntimeTempOwner
+	if owner.rootInfo == nil || owner.parentDirectory == nil || owner.rootDirectory == nil || owner.cleanupStage != namespaceCleanupInitial {
+		return ports.AnchoredRoot{}, fmt.Errorf("missing Grok runtime directory descriptors")
+	}
+	parent, err := owner.parentDirectory.Stat()
+	if err != nil {
+		return ports.AnchoredRoot{}, err
+	}
+	parentPath := grokRuntimeTempParent()
+	current, err := os.Lstat(parentPath)
+	if err != nil || !current.IsDir() || current.Mode().Perm() != 0o700 || !os.SameFile(parent, current) {
+		return ports.AnchoredRoot{}, fmt.Errorf("Grok runtime directory parent drift")
+	}
+	if stat, ok := current.Sys().(*syscall.Stat_t); !ok || stat.Uid != uint32(os.Geteuid()) {
+		return ports.AnchoredRoot{}, fmt.Errorf("Grok runtime directory parent ownership drift")
+	}
+	return revalidateLiveRuntimeTempRoot(grokRuntimeTempPath(lease.generation), owner.root, owner.rootInfo)
+}
+
+// allocateShortRuntimeDir creates parentPath/name (both mode 0700, owned by euid)
+// descriptor-anchored and returns the owning *namespaceLease for verified cleanup.
+// On post-mkdir identity/open failures where inode identity was verified, the
+// non-nil owner is still returned so callers can drain it.
+func allocateShortRuntimeDir(parentPath, name, label string) (*namespaceLease, ports.AnchoredRoot, error) {
+	if !validCanonicalAbsolute(parentPath) || name == "" || name == "." || name == ".." || strings.ContainsRune(name, filepath.Separator) {
+		return nil, ports.AnchoredRoot{}, fmt.Errorf("invalid %s path", label)
+	}
+	if err := os.Mkdir(parentPath, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, ports.AnchoredRoot{}, err
+	}
+	parentFD, err := unix.Open(parentPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, ports.AnchoredRoot{}, err
+	}
+	parent := os.NewFile(uintptr(parentFD), label+" parent")
+	var parentStat unix.Stat_t
+	if err := unix.Fstat(parentFD, &parentStat); err != nil || parentStat.Mode != unix.S_IFDIR|0o700 || parentStat.Uid != uint32(os.Geteuid()) {
+		return nil, ports.AnchoredRoot{}, errors.Join(err, fmt.Errorf("unsafe %s parent", label), closeNamespaceDescriptor(parent))
+	}
+	if err := unix.Mkdirat(parentFD, name, 0o700); err != nil {
+		return nil, ports.AnchoredRoot{}, errors.Join(err, closeNamespaceDescriptor(parent))
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstatat(parentFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil ||
+		stat.Mode != unix.S_IFDIR|0o700 || stat.Uid != uint32(os.Geteuid()) {
+		identityErr := errors.Join(err, fmt.Errorf("unverified %s child identity", label))
+		if closeErr := closeNamespaceDescriptor(parent); closeErr != nil {
+			identityErr = errors.Join(identityErr, closeErr)
+		}
+		return nil, ports.AnchoredRoot{}, identityErr
+	}
+	childPath := filepath.Join(parentPath, name)
+	owner := &namespaceLease{
+		root: childPath, rootName: name,
+		parentDirectory: parent, exactRootName: true,
+		cleanupDevice: stat.Dev, cleanupInode: stat.Ino,
+	}
+	rootFD, err := openNamespaceRootDescriptor(parentFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return owner, ports.AnchoredRoot{}, err
+	}
+	rootFile := os.NewFile(uintptr(rootFD), label+" child")
+	var opened unix.Stat_t
+	if err := unix.Fstat(rootFD, &opened); err != nil || opened.Dev != stat.Dev || opened.Ino != stat.Ino ||
+		opened.Mode != stat.Mode || opened.Uid != stat.Uid {
+		closeErr := closeNamespaceDescriptor(rootFile)
+		if closeErr != nil {
+			owner.pendingDescriptors = append(owner.pendingDescriptors, rootFile)
+		}
+		return owner, ports.AnchoredRoot{}, errors.Join(err, fmt.Errorf("%s child identity drift", label), closeErr)
+	}
+	owner.rootDirectory = rootFile
+	owner.rootInfo, err = owner.rootDirectory.Stat()
+	if err != nil {
+		return owner, ports.AnchoredRoot{}, err
+	}
+	anchored, err := ports.NewAnchoredRoot(childPath)
+	if err != nil {
+		return owner, ports.AnchoredRoot{}, err
+	}
+	return owner, anchored, nil
+}
+
+func cleanupShortRuntimeDir(owner *namespaceLease, label string) error {
+	if owner == nil {
+		return nil
+	}
+	removeErr := owner.removeNamespaceRoot()
+	closeErr := owner.closeNamespaceDescriptors()
+	if err := errors.Join(removeErr, closeErr); err != nil {
+		return fmt.Errorf("%s cleanup: %w", label, err)
+	}
+	owner.cleanupStage = namespaceCleanupDescriptorsClosed
+	owner.drained = true
+	return nil
+}
+
 func liveExecutionControlPlanePaths(execution ports.LiveReviewExecution) ([]ports.AnchoredRoot, []ports.AnchoredRoot, error) {
 	roots := execution.ControlPlaneRoots()
 	literals := execution.ControlPlaneLiterals()

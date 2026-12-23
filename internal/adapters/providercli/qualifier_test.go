@@ -595,6 +595,8 @@ func TestPlainSemverAcceptsExactGrokCLIIdentity(t *testing.T) {
 		{"grok 1.0.89 (a1b2c3d) [beta]", "1.0.89"},
 		{"grok 1.0.89 (a1b2c3d) [rc.1_test]", "1.0.89"},
 		{"grok 1.0.90 (a1b2c3d) [beta]", "1.0.90"},
+		{"grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]", "2.0.25"},
+		{"grok 2.0.25 (d45bc0d81417, public 1.0.116)", "2.0.25"},
 	} {
 		observation := testProcessObservation(t, []byte(valid.output+"\n"), nil, ports.ProcessTerminationExited, 0)
 		if got, err := plainSemver(FamilyGrok, observation); err != nil || got != valid.want {
@@ -611,6 +613,10 @@ func TestPlainSemverAcceptsExactGrokCLIIdentity(t *testing.T) {
 		"grok 1.0.89 (a1b2c3d)[stable]",
 		"grok 1.0.30 (a1b2c3d)",
 		"grok 1.0.40 (eb1a2256660d) [stable]",
+		"grok 2.0.25 (d45bc0d81417, public unknown) [unified]",
+		"grok 2.0.25 (d45bc0d81417, extra 1.0.116) [unified]",
+		"grok 2.0.25 (d45bc0d81417, public 1.0.116, extra) [unified]",
+		"grok 1.0.88 (d45bc0d81417, public 1.0.116) [unified]",
 	} {
 		candidate := testProcessObservation(t, []byte(invalid+"\n"), nil, ports.ProcessTerminationExited, 0)
 		if _, err := plainSemver(FamilyGrok, candidate); err == nil {

@@ -45,21 +45,24 @@ const (
 // terminal execution so provider profiles stay declarative and free of runner
 // or teardown details.
 type terminalProfileInvocation struct {
-	Definition      RuntimeDefinition
-	Purpose         terminalInvocationPurpose
-	LiveScope       domain.LiveSourceScope
-	HasLiveScope    bool
-	NamespaceRoot   string
-	ScratchDir      string
-	HomeDir         string
-	PromptPath      string
-	OutputPath      string
-	NeutralCWD      ports.AnchoredRoot
-	NativeHome      ports.AnchoredRoot
-	SourceRoot      ports.AnchoredRoot
-	CompletionNonce string
-	Namespace       *namespaceLease
-	HostArgs        []string
+	Definition              RuntimeDefinition
+	Purpose                 terminalInvocationPurpose
+	LiveScope               domain.LiveSourceScope
+	HasLiveScope            bool
+	InvocationID            string
+	NamespaceRoot           string
+	ScratchDir              string
+	HomeDir                 string
+	PromptPath              string
+	OutputPath              string
+	NeutralCWD              ports.AnchoredRoot
+	NativeHome              ports.AnchoredRoot
+	SourceRoot              ports.AnchoredRoot
+	CompletionNonce         string
+	Namespace               *namespaceLease
+	HostArgs                []string
+	GrokAgentHostSocket     string
+	GrokAgentHostRuntimeDir string
 }
 
 // terminalProviderProfile abstracts provider-specific CLI flags, disposable
@@ -92,10 +95,14 @@ type terminalProviderProfile interface {
 }
 
 type terminalHostPreparation struct {
-	readOnlyRoots []ports.AnchoredRoot
-	runtimeTemp   ports.AnchoredRoot
-	verifySpawn   func() error
-	zcode         ZCodeTerminalObservation
+	readOnlyRoots            []ports.AnchoredRoot
+	runtimeTemp              ports.AnchoredRoot
+	managedRuntimeTempParent ports.AnchoredRoot
+	controlPlaneRoots        []ports.AnchoredRoot
+	postTeardown             func() error
+	cleanup                  func() error
+	verifySpawn              func() error
+	zcode                    ZCodeTerminalObservation
 }
 
 type terminalHostPreparer interface {
@@ -581,6 +588,7 @@ func executeTerminalInvocation(
 		Purpose:         req.Purpose,
 		LiveScope:       req.LiveScope,
 		HasLiveScope:    req.HasLiveScope,
+		InvocationID:    invID,
 		NamespaceRoot:   req.NamespaceRoot,
 		ScratchDir:      scratchDir,
 		HomeDir:         homeDir,
@@ -614,6 +622,20 @@ func executeTerminalInvocation(
 		preparation, err = preparer.PrepareHost(ctx, &inv)
 		if err != nil {
 			return terminalDriverResult{}, err
+		}
+		if preparation.cleanup != nil {
+			cleanupFn := preparation.cleanup
+			defer func() {
+				if cleanErr := cleanupFn(); cleanErr != nil {
+					retErr = joinTerminalCleanupFailure(retErr, newTerminalDriverFailure(
+						ports.ProviderExecutionStatusInternalFailure,
+						"process_internal",
+						domain.DiagnosticCauseWorkspaceRevalidationFailed,
+						"",
+						cleanErr,
+					))
+				}
+			}()
 		}
 	}
 
@@ -653,7 +675,12 @@ func executeTerminalInvocation(
 			return terminalDriverResult{}, providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, err)
 		}
 	}
-	if req.Namespace != nil && (req.Namespace.managedParent.Valid() || profile.Family() == FamilyZcode && preparation.runtimeTemp.Valid()) {
+	if preparation.managedRuntimeTempParent.Valid() {
+		boundary, err = ports.NewLiveReadOnlyBoundaryWithManagedRuntimeTemps(boundary, preparation.managedRuntimeTempParent)
+		if err != nil {
+			return terminalDriverResult{}, providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, err)
+		}
+	} else if req.Namespace != nil && (req.Namespace.managedParent.Valid() || profile.Family() == FamilyZcode && preparation.runtimeTemp.Valid()) {
 		parent, rootErr := ports.NewAnchoredRoot(zcodeRuntimeTempParent)
 		if rootErr != nil {
 			return terminalDriverResult{}, providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, rootErr)
@@ -663,8 +690,15 @@ func executeTerminalInvocation(
 			return terminalDriverResult{}, providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, err)
 		}
 	}
-	if len(req.ControlPlaneRoots) > 0 || len(req.ControlPlaneLiterals) > 0 {
-		boundary, err = ports.NewLiveReadOnlyBoundaryWithControlPlane(boundary, req.ControlPlaneRoots, req.ControlPlaneLiterals)
+	controlPlaneRoots := req.ControlPlaneRoots
+	if len(preparation.controlPlaneRoots) > 0 {
+		merged := make([]ports.AnchoredRoot, 0, len(req.ControlPlaneRoots)+len(preparation.controlPlaneRoots))
+		merged = append(merged, req.ControlPlaneRoots...)
+		merged = append(merged, preparation.controlPlaneRoots...)
+		controlPlaneRoots = deduplicateAnchoredRoots(merged)
+	}
+	if len(controlPlaneRoots) > 0 || len(req.ControlPlaneLiterals) > 0 {
+		boundary, err = ports.NewLiveReadOnlyBoundaryWithControlPlane(boundary, controlPlaneRoots, req.ControlPlaneLiterals)
 		if err != nil {
 			return terminalDriverResult{}, providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, err)
 		}
@@ -770,6 +804,10 @@ func executeTerminalInvocation(
 	// Ownership of launchDir transfers to runner.RunTerminal now.
 	launchDir = nil
 	termObs, runErr := runner.RunTerminal(ctx, termReq)
+	var postTeardownErr error
+	if preparation.postTeardown != nil {
+		postTeardownErr = preparation.postTeardown()
+	}
 	if runErr != nil {
 		var procObs ports.ProcessObservation
 		var rtIdentity ports.TerminalRuntimeIdentity
@@ -782,17 +820,17 @@ func executeTerminalInvocation(
 			RuntimeIdentity:      rtIdentity,
 			EffectiveArgv:        argv,
 			EffectiveEnvironment: effectiveEnv,
-		}, runErr
+		}, errors.Join(runErr, postTeardownErr)
 	}
 	if !termObs.Valid() || !termObs.RuntimeIdentity().Valid() {
 		return terminalDriverResult{
 			EffectiveArgv:        argv,
 			EffectiveEnvironment: effectiveEnv,
-		}, providerRuntimeFailure(domain.DiagnosticCauseObservationInvalid, fmt.Errorf("terminal runner returned invalid observation"))
+		}, errors.Join(providerRuntimeFailure(domain.DiagnosticCauseObservationInvalid, fmt.Errorf("terminal runner returned invalid observation")), postTeardownErr)
 	}
 
 	if req.ExpectedRuntime.Valid() && termObs.RuntimeIdentity() != req.ExpectedRuntime {
-		return terminalDriverResult{}, providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, fmt.Errorf("terminal provider: runtime changed during execution"))
+		return terminalDriverResult{}, errors.Join(providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, fmt.Errorf("terminal provider: runtime changed during execution")), postTeardownErr)
 	}
 	procObs := termObs.ProcessObservation()
 	baseResult := terminalDriverResult{
@@ -801,6 +839,15 @@ func executeTerminalInvocation(
 		RuntimeIdentity:      termObs.RuntimeIdentity(),
 		EffectiveArgv:        argv,
 		EffectiveEnvironment: effectiveEnv,
+	}
+	if postTeardownErr != nil {
+		return baseResult, newTerminalDriverFailure(
+			ports.ProviderExecutionStatusSecurityViolation,
+			"process_security",
+			domain.DiagnosticCauseProcessGroupCleanupFailed,
+			domain.DiagnosticCauseProcessGroupCleanupFailed,
+			postTeardownErr,
+		)
 	}
 
 	// Process-level terminal outcomes take precedence over OSC or staging.

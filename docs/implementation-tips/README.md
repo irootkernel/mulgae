@@ -30,10 +30,11 @@ verification.
 [EPIC-024](../roadmap/README.md#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening),
 and [EPIC-025](../roadmap/README.md#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization)
 delivered the [development verification policy](development-verification.md),
-including `make test-offline`, `gaori run offline`, proportional verification
-guidance, shared immutable CLI test assets, lazy per-schema JSON Schema
-compilation (`DF-034`), internal `composition` in-process testing seams,
-`internal/testsupport/binaryfixture` package-shared `mulgae` and
+subsequently aligned with the unified two-axis [`TESTING.md`](../../TESTING.md)
+contract (`make test` and `make test-deploy`, retiring `make test-offline`),
+proportional verification guidance, shared immutable CLI test assets, lazy
+per-schema JSON Schema compilation (`DF-034`), internal `composition` in-process
+testing seams, `internal/testsupport/binaryfixture` package-shared `mulgae` and
 `.fixture.json`-parameterized fake-provider binaries, the four domain
 `./test/integration/{releasefixture,recovery,qualification,cockpit}` packages
 with bounded intra-package `t.Parallel()` (`-parallel 8` alongside `-p 1`),
@@ -43,46 +44,53 @@ live, VM, evidence, and read-cost gates.
 
 ## Local checks
 
-The complete release gate is:
+The routine complete development gate is:
 
 ```bash
 make test
 ```
 
-It runs `make test-offline` once (generators and static checks, serialized
-race-instrumented unit tests, and serialized race-instrumented integration
-tests), followed by `make test-release`, one exact-binary two-role live
-review and independent live capability certification for ZCode. The live review routes `logic` and `security` to ZCode concurrently, accepts
-one Markdown report from each role without repair or structured extraction,
-and requires Mulgae to publish one complete reports-only review. Each role must
-reproduce a fresh marker stored only in its original source file, never the
-objective, so a report that merely claims it could not read the target does not
-certify original-source access.
+It runs `test-prepare` (strictly read-only on tracked files: `test-toolchain`,
+`make fmt-check`, `go mod verify`, `golangci-lint --allow-parallel-runners`,
+default plus 10 build-tagged `go vet` configurations, and `internal/architecture`
+guardrails), hermetic network-free `test-unit` and `test-int` (`NO_NETWORK_ENV`),
+and `test-e2e` (`test-e2e-system`: `make test-release`, VM contract and driver
+compilation checks, live Haepari review-coordination check, independent live
+ZCode capability certification, and one core exact-binary two-role live review
+`TestE2EZCodeGrokReviewAggregation` for ZCode). The live review routes `logic`
+and `security` to ZCode concurrently, accepts one Markdown report from each role
+without repair or structured extraction, and requires Mulgae to publish one
+complete reports-only review. Each role must reproduce a fresh marker stored
+only in its original source file, never the objective, so a report that merely
+claims it could not read the target does not certify original-source access.
+
+At Epic or Initiative closeout and version release verification, run the
+disjoint heavy deploy gate after `make test`:
+
+```bash
+make test-deploy
+```
+
+`make test-deploy` runs `test-deploy-int` (`TestReadCostMeasurement` under
+`-tags=readcost` and `NO_NETWORK_ENV`) followed by `test-deploy-e2e`
+(`test-zcode-extended`, `test-grok` including `test-herdr`, and
+`test-mcp-clients`) serially in `unit -> int -> e2e` order.
 
 Live CLI fixtures resolve startup `PATH` entries to physical directories,
 drop unusable entries, and keep the first occurrence of each directory in
 lookup order. The ZCode prerequisite check uses the same path preparation
 as the Mulgae subprocesses.
 
-`make test` rejects `MULGAE_TEST_INSTALLED_BINARY`,
+`make test` and `make test-deploy` reject `MULGAE_TEST_INSTALLED_BINARY`,
 `MULGAE_TEST_SOURCE_COMMIT` and `MULGAE_TEST_PREPARED_MANIFEST` overrides.
 Separately authorized [sealed guest owning targets](../../test/vm/README.md)
 require all three together and record the supplied source label plus executable
 and manifest SHA-256. A source label alone cannot relabel a worktree build;
 the sealed request remains responsible for candidate provenance.
 
-The complete deterministic offline development gate is:
-
-```bash
-make test-offline
-```
-
-`test-prepare` runs code generation, automatically formats project Go files with
-the pinned gofmt, then runs lint and static checks. Use `make fmt` to format only,
-or `make fmt-check` to check formatting without rewriting files.
-
-The offline gate runs `test-prepare`, `test-unit`, and `test-int` once each in order and
-stops on the first failure without invoking release or live-provider targets.
+`test-prepare` never mutates tracked files: use `make generate` explicitly when
+updating canonical embedded assets and `make fmt` to format Go files (`make fmt-check`
+checks formatting without rewriting files).
 
 The mandatory live gate uses its existing bounded whole-review retry helper.
 The separately authorized EPIC-008 requirements demonstration must use one
@@ -129,12 +137,15 @@ private evidence permissions, credential screening, and failure guidance.
 Smaller targets are available while iterating:
 
 ```bash
-make test-offline
 make test-prepare
 make test-unit
 make test-int
 make test-release
 make test-e2e
+make test-e2e-system
+make test-deploy-int
+make test-deploy-e2e
+make test-zcode-extended
 make test-herdr
 make test-grok
 make test-mcp-clients
@@ -270,14 +281,20 @@ defines these commands:
 
 | Command ID | Wrapped command | Parser | Tags | Timeout |
 |---|---|---|---|---:|
-| `prepare` | `make test-prepare` | `generic` | `go`, `static` | 3,600s |
-| `unit` | `make test-unit` | `go-test` | `go`, `unit` | 6,000s |
-| `integration` | `make test-int` | `go-test` | `go`, `integration` | 6,000s |
-| `offline` | `make test-offline` | `generic` | `go`, `offline` | 15,600s |
-| `release` | `make test-release` | `generic` | `go`, `release` | 1,800s |
-| `e2e` | `make test-e2e` | `go-test` | `go`, `e2e`, `live` | 11,400s |
-| `grok` | `make test-grok` | `go-test` | `go`, `e2e`, `live`, `grok` | 6,000s |
-| `full` | `make test` | `generic` | `go`, `full`, `live` | 28,800s |
+| `prepare` | `make test-prepare` | `generic` | `go`, `prepare`, `static`, `test` | 3,600s |
+| `unit` | `make test-unit` | `go-test` | `go`, `test`, `unit` | 6,000s |
+| `integration` | `make test-int` | `go-test` | `go`, `integration`, `test` | 6,000s |
+| `release` | `make test-release` | `generic` | `go`, `release`, `test` | 1,800s |
+| `e2e-system` | `make test-e2e-system` | `generic` | `e2e`, `go`, `live`, `system`, `test` | 7,200s |
+| `e2e` | `make test-e2e` | `generic` | `e2e`, `go`, `live`, `test` | 7,200s |
+| `full` | `make test` | `generic` | `full`, `go`, `live`, `test` | 25,200s |
+| `zcode-extended` | `make test-zcode-extended` | `go-test` | `deploy`, `e2e`, `go`, `live`, `test`, `zcode` | 7,200s |
+| `grok` | `make test-grok` | `go-test` | `deploy`, `e2e`, `go`, `grok`, `live`, `test` | 6,000s |
+| `mcp-clients` | `make test-mcp-clients` | `go-test` | `deploy`, `e2e`, `go`, `mcp`, `test` | 1,800s |
+| `deploy-int` | `make test-deploy-int` | `go-test` | `deploy`, `go`, `integration`, `test` | 3,600s |
+| `deploy-e2e` | `make test-deploy-e2e` | `generic` | `deploy`, `e2e`, `go`, `live`, `test` | 15,000s |
+| `deploy` | `make test-deploy` | `generic` | `deploy`, `full`, `go`, `live`, `test` | 18,600s |
+| `diff-check` | `git diff --check` | `generic` | `git`, `quality` | 60s |
 
 Use argv arrays for the wrapped commands and configure these RE2 redaction
 patterns for derived evidence:
@@ -1462,11 +1479,11 @@ Use `make test-prepare` once on the frozen member candidate. Native
 `make test-mcp-clients` checks client registration and server connectivity;
 it does not load this skill or run the separate requirements-client checks. Reuse unchanged
 runtime evidence and refresh only checks whose inputs or assumptions changed.
-Use make test-offline on the integrated candidate,
-make test-release for the installed-binary surface and make test-mcp-clients
-for changed MCP consumers. Release readiness requires the applicable exact-commit
-make test and provider-specific obligations under the repository's release
-policy. A runtime feature cannot use the patch-only version-increment waiver.
+Use `make test-prepare`, `make test-unit`, and `make test-int` while iterating on
+the integrated candidate, `make test-release` for the installed-binary surface,
+and `make test-mcp-clients` for changed MCP consumers. Release readiness requires
+the applicable exact-commit `make test` and `make test-deploy` gates under the
+repository's release policy. A runtime feature cannot use the patch-only version-increment waiver.
 Live-provider checks retain separate execution authority and cannot be replaced
 with fixture success. `make test-e2e` and `make test-grok` reuse an explicitly selected
 usable `HAEPARI_HOME`. For standalone runs without a selected Installation or

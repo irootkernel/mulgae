@@ -23,34 +23,35 @@ tools. A production behavior change needs its own explicit scope and evidence.
 
 ## Command contract
 
+Mulgae follows the unified two-axis `aquarium-test-contract/v1` architecture
+defined in root [`TESTING.md`](../../TESTING.md) (superseding the historical
+`EPIC-015` `make test-offline` / `gaori run offline` aggregate; historical
+benchmark tables below retain their original `EPIC-015`/`EPIC-024`/`EPIC-025`
+command labels as recorded history):
+
 | Entry point | Claim and execution |
 |---|---|
-| Focused Go test or existing individual Make target | Verifies the affected behavior during a Task. Use an explicit package and anchored test selection when selecting tests. |
-| `make test-offline` | Runs `test-prepare`, `test-unit` and `test-int` once each, in that order, and stops on the first failure. It provides complete deterministic development verification. |
-| `make test-release` | Preserves exact installed-binary checks and the separately identified isolated fixture checks. It uses no live provider. |
-| `make test` | Runs the offline stages once, followed by `test-release` and mandatory `test-e2e`. It retains the existing full-gate meaning. |
-| Standalone provider and client targets | Remain explicit checks for the provider or client contract being changed and for release obligations. |
+| Focused Go test or individual Make target | Verifies the affected behavior during a Task. Use an explicit package and anchored test selection when selecting tests. |
+| `make test-prepare`, `make test-unit`, `make test-int` | Read-only static/guardrail checks (`fmt-check`, lint with `--allow-parallel-runners`, default + 10 tagged `go vet` checks, `internal/architecture`) followed by strict zero-network (`NO_NETWORK_ENV`) unit and integration suites. |
+| `make test-release` | Preserves exact installed-binary checks (`internal/releasecheck`) and the 9 isolated release-fixture checks without live providers. |
+| `make test` (`test-prepare -> test-unit -> test-int -> test-e2e` / `test-e2e-system`) | Routine complete development gate. Runs read-only `test-prepare`, hermetic `test-unit` and `test-int`, and `test-e2e-system` (`test-release`, VM contract/driver compile checks, live ZCode capability/coordination probes, and core two-role ZCode live review `TestE2EZCodeGrokReviewAggregation`). |
+| `make test-deploy` (`test-deploy-int -> test-deploy-e2e`) | Disjoint Epic/Initiative closeout and release verification gate. Runs hermetic `test-deploy-int` (`TestReadCostMeasurement` under `-tags=readcost`) followed by `test-deploy-e2e` (`test-zcode-extended`, `test-grok` with `test-herdr`, and `test-mcp-clients`). |
 
-The `gaori run offline` alias invokes `make test-offline` through the
-[Gaori configuration](../../.gaori/tester.yaml). Gaori remains an optional
-execution adapter for the same check and adds no acceptance step.
+Gaori wraps these targets through [`.gaori/tester.yaml`](../../.gaori/tester.yaml)
+(`prepare`, `unit`, `integration`, `release`, `e2e-system`, `e2e`, `full`,
+`zcode-extended`, `grok`, `mcp-clients`, `deploy-int`, `deploy-e2e`, `deploy`).
+Gaori remains an optional execution adapter and adds no acceptance step.
 
-A complete offline claim applies to the supported native Apple Silicon macOS
-platform. Other platforms may omit platform-constrained tests and must report
-that limitation instead of claiming complete native coverage.
+Complete native claims apply to Apple Silicon macOS (`darwin/arm64`). Other
+platforms may omit platform-constrained tests and must report that limitation
+instead of claiming complete native coverage.
 
-Use a thin Make aggregation for `test-offline`. The individual targets retain
-their current flags, including `-race`, `-count=1` and package serialization
-where currently present. `make test-int` discovers build-constraint-active
-packages declaring `^func TestIntegration` from `go list -json ./...` via the
-pinned Python runtime and fails closed if `go list` fails or matches zero
-packages, avoiding redundant test-binary builds for unit-only packages. The full
-gate must not execute the offline aggregate and its member stages a second time.
-
-Ordinary focused development checks may use the existing narrower commands.
-A focused pass does not establish complete offline verification or release
-readiness. The new aggregate is not a gate after every Task: EPIC-015 reserves
-one complete offline backstop for its final integrated candidate in TASK-074.
+`make test-int` discovers build-constraint-active packages declaring
+`^func TestIntegration` from `go list -json ./...` via the pinned Python runtime
+and fails closed if `go list` fails or matches zero packages, avoiding redundant
+test-binary builds for unit-only packages. Neither `make test` nor
+`make test-deploy` executes any behavioral test stage a second time; no
+`test-offline` target exists.
 
 ### Release obligations
 

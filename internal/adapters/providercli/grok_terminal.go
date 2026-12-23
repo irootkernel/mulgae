@@ -3,14 +3,23 @@
 package providercli
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -75,6 +84,8 @@ paths = []
 `
 
 type grokTerminalProfile struct{}
+
+var _ terminalHostPreparer = grokTerminalProfile{}
 
 func (grokTerminalProfile) Family() string { return FamilyGrok }
 
@@ -144,6 +155,12 @@ func (grokTerminalProfile) PrepareDisposableHomes(inv terminalProfileInvocation)
 		{"COLORTERM", "truecolor"},
 		{"TERM_PROGRAM", "ghostty"},
 		{"LANG", "en_US.UTF-8"},
+	}
+	if inv.GrokAgentHostSocket != "" {
+		pairs = append(pairs, [2]string{"GROK_AGENT_HOST_SOCKET", inv.GrokAgentHostSocket})
+	}
+	if inv.GrokAgentHostRuntimeDir != "" {
+		pairs = append(pairs, [2]string{"GROK_AGENT_HOST_RUNTIME_DIR", inv.GrokAgentHostRuntimeDir})
 	}
 	env := make([]ports.EnvironmentVariable, 0, len(pairs))
 	for _, pair := range pairs {
@@ -313,6 +330,497 @@ func (grokTerminalProfile) BuildPromptTrailer(inv terminalProfileInvocation) []b
 	}
 }
 
+const (
+	grokMaxSocketPathBytes   = 100
+	grokUnpackCommandTimeout = 20 * time.Second
+	grokMinMachOSizeBytes    = 1 << 20
+)
+
+func (grokTerminalProfile) PrepareHost(ctx context.Context, inv *terminalProfileInvocation) (terminalHostPreparation, error) {
+	if ctx == nil || inv == nil || !inv.NativeHome.Valid() || !inv.SourceRoot.Valid() {
+		return terminalHostPreparation{}, providerRuntimeFailure(
+			domain.DiagnosticCauseProviderSpawnFailed,
+			fmt.Errorf("grok terminal: invalid host preparation invocation"),
+		)
+	}
+	grokParentPath := grokRuntimeTempParent()
+	grokParentRoot, err := ports.NewAnchoredRoot(grokParentPath)
+	if err != nil {
+		return terminalHostPreparation{}, providerRuntimeFailure(
+			domain.DiagnosticCauseWorkspaceRevalidationFailed,
+			fmt.Errorf("grok terminal: invalid runtime temp parent: %w", err),
+		)
+	}
+
+	var (
+		runtimeTemp ports.AnchoredRoot
+		socketOwner *namespaceLease
+		rtOwner     *namespaceLease
+	)
+	cleanupOwners := func() error {
+		return errors.Join(
+			cleanupShortRuntimeDir(rtOwner, "Grok unpacked runtime"),
+			cleanupShortRuntimeDir(socketOwner, "Grok runtime temp"),
+		)
+	}
+
+	if inv.Namespace != nil {
+		lease := inv.Namespace
+		lease.terminalMu.Lock()
+		if lease.cleanupStage != namespaceCleanupInitial || lease.drained {
+			lease.terminalMu.Unlock()
+			return terminalHostPreparation{}, providerRuntimeFailure(
+				domain.DiagnosticCauseWorkspaceRevalidationFailed,
+				fmt.Errorf("grok terminal: namespace is closing"),
+			)
+		}
+		runtimeTemp, err = lease.ensureGrokRuntimeTemp()
+		lease.terminalMu.Unlock()
+		if err != nil {
+			return terminalHostPreparation{}, providerRuntimeFailure(
+				domain.DiagnosticCauseWorkspaceRevalidationFailed,
+				fmt.Errorf("grok terminal: allocate runtime temp: %w", err),
+			)
+		}
+	} else {
+		childName, hexErr := terminalRandomHex(8)
+		if hexErr != nil {
+			return terminalHostPreparation{}, providerRuntimeFailure(domain.DiagnosticCauseProviderSpawnFailed, hexErr)
+		}
+		socketOwner, runtimeTemp, err = allocateShortRuntimeDir(grokParentPath, childName, "Grok runtime temp")
+		if err != nil {
+			_ = cleanupShortRuntimeDir(socketOwner, "Grok runtime temp")
+			return terminalHostPreparation{}, providerRuntimeFailure(
+				domain.DiagnosticCauseWorkspaceRevalidationFailed,
+				fmt.Errorf("grok terminal: allocate standalone runtime temp: %w", err),
+			)
+		}
+	}
+
+	sockToken, err := terminalRandomHex(4)
+	if err != nil {
+		_ = cleanupOwners()
+		return terminalHostPreparation{}, providerRuntimeFailure(domain.DiagnosticCauseProviderSpawnFailed, err)
+	}
+	socketPath := filepath.Join(runtimeTemp.String(), "s-"+sockToken+".sock")
+	if len(socketPath) >= grokMaxSocketPathBytes {
+		_ = cleanupOwners()
+		return terminalHostPreparation{}, providerRuntimeFailure(
+			domain.DiagnosticCauseWorkspaceRevalidationFailed,
+			fmt.Errorf("grok terminal: agent-host socket path exceeds bound (%d bytes)", len(socketPath)),
+		)
+	}
+	inv.GrokAgentHostSocket = socketPath
+
+	var cpRoots []ports.AnchoredRoot
+	if inv.Namespace != nil && inv.Namespace.managedParent.Valid() {
+		zcodeAlias, aliasErr := ports.NewAnchoredRoot(zcodeRuntimeTempDirectory)
+		if aliasErr != nil {
+			_ = cleanupOwners()
+			return terminalHostPreparation{}, providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, aliasErr)
+		}
+		cpRoots = append(cpRoots, zcodeAlias)
+	}
+
+	if inv.Purpose == terminalPurposeReview && inv.HasLiveScope && grokReviewNeedsBashGate(inv.LiveScope) {
+		rtDir, owner, unpackErr := prepareGrokBashGateRuntimeDir(ctx, inv.Definition.Executable(), inv.NativeHome, inv.SourceRoot)
+		if unpackErr != nil {
+			_ = cleanupShortRuntimeDir(owner, "Grok unpacked runtime")
+			_ = cleanupShortRuntimeDir(socketOwner, "Grok runtime temp")
+			return terminalHostPreparation{}, providerRuntimeFailure(domain.DiagnosticCauseProviderSpawnFailed, unpackErr)
+		}
+		rtOwner = owner
+		inv.GrokAgentHostRuntimeDir = rtDir
+	}
+
+	var cleanupFn func() error
+	if socketOwner != nil || rtOwner != nil {
+		cleanupFn = cleanupOwners
+	}
+	return terminalHostPreparation{
+		runtimeTemp:              runtimeTemp,
+		managedRuntimeTempParent: grokParentRoot,
+		controlPlaneRoots:        cpRoots,
+		postTeardown:             func() error { return drainGrokAgentHostDaemon(socketPath) },
+		cleanup:                  cleanupFn,
+	}, nil
+}
+
+type grokDaemonProc struct {
+	pid          int
+	pgrp         int
+	isSupervisor bool
+}
+
+const (
+	grokDaemonPollInterval   = 50 * time.Millisecond
+	grokDaemonGraceDuration  = 300 * time.Millisecond
+	grokDaemonTermDuration   = 1 * time.Second
+	grokDaemonKillDuration   = 3500 * time.Millisecond
+	grokDaemonMaxParsedArgc  = 4096
+	grokDaemonSupervisorName = "grok-agent-host-supervisor"
+)
+
+// parseDarwinProcArgsArgv extracts ONLY argv[0..argc-1] from Darwin
+// kern.procargs2 bytes, deliberately stopping before envp so inherited
+// environment variables never widen daemon matching.
+func parseDarwinProcArgsArgv(raw []byte) []string {
+	if len(raw) < 4 {
+		return nil
+	}
+	argc := int(binary.LittleEndian.Uint32(raw[:4]))
+	if argc <= 0 || argc > grokDaemonMaxParsedArgc {
+		return nil
+	}
+	idx := 4
+	execEnd := bytes.IndexByte(raw[idx:], 0)
+	if execEnd < 0 {
+		return nil
+	}
+	idx += execEnd + 1
+	for idx < len(raw) && raw[idx] == 0 {
+		idx++
+	}
+	argv := make([]string, 0, min(argc, 32))
+	for i := 0; i < argc && idx < len(raw); i++ {
+		argEnd := bytes.IndexByte(raw[idx:], 0)
+		if argEnd < 0 {
+			break
+		}
+		argv = append(argv, string(raw[idx:idx+argEnd]))
+		idx += argEnd + 1
+	}
+	return argv
+}
+
+// isGrokAgentHostDaemonArgv matches only the exact per-invocation Grok 2.x
+// detached agent-host supervisor or node daemon bound to socketPath via argv.
+func isGrokAgentHostDaemonArgv(argv []string, socketPath string) (isSupervisor bool, matched bool) {
+	if socketPath == "" || len(argv) == 0 {
+		return false, false
+	}
+	hasSupervisor := false
+	hasSocket := false
+	hasListen := false
+	hasUnixSocket := false
+	listenTarget := "unix://" + socketPath
+	for _, arg := range argv {
+		switch arg {
+		case grokDaemonSupervisorName:
+			hasSupervisor = true
+		case socketPath:
+			hasSocket = true
+		case "--listen":
+			hasListen = true
+		case listenTarget:
+			hasUnixSocket = true
+		}
+	}
+	if hasSupervisor && hasSocket {
+		return true, true
+	}
+	if hasListen && hasUnixSocket {
+		return false, true
+	}
+	return false, false
+}
+
+func findGrokAgentHostDaemonProcs(socketPath string) ([]grokDaemonProc, error) {
+	if socketPath == "" {
+		return nil, nil
+	}
+	euid := unix.Geteuid()
+	selfPID := os.Getpid()
+	selfPgrp := unix.Getpgrp()
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.uid", euid)
+	if err != nil {
+		return nil, fmt.Errorf("grok terminal: enumerate same-UID processes: %w", err)
+	}
+	var matches []grokDaemonProc
+	for _, proc := range procs {
+		pid := int(proc.Proc.P_pid)
+		pgrp := int(proc.Eproc.Pgid)
+		if pid <= 1 || pid == selfPID || pgrp == selfPgrp {
+			continue
+		}
+		raw, err := unix.SysctlRaw("kern.procargs2", pid)
+		if err != nil {
+			continue
+		}
+		argv := parseDarwinProcArgsArgv(raw)
+		if isSup, ok := isGrokAgentHostDaemonArgv(argv, socketPath); ok {
+			matches = append(matches, grokDaemonProc{pid: pid, pgrp: pgrp, isSupervisor: isSup})
+		}
+	}
+	return matches, nil
+}
+
+func signalGrokDaemonProcs(procs []grokDaemonProc, sig syscall.Signal) {
+	selfPID := os.Getpid()
+	selfPgrp := unix.Getpgrp()
+	for _, p := range procs {
+		if p.isSupervisor && p.pgrp == p.pid && p.pgrp > 1 && p.pgrp != selfPgrp {
+			if err := syscall.Kill(-p.pgrp, sig); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM) {
+				_ = err
+			}
+		}
+		if p.pid > 1 && p.pid != selfPID && p.pgrp != selfPgrp {
+			if err := syscall.Kill(p.pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM) {
+				_ = err
+			}
+		}
+	}
+}
+
+func waitGrokDaemonAbsent(socketPath string, duration time.Duration) ([]grokDaemonProc, error) {
+	deadline := time.Now().Add(duration)
+	for {
+		remaining, err := findGrokAgentHostDaemonProcs(socketPath)
+		if err != nil {
+			return nil, err
+		}
+		if len(remaining) == 0 || !time.Now().Before(deadline) {
+			return remaining, nil
+		}
+		time.Sleep(grokDaemonPollInterval)
+	}
+}
+
+// drainGrokAgentHostDaemon waits briefly for Grok 2.x's detached agent-host
+// supervisor/node daemon (matching this invocation's unique socketPath in argv
+// only) to exit on stdin close, then escalates SIGTERM -> SIGKILL if needed.
+func drainGrokAgentHostDaemon(socketPath string) error {
+	if socketPath == "" {
+		return nil
+	}
+	procs, err := findGrokAgentHostDaemonProcs(socketPath)
+	if err != nil {
+		return err
+	}
+	if len(procs) == 0 {
+		return nil
+	}
+	procs, err = waitGrokDaemonAbsent(socketPath, grokDaemonGraceDuration)
+	if err != nil {
+		return err
+	}
+	if len(procs) == 0 {
+		return nil
+	}
+	signalGrokDaemonProcs(procs, syscall.SIGTERM)
+	procs, err = waitGrokDaemonAbsent(socketPath, grokDaemonTermDuration)
+	if err != nil {
+		return err
+	}
+	if len(procs) == 0 {
+		return nil
+	}
+	signalGrokDaemonProcs(procs, syscall.SIGKILL)
+	procs, err = waitGrokDaemonAbsent(socketPath, grokDaemonKillDuration)
+	if err != nil {
+		return err
+	}
+	if len(procs) != 0 {
+		return fmt.Errorf("grok terminal: detached agent-host daemon survived teardown (%d remaining)", len(procs))
+	}
+	return nil
+}
+
+func isPrintableGrokSeatbeltPath(path string) bool {
+	if !utf8.ValidString(path) || path == "" || path == "/" || !filepath.IsAbs(path) {
+		return false
+	}
+	for _, r := range path {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isGrokMachOBinary(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < grokMinMachOSizeBytes {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	var header [4]byte
+	if _, err := f.Read(header[:]); err != nil {
+		return false
+	}
+	magic := binary.LittleEndian.Uint32(header[:])
+	switch magic {
+	case 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca:
+		return true
+	default:
+		return false
+	}
+}
+
+func isLowerHex64(name string) bool {
+	if len(name) != 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// verifyUnpackedGrokRuntimeDir checks that rtDir contains exactly one 64-hex
+// unpacked runtime directory (alongside optional regular lock/host dotfiles
+// such as .host-* and .lock-*) with regular .unpacked marker and executable node/bin/node.
+func verifyUnpackedGrokRuntimeDir(rtDir string) (bool, error) {
+	dirFD, err := unix.Open(rtDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, err
+	}
+	dirFile := os.NewFile(uintptr(dirFD), rtDir)
+	defer func() { _ = dirFile.Close() }()
+	entries, err := dirFile.ReadDir(32)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	hashName := ""
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
+				return false, nil
+			}
+			continue
+		}
+		if hashName != "" || !isLowerHex64(name) || !entry.IsDir() {
+			return false, nil
+		}
+		hashName = name
+	}
+	if hashName == "" {
+		return false, nil
+	}
+	hashFD, err := unix.Openat(dirFD, hashName, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, nil
+	}
+	defer func() { _ = unix.Close(hashFD) }()
+
+	unpackedFD, err := unix.Openat(hashFD, ".unpacked", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, nil
+	}
+	var unpackedStat unix.Stat_t
+	unpackedErr := unix.Fstat(unpackedFD, &unpackedStat)
+	_ = unix.Close(unpackedFD)
+	if unpackedErr != nil || unpackedStat.Mode&unix.S_IFMT != unix.S_IFREG {
+		return false, nil
+	}
+
+	nodeDirFD, err := unix.Openat(hashFD, "node", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, nil
+	}
+	binDirFD, err := unix.Openat(nodeDirFD, "bin", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	_ = unix.Close(nodeDirFD)
+	if err != nil {
+		return false, nil
+	}
+	nodeFD, err := unix.Openat(binDirFD, "node", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	_ = unix.Close(binDirFD)
+	if err != nil {
+		return false, nil
+	}
+	var nodeStat unix.Stat_t
+	nodeErr := unix.Fstat(nodeFD, &nodeStat)
+	_ = unix.Close(nodeFD)
+	if nodeErr != nil || nodeStat.Mode&unix.S_IFMT != unix.S_IFREG || nodeStat.Mode&0o111 == 0 {
+		return false, nil
+	}
+	return true, nil
+}
+
+// prepareGrokBashGateRuntimeDir unpacks Grok 2.x's embedded agent-host runtime
+// offline under a zero-network, zero-credential Seatbelt profile into a private
+// directory outside WritableRoot/RuntimeTempRoot/ReadOnlyRoots so B-1 BashGate
+// keeps all process-exec denials intact. Non-Mach-O stubs and Grok 1.x binaries
+// return ("", nil, nil) cleanly.
+func prepareGrokBashGateRuntimeDir(ctx context.Context, executable string, nativeHome, sourceRoot ports.AnchoredRoot) (string, *namespaceLease, error) {
+	if !isGrokMachOBinary(executable) {
+		return "", nil, nil
+	}
+	grokCred := filepath.Join(nativeHome.String(), ".grok")
+	if !isPrintableGrokSeatbeltPath(grokCred) || !isPrintableGrokSeatbeltPath(sourceRoot.String()) {
+		return "", nil, fmt.Errorf("grok terminal: unrepresentable sandbox path for runtime unpack")
+	}
+	stageName, err := terminalRandomHex(8)
+	if err != nil {
+		return "", nil, err
+	}
+	owner, stageRoot, err := allocateShortRuntimeDir(grokUnpackedRuntimeParent(), stageName, "Grok unpacked runtime")
+	if err != nil {
+		return "", owner, fmt.Errorf("grok terminal: allocate unpacked runtime dir: %w", err)
+	}
+	stagePath := stageRoot.String()
+	rtDir := filepath.Join(stagePath, "rt")
+	homeDir := filepath.Join(stagePath, "home")
+	grokHomeDir := filepath.Join(homeDir, ".grok")
+	tmpDir := filepath.Join(stagePath, "tmp")
+	for _, d := range []string{rtDir, homeDir, grokHomeDir, tmpDir} {
+		if mkErr := os.Mkdir(d, 0o700); mkErr != nil {
+			return "", owner, fmt.Errorf("grok terminal: create unpack subdir: %w", mkErr)
+		}
+	}
+	profile := "(version 1)\n(allow default)\n(deny network*)\n" +
+		"(deny file-write* file-link (require-all (require-not (subpath " + strconv.Quote(stagePath) + ")) (require-not (literal \"/dev/null\"))))\n" +
+		"(deny file-read* file-write* file-link (subpath " + strconv.Quote(grokCred) + "))\n" +
+		"(deny file-read* file-write* file-link (subpath " + strconv.Quote(sourceRoot.String()) + "))\n"
+
+	unpackCtx, cancel := context.WithTimeout(ctx, grokUnpackCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(unpackCtx, "/usr/bin/sandbox-exec", "-p", profile, executable, "agent-host", "run", "--invalid-unpack-probe")
+	cmd.Dir = tmpDir
+	cmd.Env = []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=" + homeDir,
+		"GROK_HOME=" + grokHomeDir,
+		"TMPDIR=" + tmpDir,
+		"GROK_AGENT_HOST_RUNTIME_DIR=" + rtDir,
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil && cmd.Process.Pid > 0 {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
+	_ = cmd.Run()
+	if cmd.Process != nil && cmd.Process.Pid > 0 {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	_ = os.RemoveAll(homeDir)
+	_ = os.RemoveAll(tmpDir)
+
+	if err := ctx.Err(); err != nil {
+		return "", owner, err
+	}
+	valid, verifyErr := verifyUnpackedGrokRuntimeDir(rtDir)
+	if verifyErr != nil {
+		return "", owner, fmt.Errorf("grok terminal: inspect unpacked runtime: %w", verifyErr)
+	}
+	if !valid {
+		_ = cleanupShortRuntimeDir(owner, "Grok unpacked runtime")
+		return "", nil, nil
+	}
+	return rtDir, owner, nil
+}
+
 func (grokTerminalProfile) ConfigureBoundary(base ports.LiveReadOnlyBoundary, inv terminalProfileInvocation) (ports.LiveReadOnlyBoundary, error) {
 	// Grok uses PaneTTY-only (never OwnedPTY).
 	boundary, err := ports.NewLiveReadOnlyBoundaryWithPaneTTY(base, inv.NativeHome)
@@ -320,7 +828,15 @@ func (grokTerminalProfile) ConfigureBoundary(base ports.LiveReadOnlyBoundary, in
 		return ports.LiveReadOnlyBoundary{}, err
 	}
 	if inv.Purpose == terminalPurposeReview && inv.HasLiveScope && grokReviewNeedsBashGate(inv.LiveScope) {
-		boundary, err = ports.NewLiveReadOnlyBoundaryWithBashGate(boundary)
+		allowed := ports.DefaultBashGateAllowedUnixSockets()
+		if inv.GrokAgentHostSocket != "" {
+			sockRoot, sockErr := ports.NewAnchoredRoot(inv.GrokAgentHostSocket)
+			if sockErr != nil {
+				return ports.LiveReadOnlyBoundary{}, fmt.Errorf("grok terminal: invalid agent-host socket allowlist path: %w", sockErr)
+			}
+			allowed = append(allowed, sockRoot)
+		}
+		boundary, err = ports.NewLiveReadOnlyBoundaryWithBashGate(boundary, allowed...)
 		if err != nil {
 			return ports.LiveReadOnlyBoundary{}, err
 		}

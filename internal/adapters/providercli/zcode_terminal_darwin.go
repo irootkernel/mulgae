@@ -244,9 +244,23 @@ func (profile zcodeTerminalProfile) PrepareHost(ctx context.Context, inv *termin
 		"--auth-file", receipt.AuthFile, "--consume-auth-file",
 		"--catalog-file", receipt.CatalogFile, "--no-copy-catalog",
 	}
+	managedParent, err := ports.NewAnchoredRoot(zcodeRuntimeTempParent)
+	if err != nil {
+		return terminalHostPreparation{}, zcodePreparationSecurityError("invalid ZCode runtime temp parent")
+	}
+	var cpRoots []ports.AnchoredRoot
+	if lease.managedParent.Valid() {
+		grokAlias, aliasErr := ports.NewAnchoredRoot(grokRuntimeTempAlias())
+		if aliasErr != nil {
+			return terminalHostPreparation{}, zcodePreparationSecurityError("invalid Grok runtime temp alias")
+		}
+		cpRoots = append(cpRoots, grokAlias)
+	}
 	return terminalHostPreparation{
-		runtimeTemp: runtimeTemp,
-		zcode:       receipt.ZCodeTerminalObservation,
+		runtimeTemp:              runtimeTemp,
+		managedRuntimeTempParent: managedParent,
+		controlPlaneRoots:        cpRoots,
+		zcode:                    receipt.ZCodeTerminalObservation,
 		verifySpawn: func() error {
 			lease.terminalMu.Lock()
 			defer lease.terminalMu.Unlock()

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -380,6 +381,176 @@ func TestValidatorRegexErrorsDoNotBypassApplicators(t *testing.T) {
 			requireDiagnosticStage(t, validator.Validate(context.Background(), mustAssetID(t, id), raw), StageRuntime)
 		})
 	}
+}
+
+func TestValidatorConcurrentECMARegexpWakeupAfterIdle(t *testing.T) {
+	// Do not call t.Parallel(): other tests validating schemas during the sleep
+	// would keep dlclark/regexp2's package-global fastclock running and mask the
+	// idle-wakeup race.
+	const workers = 64
+	regs := make([]func(string) bool, workers)
+	for i := range workers {
+		re, err := compileECMARegexp("^[a-z]+$")
+		if err != nil {
+			t.Fatalf("compileECMARegexp[%d]: %v", i, err)
+		}
+		regs[i] = re.MatchString
+	}
+	const schemaIDRaw = "https://mulgae.local/schemas/regexp-wakeup.schema.json"
+	compiler := newSchemaCompiler()
+	if err := compiler.AddResource(schemaIDRaw, map[string]any{
+		"$schema": draft2020URI,
+		"$id":     schemaIDRaw,
+		"type":    "string",
+		"pattern": "^[a-z]+$",
+	}); err != nil {
+		t.Fatalf("add wakeup schema: %v", err)
+	}
+	compiled, err := compiler.Compile(schemaIDRaw)
+	if err != nil {
+		t.Fatalf("compile wakeup schema: %v", err)
+	}
+	schemaID := mustAssetID(t, schemaIDRaw)
+	validator := &Validator{schemas: map[string]*lazySchema{schemaIDRaw: {id: schemaID, compiled: compiled}}}
+
+	for i, match := range regs {
+		if !match("abc") {
+			t.Fatalf("prime MatchString[%d] returned false for matching input", i)
+		}
+	}
+	if err := validator.Validate(context.Background(), schemaID, []byte(`"abc"`)); err != nil {
+		t.Fatalf("prime Validate failed: %v", err)
+	}
+
+	// Let regexp2's global fastclock stop (shutdown = end + 1s, clockPeriod = 100ms)
+	// and let wall time drift well past fast.current + regexpMatchTimeout + clockPeriod.
+	time.Sleep(2500 * time.Millisecond)
+
+	start := make(chan struct{})
+	var ready sync.WaitGroup
+	var done sync.WaitGroup
+	errs := make(chan string, workers)
+
+	for i := range workers {
+		ready.Add(1)
+		done.Add(1)
+		go func(worker int) {
+			defer done.Done()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					errs <- "worker panicked: " + string(rune('0'+worker%10))
+				}
+			}()
+			ready.Done()
+			<-start
+			if !regs[worker]("abc") {
+				errs <- "worker received false for matching input"
+			}
+		}(i)
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+	close(errs)
+
+	var failures []string
+	for msg := range errs {
+		failures = append(failures, msg)
+	}
+	if len(failures) > 0 {
+		t.Fatalf("concurrent wakeup triggered %d spurious failures (first: %s)", len(failures), failures[0])
+	}
+	if err := validator.Validate(context.Background(), schemaID, []byte(`"abc"`)); err != nil {
+		t.Fatalf("post-burst Validate failed: %v", err)
+	}
+}
+
+func TestMatchECMAWithRetryPolicy(t *testing.T) {
+	const budget = 500 * time.Millisecond
+	const maxRetries = 2
+	base := time.Unix(1_700_000_000, 0)
+	spuriousTimeout := errors.New("match timeout after 500ms on input `abc`")
+
+	expectRegexpPanic := func(t *testing.T, fn func()) {
+		t.Helper()
+		defer func() {
+			recovered := recover()
+			if _, ok := recovered.(regexpExecutionPanic); !ok {
+				t.Fatalf("panic = %#v, want regexpExecutionPanic{}", recovered)
+			}
+		}()
+		fn()
+		t.Fatal("expected regexpExecutionPanic{}, got normal return")
+	}
+
+	t.Run("spurious timeout before budget retries and succeeds", func(t *testing.T) {
+		attempts := 0
+		clockCalls := 0
+		times := []time.Time{base, base.Add(1 * time.Millisecond)}
+		got := matchECMAWithRetry(func() (bool, error) {
+			attempts++
+			if attempts == 1 {
+				return false, spuriousTimeout
+			}
+			return true, nil
+		}, func() time.Time {
+			ts := times[clockCalls]
+			clockCalls++
+			return ts
+		}, budget, maxRetries)
+		if !got || attempts != 2 {
+			t.Fatalf("got=(%v, attempts=%d), want (true, 2)", got, attempts)
+		}
+	})
+
+	t.Run("spurious timeouts exceeding maxRetries panic", func(t *testing.T) {
+		attempts := 0
+		expectRegexpPanic(t, func() {
+			matchECMAWithRetry(func() (bool, error) {
+				attempts++
+				return false, spuriousTimeout
+			}, func() time.Time {
+				return base
+			}, budget, maxRetries)
+		})
+		if attempts != maxRetries+1 {
+			t.Fatalf("attempts = %d, want %d", attempts, maxRetries+1)
+		}
+	})
+
+	t.Run("genuine timeout at or past budget does not retry", func(t *testing.T) {
+		attempts := 0
+		clockCalls := 0
+		times := []time.Time{base, base.Add(budget)}
+		expectRegexpPanic(t, func() {
+			matchECMAWithRetry(func() (bool, error) {
+				attempts++
+				return false, spuriousTimeout
+			}, func() time.Time {
+				ts := times[clockCalls]
+				clockCalls++
+				return ts
+			}, budget, maxRetries)
+		})
+		if attempts != 1 {
+			t.Fatalf("attempts = %d, want 1", attempts)
+		}
+	})
+
+	t.Run("non-timeout error does not retry", func(t *testing.T) {
+		attempts := 0
+		expectRegexpPanic(t, func() {
+			matchECMAWithRetry(func() (bool, error) {
+				attempts++
+				return false, errors.New("unknown state in regex runner")
+			}, func() time.Time {
+				return base
+			}, budget, maxRetries)
+		})
+		if attempts != 1 {
+			t.Fatalf("attempts = %d, want 1", attempts)
+		}
+	})
 }
 
 func TestValidatorCopiesCatalogBytesBeforeCompilation(t *testing.T) {

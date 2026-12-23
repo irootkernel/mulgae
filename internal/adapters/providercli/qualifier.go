@@ -909,7 +909,18 @@ func providerDiagnosticCause(err error) (domain.RuntimeDiagnosticCause, bool) {
 }
 
 var semverOutput = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
-var grokVersionOutput = regexp.MustCompile(`^grok ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?) \([0-9a-f]+\)(?: \[[A-Za-z0-9._-]+\])?$`)
+var grokVersionOutput = regexp.MustCompile(`^grok ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?) \([0-9a-f]+(?:, public [0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?\)(?: \[[A-Za-z0-9._-]+\])?$`)
+
+// ParseGrokVersionBanner extracts the primary semantic version from one exact
+// Grok CLI --version banner, including optional parenthesized public-channel
+// metadata and trailing release-channel tags.
+func ParseGrokVersionBanner(text string) (string, bool) {
+	match := grokVersionOutput.FindStringSubmatch(strings.TrimSpace(text))
+	if len(match) != 2 {
+		return "", false
+	}
+	return match[1], true
+}
 
 func acceptedObservedVersion(version string) bool {
 	return semverOutput.MatchString(version)
@@ -1302,11 +1313,11 @@ func boundedProbeTimeout(timeout time.Duration) time.Duration {
 func plainSemver(family string, observation ports.ProcessObservation) (string, error) {
 	version := strings.TrimSpace(string(observation.Stdout()))
 	if family == FamilyGrok {
-		match := grokVersionOutput.FindStringSubmatch(version)
-		if len(match) != 2 {
+		parsed, ok := ParseGrokVersionBanner(version)
+		if !ok {
 			return "", fmt.Errorf("invalid Grok version output")
 		}
-		version = match[1]
+		version = parsed
 	}
 	if !observation.Succeeded() || !acceptedObservedVersion(version) {
 		return "", fmt.Errorf("invalid plain semver version output")

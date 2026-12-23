@@ -161,52 +161,134 @@ test -f "$MISE_GLOBAL_CONFIG_FILE" && test "$MISE_PYTHON_COMPILE" = 0
 
     def test_recursive_make_preserves_validated_legacy_environment_paths(self):
         shutil.copyfile(ROOT / "Makefile", self.root / "Makefile")
-        result = subprocess.run(["make", "test-offline"], cwd=self.root,
-                                env=dict(self.env, GO=str(self.go), PYTHON=str(self.python)),
-                                capture_output=True, text=True, timeout=20)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("[test-offline] completed", result.stdout)
+        (self.root / "test/vm").mkdir(parents=True)
+        (self.root / "test/toolchain_contract_test.py").write_text("")
+        (self.root / "test/vm/contract_test.py").write_text("")
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-q", "--allow-empty", "-m", "init"],
+            cwd=self.root,
+            check=True,
+        )
+        zcode_app = self.root / "ZCode.app"
+        zcode_app.mkdir()
+        self.go.write_text('''#!/bin/sh
+case "$1" in
+version)
+  if [ "${2:-}" = -m ]; then
+    printf '%s: go%s\\n' "$3" "${FAKE_FMT_VERSION:-__GO_PIN__}"
+  else
+    printf 'go version go%s darwin/arm64\\n' "${FAKE_GO_VERSION:-__GO_PIN__}"
+  fi ;;
+env)
+  case "${2:-}" in
+    GOOS) printf 'darwin\\n' ;;
+    GOARCH) printf 'arm64\\n' ;;
+    *) printf '%s\\n' "${0%/bin/go}" ;;
+  esac ;;
+install)
+  mkdir -p "${GOBIN:-.}"
+  printf '#!/bin/sh\\nexit 0\\n' > "${GOBIN:-.}/mulgae"
+  chmod 700 "${GOBIN:-.}/mulgae" ;;
+build)
+  prev=""
+  for arg in "$@"; do
+    if [ "$prev" = "-o" ]; then
+      mkdir -p "$(dirname "$arg")"
+      printf '#!/bin/sh\\nexit 0\\n' > "$arg"
+      chmod 700 "$arg"
+    fi
+    prev="$arg"
+  done ;;
+*) printf '%s|%s|%s|%s\\n' "$GOTOOLCHAIN" "$GOENV" "$GOWORK" "$PATH" ;;
+esac
+'''.replace("__GO_PIN__", self.versions["GO_VERSION"]))
+        self.go.chmod(0o700)
+        env = dict(
+            self.env,
+            GO=str(self.go),
+            PYTHON=str(self.python),
+            MULGAE_E2E_ZCODE_APP_BUNDLE=str(zcode_app),
+        )
+        retired = subprocess.run(
+            ["make", "test-offline"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertNotEqual(retired.returncode, 0)
+        result = subprocess.run(
+            ["make", "test"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + "\n" + result.stdout)
+        for marker in (
+            "[test-prepare] completed",
+            "[test-unit] completed",
+            "[test-int] completed",
+            "[test-release] completed",
+            "[test-e2e-system] completed",
+            "[test-e2e] completed",
+            "[test] completed",
+        ):
+            self.assertIn(marker, result.stdout)
 
-    def test_prepare_formats_generated_go_before_static_checks(self):
+    def test_prepare_checks_formatting_without_mutating_tracked_go_files(self):
         real_go = subprocess.check_output([str(ROOT / "dev"), "path", "go"],
                                           text=True, timeout=30).strip()
         shutil.copyfile(ROOT / "Makefile", self.root / "Makefile")
-        # Stop at mod verify, after formatting, without running the real suites.
+        # Stop at mod verify, after fmt-check, without running the real suites.
         with (self.root / "Makefile").open("a") as probe:
             probe.write("\noverride GO := /usr/bin/false\n"
-                        "test-toolchain:\n\t@:\n"
-                        "generate:\n\t@printf 'package fixture\\n\\nfunc f( ){ }\\n' > fixture.go\n")
+                        "test-toolchain:\n\t@:\n")
         env = dict(self.env, MULGAE_GO_EXECUTABLE=real_go)
         original = "package fixture\n\nfunc f( ){ }\n"
+        fixture = self.root / "fixture.go"
+        fixture.write_text(original)
         (self.root / ".gitignore").write_text("ignored/\n")
         for directory in ("ignored", "vendor"):
             folder = self.root / directory
             folder.mkdir()
             (folder / "untouched.go").write_text(original)
+        # Unformatted tracked file fails test-prepare without being mutated in place.
         result = subprocess.run(["make", "test-prepare"],
                                 cwd=self.root, env=env, capture_output=True, text=True, timeout=30)
         self.assertNotEqual(result.returncode, 0)
-        fixture = self.root / "fixture.go"
-        self.assertEqual(fixture.read_text(), "package fixture\n\nfunc f() {}\n")
+        self.assertEqual(fixture.read_text(), original)
+        self.assertIn("fixture.go", result.stderr)
         for directory in ("ignored", "vendor"):
             self.assertEqual((self.root / directory / "untouched.go").read_text(), original)
         result = subprocess.run(["make", "fmt-check"], cwd=self.root, env=env,
                                 capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        fixture.write_text(original)
-        result = subprocess.run(["make", "fmt-check"], cwd=self.root, env=env,
-                                capture_output=True, text=True, timeout=30)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(fixture.read_text(), original)
+        # Explicit make fmt rewrites only non-ignored, non-vendor Go files idempotently.
         result = subprocess.run(["make", "fmt"], cwd=self.root, env=env,
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(fixture.read_text(), "package fixture\n\nfunc f() {}\n")
+        for directory in ("ignored", "vendor"):
+            self.assertEqual((self.root / directory / "untouched.go").read_text(), original)
         before = fixture.read_bytes()
         result = subprocess.run(["make", "fmt"], cwd=self.root, env=env,
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(fixture.read_bytes(), before)
+        result = subprocess.run(["make", "fmt-check"], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Once formatted, test-prepare passes fmt-check and reaches the /usr/bin/false mod-verify sentinel.
+        result = subprocess.run(["make", "test-prepare"],
+                                cwd=self.root, env=env, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("fixture.go", result.stderr)
+        self.assertEqual(fixture.read_text(), "package fixture\n\nfunc f() {}\n")
 
 
 if __name__ == "__main__":

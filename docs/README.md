@@ -84,12 +84,16 @@ index entry, replaces `Detailed SOT` with `Canonical Outcomes`, and then changes
 epic status. Git preserves the deleted dossier history.
 
 The [development toolchain guide](implementation-tips/toolchains.md) owns exact
-language selection, installation boundaries and the developer command entrypoints.
+language selection, installation boundaries and the developer command entrypoints,
+and root [`TESTING.md`](../TESTING.md) defines the `aquarium-test-contract/v1`
+two-axis test stage contract (`make test` and `make test-deploy`).
 
 ## Documentation checks
 
-The repository has no dedicated Markdown linter or documentation test target.
-For documentation-only changes, read back the affected files, verify relative
-links and command claims, and run `git diff --check`. Changes to executable
+`internal/architecture` (`TestMarkdownLinksAndAnchors`, executed during
+`make test-prepare`) mechanically validates relative Markdown links and
+`#heading-anchor` fragments across the repository. For documentation-only
+changes, read back the affected files, run `go test ./internal/architecture`
+(or `make test-prepare`) and `git diff --check`. Changes to executable
 commands, runtime behavior, embedded contracts, or generated assets still use
 the applicable checks in the implementation guidance and `Makefile`.

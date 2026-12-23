@@ -985,6 +985,7 @@ func TestProviderVersionObserverClassifiesLocalVersionCommandOutcomes(t *testing
 		{"grok untagged banner", "#!/bin/sh\n[ \"$1\" = \"--version\" ] || exit 9\nprintf 'grok 1.0.30 (a1b2c3d)\\n'\n", ports.ProviderVersionObserved, "1.0.30"},
 		{"grok stable channel banner", "#!/bin/sh\n[ \"$1\" = \"--version\" ] || exit 9\nprintf 'grok 1.0.89 (28be5bb1bf65) [stable]\\n'\n", ports.ProviderVersionObserved, "1.0.89"},
 		{"grok beta channel banner", "#!/bin/sh\n[ \"$1\" = \"--version\" ] || exit 9\nprintf 'grok 1.0.90 (a1b2c3d) [beta]\\n'\n", ports.ProviderVersionObserved, "1.0.90"},
+		{"grok unified public-version banner", "#!/bin/sh\n[ \"$1\" = \"--version\" ] || exit 9\nprintf 'grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]\\n'\n", ports.ProviderVersionObserved, "2.0.25"},
 		{"malformed", "#!/bin/sh\nprintf 'grok unknown\\n'\n", ports.ProviderVersionMalformed, ""},
 		{"execution failure", "#!/bin/sh\nexit 7\n", ports.ProviderVersionExecutionFailed, ""},
 		{"timeout", "#!/bin/sh\nsleep 30\n", ports.ProviderVersionTimedOut, ""},

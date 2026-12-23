@@ -295,11 +295,17 @@ process-group absence (`ESRCH`) and projects accepted bytes under
   qualification run shell-free (`read_file,Write`), and index/commit reviews
   enable `Bash` only under all five `B-1` controls: (1) Seatbelt default-deny
   outbound Unix sockets (`network-outbound (remote unix-socket)`) with only a
-  narrow literal system-resolver allowlist (`/private/var/run/mDNSResponder` by
-  default), (2) localhost IP (TCP and UDP) denial (`network-outbound (remote ip
+  narrow literal allowlist (`/private/var/run/mDNSResponder` plus, for Grok
+  2.x unified builds, the pane's exact `GROK_AGENT_HOST_SOCKET` path inside
+  its short private `/private/tmp/mulgae-grok-<uid>/<16hex>` directory),
+  (2) localhost IP (TCP and UDP) denial (`network-outbound (remote ip
   "localhost:*")`), (3) 14 terminal secret-root plus 3 ancestor-literal denials,
   (4) sensitive-binary plus `WritableRoot`/`RuntimeTempRoot`/`ReadOnlyRoots`
-  `process-exec` denials, and (5) post-`ESRCH` session-scoped plus same-UID
+  `process-exec` denials (Grok 2.x B-1 reviews pre-unpack the embedded
+  agent-host runtime offline under a zero-network, zero-credential Seatbelt
+  profile into a private read-only `/private/tmp/mulgae-grok-rt-<uid>/<16hex>`
+  directory outside those roots via `GROK_AGENT_HOST_RUNTIME_DIR`), and (5)
+  post-`ESRCH` session-scoped plus same-UID
   profile-sentinel survivor checks and `mtime`/`ctime` stability checks before
   reading staged output. Prompts are staged read-only
   (`0400`) inside `<scratch>/input/<id>/prompt.md` with `<scratch>/input/` in
@@ -378,10 +384,14 @@ namespace guard denies data reads and hard links into other namespaces across
 families and runs. Its exception is the current pane's writable namespace.
 
 Each ZCode namespace gets a short private child of `/tmp/mulgae-zcode` for its
-Unix sockets. The pane can write its own child. Seatbelt denies peer data reads,
-writes, links, and socket connections. Git reviews also run under the B-1
-socket restrictions. Mulgae removes the recorded child after the terminal
-runner establishes process teardown.
+Unix sockets. Each Grok namespace gets a short private child of
+`/private/tmp/mulgae-grok-<uid>` for its `GROK_AGENT_HOST_SOCKET` (keeping it
+under macOS `SUN_LEN`). The pane can write its own child. Seatbelt denies peer
+data reads, writes, links, and socket connections, and cross-family
+control-plane denies block ZCode from `/tmp/mulgae-grok-<uid>` and Grok from
+`/tmp/mulgae-zcode`. Git reviews also run under the B-1 socket restrictions.
+Mulgae removes each recorded child after the terminal runner establishes
+process teardown.
 
 Admitted provider state is projected only through the adapter-owned disposable
 namespace. Cleanup zeroes credential content only through a verified single-link

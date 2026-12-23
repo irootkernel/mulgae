@@ -1325,3 +1325,117 @@ func TestGuardedBoundLaunchDuplicateIsCloseOnExec(t *testing.T) {
 		t.Fatalf("original neutral descriptor unusable: %v", err)
 	}
 }
+
+func TestValidateLiveRootFileLinksBulkHardlinksAndCancellation(t *testing.T) {
+	canonicalDir := func(t *testing.T) string {
+		t.Helper()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("nested regular file hardlink fails admission", func(t *testing.T) {
+		root := canonicalDir(t)
+		nested := filepath.Join(root, "a", "b")
+		if err := os.MkdirAll(nested, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(canonicalDir(t), "outside.txt")
+		if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(outside, filepath.Join(nested, "alias.txt")); err != nil {
+			t.Fatal(err)
+		}
+		err := validateLiveRootFileLinks(context.Background(), root)
+		if err == nil || !strings.Contains(err.Error(), "hardlink alias") {
+			t.Fatalf("validateLiveRootFileLinks(nested hardlink) = %v, want hardlink alias error", err)
+		}
+	})
+
+	t.Run("unix domain socket hardlink fails admission", func(t *testing.T) {
+		rawRoot, err := os.MkdirTemp("/private/tmp", "mgt-bulk-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rawRoot) })
+		root, err := filepath.EvalSymlinks(rawRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sockDir := filepath.Join(root, "socks")
+		if err := os.Mkdir(sockDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sockPath := filepath.Join(sockDir, "s.sock")
+		ln, err := net.Listen("unix", sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ln.Close() }()
+		if err := os.Link(sockPath, filepath.Join(sockDir, "s-alias.sock")); err != nil {
+			t.Fatal(err)
+		}
+		err = validateLiveRootFileLinks(context.Background(), root)
+		if err == nil || !strings.Contains(err.Error(), "hardlink alias") {
+			t.Fatalf("validateLiveRootFileLinks(socket hardlink) = %v, want hardlink alias error", err)
+		}
+	})
+
+	t.Run("symlink to outside hardlinked file is allowed without following", func(t *testing.T) {
+		root := canonicalDir(t)
+		outsideDir := canonicalDir(t)
+		outside := filepath.Join(outsideDir, "orig.txt")
+		if err := os.WriteFile(outside, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(outside, filepath.Join(outsideDir, "alias.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(root, "link.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateLiveRootFileLinks(context.Background(), root); err != nil {
+			t.Fatalf("validateLiveRootFileLinks(symlink to outside hardlink) = %v, want nil", err)
+		}
+	})
+
+	t.Run("batch scan rejects hardlink across concurrent sibling roots", func(t *testing.T) {
+		roots := make([]string, 0, 5)
+		for i := 0; i < 4; i++ {
+			dir := canonicalDir(t)
+			for j := 0; j < 20; j++ {
+				p := filepath.Join(dir, fmt.Sprintf("f-%d.txt", j))
+				if err := os.WriteFile(p, []byte("ok"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			roots = append(roots, dir)
+		}
+		badRoot := canonicalDir(t)
+		outside := filepath.Join(canonicalDir(t), "secret.txt")
+		if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(outside, filepath.Join(badRoot, "alias.txt")); err != nil {
+			t.Fatal(err)
+		}
+		roots = append(roots, badRoot)
+		err := validateLiveRootFileLinksBatch(context.Background(), roots)
+		if err == nil || !strings.Contains(err.Error(), "hardlink alias") {
+			t.Fatalf("validateLiveRootFileLinksBatch = %v, want hardlink alias error", err)
+		}
+	})
+
+	t.Run("pre-cancelled context returns context.Canceled", func(t *testing.T) {
+		root := canonicalDir(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := validateLiveRootFileLinksBatch(ctx, []string{root})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("validateLiveRootFileLinksBatch(cancelled) = %v, want context.Canceled", err)
+		}
+	})
+}

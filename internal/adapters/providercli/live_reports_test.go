@@ -341,8 +341,16 @@ func (inspection liveReportTerminalInspection) RunTerminal(ctx context.Context, 
 		inspection.t.Fatal("terminal boundary must enable PaneTTY without OwnedPTY")
 	}
 	isZCode := filepath.Base(proc.Executable()) == "herdr-zcode"
-	if _, runtimeTemp := boundary.RuntimeTempRoot(); runtimeTemp != isZCode {
-		inspection.t.Fatal("unexpected terminal runtime directory exception")
+	runtimeTemp, hasRuntimeTemp := boundary.RuntimeTempRoot()
+	if !hasRuntimeTemp {
+		inspection.t.Fatal("native terminal live execution omitted required short runtime directory")
+	}
+	wantParent := grokRuntimeTempParent()
+	if isZCode {
+		wantParent = zcodeRuntimeTempParent
+	}
+	if filepath.Dir(runtimeTemp.String()) != wantParent {
+		inspection.t.Fatalf("terminal runtime directory %q not under %q", runtimeTemp.String(), wantParent)
 	}
 	hasBashTool := false
 	argv := proc.Argv()

@@ -25,6 +25,8 @@ func TestProviderVersionObserverGenericNormalizationAndRetiredCursorRejection(t 
 		{"2026.10.14-0f9edde\n", ""},
 		{"2026.10.14\n", "2026.10.14"},
 		{"grok 1.0.89\n", "1.0.89"},
+		{"grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]\n", "2.0.25"},
+		{"grok 2.0.25 (d45bc0d81417, extra 1.0.116) [unified]\n", ""},
 		{"1.0.89-malformed\n", ""},
 	} {
 		if got := safeExecutableVersion([]byte(test.output)); got != test.want {

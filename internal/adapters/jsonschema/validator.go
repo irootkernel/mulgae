@@ -22,11 +22,12 @@ import (
 )
 
 const (
-	draft2020URI           = "https://json-schema.org/draft/2020-12/schema"
-	fileCatalogExampleID   = "example:file-catalog.v1.valid.json"
-	authoritativePairCount = 118
-	regexpMatchTimeout     = 100 * time.Millisecond
-	maxJSONDepth           = 256
+	draft2020URI                    = "https://json-schema.org/draft/2020-12/schema"
+	fileCatalogExampleID            = "example:file-catalog.v1.valid.json"
+	authoritativePairCount          = 118
+	regexpMatchTimeout              = 500 * time.Millisecond
+	maxSpuriousRegexpTimeoutRetries = 2
+	maxJSONDepth                    = 256
 )
 
 type ecmaRegexp regexp2.Regexp
@@ -34,11 +35,32 @@ type ecmaRegexp regexp2.Regexp
 type regexpExecutionPanic struct{}
 
 func (regexp *ecmaRegexp) MatchString(value string) bool {
-	matched, err := (*regexp2.Regexp)(regexp).MatchString(value)
-	if err != nil {
+	return matchECMAWithRetry(func() (bool, error) {
+		return (*regexp2.Regexp)(regexp).MatchString(value)
+	}, time.Now, regexpMatchTimeout, maxSpuriousRegexpTimeoutRetries)
+}
+
+func matchECMAWithRetry(match func() (bool, error), now func() time.Time, budget time.Duration, maxRetries int) bool {
+	started := now()
+	for attempt := 0; ; attempt++ {
+		matched, err := match()
+		if err == nil {
+			return matched
+		}
+		// dlclark/regexp2's package-global fastclock can produce an immediate
+		// spurious timeout when concurrent callers wake it after an idle gap or
+		// when its 100ms ticker stalls under CPU contention. Retry only when
+		// the timeout fired before the actual wall-clock budget elapsed, so
+		// genuine catastrophic backtracking still fails closed promptly.
+		if attempt < maxRetries && isRegexpTimeoutError(err) && now().Sub(started) < budget {
+			continue
+		}
 		panic(regexpExecutionPanic{})
 	}
-	return matched
+}
+
+func isRegexpTimeoutError(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "match timeout ")
 }
 
 func (regexp *ecmaRegexp) String() string {

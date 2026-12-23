@@ -184,7 +184,14 @@ func executableVersionText(output []byte) string {
 }
 
 func safeExecutableVersion(output []byte) string {
-	return executableVersionToken(executableVersionText(output), executableSemanticVersionPattern)
+	text := executableVersionText(output)
+	if text == "" {
+		return ""
+	}
+	if version, ok := providercli.ParseGrokVersionBanner(text); ok {
+		return executableVersionToken(version, executableSemanticVersionPattern)
+	}
+	return executableVersionToken(text, executableSemanticVersionPattern)
 }
 
 func executableVersionToken(text string, pattern *regexp.Regexp) string {

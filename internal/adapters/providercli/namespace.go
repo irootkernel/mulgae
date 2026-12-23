@@ -310,6 +310,7 @@ type namespaceLease struct {
 	zcodeNativeHome               string
 	zcodeNativeHomeInfo           os.FileInfo
 	zcodeRuntimeTempOwner         *namespaceLease
+	grokRuntimeTempOwner          *namespaceLease
 	grokRuntimeHome               string
 	grokConfiguredRoots           []string
 	grokTerminalMu                sync.Mutex
@@ -367,6 +368,34 @@ func zcodeRuntimeTempPath(generation string) string {
 		return ""
 	}
 	return filepath.Join(zcodeRuntimeTempDirectory, generation[:16])
+}
+
+// grokRuntimeTempParent returns the short private parent directory for Grok
+// agent-host Unix sockets so GROK_AGENT_HOST_SOCKET stays well under macOS SUN_LEN.
+func grokRuntimeTempParent() string {
+	return fmt.Sprintf("/private/tmp/mulgae-grok-%d", unix.Geteuid())
+}
+
+// grokRuntimeTempAlias returns the /tmp symlink spelling of grokRuntimeTempParent
+// for missing-tolerant Seatbelt policy denials.
+func grokRuntimeTempAlias() string {
+	return fmt.Sprintf("/tmp/mulgae-grok-%d", unix.Geteuid())
+}
+
+// grokUnpackedRuntimeParent returns the private parent directory for Grok
+// offline-unpacked agent-host runtimes outside WritableRoot/RuntimeTempRoot/ReadOnlyRoots.
+func grokUnpackedRuntimeParent() string {
+	return fmt.Sprintf("/private/tmp/mulgae-grok-rt-%d", unix.Geteuid())
+}
+
+func grokRuntimeTempPath(generation string) string {
+	if len(generation) != 32 {
+		return ""
+	}
+	if _, err := hex.DecodeString(generation); err != nil || generation != strings.ToLower(generation) {
+		return ""
+	}
+	return filepath.Join(grokRuntimeTempParent(), generation[:16])
 }
 
 func newNamespaceLease(instance, generation, root, rootName string, parentDirectory, rootDirectory *os.File, binding ports.ProviderNamespaceTerminalBinding, zcodeRuntimeTemp bool) (*namespaceLease, error) {
@@ -645,6 +674,15 @@ func (lease *namespaceLease) drainTerminalEffects(ctx context.Context) error {
 			return errors.Join(lease.terminalErr, fmt.Errorf("ZCode runtime temp descriptor close: %w", err))
 		}
 		lease.zcodeRuntimeTempOwner = nil
+	}
+	if owner := lease.grokRuntimeTempOwner; owner != nil {
+		if err := owner.removeNamespaceRoot(); err != nil {
+			return errors.Join(lease.terminalErr, fmt.Errorf("Grok runtime temp drain: %w", err))
+		}
+		if err := owner.closeNamespaceDescriptors(); err != nil {
+			return errors.Join(lease.terminalErr, fmt.Errorf("Grok runtime temp descriptor close: %w", err))
+		}
+		lease.grokRuntimeTempOwner = nil
 	}
 	if err := lease.removeNamespaceRoot(); err != nil {
 		return errors.Join(lease.terminalErr, err)

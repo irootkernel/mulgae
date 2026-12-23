@@ -2,44 +2,74 @@ version: 2
 commands:
   prepare:
     command: ["make", "test-prepare"]
-    tags: [go, static]
+    tags: [go, prepare, static, test]
     parser: generic
     timeout_sec: 3600
   unit:
     command: ["make", "test-unit"]
-    tags: [go, unit]
+    tags: [go, test, unit]
     parser: go-test
     timeout_sec: 6000
   integration:
     command: ["make", "test-int"]
-    tags: [go, integration]
+    tags: [go, integration, test]
     parser: go-test
     timeout_sec: 6000
-  offline:
-    command: ["make", "test-offline"]
-    tags: [go, offline]
-    parser: generic
-    timeout_sec: 15600
   release:
     command: ["make", "test-release"]
-    tags: [go, release]
+    tags: [go, release, test]
     parser: generic
     timeout_sec: 1800
+  e2e-system:
+    command: ["make", "test-e2e-system"]
+    tags: [e2e, go, live, system, test]
+    parser: generic
+    timeout_sec: 7200
   e2e:
     command: ["make", "test-e2e"]
-    tags: [go, e2e, live]
-    parser: go-test
-    timeout_sec: 11400
-  grok:
-    command: ["make", "test-grok"]
-    tags: [go, e2e, live, grok]
-    parser: go-test
-    timeout_sec: 6000
+    tags: [e2e, go, live, test]
+    parser: generic
+    timeout_sec: 7200
   full:
     command: ["make", "test"]
-    tags: [go, full, live]
+    tags: [full, go, live, test]
     parser: generic
-    timeout_sec: 28800
+    timeout_sec: 25200
+  zcode-extended:
+    command: ["make", "test-zcode-extended"]
+    tags: [deploy, e2e, go, live, test, zcode]
+    parser: go-test
+    timeout_sec: 7200
+  grok:
+    command: ["make", "test-grok"]
+    tags: [deploy, e2e, go, grok, live, test]
+    parser: go-test
+    timeout_sec: 6000
+  mcp-clients:
+    command: ["make", "test-mcp-clients"]
+    tags: [deploy, e2e, go, mcp, test]
+    parser: go-test
+    timeout_sec: 1800
+  deploy-int:
+    command: ["make", "test-deploy-int"]
+    tags: [deploy, go, integration, test]
+    parser: go-test
+    timeout_sec: 3600
+  deploy-e2e:
+    command: ["make", "test-deploy-e2e"]
+    tags: [deploy, e2e, go, live, test]
+    parser: generic
+    timeout_sec: 15000
+  deploy:
+    command: ["make", "test-deploy"]
+    tags: [deploy, full, go, live, test]
+    parser: generic
+    timeout_sec: 18600
+  diff-check:
+    command: ["git", "diff", "--check"]
+    tags: [git, quality]
+    parser: generic
+    timeout_sec: 60
 redaction:
   patterns:
     - name: credential-assignment

@@ -62,13 +62,16 @@ version checks.
 | `make fmt-check` | Check formatting with the selected Go distribution's gofmt |
 | `make vuln-check` | Run the module's declared govulncheck tool |
 | `make test-toolchain` | Check selection, installation boundaries and negative cases using fixtures |
-| `make test-offline` | Run preparation, unit and integration checks in order |
+| `make test-prepare` | Run read-only formatting, checksum-drift, lint, tagged vet and architecture guardrails |
+| `make test` | Run routine development gate (`test-prepare -> test-unit -> test-int -> test-e2e`) |
+| `make test-deploy` | Run closeout and release verification gate (`test-deploy-int -> test-deploy-e2e`) |
 
-The existing release, live-provider, MCP and VM Make targets retain their scopes.
-`make test`, `make test-offline` and `make test-prepare` format Go files after
-code generation and before static checks. Formatting includes tracked and
-non-ignored untracked Go files, excluding `vendor/`. `make fmt-check` checks the
-same files without rewriting them.
+The existing release, live-provider, MCP and VM Make targets retain their scopes
+(see root [`TESTING.md`](../../TESTING.md)).
+`make test-prepare` is strictly read-only on tracked files: it runs `make fmt-check`
+and verifies embedded-asset checksums without rewriting files. `make fmt` formats
+tracked and non-ignored untracked Go files, excluding `vendor/`, and
+`make fmt-check` checks the same files without rewriting them.
 Running an arbitrary system `go` or `python3` directly is outside the development
 entrypoints. Use `./dev` for focused commands and editor/tool launches that need
 the project's runtimes. Public consumer installation remains documented in the
@@ -91,9 +94,10 @@ dependencies only when that is separately intended. Historical evidence keeps
 its original version labels.
 
 Run `make generate` twice after generation changes and confirm the second run
-adds no diff. Use `make test-offline`, VM contract/driver checks and
-`make test-release` for this tooling surface. Full release readiness still needs
-the repository's complete release gate and its live-provider evidence.
+adds no diff. Use `make test-prepare`, `make test-unit`, `make test-int`, VM
+contract/driver checks and `make test-release` while iterating on this tooling
+surface. Full development and release readiness still need `make test` and
+`make test-deploy` with their live-provider evidence.
 
 Fresh VM requests use `mulgae.haepari-vm-request/v2`. Declare the guest's absolute
 `go_executable`, `python_executable` and `prior_go_executable` paths. Admission

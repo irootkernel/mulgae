@@ -280,17 +280,24 @@ func TestMakefileContract(t *testing.T) {
 		}
 		return lines[start], strings.Join(lines[start+1:end], "\n")
 	}
-	for _, target := range []string{"test", "test-offline", "test-prepare"} {
+	for _, target := range []string{
+		"test", "test-prepare", "test-unit", "test-int", "test-release",
+		"test-e2e", "test-e2e-system", "test-deploy", "test-deploy-int", "test-deploy-e2e",
+		"test-zcode-extended", "test-grok", "test-mcp-clients", "test-herdr",
+	} {
 		rule(target)
 	}
-	for _, target := range []string{"test-e2e", "test-grok", "test-mcp-clients"} {
+	if !slices.Contains(lines, ".NOTPARALLEL:") {
+		t.Fatal("Makefile missing .NOTPARALLEL: serialization guard")
+	}
+	for _, target := range []string{"test-e2e", "test-e2e-system", "test-zcode-extended", "test-grok", "test-mcp-clients"} {
 		header, recipe := rule(target)
 		first, _, _ := strings.Cut(recipe, "\n")
 		if strings.TrimRight(header, " \t") != target+":" || first != "\t@$(validate_installed_test_inputs)" {
 			t.Errorf("%s must have no prerequisites and validate sealed installed inputs before any workload", target)
 		}
 	}
-	for _, retired := range []string{"test-e2e-opt-in", "test-agy"} {
+	for _, retired := range []string{"test-offline", "test-e2e-opt-in", "test-agy"} {
 		if slices.ContainsFunc(lines, func(line string) bool {
 			header, tail, ok := strings.Cut(line, ":")
 			return ok && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(tail, "=") &&
@@ -300,17 +307,32 @@ func TestMakefileContract(t *testing.T) {
 		}
 	}
 
+	_, prepareRecipe := rule("test-prepare")
+	for _, required := range []string{"$(MAKE) fmt-check", "--allow-parallel-runners"} {
+		if !strings.Contains(prepareRecipe, required) {
+			t.Errorf("test-prepare missing read-only/concurrency token %q", required)
+		}
+	}
+	for _, mutating := range []string{"$(MAKE) fmt\n", "$(MAKE) generate"} {
+		if strings.Contains(prepareRecipe, mutating) {
+			t.Errorf("test-prepare must remain read-only on tracked files; found %q", strings.TrimSpace(mutating))
+		}
+	}
+
 	gaoriData, err := os.ReadFile(filepath.Join(root, ".gaori", "tester.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(gaoriData), "\n  offline:\n    command: [\"make\", \"test-offline\"]\n") {
-		t.Fatal(".gaori/tester.yaml does not map offline to make test-offline")
+	if strings.Contains(string(gaoriData), "\n  offline:\n") || strings.Contains(string(gaoriData), "test-offline") {
+		t.Fatal(".gaori/tester.yaml still references retired offline target")
 	}
-	for _, target := range []string{"test-unit", "test-int"} {
+	for _, target := range []string{"test-unit", "test-int", "test-deploy-int"} {
 		_, recipe := rule(target)
 		if !strings.Contains(recipe, "test -p 1 ") {
-			t.Errorf("%s does not serialize race-instrumented package execution", target)
+			t.Errorf("%s does not serialize package execution", target)
+		}
+		if !strings.Contains(recipe, "env ") || !strings.Contains(recipe, "$(NO_NETWORK_ENV)") {
+			t.Errorf("%s does not enforce hermetic NO_NETWORK_ENV", target)
 		}
 	}
 
@@ -329,7 +351,10 @@ func TestMakefileContract(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ name, revision string }{
-		{"test-e2e", "$$MULGAE_E2E_COMMIT"}, {"test-grok", "$$grok_commit"}, {"test-mcp-clients", "$$mcp_commit"},
+		{"test-e2e-system", "$$MULGAE_E2E_COMMIT"},
+		{"test-zcode-extended", "$$zcode_ext_commit"},
+		{"test-grok", "$$grok_commit"},
+		{"test-mcp-clients", "$$mcp_commit"},
 	} {
 		_, recipe := rule(tc.name)
 		if !slices.ContainsFunc(strings.Split(recipe, "\n"), func(line string) bool {
@@ -340,19 +365,21 @@ func TestMakefileContract(t *testing.T) {
 		}
 	}
 
-	_, e2e := rule("test-e2e")
-	for _, required := range []string{"zcode_app=", `test -d "$$zcode_app"`} {
-		if !strings.Contains(e2e, required) {
-			t.Errorf("test-e2e missing ZCode app prerequisite %q", required)
+	for _, zcodeTarget := range []string{"test-e2e-system", "test-zcode-extended"} {
+		_, e2e := rule(zcodeTarget)
+		for _, required := range []string{"zcode_app=", `test -d "$$zcode_app"`} {
+			if !strings.Contains(e2e, required) {
+				t.Errorf("%s missing ZCode app prerequisite %q", zcodeTarget, required)
+			}
 		}
-	}
-	for _, forbidden := range []string{"Contents/MacOS/", "Contents/Resources/", "MULGAE_LIVE_CODEX_BIN", "MULGAE_E2E_CODEX_HOME", "MULGAE_E2E_CODEX_FALLBACK_HOME"} {
-		if strings.Contains(e2e, forbidden) {
-			t.Errorf("mandatory test-e2e still requires retired launch token %q", forbidden)
+		for _, forbidden := range []string{"Contents/MacOS/", "Contents/Resources/", "MULGAE_LIVE_CODEX_BIN", "MULGAE_E2E_CODEX_HOME", "MULGAE_E2E_CODEX_FALLBACK_HOME"} {
+			if strings.Contains(e2e, forbidden) {
+				t.Errorf("%s still requires retired launch token %q", zcodeTarget, forbidden)
+			}
 		}
-	}
-	if strings.Contains(e2e, "$(MAKE) test-grok") {
-		t.Fatal("mandatory test-e2e still nests the standalone Grok review target")
+		if strings.Contains(e2e, "$(MAKE) test-grok") {
+			t.Fatalf("%s still nests the standalone Grok review target", zcodeTarget)
+		}
 	}
 
 	_, herdr := rule("test-herdr")
@@ -448,12 +475,14 @@ func TestMakefileInstalledBinaryProvenance(t *testing.T) {
 			}
 		}
 	})
-	t.Run("full-gate-refuses-overrides", func(t *testing.T) {
-		output, err := run(t, "test", inputs)
-		if err == nil || !strings.Contains(output, "make test refuses installed-binary overrides") {
-			t.Fatalf("full gate accepted external inputs: err=%v output=%s", err, output)
-		}
-	})
+	for _, aggregateGate := range []string{"test", "test-deploy", "test-deploy-e2e"} {
+		t.Run(aggregateGate+"-refuses-overrides", func(t *testing.T) {
+			output, err := run(t, aggregateGate, inputs)
+			if err == nil || !strings.Contains(output, "make "+aggregateGate+" refuses installed-binary overrides") {
+				t.Fatalf("%s accepted external inputs: err=%v output=%s", aggregateGate, err, output)
+			}
+		})
+	}
 }
 
 func TestMakefileOfflineAndFullGateOrchestration(t *testing.T) {
@@ -470,10 +499,14 @@ printf 'make:%s\n' "$@" >> "$FAKE_STAGE_TRACE" || exit 18
 [ "$#" -eq 1 ] || exit 19
 [ "$1" != "$FAKE_MAKE_FAIL_TARGET" ] || exit 17
 case "$FAKE_STAGE_GATE:$1" in
-	test:test-offline)
+	test:test-e2e|test-deploy:test-deploy-e2e)
 		exec "$REAL_MAKE" --no-print-directory -f "$MAKEFILE_PATH" "MAKE=$0" "GO=$FAKE_GO" "$1" ;;
-	test:test-prepare|test:test-unit|test:test-int|test:test-release|test:test-e2e|\
-	test-offline:test-prepare|test-offline:test-unit|test-offline:test-int|test-grok:test-herdr)
+	test:test-prepare|test:test-unit|test:test-int|test:test-e2e-system|\
+	test-e2e:test-e2e-system|\
+	test-e2e-system:test-release|test-e2e-system:test-vm-contract|test-e2e-system:test-vm-driver-compile|\
+	test-deploy:test-deploy-int|test-deploy:test-zcode-extended|test-deploy:test-grok|test-deploy:test-mcp-clients|\
+	test-deploy-e2e:test-zcode-extended|test-deploy-e2e:test-grok|test-deploy-e2e:test-mcp-clients|\
+	test-grok:test-herdr)
 		exit 0 ;;
 esac
 exit 19
@@ -493,6 +526,14 @@ exit 19
 	if err != nil {
 		t.Fatal(err)
 	}
+	sealedBinary := filepath.Join(fixtures, "sealed-mulgae")
+	if err := os.WriteFile(sealedBinary, []byte("#!/bin/sh\nexit 99\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sealedManifest := filepath.Join(fixtures, "sealed-manifest.json")
+	if err := os.WriteFile(sealedManifest, []byte("{\"source\":\"sealed\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// Observe native mktemp allocations without changing their arguments or chosen parent.
 	shimDir := filepath.Dir(fakeGo)
 	mktemp := `#!/bin/sh
@@ -506,19 +547,32 @@ printf '%s\n' "$created"
 		t.Fatal(err)
 	}
 
+	const coreZCodeSelector = "^(TestE2EZCodeGrokReviewAggregation|TestLiveReviewCoordinationPreparesAndCleansController)$"
+	const fullZCodeSelector = "^Test(E2E|Live)"
+	const extendedZCodeSelector = "^(TestE2EZCodeIndexRequirementsInheritSessionSettings|TestE2EZCodeArtistAndSyntheticHeartbeat)$"
+
 	for _, tc := range []struct {
 		name, gate, failMake, failGo string
 		trace                        string
-		offlineCompleted             bool
+		e2eCompleted                 bool
+		deployE2ECompleted           bool
+		sealed                       bool
 	}{
-		{name: "offline-stages", gate: "test-offline", trace: "make:test-prepare\nmake:test-unit\nmake:test-int\n"},
-		{name: "full-stages", gate: "test", trace: "make:test-offline\nmake:test-prepare\nmake:test-unit\nmake:test-int\nmake:test-release\nmake:test-e2e\n", offlineCompleted: true},
-		{name: "offline-prepare-failure", gate: "test-offline", failMake: "test-prepare", trace: "make:test-prepare\n"},
-		{name: "offline-unit-failure", gate: "test-offline", failMake: "test-unit", trace: "make:test-prepare\nmake:test-unit\n"},
-		{name: "full-integration-failure", gate: "test", failMake: "test-int", trace: "make:test-offline\nmake:test-prepare\nmake:test-unit\nmake:test-int\n"},
-		{name: "full-release-failure", gate: "test", failMake: "test-release", trace: "make:test-offline\nmake:test-prepare\nmake:test-unit\nmake:test-int\nmake:test-release\n", offlineCompleted: true},
-		{name: "zcode-ordinary-build", gate: "test-e2e", trace: "go:build\ngo:zcode-workflow\ngo:zcode-capability\n"},
-		{name: "zcode-workflow-failure", gate: "test-e2e", failGo: "zcode-workflow", trace: "go:build\ngo:zcode-workflow\n"},
+		{name: "full-stages", gate: "test", trace: "make:test-prepare\nmake:test-unit\nmake:test-int\nmake:test-e2e\nmake:test-e2e-system\n", e2eCompleted: true},
+		{name: "full-prepare-failure", gate: "test", failMake: "test-prepare", trace: "make:test-prepare\n"},
+		{name: "full-unit-failure", gate: "test", failMake: "test-unit", trace: "make:test-prepare\nmake:test-unit\n"},
+		{name: "full-integration-failure", gate: "test", failMake: "test-int", trace: "make:test-prepare\nmake:test-unit\nmake:test-int\n"},
+		{name: "full-e2e-system-failure", gate: "test", failMake: "test-e2e-system", trace: "make:test-prepare\nmake:test-unit\nmake:test-int\nmake:test-e2e\nmake:test-e2e-system\n"},
+		{name: "e2e-delegates-to-system", gate: "test-e2e", trace: "make:test-e2e-system\n"},
+		{name: "deploy-stages", gate: "test-deploy", trace: "make:test-deploy-int\nmake:test-deploy-e2e\nmake:test-zcode-extended\nmake:test-grok\nmake:test-mcp-clients\n", deployE2ECompleted: true},
+		{name: "deploy-int-failure", gate: "test-deploy", failMake: "test-deploy-int", trace: "make:test-deploy-int\n"},
+		{name: "deploy-grok-failure", gate: "test-deploy", failMake: "test-grok", trace: "make:test-deploy-int\nmake:test-deploy-e2e\nmake:test-zcode-extended\nmake:test-grok\n"},
+		{name: "zcode-system-ordinary-build", gate: "test-e2e-system", trace: "make:test-release\nmake:test-vm-contract\nmake:test-vm-driver-compile\ngo:build\ngo:zcode-workflow\ngo:zcode-capability\n"},
+		{name: "zcode-system-release-failure", gate: "test-e2e-system", failMake: "test-release", trace: "make:test-release\n"},
+		{name: "zcode-system-workflow-failure", gate: "test-e2e-system", failGo: "zcode-workflow", trace: "make:test-release\nmake:test-vm-contract\nmake:test-vm-driver-compile\ngo:build\ngo:zcode-workflow\n"},
+		{name: "zcode-system-sealed-binary", gate: "test-e2e-system", sealed: true, trace: "go:zcode-workflow\ngo:zcode-capability\n"},
+		{name: "zcode-extended-ordinary-build", gate: "test-zcode-extended", trace: "go:build\ngo:zcode-extended-workflow\n"},
+		{name: "zcode-extended-workflow-failure", gate: "test-zcode-extended", failGo: "zcode-extended-workflow", trace: "go:build\ngo:zcode-extended-workflow\n"},
 		{name: "grok-ordinary-build", gate: "test-grok", trace: "go:build\nmake:test-herdr\ngo:grok-capability\ngo:grok-review\n"},
 		{name: "grok-herdr-failure", gate: "test-grok", failMake: "test-herdr", trace: "go:build\nmake:test-herdr\n"},
 		{name: "grok-capability-failure", gate: "test-grok", failGo: "grok-capability", trace: "go:build\nmake:test-herdr\ngo:grok-capability\n"},
@@ -542,7 +596,14 @@ printf '%s\n' "$created"
 				"FAKE_MAKE_FAIL_TARGET="+tc.failMake, "FAKE_GO_FAIL_STAGE="+tc.failGo,
 				"MULGAE_E2E_ZCODE_APP_BUNDLE="+appBundle, "MULGAE_E2E_GROK_EXECUTABLE="+grok,
 			)
-			if tc.gate == "test" || tc.gate == "test-offline" {
+			if tc.sealed {
+				command.Env = append(command.Env,
+					"MULGAE_TEST_INSTALLED_BINARY="+sealedBinary,
+					"MULGAE_TEST_SOURCE_COMMIT=0123456789012345678901234567890123456789",
+					"MULGAE_TEST_PREPARED_MANIFEST="+sealedManifest,
+				)
+			}
+			if tc.gate == "test" || tc.gate == "test-e2e" || tc.gate == "test-deploy" || tc.gate == "test-deploy-e2e" {
 				command.Env = append(command.Env, "FAKE_GO_FORBID_WORK=1")
 			}
 			output, runErr := command.CombinedOutput()
@@ -561,16 +622,31 @@ printf '%s\n' "$created"
 			if strings.Contains(string(output), "["+tc.gate+"] completed\n") != completed {
 				t.Fatalf("%s completion marker present = %t, want %t\n%s", tc.gate, !completed, completed, output)
 			}
-			if tc.gate == "test" && strings.Contains(string(output), "[test-offline] completed\n") != tc.offlineCompleted {
-				t.Fatalf("offline completion marker should be %t\n%s", tc.offlineCompleted, output)
+			if tc.gate == "test" && strings.Contains(string(output), "[test-e2e] completed\n") != tc.e2eCompleted {
+				t.Fatalf("test-e2e completion marker should be %t\n%s", tc.e2eCompleted, output)
+			}
+			if tc.gate == "test-deploy" && strings.Contains(string(output), "[test-deploy-e2e] completed\n") != tc.deployE2ECompleted {
+				t.Fatalf("test-deploy-e2e completion marker should be %t\n%s", tc.deployE2ECompleted, output)
 			}
 			switch tc.gate {
-			case "test-e2e":
+			case "test-e2e-system":
+				if tc.failMake != "" {
+					break
+				}
 				if len(temps) != 1 {
 					t.Fatalf("ZCode template-less mktemp paths = %q, want one", temps)
 				}
 				t.Logf("ZCode native mktemp directory: %s", temps[0])
-				assertZCodeMakeInvocations(t, trace, base, filepath.Join(temps[0], "mulgae"), appBundle, failed, output)
+				selector := coreZCodeSelector
+				if tc.sealed {
+					selector = fullZCodeSelector
+				}
+				assertZCodeMakeInvocations(t, trace, base, filepath.Join(temps[0], "mulgae"), appBundle, selector, tc.sealed, failed, output)
+			case "test-zcode-extended":
+				if len(temps) != 1 {
+					t.Fatalf("ZCode extended template-less mktemp paths = %q, want one", temps)
+				}
+				assertZCodeExtendedMakeInvocations(t, trace, base, filepath.Join(temps[0], "mulgae"), appBundle, extendedZCodeSelector, failed, output)
 			case "test-grok":
 				if len(temps) != 2 {
 					t.Fatalf("Grok template-less mktemp paths = %q, want two", temps)
@@ -586,21 +662,26 @@ printf '%s\n' "$created"
 	}
 }
 
-func assertZCodeMakeInvocations(t *testing.T, trace, base, wantBinary, appBundle string, failed bool, output []byte) {
+func assertZCodeMakeInvocations(t *testing.T, trace, base, wantBinary, appBundle, wantSelector string, sealed, failed bool, output []byte) {
 	t.Helper()
-	binary := readMakeGoInvocation(t, trace, "build").argument("-o")
+	if !sealed {
+		binary := readMakeGoInvocation(t, trace, "build").argument("-o")
+		if binary != wantBinary {
+			t.Fatalf("ZCode build output = %q, want %q", binary, wantBinary)
+		}
+	}
 	workflow := readMakeGoInvocation(t, trace, "zcode-workflow")
-	workflow.assertTest(t, "live_e2e", "^Test(E2E|Live)", "./test/e2e")
+	workflow.assertTest(t, "live_e2e", wantSelector, "./test/e2e")
 	project := workflow.env["MULGAE_E2E_PROJECT_ROOT"]
-	if binary != wantBinary || filepath.Dir(project) != base ||
-		workflow.env["MULGAE_E2E_BINARY"] != binary || workflow.env["MULGAE_E2E_ZCODE_APP_BUNDLE"] != appBundle {
+	if filepath.Dir(project) != base ||
+		workflow.env["MULGAE_E2E_BINARY"] != wantBinary || workflow.env["MULGAE_E2E_ZCODE_APP_BUNDLE"] != appBundle {
 		t.Fatalf("ZCode workflow did not receive its build output, private project and app bundle: %v", workflow.env)
 	}
 	if failed {
 		if info, err := os.Stat(project); err != nil || !info.IsDir() {
 			t.Fatalf("ZCode workflow did not preserve its private project: %v", err)
 		}
-		if !strings.Contains(string(output), "[test-e2e] failed; preserved private project: "+project+"\n") {
+		if !strings.Contains(string(output), "[test-e2e-system] failed; preserved private project: "+project+"\n") {
 			t.Fatalf("ZCode workflow failure did not report its private project:\n%s", output)
 		}
 		return
@@ -609,6 +690,26 @@ func assertZCodeMakeInvocations(t *testing.T, trace, base, wantBinary, appBundle
 	capability.assertTest(t, "liveprovider", "^TestLiveZCodeCapability$|^TestLiveCapability(FailureEvidenceIsPrivateAndScreened|MismatchGuidanceDoesNotInventRootCause)$", "./internal/adapters/providercli")
 	if capability.env["MULGAE_LIVE_ZCODE_APP_BUNDLE"] != appBundle {
 		t.Fatalf("ZCode capability received the wrong app bundle: %v", capability.env)
+	}
+}
+
+func assertZCodeExtendedMakeInvocations(t *testing.T, trace, base, wantBinary, appBundle, wantSelector string, failed bool, output []byte) {
+	t.Helper()
+	binary := readMakeGoInvocation(t, trace, "build").argument("-o")
+	workflow := readMakeGoInvocation(t, trace, "zcode-extended-workflow")
+	workflow.assertTest(t, "live_e2e", wantSelector, "./test/e2e")
+	project := workflow.env["MULGAE_E2E_PROJECT_ROOT"]
+	if binary != wantBinary || filepath.Dir(project) != base ||
+		workflow.env["MULGAE_E2E_BINARY"] != binary || workflow.env["MULGAE_E2E_ZCODE_APP_BUNDLE"] != appBundle {
+		t.Fatalf("ZCode extended workflow did not receive its build output, private project and app bundle: %v", workflow.env)
+	}
+	if failed {
+		if info, err := os.Stat(project); err != nil || !info.IsDir() {
+			t.Fatalf("ZCode extended workflow did not preserve its private project: %v", err)
+		}
+		if !strings.Contains(string(output), "[test-zcode-extended] failed; preserved private project: "+project+"\n") {
+			t.Fatalf("ZCode extended workflow failure did not report its private project:\n%s", output)
+		}
 	}
 }
 
@@ -1046,10 +1147,14 @@ if [ -n "$FAKE_STAGE_TRACE" ]; then
 		test)
 			case " $* " in
 				*" -tags=live_e2e live_grok "*) stage=grok-review ;;
-				*" -tags=live_e2e "*) stage=zcode-workflow ;;
+				*" -tags=live_e2e "*)
+					case "$FAKE_STAGE_GATE" in
+						test-zcode-extended) stage=zcode-extended-workflow ;;
+						*) stage=zcode-workflow ;;
+					esac ;;
 				*" -tags=liveprovider "*)
 					case "$FAKE_STAGE_GATE" in
-						test-e2e) stage=zcode-capability ;;
+						test-e2e|test-e2e-system) stage=zcode-capability ;;
 						test-grok) stage=grok-capability ;;
 					esac ;;
 				*" -tags=releasecheck "*) stage=releasecheck ;;
