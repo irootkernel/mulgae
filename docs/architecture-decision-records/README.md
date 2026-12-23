@@ -53,6 +53,14 @@ explain why durable choices were made.
 
 ## Accepted design for planned implementation
 
+- [Runtime slimming, legacy purge, and same-UID trust-boundary realignment](runtime-slimming-and-same-uid-trust-boundary.md)
+  records EPIC-026's clean-break removal of retired review providers, captured-era
+  readers, and 74 superseded schemas; zero-traversal Seatbelt credential
+  protection; decoupling live LLM qualification probes from `mulgae review` into
+  `mulgae heartbeat`; recalibrating same-UID filesystem ceremony and `P0/P1/P2`
+  journaled publication onto single-manifest atomic commits; and proportional
+  port and test-suite slimming while preserving active external CLI, MCP, Gul,
+  and Haepari contracts.
 - [Native review contracts before review completeness and iteration](verified-review-iteration.md)
   records why EPIC-007 groups native binding with verified inspection, and why
   EPIC-008 originally grouped requirements assessment with followup and comparison.

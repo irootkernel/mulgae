@@ -45,6 +45,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-023](#epic-023-live-review-severity-calibration-proportional-supporting-read-bounds-and-requirement-verdict-semantics) | Completed | Calibrate embedded live-review severity thresholds, proportional supporting-read stopping rules, role false-positive bounds, and explicit `met` versus `partially_met` requirement assessment semantics without changing wire schemas or trust boundaries. |
 | [EPIC-024](#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening) | Completed | Eliminate eager 118-schema startup compilation (`DF-034`), add internal `composition` boundary and ambient-state seams for parallel in-process testing, realign unit/integration/E2E tiers onto port fakes without cross-tier duplication, and harden `DF-037` live ZCode E2E evidence preservation and scenario isolation. |
 | [EPIC-025](#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization) | Completed | Split the 32 offline black-box `TestIntegration*` tests out of `test/e2e` into four domain `test/integration/*` packages backed by package-shared `mulgae` and parameterized fake-Grok mutex-guarded once-per-package binaries (`internal/testsupport/binaryfixture`) and bounded intra-package `t.Parallel()` without changing production trust boundaries or `-p 1`. |
+| [EPIC-026](#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment) | Planned | Purge retired review providers (`agy`, `codex`, `cursor`, `kimi`), historical artifact readers, and 74 superseded/captured JSON Schemas; eliminate pre-launch credential-root directory walks and per-review live LLM qualification turns; recalibrate same-UID filesystem/publication storage onto one atomic `manifest.json` commit boundary; slim `internal/ports`; and prune redundant test weight while preserving 100% of active CLI, MCP, Gul cockpit, Haepari coordination, and kernel Seatbelt contracts. |
 
 ## Adopted execution order
 
@@ -191,6 +192,19 @@ the 12x `go vet` matrix, and Master's full `make test` check (after fixing the
 pre-existing `dev` `probe()` timeout livelock in `016a247`), the temporary
 dossier is retired, and Master accepted the completed EPIC-025 result on
 2026-12-22.
+
+Master adopted EPIC-026 (`TASK-132` through `TASK-136`) on 2026-12-23 on top of
+completed EPIC-025 and baseline stabilization commit `6f188b8`. Its five
+sequential Tasks execute a clean-break purge of captured-era packages, retired
+review provider remnants, and 74 superseded JSON Schema pairs (`118 -> 44`
+active schemas), eliminate per-pane recursive credential-root hardlink walks
+(`SYS_GETATTRLISTBULK`) and per-review live LLM qualification turns
+(`QualifyCurrent` isolated to `mulgae heartbeat --authorize-live-request`),
+simplify same-UID filesystem ceremony and `P0/P1/P2` journaled publication onto
+a single atomic `manifest.json` commit boundary, slim `internal/ports` and
+validation layers, and realign test volume proportionally while keeping active
+CLI, MCP, Gul `--output aquarium-json`, Haepari lock attribution, and Darwin
+Seatbelt boundaries intact.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -2104,3 +2118,47 @@ Deferred / out-of-scope items: optional follow-up `F-3`
 triggers it); open [DF-028 and DF-029](../deferred-feedback/README.md); and the
 separate `v0.1.29` release-candidate multi-provider gates (`make test-grok`,
 `make test-mcp-clients`).
+
+## EPIC-026: Runtime slimming, legacy purge, and same-UID trust-boundary realignment
+
+Status: Planned
+
+Depends on: completed EPIC-025 (`19f54c3`) and baseline commit `6f188b8`.
+
+Detailed SOT: [EPIC-026 execution dossier](../todo/EPIC-026-runtime-slimming-legacy-purge-and-trust-boundary-realignment.md)
+
+Design Decision: [Runtime slimming, legacy purge, and same-UID trust-boundary realignment](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md)
+
+Planned Canonical Updates: [security boundaries](../specs/security.md#planned-trust-boundary-realignment-epic-026),
+[public contracts](../specs/contracts.md#planned-legacy-contract-retirement-and-qualification-decoupling-epic-026),
+[architecture overview](../architecture/README.md#planned-internal-slimming-and-structural-realignment-epic-026),
+and [final provider portfolio](../architecture-decision-records/final-provider-portfolio.md#planned-clean-break-retirement-epic-026).
+
+Goal: eliminate pre-dispatch startup bottlenecks (recursive `SYS_GETATTRLISTBULK`
+credential-root walks on every pane spawn and uncached live LLM qualification
+turns before every `mulgae review`), execute a clean-break purge of captured-era
+subsystems, retired review providers (`agy`, `codex`, `cursor`, `kimi`), and 74
+superseded JSON Schema pairs (`118 -> 44` active schemas), recalibrate local
+same-UID filesystem handling and `P0/P1/P2` journaled publication onto standard
+atomic file installation and a single `manifest.json` commit boundary, collapse
+proof-carrying `internal/ports` ceremony, and prune coupled historical/fault-injection
+tests while preserving 100% of active CLI, MCP, Gul cockpit observation, Haepari
+lock attribution, and macOS Seatbelt kernel boundaries (including Grok 2.x
+`6f188b8` runtime support).
+
+| Task | Status | Outcome | Verification |
+|---|---|---|---|
+| TASK-132 | Planned | Delete captured-era packages (`capture`, `compositesupport`, `recovery`, `validation/followup.go`, `gittarget/capture.go`, `builtin/generate_portfolio_contracts.go`, `testsupport/historical`), retired review-provider remnants and lineage scanners (`agy`, `codex`, `cursor`, `kimi`), retired transport ADRs, and 74 superseded/captured schema and example pairs, keeping exact 44 active schemas, `zcode` + `grok` review families, deterministic live-era `failed_run_recovery` wire projection, and the static 14-code `version --json` handshake table. | Double-run `./dev go generate` idempotence over 44 schemas, `jsonschema` + `builtin` validation, Config v5 rejection of retired provider keys, observation handshake parity, zero broken Markdown links/anchors, and `make test-prepare` + affected `-race` suites. |
+| TASK-133 | Planned | Remove `validateLiveRootFileLinksBatch` / `inspectLiveRootDirectoryBulk` credential-root traversal (relying on kernel Seatbelt subpaths/sockets), delete dead `Runner.Converse`, `OwnedPTY`, and `workspace/materializer_darwin.go`, and decouple live LLM `QualifyCurrent` (`probe.json`) from `mulgae review` into `mulgae heartbeat --authorize-live-request` only while keeping fast offline route admission and zero-attempt `qualification_blocks` partial-run behavior. | Real Darwin Seatbelt kernel probes (`EPERM` on `CredentialRoots`, `ControlPlaneRoots`, source/Git writes, `TIOCSTI`, and `B-1` `BashGate` including Grok 2.x agent-host rules), zero `probe.json` turns during `mulgae review`, full synthetic probe on `heartbeat --authorize-live-request`, `make test-prepare`, and owning `-race` suites. |
+| TASK-134 | Planned | Simplify same-UID filesystem TOCTOU ceremony in `internal/adapters/{filesystem,environment}` to canonical path checks, `0700`/`0600` modes, `flock`, and atomic `write-temp -> fsync -> rename`, and replace `PublicationStore` `P0/P1/P2` journals, `final-candidate.json`, and `store/epochs/` with single-pass support writes committed by atomic `manifest.json` installation (plus parent-pin settlement for live `--resume-run` composites). | Concurrent read/write/list/clean `-race` tests across `filesystem`, `publication`, `query`, `runstatus`, and `test/integration/{recovery,cockpit}` proving manifest-presence atomic visibility, inactive partial-dir cleanup, receipt verification, selective-resume parent protection, and `make test-prepare`. |
+| TASK-135 | Planned | Slim `internal/ports` (`15,897 LOC` -> `<= 2,500 LOC`) by removing proof-bit wrappers, disabled atomic counter hooks, and redundant deep-copy getters; streamline `internal/app/validation` to single-pass boundary schema validation with preserved protected-key stripping, source-side evidence verification, and constrained repair; remove `looksLikeImperativeProse` English heuristics in `prompt/compiler.go`; and consolidate oversized application/entrypoint files. | `internal/ports` LOC check (`<= 2,500` non-test LOC), `internal/architecture` dependency/import-isolation guards, protected-key `security_violation` and citation-vs-drift negative controls, CLI/MCP objective bound parity, `make test-prepare`, and owning `-race` suites. |
+| TASK-136 | Planned | Complete proportional test-suite realignment (`~200K LOC` -> `~75K-90K LOC`), reconcile canonical specs/architecture/ADRs/help/README/skill/CHANGELOG to shipped behavior, certify the integrated candidate across deterministic, release, VM-contract, MCP-client, and live `zcode`/`grok` stages, and retire the temporary dossier. | `make test-prepare`, `make test-unit`, `make test-int`, `make test-release`, `-tags readcost`, active tagged `go vet` matrix, `make test-vm-driver-compile`, `make test-vm-contract`, and Master-authorized `make test-herdr`, `make test-e2e`, `make test-grok`, and `make test-mcp-clients`, plus untouched host credentials/`default` `herdr-core` and `git diff --check`. |
+
+### Epic acceptance
+
+- [ ] Every member Task (`TASK-132` through `TASK-136`) has implementation and verification evidence matching its acceptance criteria.
+- [ ] Only `zcode` and `grok` remain as review provider families over `ProviderPacketChannelTerminal`, exactly 44 active JSON Schemas and paired examples remain embedded with double-idempotent `CHECKSUMS.sha256`, and all captured-era packages, retired-provider tombstones, and dead protocol/materializer paths are deleted.
+- [ ] `mulgae review` performs zero pre-launch credential-root directory walks and zero live synthetic LLM qualification turns while preserving offline pre-dispatch route admission, partial peer publication (`qualification_blocks`), and live synthetic probing on `mulgae heartbeat --authorize-live-request`.
+- [ ] `PublicationStore` commits ordinary live (`v6`/`v7`) and selective-resume composite (`v3`/`v4`) runs atomically via `manifest.json` installation under `store.lock` without `P0/P1/P2` journals or `store/epochs/`, preserving receipt verification, parent-pin protection, Gul `--output aquarium-json` (`COC-001`..`COC-009`, `COC-S01`..`COC-S05`) and `version --json` handshake compatibility, and Haepari lock attribution.
+- [ ] Outer macOS Seatbelt boundaries (`__mulgae_paneexec_v1`, `PaneTTY` FD `{0,1,2}` isolation, `TIOCSTI` denial, `CredentialRoots`/`ControlPlaneRoots`, read-only source/Git mounts, `B-1` `BashGate`, Grok 2.x `GROK_AGENT_HOST_SOCKET`/`GROK_AGENT_HOST_RUNTIME_DIR`, and ZCode `prepare-isolated` auth consumption) pass deterministic kernel probes and live `zcode`/`grok` certification.
+- [ ] Durable outcomes are promoted to canonical specs, architecture, and ADRs; `Detailed SOT` is replaced with `Canonical Outcomes`; the temporary dossier and its `docs/todo/README.md` entry are retired in the closeout diff; and Master explicitly accepts `EPIC-026`.

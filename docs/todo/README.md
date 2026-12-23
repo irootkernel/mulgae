@@ -6,12 +6,11 @@ task identity, ordering, dependencies, and status.
 
 ## Future candidates
 
-None currently open. (The former AGY multiple-account candidate was retired with
-the AGY review provider.)
+None currently open.
 
 ## Adopted active dossiers
 
-None currently active.
+- [EPIC-026: Runtime slimming, legacy purge, and same-UID trust-boundary realignment](EPIC-026-runtime-slimming-legacy-purge-and-trust-boundary-realignment.md) (`TASK-132` through `TASK-136`; [roadmap entry](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment))
 
 Execute the Epics and their Tasks in the order owned by the
 [roadmap](../roadmap/README.md#adopted-execution-order). Adoption does not imply

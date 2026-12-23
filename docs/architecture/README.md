@@ -905,3 +905,38 @@ absence or failure cannot revoke valid P2. Independently invalid P2 still fails
 verification. The [specification](../specs/haepari-review-coordination.md) owns
 behavior and the [ADR](../architecture-decision-records/haepari-review-coordination.md)
 owns the decision.
+
+## Planned internal slimming and structural realignment (EPIC-026)
+
+Under the accepted
+[runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md),
+[roadmap EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment),
+and the [EPIC-026 execution dossier](../todo/EPIC-026-runtime-slimming-legacy-purge-and-trust-boundary-realignment.md)
+(`TASK-132` through `TASK-136`), Mulgae's internal package graph is scheduled
+for the following structural simplifications without altering external CLI,
+MCP, Gul observation, or Haepari coordination interfaces:
+
+1. **Retired-era package and dead-transport removal (`TASK-132`, `TASK-133`)**:
+   Remove `internal/app/capture`, `internal/app/compositesupport`,
+   `internal/app/recovery`, `internal/app/validation/followup.go`,
+   `internal/adapters/gittarget/capture.go`,
+   `internal/adapters/process/conversation_darwin.go` (`Runner.Converse`),
+   `internal/adapters/workspace/materializer_darwin.go`,
+   `internal/builtin/generate_portfolio_contracts.go`, and
+   `internal/testsupport/historical`, leaving `zcode` and `grok` on
+   `ProviderPacketChannelTerminal` (`internal/adapters/herdr`) as the sole
+   provider execution path.
+2. **Pre-dispatch startup slimming (`TASK-133`)**: Remove pre-launch
+   `SYS_GETATTRLISTBULK` credential-root directory traversal from
+   `internal/adapters/process/live_boundary_darwin.go` (relying on kernel
+   Seatbelt subpaths/sockets) and decouple live synthetic LLM qualification
+   probes from `reviewrun` into `mulgae heartbeat --authorize-live-request`.
+3. **Single-manifest atomic storage and thin `ports` (`TASK-134`, `TASK-135`)**:
+   Replace `PublicationStore` `P0/P1/P2` journals and `store/epochs/` with
+   single-pass support assembly committed atomically by `manifest.json`
+   installation under `store.lock`, slim `internal/ports` (`15,897 LOC` ->
+   `<= 2,500 LOC`) to plain data types and narrow interfaces without
+   constructor proof bits or atomic counter hooks, and replace multi-pass wire
+   re-validation and `looksLikeImperativeProse` heuristics with single-pass
+   boundary validation. Until `TASK-132` through `TASK-136` land, the sections
+   above remain authoritative for current runtime behavior.

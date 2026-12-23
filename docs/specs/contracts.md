@@ -2773,3 +2773,44 @@ it. A separate same-user observer follows §6.8:
 `TASK-112` measured these reads against a budget of 2% of one core per poll;
 [Cockpit observation read cost](../implementation-tips/README.md#cockpit-observation-read-cost)
 records the results.
+
+## Planned legacy contract retirement and qualification decoupling (EPIC-026)
+
+The accepted
+[runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md)
+and [EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment)
+(`TASK-132` through `TASK-136`) adopt the following planned internal and
+catalog changes while keeping all active external CLI (`command-result.v27`,
+`doctor-result.v9`, `provider-heartbeat-result.v6`, `review-preflight.v14`),
+MCP (`mcp-tool-result.v1` and 10 tools + `mulgae://` resources), Gul
+(`--output aquarium-json` 7 read documents, `mulgae.error/v1`, and `version
+--json` handshake including its static 14-code `errors[]` table), and Haepari
+(`attribution/v1`) contracts intact:
+
+- **44-schema active catalog (`TASK-132`)**: Retire the 74 superseded and
+  captured-era embedded JSON Schema and example pairs (`command-result.v5..v26`,
+  `review-preflight.v3..v13`, `doctor-result.v2..v8`,
+  `provider-heartbeat-result.v1..v5`, `provider-contract-evidence.v2..v3`,
+  `review-artifact.v1..v5`, `run-manifest.v1..v6`,
+  `composite-review-artifact.v1..v2`, `composite-run-manifest.v1..v3`,
+  `composite-support.v1`, `capture-manifest.v1`, `export-manifest.v1`,
+  `publication-receipt.v1`, `run-support-index.v4`, `runtime-run-status.v4`,
+  `run-recovery.v1`, `provider-followup-output.v1`, `repair-request.v1`,
+  `validation-receipt.v1`, and `validation-result.v1`), retaining the 44 active
+  current-era schemas (including both `mulgae-requirements-read.v1` for ordinary
+  live runs and `mulgae-requirements-read.v2` for live selective-resume
+  composites). `failed_run_recovery` remains populated on the wire with its
+  deterministic live-era unavailable state (`available: false`).
+- **Offline pre-review admission and `heartbeat`-only live probes (`TASK-133`)**:
+  `mulgae review` replaces pre-dispatch live synthetic LLM qualification turns
+  (`QualifyCurrent` -> `probe.json`) with fast offline executable, companion
+  package, version, and credential/account readiness checks (retaining
+  zero-attempt `qualification_blocks` and partial peer publication when a family
+  is blocked offline). Live synthetic LLM readiness probing
+  (`current-qualification-fixture-v4`) runs exclusively via `mulgae heartbeat
+  --provider <zcode|grok> --authorize-live-request`.
+- **Single-manifest atomic publication (`TASK-134`)**: Commit ordinary live
+  (`v6`/`v7`) and selective-resume composite (`v3`/`v4`) publications via atomic
+  `manifest.json` installation under `store.lock`, retiring `P0/P1/P2`
+  `publication/journal.json`, `validation/final-candidate.json`, and
+  `.mulgae/store/epochs/` without changing committed run or receipt wire shapes.

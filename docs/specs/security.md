@@ -817,3 +817,36 @@ Observation reads and `version --json` need only `PATH`, from any working
 directory. They need no Haepari state or variable, no provider, and no grant.
 Ambient `AQUARIUM_CONTEXT` is read only by a CLI
 `review` that allocates a run and never reaches a Mulgae child process.
+
+## Planned trust-boundary realignment (EPIC-026)
+
+The accepted
+[runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md)
+and [EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment)
+(`TASK-132` through `TASK-136`) adopt the following planned security boundary
+refinements (not yet active in runtime code until their owning Tasks land):
+
+- **Same-UID local filesystem vs. external Seatbelt/model boundaries
+  (`TASK-133`, `TASK-134`)**: Mulgae treats the operator's same-UID local
+  directories (`PATH`, `~/.local`, `~/.mulgae/home`, `.mulgae/`, and installed
+  provider homes) as trusted same-UID storage managed with canonical path
+  resolution, `0700`/`0600` modes, `flock`, and atomic `write-temp -> fsync ->
+  rename`, retiring userspace pre-launch `SYS_GETATTRLISTBULK` credential-root
+  hardlink crawls (`validateLiveRootFileLinksBatch`) and multi-hop parent-FD
+  reopen loops on Mulgae's own local files.
+- **Unweakened kernel Seatbelt, Git-config, and model-output enforcement**:
+  Outer macOS Seatbelt confinement (`__mulgae_paneexec_v1`, `PaneTTY` FD
+  `{0,1,2}` isolation, `TIOCSTI` denial, read-only source/Git mounts, kernel
+  `CredentialRoots` and `ControlPlaneRoots` subpaths/sockets denials,
+  shell-free workspace/extraction tools, all five `B-1` `BashGate` controls on
+  Git index/commit reviews including Grok 2.x `GROK_AGENT_HOST_SOCKET` and
+  offline pre-unpacked `GROK_AGENT_HOST_RUNTIME_DIR`, and `herdr-zcode`
+  `prepare-isolated` single-use auth consumption), closed data-only Git
+  configuration allowlisting, closed Mulgae-owned field stripping, source-side
+  evidence verification, secret redaction, and `COC-S01`..`COC-S05`
+  context-ref isolation remain mandatory.
+- **Clean-break removal of `OwnedPTY` and historical capture/recovery readers
+  (`TASK-132`, `TASK-133`)**: AGY-only `OwnedPTY` Seatbelt clauses and historical
+  captured-source, composite-support v1, and failed-run recovery readers are
+  scheduled for removal so `PaneTTY`-only managed terminal execution is the sole
+  provider launch boundary.
