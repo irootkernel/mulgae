@@ -22,23 +22,13 @@ import (
 )
 
 type CoordinationIntentStore struct {
-	mu         sync.Mutex
-	operations secureWriterOperations
+	mu sync.Mutex
 }
 
 var _ ports.ReviewCoordinationIntentStore = (*CoordinationIntentStore)(nil)
 
 func NewCoordinationIntentStore() *CoordinationIntentStore {
-	return &CoordinationIntentStore{
-		operations: defaultSecureWriterOperations(),
-	}
-}
-
-func (store *CoordinationIntentStore) operationSet() secureWriterOperations {
-	if store == nil {
-		return defaultSecureWriterOperations()
-	}
-	return store.operations.withDefaults()
+	return &CoordinationIntentStore{}
 }
 
 func (store *CoordinationIntentStore) LoadIntent(
@@ -67,7 +57,7 @@ func (store *CoordinationIntentStore) LoadIntent(
 	}
 
 	components := []string{"diagnostics", sessionID.String(), runID.String()}
-	dirFD, err := walkPrivateDirectoryWithOperations(root, components, false, store.operationSet())
+	dirFD, err := walkPrivateDirectory(root, components, false)
 	if err != nil {
 		return ports.ReviewLockRecord{}, false, fmt.Errorf("coordination intent load: open diagnostic directory: %w", err)
 	}
@@ -265,62 +255,14 @@ func (store *CoordinationIntentStore) installExclusiveIntentFile(
 	runID domain.RunID,
 	data []byte,
 ) error {
-	operations := store.operationSet()
 	components := []string{"diagnostics", sessionID.String(), runID.String()}
-	dirFD, err := walkPrivateDirectoryWithOperations(root, components, false, operations)
+	dirFD, err := walkPrivateDirectory(root, components, false)
 	if err != nil {
 		return err
 	}
 	defer closeFD(dirFD)
-
-	dirIdentity, err := privateDirectoryIdentityForFD(dirFD)
-	if err != nil {
-		return err
-	}
-	tempFD, tempName, err := createPrivateTempFile(operations, dirFD)
-	if err != nil {
-		return err
-	}
-	cleanup := func(cause error) error {
-		return errors.Join(cause, purgeTemporaryFile(operations, dirFD, &tempFD, &tempName))
-	}
-	if err := writeAllWith(tempFD, data, operations.write); err != nil {
-		return cleanup(fmt.Errorf("write temporary intent file: %w", err))
-	}
-	if err := operations.fsync(tempFD); err != nil {
-		return cleanup(fmt.Errorf("sync temporary intent file: %w", err))
-	}
-	tempIdentity, err := secureFileIdentityForFD(tempFD)
-	if err != nil {
-		return cleanup(fmt.Errorf("identify temporary intent file: %w", err))
-	}
-	if err := revalidatePrivateDirectory(root, components, dirIdentity, operations); err != nil {
-		return cleanup(fmt.Errorf("diagnostic directory changed before intent install: %w", err))
-	}
-	if err := validateSecureFileAt(dirFD, tempName, tempIdentity); err != nil {
-		return cleanup(fmt.Errorf("temporary intent file changed before install: %w", err))
-	}
-	if err := operations.renameatxNp(dirFD, tempName, dirFD, artifactwire.HaepariLockIntentFilename, unix.RENAME_EXCL); err != nil {
-		return cleanup(fmt.Errorf("exclusive install intent file: %w", err))
-	}
-	tempName = ""
-	sum := sha256.Sum256(data)
-	if err := verifyInstalledFileAt(dirFD, artifactwire.HaepariLockIntentFilename, tempIdentity, sum[:], int64(len(data))); err != nil {
-		_ = removeInstalledFile(operations, dirFD, artifactwire.HaepariLockIntentFilename, tempIdentity)
-		_ = purgeTemporaryFile(operations, dirFD, &tempFD, &tempName)
-		return fmt.Errorf("verify installed intent file: %w", err)
-	}
-	if err := operations.close(tempFD); err != nil {
-		return fmt.Errorf("close temporary intent file: %w", err)
-	}
-	tempFD = -1
-	if err := revalidatePrivateDirectory(root, components, dirIdentity, operations); err != nil {
-		return fmt.Errorf("diagnostic directory changed after intent install: %w", err)
-	}
-	if err := operations.fsync(dirFD); err != nil {
-		return fmt.Errorf("sync diagnostic directory after intent install: %w", err)
-	}
-	return nil
+	_, err = atomicWritePrivateFile(dirFD, artifactwire.HaepariLockIntentFilename, data, false)
+	return err
 }
 
 func (store *CoordinationIntentStore) replaceExistingIntentFile(
@@ -329,18 +271,12 @@ func (store *CoordinationIntentStore) replaceExistingIntentFile(
 	runID domain.RunID,
 	data []byte,
 ) error {
-	operations := store.operationSet()
 	components := []string{"diagnostics", sessionID.String(), runID.String()}
-	dirFD, err := walkPrivateDirectoryWithOperations(root, components, false, operations)
+	dirFD, err := walkPrivateDirectory(root, components, false)
 	if err != nil {
 		return err
 	}
 	defer closeFD(dirFD)
-
-	dirIdentity, err := privateDirectoryIdentityForFD(dirFD)
-	if err != nil {
-		return err
-	}
 	var existingStat unix.Stat_t
 	if err := unix.Fstatat(dirFD, artifactwire.HaepariLockIntentFilename, &existingStat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return fmt.Errorf("stat existing intent file: %w", err)
@@ -349,58 +285,8 @@ func (store *CoordinationIntentStore) replaceExistingIntentFile(
 	if err := validateSecureFileAt(dirFD, artifactwire.HaepariLockIntentFilename, existingIdentity); err != nil {
 		return fmt.Errorf("validate existing intent file: %w", err)
 	}
-
-	tempFD, tempName, err := createPrivateTempFile(operations, dirFD)
-	if err != nil {
-		return err
-	}
-	cleanup := func(cause error) error {
-		return errors.Join(cause, purgeTemporaryFile(operations, dirFD, &tempFD, &tempName))
-	}
-	if err := writeAllWith(tempFD, data, operations.write); err != nil {
-		return cleanup(fmt.Errorf("write replacement intent file: %w", err))
-	}
-	if err := operations.fsync(tempFD); err != nil {
-		return cleanup(fmt.Errorf("sync replacement intent file: %w", err))
-	}
-	tempIdentity, err := secureFileIdentityForFD(tempFD)
-	if err != nil {
-		return cleanup(fmt.Errorf("identify replacement intent file: %w", err))
-	}
-	if err := revalidatePrivateDirectory(root, components, dirIdentity, operations); err != nil {
-		return cleanup(fmt.Errorf("diagnostic directory changed before intent swap: %w", err))
-	}
-	if err := validateSecureFileAt(dirFD, tempName, tempIdentity); err != nil {
-		return cleanup(fmt.Errorf("replacement intent file changed before swap: %w", err))
-	}
-	if err := validateSecureFileAt(dirFD, artifactwire.HaepariLockIntentFilename, existingIdentity); err != nil {
-		return cleanup(fmt.Errorf("existing intent file changed before swap: %w", err))
-	}
-	if err := operations.renameatxNp(dirFD, tempName, dirFD, artifactwire.HaepariLockIntentFilename, unix.RENAME_SWAP); err != nil {
-		return cleanup(fmt.Errorf("swap intent file: %w", err))
-	}
-	sum := sha256.Sum256(data)
-	if err := verifyInstalledFileAt(dirFD, artifactwire.HaepariLockIntentFilename, tempIdentity, sum[:], int64(len(data))); err != nil {
-		return cleanup(fmt.Errorf("verify swapped intent file: %w", err))
-	}
-	if err := validateSecureFileAt(dirFD, tempName, existingIdentity); err != nil {
-		return cleanup(fmt.Errorf("verify displaced intent file before unlink: %w", err))
-	}
-	if err := operations.unlinkat(dirFD, tempName, 0); err != nil {
-		return cleanup(fmt.Errorf("unlink displaced intent file: %w", err))
-	}
-	tempName = ""
-	if err := operations.close(tempFD); err != nil {
-		return fmt.Errorf("close replacement intent file: %w", err)
-	}
-	tempFD = -1
-	if err := revalidatePrivateDirectory(root, components, dirIdentity, operations); err != nil {
-		return fmt.Errorf("diagnostic directory changed after intent swap: %w", err)
-	}
-	if err := operations.fsync(dirFD); err != nil {
-		return fmt.Errorf("sync diagnostic directory after intent swap: %w", err)
-	}
-	return nil
+	_, err = atomicWritePrivateFile(dirFD, artifactwire.HaepariLockIntentFilename, data, true)
+	return err
 }
 
 func encodeCoordinationIntentWire(record ports.ReviewLockRecord) ([]byte, error) {

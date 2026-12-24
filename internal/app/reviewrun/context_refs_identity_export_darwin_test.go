@@ -343,7 +343,7 @@ func TestIntegrationContextRefsIdentityOrdinary(t *testing.T) {
 		{"manifest digest (item 1)", identityDigest(manifestWithout), identityDigest(manifestWith)},
 	})
 	prefix := without.SessionID.String() + "/" + without.RunID.String() + "/"
-	want := []string{"diagnostics/" + prefix + "status.json", prefix + "manifest.json", prefix + "publication/journal.json", prefix + "status.json", "store/epochs/epoch_00000000000000000001.json"}
+	want := []string{"diagnostics/" + prefix + "status.json", prefix + "manifest.json"}
 	if !slices.Equal(differing, want) {
 		t.Fatalf("files that differ with refs: %v, want %v", differing, want)
 	}
@@ -552,7 +552,7 @@ func TestIntegrationContextRefsIdentityResume(t *testing.T) {
 		{"composite candidate digest (items 3, 4, 5)", validated(plain.child), validated(own.child)},
 		{"composite manifest digest (item 1)", identityDigest(identityRunFile(t, plain.child, "manifest.json")), identityDigest(identityRunFile(t, own.child, "manifest.json"))},
 	})
-	want := []string{"diagnostics/" + child + "status.json", child + "manifest.json", child + "publication/journal.json", child + "status.json", "store/epochs/epoch_00000000000000000002.json"}
+	want := []string{"diagnostics/" + child + "status.json", child + "manifest.json"}
 	if !slices.Equal(differing, want) {
 		t.Fatalf("files that differ with the resume's refs: %v, want %v", differing, want)
 	}
@@ -592,10 +592,9 @@ func TestIntegrationContextRefsIdentityResume(t *testing.T) {
 		{"parent receipt (items 2, 7a)", plain.preflight.ParentReceipt.String(), inherited.preflight.ParentReceipt.String()},
 		{"composite candidate digest (items 3, 4, 5)", validated(plain.child), validated(inherited.child)},
 	})
-	want = []string{"diagnostics/" + parent + "status.json", parent + "manifest.json", parent + "publication/journal.json", parent + "status.json",
-		child + "manifest.json", child + "publication/journal.json", child + "review_019f5a09-5ee1-7001-8001-000000000001.json", child + "status.json",
-		child + "support/index.json", child + "support/origins/logic.json", child + "support/selective-recovery.json", child + "validation/final-candidate.json",
-		"store/epochs/epoch_00000000000000000001.json", "store/epochs/epoch_00000000000000000002.json"}
+	want = []string{"diagnostics/" + parent + "status.json", parent + "manifest.json",
+		child + "manifest.json", child + "review_019f5a09-5ee1-7001-8001-000000000001.json",
+		child + "support/index.json", child + "support/origins/logic.json", child + "support/selective-recovery.json"}
 	if !slices.Equal(differing, want) {
 		t.Fatalf("files that differ with the parent's refs: %v, want %v", differing, want)
 	}

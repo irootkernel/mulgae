@@ -37,13 +37,14 @@ func TestIntegrationContextRefsCompositeWriter(t *testing.T) {
 			}
 			ctx, run := t.Context(), fixture.child
 			if adopted {
-				pin, _, _ := fixture.prepare(t)
-				fixture.writeJournal(t, domain.JournalContentValidated)
-				if _, err := fixture.publisher.Recover(ctx, run); err != nil {
-					t.Fatalf("%s: adopt interrupted composite: %v", name, err)
-				}
-				if err := pin.Settle(ctx); err != nil {
+				pin, _, prepared := fixture.prepare(t)
+				installCompositeFixtureEpoch(t, fixture, prepared)
+				if err := pin.Close(); err != nil {
 					t.Fatal(err)
+				}
+				_, restartedPublisher, _ := fixture.restart(t)
+				if _, err := restartedPublisher.Recover(ctx, run); err != nil {
+					t.Fatalf("%s: adopt interrupted composite: %v", name, err)
 				}
 			} else {
 				pin := fixture.preparePin(t)

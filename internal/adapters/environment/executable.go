@@ -210,6 +210,7 @@ func executableVersionToken(text string, pattern *regexp.Regexp) string {
 	}
 	return version
 }
+
 func executableVersionTokenCharacter(character byte) bool {
 	return character >= '0' && character <= '9' ||
 		character >= 'a' && character <= 'z' ||
@@ -254,9 +255,8 @@ type executableDescriptor interface {
 }
 
 type darwinExecutableDescriptor struct {
-	file     *os.File
-	parentFD int
-	name     string
+	file *os.File
+	path string
 }
 
 func (descriptor *darwinExecutableDescriptor) Read(buffer []byte) (int, error) {
@@ -264,12 +264,7 @@ func (descriptor *darwinExecutableDescriptor) Read(buffer []byte) (int, error) {
 }
 
 func (descriptor *darwinExecutableDescriptor) Close() error {
-	fileErr := descriptor.file.Close()
-	parentErr := unix.Close(descriptor.parentFD)
-	if fileErr != nil {
-		return fileErr
-	}
-	return parentErr
+	return descriptor.file.Close()
 }
 
 func (descriptor *darwinExecutableDescriptor) Stat() (executableSnapshot, error) {
@@ -281,28 +276,19 @@ func (descriptor *darwinExecutableDescriptor) Stat() (executableSnapshot, error)
 }
 
 func (descriptor *darwinExecutableDescriptor) EffectiveExecutable(expected executableSnapshot) (bool, error) {
-	before, err := executableSnapshotAt(descriptor.parentFD, descriptor.name)
-	if err != nil {
+	var before unix.Stat_t
+	if err := unix.Lstat(descriptor.path, &before); err != nil {
 		return false, observedExecutableFailure(err, "executable target check failed")
 	}
-	if !before.sameFile(expected) {
+	if before.Mode&unix.S_IFMT != unix.S_IFREG || !snapshotFromStat(before).sameFile(expected) {
 		return false, fmt.Errorf("%w: executable target changed", ports.ErrProviderSpawnEnvironmentDrift)
 	}
-
 	accessErr := unix.Faccessat(
-		descriptor.parentFD,
-		descriptor.name,
+		unix.AT_FDCWD,
+		descriptor.path,
 		unix.X_OK,
 		unix.AT_EACCESS|unix.AT_SYMLINK_NOFOLLOW,
 	)
-
-	after, err := executableSnapshotAt(descriptor.parentFD, descriptor.name)
-	if err != nil {
-		return false, observedExecutableFailure(err, "executable target check failed")
-	}
-	if !after.sameFile(expected) {
-		return false, fmt.Errorf("%w: executable target changed", ports.ErrProviderSpawnEnvironmentDrift)
-	}
 	if accessErr == nil {
 		return true, nil
 	}
@@ -313,83 +299,43 @@ func (descriptor *darwinExecutableDescriptor) EffectiveExecutable(expected execu
 }
 
 func openCanonicalExecutable(path string) (executableDescriptor, error) {
-	return openCanonicalExecutableWith(path, nil, true)
-}
-
-func openCanonicalExecutableWith(path string, openLeaf executableLeafOpener, allowUnavailable bool) (executableDescriptor, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
 		return nil, errors.New("not a canonical absolute executable path")
 	}
-	parentPath := filepath.Dir(path)
-	parentFD, err := openCanonicalDirectory(parentPath)
-	if err != nil {
+	if _, err := canonicalDirectoryIdentity(filepath.Dir(path)); err != nil {
 		return nil, err
-	}
-	name := filepath.Base(path)
-	expected, err := executableSnapshotAt(parentFD, name)
-	if err != nil {
-		if allowUnavailable && errors.Is(err, unix.ENOENT) {
-			parent, statErr := directoryFDSnapshot(parentFD)
-			if statErr != nil {
-				err = identitySecurity("executable parent directory is unsafe")
-			} else if verifyErr := verifyExecutableParent(parentPath, parent); verifyErr != nil {
-				err = verifyErr
-			} else {
-				err = errExecutableLeafAbsent
-			}
-		}
-		_ = unix.Close(parentFD)
-		return nil, err
-	}
-	fileFD, openErr := openLeaf.open(parentFD, name)
-	if allowUnavailable && (errors.Is(openErr, unix.EACCES) || errors.Is(openErr, unix.EPERM)) {
-		_ = unix.Close(parentFD)
-		return nil, openErr
-	}
-	fileFD, err = verifyObservedExecutableFD(fileFD, openErr, expected)
-	if err != nil {
-		_ = unix.Close(parentFD)
-		return nil, err
-	}
-	return &darwinExecutableDescriptor{
-		file:     os.NewFile(uintptr(fileFD), path),
-		parentFD: parentFD,
-		name:     name,
-	}, nil
-}
-
-type executableLeafOpener func(parentFD int, name string) (int, error)
-
-func (opener executableLeafOpener) open(parentFD int, name string) (int, error) {
-	if opener != nil {
-		return opener(parentFD, name)
-	}
-	return openExecutableAt(parentFD, name)
-}
-
-func (opener executableLeafOpener) openObserved(parentFD int, name string, expected executableSnapshot) (int, error) {
-	fileFD, err := opener.open(parentFD, name)
-	return verifyObservedExecutableFD(fileFD, err, expected)
-}
-
-func openExecutableAt(parentFD int, name string) (int, error) {
-	return unix.Openat(parentFD, name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-}
-
-func verifyObservedExecutableFD(fileFD int, err error, expected executableSnapshot) (int, error) {
-	if err != nil {
-		return -1, observedExecutableFailure(err, "observed executable open failed")
 	}
 	var stat unix.Stat_t
-	if err := unix.Fstat(fileFD, &stat); err != nil {
-		_ = unix.Close(fileFD)
-		return -1, errors.New("observed executable stat failed")
+	if err := unix.Lstat(path, &stat); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return nil, errExecutableLeafAbsent
+		}
+		return nil, err
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || !expected.stableSince(snapshotFromStat(stat)) {
-		_ = unix.Close(fileFD)
-		return -1, fmt.Errorf("%w: observed executable changed", ports.ErrProviderSpawnEnvironmentDrift)
+	expected := snapshotFromStat(stat)
+	if !expected.isRegular() {
+		return nil, errNonRegularExecutable
 	}
-	return fileFD, nil
+	fileFD, openErr := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(openErr, unix.EACCES) || errors.Is(openErr, unix.EPERM) {
+		return nil, openErr
+	}
+	if openErr != nil {
+		return nil, observedExecutableFailure(openErr, "observed executable open failed")
+	}
+	var openedStat unix.Stat_t
+	if err := unix.Fstat(fileFD, &openedStat); err != nil {
+		_ = unix.Close(fileFD)
+		return nil, errors.New("observed executable stat failed")
+	}
+	if openedStat.Mode&unix.S_IFMT != unix.S_IFREG || !expected.stableSince(snapshotFromStat(openedStat)) {
+		_ = unix.Close(fileFD)
+		return nil, fmt.Errorf("%w: observed executable changed", ports.ErrProviderSpawnEnvironmentDrift)
+	}
+	return &darwinExecutableDescriptor{
+		file: os.NewFile(uintptr(fileFD), path),
+		path: path,
+	}, nil
 }
 
 // Once a file has been observed, these errors establish that the expected
@@ -397,44 +343,12 @@ func verifyObservedExecutableFD(fileFD int, err error, expected executableSnapsh
 func observedExecutableFailure(err error, message string) error {
 	if errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) ||
 		errors.Is(err, errUnsafeDirectoryComponent) || errors.Is(err, errNonRegularExecutable) ||
+		errors.Is(err, errExecutableLeafAbsent) ||
 		errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) ||
 		errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.ELOOP) {
 		return fmt.Errorf("%w: %s", ports.ErrProviderSpawnEnvironmentDrift, message)
 	}
 	return errors.New(message)
-}
-
-func openCanonicalDirectoryComponent(parentFD int, component string) (int, error) {
-	fd, err := unix.Openat(parentFD, component, unix.O_EVTONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err == nil {
-		return fd, nil
-	}
-	if errors.Is(err, unix.ELOOP) {
-		return -1, errUnsafeDirectoryComponent
-	}
-	if !errors.Is(err, unix.ENOTDIR) {
-		return -1, err
-	}
-	var entry unix.Stat_t
-	if statErr := unix.Fstatat(parentFD, component, &entry, unix.AT_SYMLINK_NOFOLLOW); statErr != nil {
-		return -1, errUnsafeDirectoryComponent
-	}
-	if entry.Mode&unix.S_IFMT == unix.S_IFLNK || entry.Mode&unix.S_IFMT == unix.S_IFDIR {
-		return -1, errUnsafeDirectoryComponent
-	}
-	return -1, err
-}
-
-func executableSnapshotAt(parentFD int, name string) (executableSnapshot, error) {
-	var stat unix.Stat_t
-	if err := unix.Fstatat(parentFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return executableSnapshot{}, err
-	}
-	snapshot := snapshotFromStat(stat)
-	if !snapshot.isRegular() {
-		return executableSnapshot{}, errNonRegularExecutable
-	}
-	return snapshot, nil
 }
 
 func snapshotFromStat(stat unix.Stat_t) executableSnapshot {
@@ -593,34 +507,17 @@ func (inspector *Inspector) ObserveExecutableIdentity(ctx context.Context, name 
 	if err := observationContext(ctx, "executable observation"); err != nil {
 		return ports.ExecutableObservation{}, err
 	}
-	reopened, err := inspector.executable(resolved)
-	if err != nil || reopened == nil {
-		return ports.ExecutableObservation{}, identitySecurity("executable identity changed during hash")
-	}
-	defer func() { _ = reopened.Close() }()
-	reopenedSnapshot, err := reopened.Stat()
-	if err != nil || !after.stableSince(reopenedSnapshot) {
-		return ports.ExecutableObservation{}, identitySecurity("executable identity changed during hash")
-	}
-	if err := observationContext(ctx, "executable observation"); err != nil {
-		return ports.ExecutableObservation{}, err
-	}
-	version := ""
-	observation, err := ports.NewExecutableObservation(name, true, resolved, version, "sha256:"+hex.EncodeToString(hash.Sum(nil)))
-	if err != nil {
-		return ports.ExecutableObservation{}, errors.New("executable observation failed")
-	}
-	return observation, nil
+	return ports.NewExecutableObservation(name, true, resolved, "", "sha256:"+hex.EncodeToString(hash.Sum(nil)))
 }
 
-// ObserveReadableFileIdentity descriptor-opens and hashes one exact canonical
-// absolute regular file without imposing executable or version semantics.
+// ObserveReadableFileIdentity opens and hashes one exact canonical absolute
+// regular file without imposing executable or version semantics.
 func (inspector *Inspector) ObserveReadableFileIdentity(ctx context.Context, name string) (ports.FileIdentityObservation, error) {
 	return observeReadableFileIdentity(ctx, name)
 }
 
-// ObserveNativeHomeIdentity captures one descriptor-bound native-home
-// identity without consulting ambient HOME state.
+// ObserveNativeHomeIdentity captures one native-home identity without
+// consulting ambient HOME state.
 func (inspector *Inspector) ObserveNativeHomeIdentity(ctx context.Context, path string) (ports.NativeHomeLaunchAuthority, error) {
 	return observeNativeHomeIdentity(ctx, path)
 }
@@ -636,8 +533,7 @@ func observeReadableFileIdentity(ctx context.Context, name string) (ports.FileId
 	if !filepath.IsAbs(name) || filepath.Clean(name) != name {
 		return ports.FileIdentityObservation{}, identitySecurity("readable file path is not canonical absolute")
 	}
-	parentIdentity, err := canonicalDirectoryIdentity(filepath.Dir(name))
-	if err != nil {
+	if _, err := canonicalDirectoryIdentity(filepath.Dir(name)); err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
 			return absent, nil
 		}
@@ -645,7 +541,7 @@ func observeReadableFileIdentity(ctx context.Context, name string) (ports.FileId
 	}
 	file, err := openCanonicalExecutable(name)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
+		if errors.Is(err, errExecutableLeafAbsent) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
 			return absent, nil
 		}
 		if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
@@ -665,19 +561,6 @@ func observeReadableFileIdentity(ctx context.Context, name string) (ports.FileId
 	after, err := file.Stat()
 	if err != nil || !before.stableSince(after) {
 		return ports.FileIdentityObservation{}, identitySecurity("readable file identity changed during hash")
-	}
-	reopened, err := openCanonicalExecutable(name)
-	if err != nil {
-		return ports.FileIdentityObservation{}, identitySecurity("readable file identity changed during hash")
-	}
-	reopenedSnapshot, statErr := reopened.Stat()
-	_ = reopened.Close()
-	if statErr != nil || !after.stableSince(reopenedSnapshot) {
-		return ports.FileIdentityObservation{}, identitySecurity("readable file identity changed during hash")
-	}
-	parentAfter, err := canonicalDirectoryIdentity(filepath.Dir(name))
-	if err != nil || !parentIdentity.stableSince(parentAfter) {
-		return ports.FileIdentityObservation{}, identitySecurity("readable file parent directory changed")
 	}
 	if err := observationContext(ctx, "readable file observation"); err != nil {
 		return ports.FileIdentityObservation{}, err
@@ -710,10 +593,8 @@ func (inspector *Inspector) ObserveExecutable(ctx context.Context, name string) 
 	)
 }
 
-// SpawnVerifier descriptor-opens and hashes current provider launch identities.
-type SpawnVerifier struct {
-	openLeaf executableLeafOpener
-}
+// SpawnVerifier opens and hashes current provider launch identities.
+type SpawnVerifier struct{}
 
 // NewSpawnVerifier returns the production provider spawn verifier.
 func NewSpawnVerifier() providercli.SpawnVerifier { return SpawnVerifier{} }
@@ -737,15 +618,9 @@ func (verifier SpawnVerifier) verifyIdentity(ctx context.Context, path, expected
 	if err := observationContext(ctx, "provider spawn verification"); err != nil {
 		return err
 	}
-	file, err := openCanonicalExecutableWith(path, verifier.openLeaf, false)
+	file, err := openCanonicalExecutable(path)
 	if err != nil {
-		if errors.Is(err, ports.ErrProviderSpawnEnvironmentDrift) {
-			return err
-		}
-		if errors.Is(err, errNonRegularExecutable) {
-			return observedExecutableFailure(err, "descriptor target is not a regular file")
-		}
-		return errors.New("descriptor open failed")
+		return observedExecutableFailure(err, "descriptor open failed")
 	}
 	defer func() { _ = file.Close() }()
 	before, err := file.Stat()
@@ -769,18 +644,6 @@ func (verifier SpawnVerifier) verifyIdentity(ctx context.Context, path, expected
 	}
 	if !before.stableSince(after) {
 		return fmt.Errorf("%w: descriptor changed during hash", ports.ErrProviderSpawnEnvironmentDrift)
-	}
-	reopened, err := openCanonicalExecutableWith(path, verifier.openLeaf, false)
-	if err != nil {
-		return observedExecutableFailure(err, "descriptor reopen failed")
-	}
-	reopenedSnapshot, statErr := reopened.Stat()
-	_ = reopened.Close()
-	if statErr != nil {
-		return errors.New("descriptor stat failed after reopen")
-	}
-	if !after.stableSince(reopenedSnapshot) {
-		return fmt.Errorf("%w: descriptor changed on reopen", ports.ErrProviderSpawnEnvironmentDrift)
 	}
 	if "sha256:"+hex.EncodeToString(hash.Sum(nil)) != expectedHash {
 		return fmt.Errorf("%w: descriptor hash mismatch", ports.ErrProviderSpawnEnvironmentDrift)

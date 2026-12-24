@@ -42,7 +42,6 @@ type DiagnosticStore struct {
 	closedEvent          bool
 	terminalStatus       bool
 	installed            bool
-	operations           diagnosticStoreOperations
 	diagnosticSummary    ports.RuntimeDiagnosticSummary
 	hasDiagnosticSummary bool
 }
@@ -59,14 +58,6 @@ const (
 type diagnosticFileIdentity struct {
 	device uint64
 	inode  uint64
-}
-
-type diagnosticStoreOperations struct {
-	write              func(int, []byte) (int, error)
-	fsync              func(int) error
-	ftruncate          func(int, int64) error
-	close              func(int) error
-	afterStatusInstall func()
 }
 
 var _ ports.RuntimeDiagnosticSink = (*DiagnosticStore)(nil)
@@ -148,14 +139,12 @@ type runtimeDiagnosticRunStatusWire struct {
 	DiagnosticOnly       bool                          `json:"diagnostic_only"`
 	PublicationAuthority bool                          `json:"publication_authority"`
 	DiagnosticSummary    *runtimeDiagnosticSummaryWire `json:"diagnostic_summary,omitempty"`
-	// The v5 admission members. They are raw so a reader can tell an absent
-	// member from null; v5 requires all six and earlier versions carry none.
-	ContextRefs json.RawMessage `json:"context_refs,omitempty"`
-	ParentRunID json.RawMessage `json:"parent_run_id,omitempty"`
-	Scope       json.RawMessage `json:"scope,omitempty"`
-	BaseOID     json.RawMessage `json:"base_oid,omitempty"`
-	HeadOID     json.RawMessage `json:"head_oid,omitempty"`
-	HeadState   json.RawMessage `json:"head_state,omitempty"`
+	ContextRefs          json.RawMessage               `json:"context_refs,omitempty"`
+	ParentRunID          json.RawMessage               `json:"parent_run_id,omitempty"`
+	Scope                json.RawMessage               `json:"scope,omitempty"`
+	BaseOID              json.RawMessage               `json:"base_oid,omitempty"`
+	HeadOID              json.RawMessage               `json:"head_oid,omitempty"`
+	HeadState            json.RawMessage               `json:"head_state,omitempty"`
 }
 
 type runtimeDiagnosticSummaryWire struct {
@@ -174,10 +163,6 @@ func acceptedDiagnosticRunStatusSchema(version string) bool {
 	return version == ports.RuntimeDiagnosticRunStatusSchema || version == ports.RuntimeDiagnosticRunStatusSchemaV4 || version == "mulgae-runtime-run-status.v3" || version == "mulgae-runtime-run-status.v2"
 }
 
-// decodeRunStatusAdmission reads the admission members of one decoded run
-// status for every reader. v5 requires all six members; v2 through v4 carry
-// none and read as the unknown admission. A stored ref is read by grammar
-// only, so a ref that today's redaction would alter stays readable.
 func decodeRunStatusAdmission(wire runtimeDiagnosticRunStatusWire) (ports.RuntimeDiagnosticAdmission, error) {
 	members := []json.RawMessage{wire.ContextRefs, wire.ParentRunID, wire.Scope, wire.BaseOID, wire.HeadOID, wire.HeadState}
 	if wire.SchemaVersion != ports.RuntimeDiagnosticRunStatusSchema {
@@ -241,7 +226,6 @@ func optionalStatusString(raw json.RawMessage) (*string, error) {
 	return &value, nil
 }
 
-// encodeRunStatusAdmission writes the six v5 admission members.
 func encodeRunStatusAdmission(wire *runtimeDiagnosticRunStatusWire, admission ports.RuntimeDiagnosticAdmission) error {
 	optional := func(value *string) any {
 		if value == nil {
@@ -338,8 +322,6 @@ func encodeRuntimeDiagnosticRunStatusAtSequence(status ports.RuntimeDiagnosticRu
 	return encodeRuntimeDiagnosticRunStatusAt(status, status.Admission(), lastSequence, status.DroppedEvents())
 }
 
-// encodeRuntimeDiagnosticRunStatusAt writes status with admission, the
-// admission the store opened the run with.
 func encodeRuntimeDiagnosticRunStatusAt(status ports.RuntimeDiagnosticRunStatus, admission ports.RuntimeDiagnosticAdmission, lastSequence, droppedEvents uint64) ([]byte, error) {
 	total, completed, failed := status.RolePathCounts()
 	completedAt, hasCompletedAt := status.CompletedAt()
@@ -462,6 +444,7 @@ func diagnosticRawWire(result ports.RuntimeDiagnosticRawResult) *runtimeDiagnost
 	}
 	return wire
 }
+
 func marshalDiagnosticStatus(value any) ([]byte, error) {
 	encoded, err := json.Marshal(value)
 	if err != nil {

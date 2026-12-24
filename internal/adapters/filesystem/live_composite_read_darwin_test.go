@@ -23,10 +23,9 @@ import (
 
 func TestIntegrationLiveCompositeBinaryObservationsAndCanonicalFindings(t *testing.T) {
 	fixture := newLiveCompositeStoreFixture(t)
-	pin, _, _ := fixture.prepare(t)
-	fixture.writeJournal(t, domain.JournalContentValidated)
+	pin := fixture.preparePin(t)
 	ctx, run := t.Context(), fixture.child
-	result, err := fixture.publisher.Recover(ctx, run)
+	result, err := fixture.publisher.PublishLiveCompositeObserved(ctx, run.Root(), fixture.candidate, nil)
 	if err != nil || result.Decision().Authority() != domain.PublicationAuthorityP2 {
 		t.Fatalf("commit child: %v", err)
 	}

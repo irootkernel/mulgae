@@ -18,7 +18,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/clean"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
-	"golang.org/x/sys/unix"
+	"github.com/irootkernel/mulgae/internal/testsupport/livefixture"
 )
 
 type cleanupTestClock struct{ now time.Time }
@@ -117,8 +117,8 @@ func TestCleanupStoreRetainsMalformedSelfHashedComposite(t *testing.T) {
 	store := newCleanupStoreForTest(t, root)
 	session := "s_019f596a-cf80-7c67-b265-f37053d51ccf"
 	child := "r_019f596a-cfe4-7c9c-b82e-7149158243bb"
-	paths := writeCleanupP2Fixture(t, root.String(), session, "r_019f596a-cfe4-7c9c-b82e-7149158243ba", child, "completed", cleanupP2CompletedAt)
-	if err := os.WriteFile(filepath.Join(root.String(), paths.edge), []byte(`{"schema_version":"tampered"}`), 0600); err != nil {
+	_ = writeCleanupP2Fixture(t, root.String(), session, "r_019f596a-cfe4-7c9c-b82e-7149158243ba", child, "completed", cleanupP2CompletedAt)
+	if err := os.WriteFile(filepath.Join(root.String(), session, child, "manifest.json"), []byte(`{"schema_version":"tampered"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := store.Snapshot(context.Background())
@@ -481,122 +481,6 @@ func cleanupPlanForTest(t *testing.T) clean.CleanPlan {
 	return plan
 }
 
-func TestCleanupStoreExistingImmutableRetrySyncsAndVerifiesNamespace(t *testing.T) {
-	root, err := ports.NewAnchoredRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := newCleanupStoreForTest(t, root)
-	relative := "store/clean/plans/retry.json"
-	data := []byte(`{"receipt":"same"}`)
-	if err := store.writeImmutable(relative, data); err != nil {
-		t.Fatal(err)
-	}
-
-	operations := defaultSecureWriterOperations()
-	syncs := 0
-	operations.fsync = func(fd int) error {
-		syncs++
-		return unix.Fsync(fd)
-	}
-	cleanupUseOperations(t, store, operations)
-	if err := store.writeImmutable(relative, data); err != nil {
-		t.Fatalf("equal immutable retry: %v", err)
-	}
-	if syncs == 0 {
-		t.Fatal("equal immutable retry did not sync its containing directory")
-	}
-}
-
-func TestCleanupStoreImmutableInstallCollisionSyncsEqualExistingFile(t *testing.T) {
-	root, err := ports.NewAnchoredRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := newCleanupStoreForTest(t, root)
-	relative := "store/clean/plans/collision.json"
-	data := []byte(`{"receipt":"same"}`)
-
-	operations := defaultSecureWriterOperations()
-	syncs := 0
-	operations.fsync = func(fd int) error {
-		syncs++
-		return unix.Fsync(fd)
-	}
-	operations.renameatxNp = func(oldDirectoryFD int, oldName string, newDirectoryFD int, newName string, flags uint32) error {
-		fd, err := unix.Openat(newDirectoryFD, newName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
-		if err != nil {
-			return err
-		}
-		if err := writeAll(fd, data); err != nil {
-			_ = unix.Close(fd)
-			return err
-		}
-		if err := unix.Fsync(fd); err != nil {
-			_ = unix.Close(fd)
-			return err
-		}
-		if err := unix.Close(fd); err != nil {
-			return err
-		}
-		return unix.RenameatxNp(oldDirectoryFD, oldName, newDirectoryFD, newName, flags)
-	}
-	cleanupUseOperations(t, store, operations)
-	if err := store.writeImmutable(relative, data); err != nil {
-		t.Fatalf("equal immutable collision: %v", err)
-	}
-	if syncs == 0 {
-		t.Fatal("equal immutable collision did not sync its containing directory")
-	}
-}
-func TestCleanupStoreExistingImmutableRetryRejectsDirectorySwap(t *testing.T) {
-	root, err := ports.NewAnchoredRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := newCleanupStoreForTest(t, root)
-	relative := "store/clean/plans/retry.json"
-	data := []byte(`{"receipt":"same"}`)
-	if err := store.writeImmutable(relative, data); err != nil {
-		t.Fatal(err)
-	}
-
-	plans := filepath.Join(root.String(), "store", "clean", "plans")
-	detached := filepath.Join(root.String(), "store", "clean", "plans-detached")
-	operations := defaultSecureWriterOperations()
-	swapped := false
-	operations.fsync = func(fd int) error {
-		if !swapped {
-			swapped = true
-			if err := os.Rename(plans, detached); err != nil {
-				return err
-			}
-			if err := os.Mkdir(plans, 0700); err != nil {
-				return err
-			}
-		}
-		return unix.Fsync(fd)
-	}
-	cleanupUseOperations(t, store, operations)
-	if err := store.writeImmutable(relative, data); err == nil {
-		t.Fatal("equal immutable retry accepted swapped directory namespace")
-	}
-	if !swapped {
-		t.Fatal("directory sync hook was not reached")
-	}
-	if _, err := os.Lstat(filepath.Join(plans, "retry.json")); !os.IsNotExist(err) {
-		t.Fatalf("swapped namespace retained immutable receipt: %v", err)
-	}
-}
-
-func cleanupUseOperations(t *testing.T, store *CleanupStore, operations secureWriterOperations) {
-	t.Helper()
-	previous := store.operations
-	store.operations = operations
-	t.Cleanup(func() {
-		store.operations = previous
-	})
-}
 func newCleanupStoreForTest(t *testing.T, root ports.AnchoredRoot) *CleanupStore {
 	t.Helper()
 	if err := os.Chmod(root.String(), 0o700); err != nil {
@@ -617,49 +501,16 @@ type cleanupP2Paths struct{ edge string }
 
 func writeCleanupP2Fixture(t *testing.T, root, session, parent, child, state, completedAt string) cleanupP2Paths {
 	t.Helper()
-	review := "019f596a-cfe4-7c9c-b82e-7149158243ba"
-	prefix := session + "/" + child
-	edgePath := "store/lineage-edges/e_" + review + ".json"
-	finalPath := prefix + "/review_" + review + ".json"
-	manifestPath := prefix + "/manifest.json"
-	epochPath := "store/epochs/epoch_00000000000000000001.json"
-	supportIndexPath := prefix + "/support/index.json"
-	stagedPath := prefix + "/publication/staged/review_" + review + ".json.tmp"
-	edge := map[string]any{"schema_version": "mulgae-lineage-edge.v1", "edge_id": "edge-1", "child": map[string]any{"session_id": session, "run_id": child, "review_id": review}, "parent_run_id": parent}
-	edgeBytes := cleanupJSON(t, edge)
-	final := map[string]any{"schema_version": "mulgae-review-artifact.v1", "session_id": session, "run_id": child, "review_id": review, "publication_status": "committed", "immutable_lineage": map[string]any{"parent_run_id": parent, "lineage_edge_path": edgePath, "lineage_edge_sha256": cleanupTestHash(string(edgeBytes))}}
-	finalBytes := cleanupJSON(t, final)
-	exitCode := 0
-	switch state {
-	case "degraded":
-		exitCode = 4
-	case "failed":
-		exitCode = 1
-	}
-	manifest := map[string]any{
-		"schema_version": "mulgae-run-manifest.v1", "session_id": session, "run_id": child, "run_type": "review", "state": state, "sealed": true,
-		"created_at": completedAt, "started_at": completedAt, "completed_at": completedAt, "mulgae_version": "0.1.0",
-		"immutable_lineage": map[string]any{"parent_run_id": parent, "source_run_id": nil, "source_review_id": nil, "source_finding_ref": nil, "replay_mode": nil, "lineage_edge_path": edgePath, "lineage_edge_sha256": cleanupTestHash(string(edgeBytes))},
-		"target":            map[string]any{"manifest_path": "target/target-manifest.json", "content_sha256": cleanupTestHash("target")},
-		"selected_roles":    []string{}, "required_roles": []string{}, "attempts": []any{}, "content_verdict": "no_findings", "coverage_status": "complete",
-		"publication_status": "committed", "ci_decision": "pass", "ci_reason_codes": []string{"completed"}, "persisted_journal_state": "manifest_committed",
-		"durable_observation_class": "P2_COMMITTED", "publication_authority": "P2", "derived_publication_status": "committed",
-		"recovery_journal":   map[string]any{"expected_staged": map[string]any{"path": stagedPath, "sha256": cleanupTestHash(string(finalBytes))}, "expected_final": map[string]any{"path": finalPath, "sha256": cleanupTestHash(string(finalBytes))}, "validated_candidate_sha256": cleanupTestHash(string(finalBytes))},
-		"composite_identity": map[string]any{"manifest": map[string]any{"path": manifestPath}, "lineage_edge": map[string]any{"path": edgePath, "sha256": cleanupTestHash(string(edgeBytes))}, "epoch": map[string]any{"path": epochPath}, "support_index": map[string]any{"path": supportIndexPath, "sha256": cleanupTestHash("support-index")}},
-		"recovery_action":    "reconstruct_completed_status", "final_review": map[string]any{"review_id": review, "path": finalPath, "sha256": cleanupTestHash(string(finalBytes))},
-		"failures": []any{}, "warnings": []string{}, "exit_code": exitCode,
-	}
-	manifestBytes := cleanupJSON(t, manifest)
-	epoch := map[string]any{"schema_version": "mulgae-publication-epoch.v1", "store_epoch": 1, "manifest": map[string]any{"path": manifestPath, "sha256": cleanupTestHash(string(manifestBytes))}, "lineage_edge": map[string]any{"path": edgePath, "sha256": cleanupTestHash(string(edgeBytes))}, "final_review": map[string]any{"path": finalPath, "sha256": cleanupTestHash(string(finalBytes))}}
-	for path, data := range map[string][]byte{edgePath: edgeBytes, finalPath: finalBytes, manifestPath: manifestBytes, epochPath: cleanupJSON(t, epoch)} {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, path)), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, path), data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return cleanupP2Paths{edge: edgePath}
+	review := "019f596a-cfe4-7c9c-b82e-7149158243bc"
+	livefixture.MustMaterializeOrdinary(
+		t,
+		root,
+		livefixture.WithIDs(session, child, review),
+		livefixture.WithNoChange(),
+		livefixture.WithParentRunID(parent),
+		livefixture.WithState(state, completedAt),
+	)
+	return cleanupP2Paths{edge: "store/lineage-edges/e_" + review + ".json"}
 }
 
 func writeCleanupDiagnosticFixture(t *testing.T, root, session, run string, state domain.RunState, completedAt, p2URI string) string {
@@ -757,4 +608,47 @@ func cleanupJSON(t *testing.T, value any) []byte {
 func cleanupTestHash(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func TestCleanupStoreExistingImmutableRetryIsIdempotent(t *testing.T) {
+	root, err := ports.NewAnchoredRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newCleanupStoreForTest(t, root)
+	relative := "store/clean/plans/retry.json"
+	data := []byte(`{"receipt":"same"}`)
+	if err := store.writeImmutable(relative, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.writeImmutable(relative, data); err != nil {
+		t.Fatalf("equal immutable retry: %v", err)
+	}
+	if err := store.writeImmutable(relative, []byte(`{"receipt":"different"}`)); err == nil {
+		t.Fatal("mismatched immutable retry was accepted")
+	}
+}
+
+func TestCleanupStoreTreatsManifestlessInactiveRunAsCleanable(t *testing.T) {
+	root, err := ports.NewAnchoredRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := "s_019f596a-cf80-7c67-b265-f37053d51ccf"
+	run := "r_019f596a-cfe4-7c9c-b82e-7149158243ba"
+	runDir := filepath.Join(root.String(), session, run)
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, "leftover.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := newCleanupStoreForTest(t, root)
+	snapshot, err := store.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Runs) != 1 || snapshot.Runs[0].Corrupt || snapshot.Runs[0].Committed || snapshot.Runs[0].Active || !snapshot.Runs[0].Completed {
+		t.Fatalf("manifestless inactive run observation = %#v", snapshot.Runs)
+	}
 }

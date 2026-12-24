@@ -17,8 +17,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var errDiagnosticNamespaceUncertain = errors.New("diagnostic namespace durability is uncertain")
-
 func (factory *DiagnosticStoreFactory) Open(ctx context.Context, request ports.RuntimeDiagnosticOpenRequest) (ports.RuntimeDiagnosticSink, error) {
 	if ctx == nil {
 		return nil, diagnosticPersistenceError(ports.DiagnosticPersistenceOpen, "nil_context", errors.New("nil context"))
@@ -32,7 +30,7 @@ func (factory *DiagnosticStoreFactory) Open(ctx context.Context, request ports.R
 	if err := factory.writer.EnsurePrivateDir(request.Root(), request.RunPath()); err != nil {
 		return nil, diagnosticPersistenceError(ports.DiagnosticPersistenceOpen, "ensure_run_directory", err)
 	}
-	store := &DiagnosticStore{request: request, writer: factory.writer, clock: factory.clock, logFD: -1, operations: defaultDiagnosticStoreOperations()}
+	store := &DiagnosticStore{request: request, writer: factory.writer, clock: factory.clock, logFD: -1}
 	if err := store.openOrCreateLog(ctx); err != nil {
 		return nil, diagnosticPersistenceError(ports.DiagnosticPersistenceOpen, "open_runtime_log", err)
 	}
@@ -217,7 +215,7 @@ func (store *DiagnosticStore) recoverLog() error {
 		if err := unix.Ftruncate(store.logFD, int64(durableLength)); err != nil {
 			return fmt.Errorf("truncate partial runtime log: %w", err)
 		}
-		if err := store.operations.fsync(store.logFD); err != nil {
+		if err := unix.Fsync(store.logFD); err != nil {
 			return fmt.Errorf("sync recovered runtime log: %w", err)
 		}
 	}
@@ -306,15 +304,11 @@ func (store *DiagnosticStore) appendEventLocked(draft domain.RuntimeDiagnosticEv
 	if err := store.validateLogPath(); err != nil {
 		return domain.RuntimeDiagnosticEvent{}, diagnosticPersistenceError(ports.DiagnosticPersistenceEmit, "namespace_changed", err)
 	}
-	if err := writeAllWith(store.logFD, encoded, store.operations.write); err != nil {
+	if err := writeAll(store.logFD, encoded); err != nil {
 		return domain.RuntimeDiagnosticEvent{}, store.rollbackAppendLocked("append", err)
 	}
-	if err := store.operations.fsync(store.logFD); err != nil {
+	if err := unix.Fsync(store.logFD); err != nil {
 		return domain.RuntimeDiagnosticEvent{}, store.rollbackAppendLocked("sync", err)
-	}
-	if err := store.validateLogPath(); err != nil {
-		store.state = diagnosticStorePoisoned
-		return domain.RuntimeDiagnosticEvent{}, diagnosticPersistenceError(ports.DiagnosticPersistenceEmit, "post_sync_verification", err)
 	}
 	store.sequence = event.Sequence()
 	store.lastElapsed = event.ElapsedMillis()
@@ -343,16 +337,12 @@ func runtimeDiagnosticSummaryFromEvent(input domain.RuntimeDiagnosticEventInput)
 }
 
 func (store *DiagnosticStore) rollbackAppendLocked(detail string, appendErr error) error {
-	truncateErr := store.operations.ftruncate(store.logFD, store.logBytes)
+	truncateErr := unix.Ftruncate(store.logFD, store.logBytes)
 	syncErr := error(nil)
-	verifyErr := error(nil)
 	if truncateErr == nil {
-		syncErr = store.operations.fsync(store.logFD)
+		syncErr = unix.Fsync(store.logFD)
 	}
-	if truncateErr == nil && syncErr == nil {
-		verifyErr = store.validateLogPath()
-	}
-	if recoveryErr := errors.Join(truncateErr, syncErr, verifyErr); recoveryErr != nil {
+	if recoveryErr := errors.Join(truncateErr, syncErr); recoveryErr != nil {
 		store.state = diagnosticStorePoisoned
 		return diagnosticPersistenceError(ports.DiagnosticPersistenceEmit, "terminal_event", errors.Join(appendErr, recoveryErr))
 	}
@@ -382,8 +372,12 @@ func (store *DiagnosticStore) ReplaceRunStatus(ctx context.Context, status ports
 	if store.state != diagnosticStoreOpen {
 		return diagnosticPersistenceError(ports.DiagnosticPersistenceStatus, "closed", errors.New("diagnostic store is finalized"))
 	}
-	return store.replaceRunStatusLocked(status, status.LastSequence())
+	if err := store.replaceRunStatusLocked(status, status.LastSequence()); err != nil {
+		return diagnosticPersistenceError(ports.DiagnosticPersistenceStatus, "write", err)
+	}
+	return nil
 }
+
 func (store *DiagnosticStore) replaceRunStatusLocked(status ports.RuntimeDiagnosticRunStatus, lastSequence uint64) error {
 	if status.SessionID() != store.request.SessionID() || status.RunID() != store.request.RunID() || lastSequence > store.sequence {
 		return errors.New("run status identity or sequence does not match store")
@@ -458,86 +452,8 @@ func (store *DiagnosticStore) atomicReplace(path ports.SafeRelativePath, data []
 		return err
 	}
 	defer closeFD(directory)
-	directoryID, err := privateDirectoryIdentityForFD(directory)
-	if err != nil {
-		return err
-	}
-	operations := defaultSecureWriterOperations()
-	temporaryFD, temporaryName, err := createPrivateTempFile(operations, directory)
-	if err != nil {
-		return err
-	}
-	cleanup := func(cause error) error {
-		return errors.Join(cause, purgeTemporaryFile(operations, directory, &temporaryFD, &temporaryName))
-	}
-	if err := writeAll(temporaryFD, data); err != nil {
-		return cleanup(err)
-	}
-	if err := operations.fsync(temporaryFD); err != nil {
-		return cleanup(err)
-	}
-	identity, err := secureFileIdentityForFD(temporaryFD)
-	if err != nil {
-		return cleanup(err)
-	}
-	if err := revalidatePrivateDirectory(store.request.Root(), parts, directoryID, operations); err != nil {
-		return cleanup(err)
-	}
-	if err := validateSecureFileAt(directory, temporaryName, identity); err != nil {
-		return cleanup(err)
-	}
-	existingFD, openErr := unix.Openat(directory, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if openErr == nil {
-		if err := verifyPrivateRegularFile(existingFD); err != nil {
-			closeFD(existingFD)
-			return cleanup(err)
-		}
-		closeFD(existingFD)
-		if err := operations.renameatxNp(directory, temporaryName, directory, name, unix.RENAME_SWAP); err != nil {
-			return cleanup(err)
-		}
-		if err := unix.Unlinkat(directory, temporaryName, 0); err != nil {
-			rollbackErr := operations.renameatxNp(directory, temporaryName, directory, name, unix.RENAME_SWAP)
-			if rollbackErr != nil {
-				store.state = diagnosticStorePoisoned
-				temporaryName = ""
-				return errors.Join(errDiagnosticNamespaceUncertain, err, rollbackErr, operations.close(temporaryFD))
-			}
-			return cleanup(err)
-		}
-		temporaryName = ""
-	} else if errors.Is(openErr, unix.ENOENT) {
-		if err := operations.renameatxNp(directory, temporaryName, directory, name, unix.RENAME_EXCL); err != nil {
-			return cleanup(err)
-		}
-		temporaryName = ""
-	} else {
-		return cleanup(openErr)
-	}
-	store.operations.afterStatusInstall()
-	if err := validateSecureFileAt(directory, name, identity); err != nil {
-		store.state = diagnosticStorePoisoned
-		store.installed = false
-		return errors.Join(errDiagnosticNamespaceUncertain, err, operations.close(temporaryFD))
-	}
-	if err := revalidatePrivateDirectory(store.request.Root(), parts, directoryID, operations); err != nil {
-		store.state = diagnosticStorePoisoned
-		store.installed = false
-		return errors.Join(errDiagnosticNamespaceUncertain, err, operations.close(temporaryFD))
-	}
-	closeErr := operations.close(temporaryFD)
-	temporaryFD = -1
-	syncErr := operations.fsync(directory)
-	if closeErr != nil || syncErr != nil {
-		store.state = diagnosticStorePoisoned
-		return errors.Join(errDiagnosticNamespaceUncertain, closeErr, syncErr)
-	}
-	if err := revalidatePrivateDirectory(store.request.Root(), parts, directoryID, operations); err != nil {
-		store.state = diagnosticStorePoisoned
-		store.installed = false
-		return errors.Join(errDiagnosticNamespaceUncertain, err)
-	}
-	return nil
+	_, err = atomicWritePrivateFile(directory, name, data, true)
+	return err
 }
 
 func (store *DiagnosticStore) Finalize(ctx context.Context, request ports.RuntimeDiagnosticFinalizeRequest) (ports.RuntimeDiagnosticFinalizeResult, error) {
@@ -617,7 +533,7 @@ func (store *DiagnosticStore) Finalize(ctx context.Context, request ports.Runtim
 		}
 		store.terminalStatus = true
 	}
-	if err := store.operations.close(store.logFD); err != nil {
+	if err := unix.Close(store.logFD); err != nil {
 		return ports.RuntimeDiagnosticFinalizeResult{}, diagnosticPersistenceError(ports.DiagnosticPersistenceFinalize, "close_log", err)
 	}
 	store.logFD = -1
@@ -634,10 +550,6 @@ func (store *DiagnosticStore) closeLog() {
 		closeFD(store.logFD)
 		store.logFD = -1
 	}
-}
-
-func defaultDiagnosticStoreOperations() diagnosticStoreOperations {
-	return diagnosticStoreOperations{write: unix.Write, fsync: unix.Fsync, ftruncate: unix.Ftruncate, close: unix.Close, afterStatusInstall: func() {}}
 }
 
 func mandatoryRuntimeDiagnosticEvent(code domain.RuntimeDiagnosticEventCode) bool {

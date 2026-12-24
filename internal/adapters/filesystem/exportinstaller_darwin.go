@@ -123,11 +123,7 @@ func (installer *ExportInstaller) Install(ctx context.Context, request appexport
 }
 
 func (installer *ExportInstaller) writeOrAdopt(ctx context.Context, root ports.AnchoredRoot, destination ports.SafeRelativePath, contents []byte, maximum int64, channel string, sourceIDs []string) (ports.SecureWriteReceipt, error) {
-	operations := defaultSecureWriterOperations()
-	if writer, ok := installer.writer.(*SecureWriter); ok {
-		operations = writer.operationSet()
-	}
-	if receipt, err := verifyAndSyncExportFile(root, destination, contents, maximum, channel, sourceIDs, operations); err == nil {
+	if receipt, err := verifyAndSyncExportFile(root, destination, contents, maximum, channel, sourceIDs); err == nil {
 		return receipt, nil
 	} else if !errors.Is(err, unix.ENOENT) {
 		return ports.SecureWriteReceipt{}, err
@@ -143,70 +139,32 @@ func (installer *ExportInstaller) writeOrAdopt(ctx context.Context, root ports.A
 	if err := ctx.Err(); err != nil {
 		return ports.SecureWriteReceipt{}, err
 	}
-	// EEXIST is intentionally resolved only by a fresh anchored verification.
 	if errors.Is(err, unix.EEXIST) {
-		if verified, verifyErr := verifyAndSyncExportFile(root, destination, contents, maximum, channel, sourceIDs, operations); verifyErr == nil {
+		if verified, verifyErr := verifyAndSyncExportFile(root, destination, contents, maximum, channel, sourceIDs); verifyErr == nil {
 			return verified, nil
 		}
 	}
 	return ports.SecureWriteReceipt{}, err
 }
 
-func verifyAndSyncExportFile(root ports.AnchoredRoot, path ports.SafeRelativePath, want []byte, maximum int64, channel string, sourceIDs []string, operations secureWriterOperations) (ports.SecureWriteReceipt, error) {
+func verifyAndSyncExportFile(root ports.AnchoredRoot, path ports.SafeRelativePath, want []byte, maximum int64, channel string, sourceIDs []string) (ports.SecureWriteReceipt, error) {
 	parents, name, err := splitDestination(path)
 	if err != nil {
 		return ports.SecureWriteReceipt{}, err
 	}
-	operations = operations.withDefaults()
-	directory, err := walkPrivateDirectoryWithOperations(root, parents, false, operations)
+	directory, err := walkPrivateDirectory(root, parents, false)
 	if err != nil {
 		return ports.SecureWriteReceipt{}, err
 	}
 	defer closeFD(directory)
-	rootFD, err := openAnchoredRoot(root)
+	receipt, err := verifyExportFileAt(directory, name, root, path, want, maximum, channel, sourceIDs)
 	if err != nil {
 		return ports.SecureWriteReceipt{}, err
 	}
-	rootIdentity, err := privateDirectoryIdentityForFD(rootFD)
-	closeFD(rootFD)
-	if err != nil {
-		return ports.SecureWriteReceipt{}, fmt.Errorf("verify export root identity: %w", err)
-	}
-	directoryIdentity, err := privateDirectoryIdentityForFD(directory)
-	if err != nil {
-		return ports.SecureWriteReceipt{}, fmt.Errorf("verify export destination directory: %w", err)
-	}
-	if _, err := verifyExportFileAt(directory, name, root, path, want, maximum, channel, sourceIDs); err != nil {
-		return ports.SecureWriteReceipt{}, err
-	} else if err := revalidateExportDirectory(root, rootIdentity, parents, directoryIdentity, operations); err != nil {
-		return ports.SecureWriteReceipt{}, fmt.Errorf("verify export destination directory before sync: %w", err)
-	} else if err := operations.fsync(directory); err != nil {
+	if err := unix.Fsync(directory); err != nil {
 		return ports.SecureWriteReceipt{}, fmt.Errorf("sync adopted export destination directory: %w", err)
-	} else if err := revalidateExportDirectory(root, rootIdentity, parents, directoryIdentity, operations); err != nil {
-		return ports.SecureWriteReceipt{}, fmt.Errorf("verify export destination directory after sync: %w", err)
-	} else if verified, err := verifyExportFileAt(directory, name, root, path, want, maximum, channel, sourceIDs); err != nil {
-		return ports.SecureWriteReceipt{}, fmt.Errorf("verify adopted export destination after sync: %w", err)
-	} else {
-		return verified, nil
 	}
-}
-func revalidateExportDirectory(root ports.AnchoredRoot, rootIdentity privateDirectoryIdentity, parents []string, directoryIdentity privateDirectoryIdentity, operations secureWriterOperations) error {
-	rootFD, err := openAnchoredRoot(root)
-	if err != nil {
-		return err
-	}
-	actualRootIdentity, identityErr := privateDirectoryIdentityForFD(rootFD)
-	closeErr := unix.Close(rootFD)
-	if identityErr != nil {
-		return errors.Join(identityErr, closeErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close export root revalidation: %w", closeErr)
-	}
-	if actualRootIdentity != rootIdentity {
-		return fmt.Errorf("anchored root namespace changed")
-	}
-	return revalidatePrivateDirectory(root, parents, directoryIdentity, operations)
+	return receipt, nil
 }
 
 func verifyExportFileAt(directory int, name string, root ports.AnchoredRoot, path ports.SafeRelativePath, want []byte, maximum int64, channel string, sourceIDs []string) (ports.SecureWriteReceipt, error) {
@@ -218,7 +176,7 @@ func verifyExportFileAt(directory int, name string, root ports.AnchoredRoot, pat
 	if err := verifyPrivateRegularFile(fd); err != nil {
 		return ports.SecureWriteReceipt{}, fmt.Errorf("verify export destination: %w", err)
 	}
-	stat := unix.Stat_t{}
+	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil {
 		return ports.SecureWriteReceipt{}, err
 	}
@@ -321,6 +279,7 @@ func acquireExportLock(ctx context.Context, root ports.AnchoredRoot, writer port
 		}
 	}
 }
+
 func (lock *exportLock) release() {
 	if lock == nil {
 		return

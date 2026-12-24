@@ -37,7 +37,6 @@ type CleanupStore struct {
 	root               ports.AnchoredRoot
 	publication        *PublicationStore
 	clock              ports.Clock
-	operations         secureWriterOperations
 	coordinationProofs map[string]cleanupCoordinationProof
 	resumeRecovery     ResumePublicationRecovery
 }
@@ -55,12 +54,10 @@ func NewCleanupStore(root ports.AnchoredRoot, publication *PublicationStore, clo
 	if err := publication.valid(); err != nil {
 		return nil, fmt.Errorf("cleanup store: publication authority: %w", err)
 	}
-	return &CleanupStore{root: root, publication: publication, clock: clock, operations: defaultSecureWriterOperations()}, nil
+	return &CleanupStore{root: root, publication: publication, clock: clock}, nil
 }
 
 // Observe reads a cleanup snapshot without creating lock or journal state.
-// Concurrent filesystem changes fail closed through the snapshot's bounded,
-// identity-checked reads.
 func (store *CleanupStore) Observe(ctx context.Context) (clean.RetentionSnapshot, error) {
 	if store == nil || store.publication == nil {
 		return clean.RetentionSnapshot{}, errors.New("cleanup store: publication authority is required")
@@ -109,8 +106,6 @@ func (store *CleanupStore) PersistDryRunPlan(ctx context.Context, plan clean.Cle
 	})
 }
 
-// PersistDryRunPlan implements clean.CleanupTransaction and must be called
-// while the transaction lock is held.
 func (store *CleanupStore) persistDryRunPlan(ctx context.Context, plan clean.CleanPlan) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -325,7 +320,7 @@ func (store *CleanupStore) DeleteTombstoned(ctx context.Context, tombstone clean
 	if err := store.deleteRun(tombstone.RunID); err != nil {
 		return err
 	}
-	if err := revalidatePrivateDirectory(store.root, []string{"store", "clean", "tombstones"}, directoryID, defaultSecureWriterOperations()); err != nil {
+	if err := revalidatePrivateDirectoryPath(store.root, []string{"store", "clean", "tombstones"}, directoryID); err != nil {
 		return fmt.Errorf("cleanup store: tombstone directory changed before removal: %w", err)
 	}
 	if err := unix.Unlinkat(directory, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
@@ -347,6 +342,13 @@ func (store *CleanupStore) rejectProtectedResumeRun(runID string) error {
 	return nil
 }
 
+type uncommittedPublicationDir struct {
+	sessionID string
+	runID     string
+	bytes     int64
+	modTime   time.Time
+}
+
 func (store *CleanupStore) observeRuns(ctx context.Context, readOnly bool) ([]clean.RunObservation, []clean.LineageEdgeObservation, int64, []byte, error) {
 	entries, err := os.ReadDir(store.root.String())
 	if err != nil {
@@ -354,6 +356,7 @@ func (store *CleanupStore) observeRuns(ctx context.Context, readOnly bool) ([]cl
 	}
 	var runs []clean.RunObservation
 	var edges []clean.LineageEdgeObservation
+	uncommittedRuns := make(map[string]uncommittedPublicationDir)
 	hashInput := make([]byte, 0)
 	for _, session := range entries {
 		if !strings.HasPrefix(session.Name(), "s_") {
@@ -395,7 +398,19 @@ func (store *CleanupStore) observeRuns(ctx context.Context, readOnly bool) ([]cl
 						observation.Corrupt = true
 					} else {
 						publication, snapshot, observeErr := store.publication.observePublication(ctx, request, readOnly)
-						if observeErr != nil || publication.ClassifierInput().Observation() != domain.DurableObservationP2Committed || snapshot == nil || !snapshot.Valid() {
+						if observeErr == nil && publication.ClassifierInput().Observation() == domain.DurableObservationP0None {
+							if _, _, dirErr := listPublicationDirectory(store.root, publicationRunDirectory(run)); dirErr == nil {
+								uncommittedRuns[session.Name()+"/"+child.Name()] = uncommittedPublicationDir{
+									sessionID: session.Name(),
+									runID:     child.Name(),
+									bytes:     observation.RegularFileBytes,
+									modTime:   info.ModTime().UTC(),
+								}
+								hashInput = append(hashInput, []byte(fmt.Sprintf("uncommitted/%s/%s\x00%d\n", session.Name(), child.Name(), observation.RegularFileBytes))...)
+								continue
+							}
+							observation.Corrupt = true
+						} else if observeErr != nil || publication.ClassifierInput().Observation() != domain.DurableObservationP2Committed || snapshot == nil || !snapshot.Valid() {
 							observation.Corrupt = true
 						} else {
 							final := snapshot.Final()
@@ -431,7 +446,7 @@ func (store *CleanupStore) observeRuns(ctx context.Context, readOnly bool) ([]cl
 			runs = append(runs, observation)
 		}
 	}
-	protectedBytes, diagnosticMaterial, err := store.observeDiagnosticRuns(ctx, &runs)
+	protectedBytes, diagnosticMaterial, err := store.observeDiagnosticRuns(ctx, &runs, uncommittedRuns)
 	if err != nil {
 		return nil, nil, 0, nil, err
 	}
@@ -516,8 +531,6 @@ func verifyCleanupSupportHash(root ports.AnchoredRoot, path ports.SafeRelativePa
 	if err != nil {
 		return err
 	}
-	// Provider reports and observations have no byte ceiling. Hash them with a
-	// fixed buffer instead of loading the retained content into memory.
 	file, exists, err := observePublicationFileHash(directory, name, math.MaxInt64-1)
 	if err != nil {
 		return err
@@ -525,14 +538,43 @@ func verifyCleanupSupportHash(root ports.AnchoredRoot, path ports.SafeRelativePa
 	if !exists || file.sha256 != expected {
 		return errors.New("cleanup store: indexed support is absent or changed")
 	}
-	return revalidatePrivateDirectory(root, parts, identity, defaultSecureWriterOperations())
+	return revalidatePrivateDirectoryPath(root, parts, identity)
 }
 
-func (store *CleanupStore) observeDiagnosticRuns(ctx context.Context, runs *[]clean.RunObservation) (int64, []byte, error) {
+func appendOrphanUncommittedRuns(runs *[]clean.RunObservation, uncommittedRuns map[string]uncommittedPublicationDir) []byte {
+	if len(uncommittedRuns) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(uncommittedRuns))
+	for key := range uncommittedRuns {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	material := make([]byte, 0)
+	for _, key := range keys {
+		dir := uncommittedRuns[key]
+		completedAt := dir.modTime
+		observation := clean.RunObservation{
+			RunID:            dir.runID,
+			SessionID:        dir.sessionID,
+			Kind:             clean.RunKindDiagnosticOnly,
+			Completed:        true,
+			CompletedAt:      &completedAt,
+			Active:           false,
+			Corrupt:          false,
+			RegularFileBytes: dir.bytes,
+		}
+		*runs = append(*runs, observation)
+		material = append(material, diagnosticObservationMaterial(observation, nil)...)
+	}
+	return material
+}
+
+func (store *CleanupStore) observeDiagnosticRuns(ctx context.Context, runs *[]clean.RunObservation, uncommittedRuns map[string]uncommittedPublicationDir) (int64, []byte, error) {
 	diagnosticsRoot := filepath.Join(store.root.String(), "diagnostics")
 	rootInfo, err := os.Lstat(diagnosticsRoot)
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil, nil
+		return 0, appendOrphanUncommittedRuns(runs, uncommittedRuns), nil
 	}
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return 0, []byte("diagnostics\x00unsafe\n"), nil
@@ -568,6 +610,11 @@ func (store *CleanupStore) observeDiagnosticRuns(ctx context.Context, runs *[]cl
 				material = append(material, []byte("diagnostics/"+sessionEntry.Name()+"/"+runEntry.Name()+"\x00malformed\n")...)
 				continue
 			}
+			key := sessionEntry.Name() + "/" + runEntry.Name()
+			uncommitted, hasUncommitted := uncommittedRuns[key]
+			if hasUncommitted {
+				delete(uncommittedRuns, key)
+			}
 			runPath := filepath.Join(sessionPath, runEntry.Name())
 			runInfo, statErr := os.Lstat(runPath)
 			observation := clean.RunObservation{RunID: runEntry.Name(), SessionID: sessionEntry.Name(), Kind: clean.RunKindDiagnosticOnly}
@@ -578,7 +625,7 @@ func (store *CleanupStore) observeDiagnosticRuns(ctx context.Context, runs *[]cl
 			intent, present, intentErr := store.readCoordinationProof(sessionID, runID)
 			material = append(material, []byte("coordination/"+sessionEntry.Name()+"/"+runEntry.Name()+"\x00"+intent.material+"\n")...)
 			if present && store.coordinationProofs != nil {
-				store.coordinationProofs[sessionEntry.Name()+"/"+runEntry.Name()] = intent
+				store.coordinationProofs[key] = intent
 			}
 			observation.Corrupt = intentErr != nil || !present
 			observation.Active = intent.protected || !present
@@ -589,6 +636,9 @@ func (store *CleanupStore) observeDiagnosticRuns(ctx context.Context, runs *[]cl
 			}
 			if statErr != nil || !runInfo.IsDir() || runInfo.Mode()&os.ModeSymlink != 0 {
 				observation.Corrupt = true
+				if hasUncommitted {
+					observation.RegularFileBytes = uncommitted.bytes
+				}
 				if matchingPublication < 0 {
 					*runs = append(*runs, observation)
 				}
@@ -603,6 +653,12 @@ func (store *CleanupStore) observeDiagnosticRuns(ctx context.Context, runs *[]cl
 				}
 				material = append(material, diagnosticObservationMaterial(observation, nil)...)
 				continue
+			}
+			if hasUncommitted {
+				if bytes > cleanupMaximumBytes-uncommitted.bytes {
+					return 0, nil, errors.New("cleanup store: uncommitted run byte overflow")
+				}
+				bytes += uncommitted.bytes
 			}
 			statusBytes, readErr := os.ReadFile(filepath.Join(runPath, "status.json"))
 			status, statusErr := decodeCleanupDiagnosticStatus(statusBytes, sessionID, runID)
@@ -648,6 +704,7 @@ func (store *CleanupStore) observeDiagnosticRuns(ctx context.Context, runs *[]cl
 			material = append(material, diagnosticObservationMaterial(observation, statusBytes)...)
 		}
 	}
+	material = append(material, appendOrphanUncommittedRuns(runs, uncommittedRuns)...)
 	return protectedBytes, material, nil
 }
 
@@ -757,6 +814,7 @@ func authoritativeCompletion(data []byte) (*time.Time, bool) {
 	}
 	return &completedAt, true
 }
+
 func authoritativeLineageParent(data []byte, child string) (string, bool) {
 	var edge struct {
 		Child struct {
@@ -773,6 +831,7 @@ func authoritativeLineageParent(data []byte, child string) (string, bool) {
 	}
 	return edge.ParentRunID, true
 }
+
 func lstatTreeBytes(root string) (int64, error) {
 	var total int64
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -796,6 +855,7 @@ func lstatTreeBytes(root string) (int64, error) {
 	})
 	return total, err
 }
+
 func (store *CleanupStore) deleteRun(id string) error {
 	rootFD, err := unix.Open(store.root.String(), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -831,6 +891,7 @@ func (store *CleanupStore) deleteRun(id string) error {
 	var expectedDiagnostic cleanupCoordinationProof
 	var expectedDiagnosticPresent bool
 	var publicationSessionID domain.SessionID
+	manifestPresent := false
 	runID, err := domain.ParseRunID(id)
 	if err != nil {
 		return err
@@ -840,6 +901,12 @@ func (store *CleanupStore) deleteRun(id string) error {
 		if err != nil {
 			return err
 		}
+		pubRun, err := ports.NewPublicationRun(store.root, publicationSessionID, runID)
+		if err != nil {
+			return err
+		}
+		_, manifestErr := readPublicationFile(store.root, publicationManifestPath(pubRun), cleanupMaximumBytes)
+		manifestPresent = !errors.Is(manifestErr, errPublicationAbsent)
 		expectedDiagnostic, expectedDiagnosticPresent, err = store.readCoordinationProof(publicationSessionID, runID)
 		if err != nil {
 			return err
@@ -852,7 +919,7 @@ func (store *CleanupStore) deleteRun(id string) error {
 			return errors.New("cleanup store: diagnostic run changed after snapshot")
 		}
 	}
-	diagnosticSession, err := store.deletableDiagnosticSession(id, sessionName)
+	diagnosticSession, err := store.deletableDiagnosticSession(id, sessionName, manifestPresent)
 	if err != nil {
 		return err
 	}
@@ -885,7 +952,7 @@ func (store *CleanupStore) deleteRun(id string) error {
 	return nil
 }
 
-func (store *CleanupStore) deletableDiagnosticSession(id, publicationSession string) (string, error) {
+func (store *CleanupStore) deletableDiagnosticSession(id, publicationSession string, manifestPresent bool) (string, error) {
 	rootFD, err := unix.Open(store.root.String(), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return "", fmt.Errorf("cleanup store: open artifact root for diagnostic selection: %w", err)
@@ -903,6 +970,7 @@ func (store *CleanupStore) deletableDiagnosticSession(id, publicationSession str
 	if err != nil {
 		return "", fmt.Errorf("cleanup store: read diagnostic namespace: %w", err)
 	}
+	diagnosticOnly := publicationSession == "" || !manifestPresent
 	found := ""
 	for _, entry := range entries {
 		sessionID, parseErr := domain.ParseSessionID(entry)
@@ -911,7 +979,7 @@ func (store *CleanupStore) deletableDiagnosticSession(id, publicationSession str
 		}
 		sessionFD, openErr := unix.Openat(diagnosticsFD, entry, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if openErr != nil {
-			if publicationSession == "" {
+			if diagnosticOnly {
 				return "", errors.New("cleanup store: diagnostic-only session is unsafe")
 			}
 			return "", nil
@@ -924,7 +992,7 @@ func (store *CleanupStore) deletableDiagnosticSession(id, publicationSession str
 		}
 		if statErr != nil || stat.Mode&unix.S_IFMT != unix.S_IFDIR {
 			unix.Close(sessionFD)
-			if publicationSession == "" {
+			if diagnosticOnly {
 				return "", errors.New("cleanup store: diagnostic-only deletion target is unsafe")
 			}
 			return "", nil
@@ -932,7 +1000,7 @@ func (store *CleanupStore) deletableDiagnosticSession(id, publicationSession str
 		runFD, openErr := unix.Openat(sessionFD, id, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		unix.Close(sessionFD)
 		if openErr != nil {
-			if publicationSession == "" {
+			if diagnosticOnly {
 				return "", errors.New("cleanup store: diagnostic-only deletion target changed")
 			}
 			return "", nil
@@ -954,14 +1022,14 @@ func (store *CleanupStore) deletableDiagnosticSession(id, publicationSession str
 		status, statusErr := decodeCleanupDiagnosticStatus(statusBytes, sessionID, runID)
 		_, terminal := cleanupDiagnosticCompletion(status)
 		if readErr != nil || statusErr != nil || !terminal {
-			if publicationSession == "" {
+			if diagnosticOnly {
 				return "", errors.New("cleanup store: diagnostic-only deletion target changed")
 			}
 			return "", nil
 		}
 		p2URI, hasP2 := status.P2URI()
 		expectedP2 := ".mulgae/" + entry + "/" + id + "/manifest.json"
-		if publicationSession == "" {
+		if diagnosticOnly {
 			if hasP2 {
 				return "", errors.New("cleanup store: diagnostic-only deletion target changed")
 			}
@@ -1090,6 +1158,7 @@ func cleanupRemoveTreeAtGuarded(parentFD int, name string, guard func(int) error
 	}
 	return unix.Unlinkat(parentFD, name, unix.AT_REMOVEDIR)
 }
+
 func (store *CleanupStore) readRegular(relative string) ([]byte, error) {
 	parts, name, err := cleanupImmutablePath(relative)
 	if err != nil {
@@ -1142,25 +1211,14 @@ func cleanupReadRegularAt(directory int, name string) ([]byte, error) {
 	}
 	return data, nil
 }
-func (store *CleanupStore) writeImmutable(relative string, data []byte) (result error) {
+
+func (store *CleanupStore) writeImmutable(relative string, data []byte) error {
 	if int64(len(data)) > cleanupMaximumBytes {
 		return errors.New("cleanup store: immutable content exceeds maximum size")
 	}
 	parts, name, err := cleanupImmutablePath(relative)
 	if err != nil {
 		return err
-	}
-	rootFD, err := openAnchoredRoot(store.root)
-	if err != nil {
-		return err
-	}
-	rootID, err := privateDirectoryIdentityForFD(rootFD)
-	closeErr := unix.Close(rootFD)
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	directory, err := walkPrivateDirectory(store.root, parts, true)
 	if err != nil {
@@ -1171,94 +1229,32 @@ func (store *CleanupStore) writeImmutable(relative string, data []byte) (result 
 	if err != nil {
 		return err
 	}
-	if _, err := cleanupReadRegularAt(directory, name); err == nil {
-		return cleanupVerifyImmutable(directory, name, data, store.root, parts, rootID, directoryID, store.operations)
+	if existing, err := cleanupReadRegularAt(directory, name); err == nil {
+		if string(existing) != string(data) {
+			return errors.New("cleanup store: immutable installed content changed")
+		}
+		return unix.Fsync(directory)
 	} else if !errors.Is(err, unix.ENOENT) {
 		return err
 	}
-
-	operations := store.operations.withDefaults()
-	temporaryFD, temporaryName, err := createPrivateTempFile(operations, directory)
+	identity, err := atomicWritePrivateFile(directory, name, data, false)
+	if errors.Is(err, unix.EEXIST) {
+		existing, readErr := cleanupReadRegularAt(directory, name)
+		if readErr != nil {
+			return readErr
+		}
+		if string(existing) != string(data) {
+			return errors.New("cleanup store: immutable installed content changed")
+		}
+		return revalidatePrivateDirectoryPath(store.root, parts, directoryID)
+	}
 	if err != nil {
+		return fmt.Errorf("cleanup store: install immutable file: %w", err)
+	}
+	if err := validateSecureFileAt(directory, name, identity); err != nil {
 		return err
 	}
-	defer func() {
-		if temporaryName == "" {
-			closeFD(temporaryFD)
-			return
-		}
-		cleanupErr := purgeTemporaryFile(operations, directory, &temporaryFD, &temporaryName)
-		if result == nil {
-			result = cleanupErr
-		} else if cleanupErr != nil {
-			result = errors.Join(result, cleanupErr)
-		}
-	}()
-	if err := writeAll(temporaryFD, data); err != nil {
-		return fmt.Errorf("cleanup store: write immutable temporary: %w", err)
-	}
-	if err := unix.Fsync(temporaryFD); err != nil {
-		return fmt.Errorf("cleanup store: sync immutable temporary: %w", err)
-	}
-	temporaryID, err := secureFileIdentityForFD(temporaryFD)
-	if err != nil {
-		return fmt.Errorf("cleanup store: immutable temporary identity: %w", err)
-	}
-	if err := errors.Join(
-		revalidatePrivateDirectory(store.root, nil, rootID, operations),
-		revalidatePrivateDirectory(store.root, parts, directoryID, operations),
-		validateSecureFileAt(directory, temporaryName, temporaryID),
-	); err != nil {
-		return fmt.Errorf("cleanup store: immutable namespace changed before install: %w", err)
-	}
-	if err := operations.renameatxNp(directory, temporaryName, directory, name, unix.RENAME_EXCL); err != nil {
-		if !errors.Is(err, unix.EEXIST) {
-			return fmt.Errorf("cleanup store: install immutable file: %w", err)
-		}
-		return cleanupVerifyImmutable(directory, name, data, store.root, parts, rootID, directoryID, operations)
-	}
-	temporaryName = ""
-	if err := operations.close(temporaryFD); err != nil {
-		return err
-	}
-	temporaryFD = -1
-	return cleanupVerifyImmutable(directory, name, data, store.root, parts, rootID, directoryID, operations)
-}
-
-func cleanupVerifyImmutable(
-	directory int,
-	name string,
-	data []byte,
-	root ports.AnchoredRoot,
-	parts []string,
-	rootID privateDirectoryIdentity,
-	directoryID privateDirectoryIdentity,
-	operations secureWriterOperations,
-) error {
-	operations = operations.withDefaults()
-	if err := errors.Join(
-		revalidatePrivateDirectory(root, nil, rootID, operations),
-		revalidatePrivateDirectory(root, parts, directoryID, operations),
-	); err != nil {
-		return fmt.Errorf("cleanup store: immutable namespace changed before directory sync: %w", err)
-	}
-	if err := operations.fsync(directory); err != nil {
-		return fmt.Errorf("cleanup store: sync immutable directory: %w", err)
-	}
-	if err := errors.Join(
-		revalidatePrivateDirectory(root, nil, rootID, operations),
-		revalidatePrivateDirectory(root, parts, directoryID, operations),
-	); err != nil {
-		return fmt.Errorf("cleanup store: immutable namespace changed after directory sync: %w", err)
-	}
-	installed, err := cleanupReadRegularAt(directory, name)
-	if err != nil {
-		return err
-	}
-	if string(installed) != string(data) {
-		return errors.New("cleanup store: immutable installed content changed")
-	}
-	return nil
+	return revalidatePrivateDirectoryPath(store.root, parts, directoryID)
 }
 
 func cleanupImmutablePath(relative string) ([]string, string, error) {
@@ -1281,6 +1277,7 @@ func cleanupSHA256(value string) bool {
 	_, err := hex.DecodeString(value[7:])
 	return err == nil && value == strings.ToLower(value)
 }
+
 func cleanupTombstone(t clean.Tombstone) bool {
 	_, err := domain.ParseRunID(t.RunID)
 	return err == nil && cleanupSHA256(t.PlanHash)

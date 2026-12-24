@@ -67,25 +67,9 @@ func (store *PublicationStore) validateLiveRecovery(ctx context.Context, run por
 		}
 		return nil
 	}
-	if version == artifactwire.ReviewArtifactV6 {
-		indexSchema, _ := ports.ParseAssetID(artifactwire.SupportIndexV5Schema)
-		if err := store.validatePublicationSchema(ctx, indexSchema, index); err != nil {
-			return publicationRecoveryFailure("ordinary_recovery_index_invalid", err)
-		}
-	} else {
-		var declared struct {
-			SchemaVersion string `json:"schema_version"`
-			Index         struct {
-				Support artifactwire.ArtifactIdentity `json:"support_index"`
-			} `json:"composite_identity"`
-		}
-		var legacy artifactwire.SupportIndex
-		if err := json.Unmarshal(manifest, &declared); err != nil || declared.Index.Support.Path != indexPath || declared.Index.Support.SHA256 != coreapp.RecoveryDigest(index) {
-			return publicationRecoveryFailure("ordinary_recovery_index_invalid", fmt.Errorf("legacy ordinary support index is unbound"))
-		}
-		if err := strictDecodePublicationJSON(index, &legacy); err != nil || legacy.SchemaVersion != artifactwire.LiveSupportIndexVersion(declared.SchemaVersion) {
-			return publicationRecoveryFailure("ordinary_recovery_index_invalid", fmt.Errorf("legacy ordinary support index version differs"))
-		}
+	indexSchema, _ := ports.ParseAssetID(artifactwire.SupportIndexV5Schema)
+	if err := store.validatePublicationSchema(ctx, indexSchema, index); err != nil {
+		return publicationRecoveryFailure("ordinary_recovery_index_invalid", err)
 	}
 	_, err = coreapp.ValidateOrdinaryRecovery(ctx, store.validator, run, final, manifest, index, func(name string) ([]byte, error) {
 		data, err := read(name)
@@ -99,4 +83,22 @@ func (store *PublicationStore) validateLiveRecovery(ctx context.Context, run por
 		return publicationRecoveryFailure("ordinary_recovery_support_invalid", err)
 	}
 	return nil
+}
+
+type publicationRecoveryError struct {
+	reason string
+	cause  error
+}
+
+func (err *publicationRecoveryError) Error() string {
+	if err == nil || err.cause == nil {
+		return err.reason
+	}
+	return fmt.Sprintf("%s: %v", err.reason, err.cause)
+}
+
+func (err *publicationRecoveryError) Unwrap() error { return err.cause }
+
+func publicationRecoveryFailure(reason string, cause error) error {
+	return &publicationRecoveryError{reason: reason, cause: cause}
 }

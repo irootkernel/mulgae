@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
@@ -18,31 +17,9 @@ import (
 
 type publicationArtifactWire artifactwire.ArtifactIdentity
 
-type publicationRestartWire = artifactwire.RestartState
-
-type publicationJournalWire = artifactwire.PublicationJournal
-
 type publicationEpochWire = artifactwire.PublicationEpoch
 
-type publicationLineageChildWire = artifactwire.LineageChild
-
 type publicationLineageWire = artifactwire.LineageEdge
-
-type publicationJournalFacts struct {
-	state                    domain.PersistedJournalState
-	sessionID                string
-	runID                    string
-	reviewID                 domain.ReviewID
-	stagedPath               ports.SafeRelativePath
-	finalPath                ports.SafeRelativePath
-	manifest                 ports.SafeRelativePath
-	lineageEdge              ports.SafeRelativePath
-	epoch                    ports.SafeRelativePath
-	finalSHA256              string
-	validatedCandidateSHA256 string
-	storeEpoch               uint64
-	normalExit               domain.OperationalExitCode
-}
 
 type publicationManifestFacts struct {
 	schemaVersion string
@@ -51,97 +28,13 @@ type publicationManifestFacts struct {
 	finalReviewID string
 	finalPath     string
 	finalSHA256   string
-	lineagePath   string
-	lineageSHA256 string
+	lineage       artifactwire.ImmutableLineage
 	manifestPath  string
 	epochPath     string
 	exitCode      int
 	committed     bool
 }
 
-func parsePublicationJournal(run ports.PublicationRun, path ports.SafeRelativePath, documentBytes []byte) (ports.ObservedMutablePublicationDocument, publicationJournalFacts, error) {
-	var wire publicationJournalWire
-	if err := strictDecodePublicationJSON(documentBytes, &wire); err != nil {
-		return ports.ObservedMutablePublicationDocument{}, publicationJournalFacts{}, err
-	}
-	if wire.SchemaVersion != artifactwire.PublicationJournalV1 {
-		return ports.ObservedMutablePublicationDocument{}, publicationJournalFacts{}, errors.New("unknown journal schema")
-	}
-	facts, err := parsePublicationRestart(run, wire.RestartState)
-	if err != nil {
-		return ports.ObservedMutablePublicationDocument{}, publicationJournalFacts{}, err
-	}
-	document, err := ports.NewObservedMutablePublicationDocument(ports.MutablePublicationJournal, path, publicationSHA256(documentBytes), documentBytes)
-	if err != nil {
-		return ports.ObservedMutablePublicationDocument{}, publicationJournalFacts{}, err
-	}
-	return document, facts, nil
-}
-
-func parsePublicationRestart(run ports.PublicationRun, wire publicationRestartWire) (publicationJournalFacts, error) {
-	if wire.SessionID != run.SessionID().String() || wire.RunID != run.RunID().String() {
-		return publicationJournalFacts{}, errors.New("restart IDs do not match run")
-	}
-	state := domain.PersistedJournalState(wire.PersistedJournalState)
-	if !state.Valid() || wire.StoreEpoch == 0 {
-		return publicationJournalFacts{}, errors.New("invalid restart state or epoch")
-	}
-	if !validPublicationSHA256(wire.ExpectedStaged.SHA256) || !validPublicationSHA256(wire.ExpectedFinal.SHA256) ||
-		!validPublicationSHA256(wire.ValidatedCandidateSHA256) || wire.ExpectedStaged.SHA256 != wire.ExpectedFinal.SHA256 {
-		return publicationJournalFacts{}, errors.New("restart hashes do not agree")
-	}
-	stagedPath, err := ports.NewSafeRelativePath(wire.ExpectedStaged.Path)
-	if err != nil {
-		return publicationJournalFacts{}, fmt.Errorf("staged path: %w", err)
-	}
-	finalPath, err := ports.NewSafeRelativePath(wire.ExpectedFinal.Path)
-	if err != nil {
-		return publicationJournalFacts{}, fmt.Errorf("final path: %w", err)
-	}
-	manifestPath, err := ports.NewSafeRelativePath(wire.ManifestPath)
-	if err != nil {
-		return publicationJournalFacts{}, fmt.Errorf("manifest path: %w", err)
-	}
-	lineagePath, err := ports.NewSafeRelativePath(wire.LineageEdgePath)
-	if err != nil {
-		return publicationJournalFacts{}, fmt.Errorf("lineage path: %w", err)
-	}
-	epochPath, err := ports.NewSafeRelativePath(wire.EpochPath)
-	if err != nil {
-		return publicationJournalFacts{}, fmt.Errorf("epoch path: %w", err)
-	}
-	reviewID, err := reviewIDFromFinalPath(run, finalPath)
-	if err != nil {
-		return publicationJournalFacts{}, err
-	}
-	if stagedPath != mustPublicationSafePath(artifactwire.StagedFinalPath(run.SessionID().String(), run.RunID().String(), reviewID.String())) ||
-		manifestPath != publicationManifestPath(run) ||
-		lineagePath != mustPublicationSafePath(artifactwire.LineageEdgePath(reviewID.String())) ||
-		epochPath != mustPublicationSafePath(artifactwire.EpochPath(wire.StoreEpoch)) {
-		return publicationJournalFacts{}, errors.New("restart path is not canonical")
-	}
-	normalExit := domain.OperationalExitCode(wire.NormalExit)
-	if normalExit != domain.ExitCommittedPass && normalExit != domain.ExitCommittedCIRejected && normalExit != domain.ExitIncompleteCoverage {
-		return publicationJournalFacts{}, errors.New("invalid stored normal exit")
-	}
-	return publicationJournalFacts{
-		state: state, sessionID: wire.SessionID, runID: wire.RunID, reviewID: reviewID, stagedPath: stagedPath, finalPath: finalPath,
-		manifest: manifestPath, lineageEdge: lineagePath, epoch: epochPath, finalSHA256: wire.ExpectedFinal.SHA256,
-		validatedCandidateSHA256: wire.ValidatedCandidateSHA256, storeEpoch: wire.StoreEpoch, normalExit: normalExit,
-	}, nil
-}
-
-func reviewIDFromFinalPath(run ports.PublicationRun, finalPath ports.SafeRelativePath) (domain.ReviewID, error) {
-	prefix := run.SessionID().String() + "/" + run.RunID().String() + "/review_"
-	if !strings.HasPrefix(finalPath.String(), prefix) || !strings.HasSuffix(finalPath.String(), ".json") {
-		return domain.ReviewID{}, errors.New("final path is not canonical")
-	}
-	value := strings.TrimSuffix(strings.TrimPrefix(finalPath.String(), prefix), ".json")
-	if strings.Contains(value, "/") {
-		return domain.ReviewID{}, errors.New("final path contains extra component")
-	}
-	return domain.ParseReviewID(value)
-}
 func strictDecodePublicationJSON(document []byte, destination any) error {
 	if len(document) == 0 {
 		return errors.New("empty JSON document")
@@ -154,10 +47,7 @@ func strictDecodePublicationJSON(document []byte, destination any) error {
 	if err := decoder.Decode(destination); err != nil {
 		return err
 	}
-	if err := requirePublicationJSONEOF(decoder); err != nil {
-		return err
-	}
-	return nil
+	return requirePublicationJSONEOF(decoder)
 }
 
 func rejectDuplicatePublicationJSONKeys(document []byte) error {
@@ -278,7 +168,7 @@ func parsePublicationFinalFacts(document []byte) (publicationFinalFacts, error) 
 		return publicationFinalFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || !artifactwire.LiveReviewFormat(schema) && schema != artifactwire.CompositeReviewArtifactV3 {
+	if err != nil || (!artifactwire.LiveReviewFormat(schema) && schema != artifactwire.CompositeReviewArtifactV3) {
 		return publicationFinalFacts{}, errors.New("invalid final review schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")
@@ -311,7 +201,7 @@ func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, e
 		return publicationManifestFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || !artifactwire.LiveManifestFormat(schema) && !artifactwire.CompositeManifestFormat(schema) {
+	if err != nil || (!artifactwire.LiveManifestFormat(schema) && !artifactwire.CompositeManifestFormat(schema)) {
 		return publicationManifestFacts{}, errors.New("invalid manifest schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")
@@ -346,10 +236,7 @@ func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, e
 	if err != nil {
 		return publicationManifestFacts{}, err
 	}
-	lineage, err := requiredPublicationJSON[struct {
-		LineageEdgePath   string `json:"lineage_edge_path"`
-		LineageEdgeSHA256 string `json:"lineage_edge_sha256"`
-	}](object, "immutable_lineage")
+	lineage, err := requiredPublicationJSON[artifactwire.ImmutableLineage](object, "immutable_lineage")
 	if err != nil {
 		return publicationManifestFacts{}, err
 	}
@@ -388,10 +275,135 @@ func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, e
 		authority == string(domain.PublicationAuthorityP2)
 	return publicationManifestFacts{
 		schemaVersion: schema,
-		sessionID:     sessionID, runID: runID, finalReviewID: finalReview.ReviewID, finalPath: finalReview.Path,
-		finalSHA256: finalReview.SHA256, lineagePath: lineage.LineageEdgePath, lineageSHA256: lineage.LineageEdgeSHA256,
-		manifestPath: composite.Manifest.Path, epochPath: composite.Epoch.Path, exitCode: exitCode, committed: committed,
+		sessionID:     sessionID,
+		runID:         runID,
+		finalReviewID: finalReview.ReviewID,
+		finalPath:     finalReview.Path,
+		finalSHA256:   finalReview.SHA256,
+		lineage:       lineage,
+		manifestPath:  composite.Manifest.Path,
+		epochPath:     composite.Epoch.Path,
+		exitCode:      exitCode,
+		committed:     committed,
 	}, nil
+}
+
+func marshalCanonicalPublicationJSON(value any) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), buffer.Bytes()...), nil
+}
+
+func synthesizeCommittedLineageAndEpoch(
+	run ports.PublicationRun,
+	facts publicationManifestFacts,
+	manifestSHA256 string,
+) (
+	ports.ImmutablePublicationArtifact,
+	ports.PublicationEpoch,
+	domain.ReviewID,
+	ports.SafeRelativePath,
+	domain.OperationalExitCode,
+	error,
+) {
+	if !facts.committed || facts.sessionID != run.SessionID().String() || facts.runID != run.RunID().String() {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, errors.New("invalid committed manifest")
+	}
+	reviewID, err := domain.ParseReviewID(facts.finalReviewID)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+	finalPath, err := ports.NewSafeRelativePath(facts.finalPath)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+	expectedFinalPath := mustPublicationSafePath(artifactwire.FinalPath(run.SessionID().String(), run.RunID().String(), reviewID.String()))
+	if finalPath != expectedFinalPath {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, errors.New("final path is not canonical")
+	}
+	manifestPath, err := ports.NewSafeRelativePath(facts.manifestPath)
+	if err != nil || manifestPath != publicationManifestPath(run) {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, errors.New("manifest path is not canonical")
+	}
+	lineagePath, err := ports.NewSafeRelativePath(facts.lineage.LineageEdgePath)
+	if err != nil || lineagePath != mustPublicationSafePath(artifactwire.LineageEdgePath(reviewID.String())) {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, errors.New("lineage edge path is not canonical")
+	}
+	epochPath, err := ports.NewSafeRelativePath(facts.epochPath)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+	storeEpoch, err := parsePublicationEpochFilename(safeBasename(epochPath))
+	if err != nil || epochPath != mustPublicationSafePath(artifactwire.EpochPath(storeEpoch)) {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, errors.New("epoch path is not canonical")
+	}
+	normalExit := domain.OperationalExitCode(facts.exitCode)
+	if normalExit != domain.ExitCommittedPass &&
+		normalExit != domain.ExitCommittedCIRejected &&
+		normalExit != domain.ExitIncompleteCoverage {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, errors.New("invalid committed exit")
+	}
+
+	edgeWire := artifactwire.LineageEdge{
+		SchemaVersion: artifactwire.LineageEdgeV1,
+		EdgeID:        "e_" + reviewID.String(),
+		Child: artifactwire.LineageChild{
+			SessionID: facts.sessionID,
+			RunID:     facts.runID,
+			ReviewID:  reviewID.String(),
+		},
+		ParentRunID:                  facts.lineage.ParentRunID,
+		SourceRunID:                  facts.lineage.SourceRunID,
+		SourceReviewID:               facts.lineage.SourceReviewID,
+		SourceRecoveryManifestSHA256: facts.lineage.SourceRecoveryManifestSHA256,
+		SourceKind:                   facts.lineage.SourceKind,
+		SourceAttemptID:              facts.lineage.SourceAttemptID,
+		SourceFindingRef:             facts.lineage.SourceFindingRef,
+		ReplayMode:                   facts.lineage.ReplayMode,
+	}
+	edgeBytes, err := marshalCanonicalPublicationJSON(edgeWire)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+	if publicationSHA256(edgeBytes) != facts.lineage.LineageEdgeSHA256 {
+		compactEdgeBytes, compactErr := json.Marshal(edgeWire)
+		if compactErr != nil || publicationSHA256(compactEdgeBytes) != facts.lineage.LineageEdgeSHA256 {
+			return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, errors.New("manifest lineage edge digest does not match immutable_lineage")
+		}
+		edgeBytes = compactEdgeBytes
+	}
+	if _, err := parsePublicationLineage(edgeBytes); err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+	edgeArtifact, err := ports.NewImmutablePublicationArtifact(lineagePath, facts.lineage.LineageEdgeSHA256, edgeBytes)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+
+	epochWire := artifactwire.PublicationEpoch{
+		SchemaVersion: artifactwire.PublicationEpochV1,
+		StoreEpoch:    storeEpoch,
+		Manifest:      artifactwire.ArtifactIdentity{Path: manifestPath.String(), SHA256: manifestSHA256},
+		LineageEdge:   artifactwire.ArtifactIdentity{Path: lineagePath.String(), SHA256: edgeArtifact.SHA256()},
+		FinalReview:   artifactwire.ArtifactIdentity{Path: finalPath.String(), SHA256: facts.finalSHA256},
+	}
+	epochBytes, err := marshalCanonicalPublicationJSON(epochWire)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+	epochArtifact, err := ports.NewImmutablePublicationArtifact(epochPath, publicationSHA256(epochBytes), epochBytes)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+	epochValue, err := ports.NewPublicationEpoch(storeEpoch, epochArtifact)
+	if err != nil {
+		return ports.ImmutablePublicationArtifact{}, ports.PublicationEpoch{}, domain.ReviewID{}, ports.SafeRelativePath{}, 0, err
+	}
+	return edgeArtifact, epochValue, reviewID, finalPath, normalExit, nil
 }
 
 func parsePublicationLineage(document []byte) (publicationLineageWire, error) {

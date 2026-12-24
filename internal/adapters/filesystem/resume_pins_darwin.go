@@ -4,7 +4,6 @@ package filesystem
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -177,7 +176,7 @@ func loadResumePinAt(run ports.PublicationRun, parts []string) (resumePinRecord,
 		}
 		record.Outcome, record.abortMarked = resumePublicationAborted, true
 	}
-	if err := revalidatePrivateDirectory(run.Root(), parts, identity, defaultSecureWriterOperations()); err != nil {
+	if err := revalidatePrivateDirectoryPath(run.Root(), parts, identity); err != nil {
 		return resumePinRecord{}, err
 	}
 	return record, nil
@@ -453,16 +452,12 @@ func abortActiveResumePublication(run ports.PublicationRun) error {
 	return recordResumeAbort(run, pin)
 }
 
-// The owner inode is already durable. Its abort byte is independent of the
-// mutable state rename and still denies adoption if that rename fails.
 func recordResumeAbort(run ports.PublicationRun, record resumePinRecord) error {
 	if record.Outcome == resumePublicationCommitted {
 		return nil
 	}
 	var stateErr error
 	if !record.abortMarked {
-		// A prior attempt may have renamed this state and then failed
-		// its directory sync. Establish durability on every retry.
 		record.Outcome = resumePublicationAborted
 		stateErr = replaceResumePinRecord(run, record)
 		if stateErr == nil {
@@ -499,25 +494,20 @@ func syncResumeAbortMark(run ports.PublicationRun, record resumePinRecord) error
 	return errors.Join(
 		unix.Fsync(fd),
 		validatePublicationFileAt(dir, resumePinLock, publicationFileIdentity{record.Owner.Device, record.Owner.Inode}),
-		revalidatePrivateDirectory(run.Root(), parts, identity, defaultSecureWriterOperations()),
+		revalidatePrivateDirectoryPath(run.Root(), parts, identity),
 	)
 }
 
-func recordCommittedResumeJournal(request ports.MutableReplaceRequest) error {
-	run := request.Run()
+func recordCommittedResumeManifest(run ports.PublicationRun, composite ports.CommitCompositeRequest) error {
 	pin, active, err := readActiveResumePin(run)
 	if err != nil || !active {
 		return err
 	}
-	_, facts, err := parsePublicationJournal(run, request.Path(), request.Replacement())
-	if err != nil {
-		return err
-	}
-	if facts.state != domain.JournalManifestCommitted && facts.state != domain.JournalCompleted {
-		return nil
-	}
-	if pin.Reservation == nil || pin.Reservation.Epoch != facts.storeEpoch || pin.Reservation.CandidateSHA256 != facts.finalSHA256 {
-		return errors.New("resume committed journal differs from the reserved publication")
+	if pin.Reservation == nil ||
+		pin.Reservation.Epoch != composite.Epoch().Value() ||
+		pin.Reservation.CandidateSHA256 != composite.Final().SHA256() ||
+		pin.Reservation.ManifestSHA256 != composite.Manifest().SHA256() {
+		return errors.New("resume committed manifest differs from the reserved publication")
 	}
 	return updateResumePublication(run, pin, resumePublicationCommitted)
 }
@@ -611,7 +601,6 @@ func (store *PublicationStore) retireResumePin(run ports.PublicationRun, record 
 		return err
 	}
 	defer closeFD(parent)
-	operations := store.publicationOperations()
 	name := run.RunID().String()
 	settled := settledResumePinPrefix + name
 	var st unix.Stat_t
@@ -619,11 +608,10 @@ func (store *PublicationStore) retireResumePin(run ports.PublicationRun, record 
 		st.Mode&unix.S_IFMT != unix.S_IFDIR || record.Directory != (resumePinIdentity{uint64(st.Dev), uint64(st.Ino)}) {
 		return errors.Join(ports.ErrResumePinIntegrity, err)
 	}
-	if err := operations.renameatxNp(parent, name, parent, settled, unix.RENAME_EXCL); err != nil {
+	if err := unix.RenameatxNp(parent, name, parent, settled, unix.RENAME_EXCL); err != nil {
 		return err
 	}
-	// The reaper can remove this directory only after the owner unlocks.
-	return operations.fsync(parent)
+	return unix.Fsync(parent)
 }
 
 func resumeOwnerHeld(run ports.PublicationRun, parts []string, record resumePinRecord) (bool, error) {
@@ -641,7 +629,7 @@ func resumeOwnerHeld(run ports.PublicationRun, parts []string, record resumePinR
 	if err != nil || record.Directory != (resumePinIdentity{dirIdentity.device, dirIdentity.inode}) {
 		return false, errors.Join(errors.New("resume pin directory changed"), err)
 	}
-	if err := revalidatePrivateDirectory(run.Root(), parts, dirIdentity, defaultSecureWriterOperations()); err != nil {
+	if err := revalidatePrivateDirectoryPath(run.Root(), parts, dirIdentity); err != nil {
 		return false, err
 	}
 	err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
@@ -690,34 +678,28 @@ func verifySettledResumePinAt(run ports.PublicationRun, parts []string) (resumeP
 		}
 		return record, nil
 	}
-	// The pin was marked settled only after verifying this exact committed
-	// publication. Confirm the durable witness still binds its reservation.
-	request, err := ports.NewObserveRunRequest(run, publicationMaximumReadBytes)
-	if err != nil {
-		return record, err
-	}
-	journal, err := readPublicationFile(run.Root(), publicationJournalPath(run), request.MaxReadBytes())
-	if err != nil {
-		return record, err
-	}
-	_, facts, err := parsePublicationJournal(run, publicationJournalPath(run), journal.bytes)
-	if err != nil {
-		return record, err
-	}
 	reserved := record.Reservation
-	if facts.storeEpoch != reserved.Epoch || facts.finalSHA256 != reserved.CandidateSHA256 {
-		return record, errors.New("retired resume journal differs from its reservation")
+	if reserved == nil {
+		return record, errors.New("retired committed resume lacks reservation")
 	}
-	manifest, err := readPublicationFile(run.Root(), facts.manifest, request.MaxReadBytes())
+	manifest, err := readPublicationFile(run.Root(), publicationManifestPath(run), publicationMaximumReadBytes)
 	if err != nil || manifest.sha256 != reserved.ManifestSHA256 {
 		return record, errors.Join(errors.New("retired resume manifest differs from its reservation"), err)
 	}
-	epoch, err := readPublicationFile(run.Root(), facts.epoch, request.MaxReadBytes())
-	if err != nil || epoch.sha256 != reserved.EpochSHA256 {
-		return record, errors.Join(errors.New("retired resume epoch differs from its reservation"), err)
+	facts, err := parsePublicationManifestFacts(manifest.bytes)
+	if err != nil || facts.finalSHA256 != reserved.CandidateSHA256 {
+		return record, errors.Join(errors.New("retired resume manifest facts differ from reservation"), err)
 	}
-	_, err = readPublicationDurabilityWitness(request, facts, manifest.bytes)
-	return record, err
+	edge, epochValue, _, finalPath, _, err := synthesizeCommittedLineageAndEpoch(run, facts, manifest.sha256)
+	if err != nil || edge.SHA256() != reserved.LineageEdgeSHA256 ||
+		epochValue.Value() != reserved.Epoch || epochValue.Record().SHA256() != reserved.EpochSHA256 {
+		return record, errors.Join(errors.New("retired resume composite identity differs from reservation"), err)
+	}
+	finalFile, err := readPublicationFile(run.Root(), finalPath, publicationMaximumReadBytes)
+	if err != nil || finalFile.sha256 != reserved.CandidateSHA256 {
+		return record, errors.Join(errors.New("retired resume final review differs from reservation"), err)
+	}
+	return record, nil
 }
 
 func (store *PublicationStore) checkLiveResumeParent(ctx context.Context, child ports.PublicationRun, pin resumePinRecord) (*coreapp.LiveCompositeParentMaterial, error) {
@@ -848,32 +830,21 @@ func (store *PublicationStore) checkLiveResumeSnapshot(ctx context.Context, run 
 		snapshot.Final().Bytes(), snapshot.Epoch().Value(), false)
 }
 
-func (store *PublicationStore) checkLiveResumeAdoption(ctx context.Context, request ports.ObserveRunRequest, facts publicationJournalFacts, snapshot ports.CommittedPublicationSnapshot) error {
-	run := request.Run()
-	witness, proofErr := readPublicationDurabilityWitness(request, facts, snapshot.Manifest().Bytes())
-	if proofErr == nil {
-		return store.confirmResumePublicationDurability(ctx, run, snapshot, witness)
-	}
+func confirmLiveResumeReadOnly(run ports.PublicationRun, snapshot ports.CommittedPublicationSnapshot) error {
 	pin, active, err := readActiveResumePin(run)
 	if err != nil {
 		return err
 	}
-	if !active || pin.Outcome == resumePublicationCommitted {
-		return proofErr
+	if active && (pin.Outcome != resumePublicationCommitted || !resumeReservationMatchesSnapshot(pin.Reservation, snapshot)) {
+		return errors.New("live publication durability is pending resume settlement")
 	}
-	held, err := resumeOwnerHeld(run, resumePinPath(run), pin)
-	if err != nil || held {
-		return errors.Join(errors.New("unproven live publication is still owned"), err)
-	}
-	return store.checkLiveResumeSnapshot(ctx, run, snapshot)
+	return nil
 }
 
-var errResumeJournalNotDurable = errors.New("resume journal durability could not be established")
-
-func (store *PublicationStore) confirmResumePublicationDurability(ctx context.Context, run ports.PublicationRun, snapshot ports.CommittedPublicationSnapshot, witness publicationFile) error {
+func (store *PublicationStore) confirmLiveResumeTransaction(ctx context.Context, run ports.PublicationRun, snapshot ports.CommittedPublicationSnapshot) error {
 	tx, ok := ctx.Value(publicationTransactionContextKey{}).(*publicationTransaction)
 	if !ok || tx == nil || tx.store != store || tx.root != run.Root() {
-		return errors.New("resume journal durability requires the store transaction")
+		return errors.New("live composite verification requires the store transaction")
 	}
 	if err := tx.lock.validate(); err != nil {
 		return err
@@ -882,29 +853,23 @@ func (store *PublicationStore) confirmResumePublicationDurability(ctx context.Co
 		return err
 	}
 	pin, active, err := readActiveResumePin(run)
-	if err != nil {
+	if err != nil || !active {
 		return err
-	}
-	if !active {
-		return store.syncResumeJournal(run, witness)
 	}
 	if pin.Outcome == resumePublicationCommitted {
 		if !resumeReservationMatchesSnapshot(pin.Reservation, snapshot) {
-			return errors.New("durable resume journal differs from its reservation")
+			return errors.New("committed resume pin differs from its reservation")
 		}
-		return store.syncResumeJournal(run, witness)
+		return nil
+	}
+	if pin.Outcome == resumePublicationAborted {
+		return errors.New("aborted resume cannot acquire P2 authority")
 	}
 	held, err := resumeOwnerHeld(run, resumePinPath(run), pin)
 	if err != nil || held {
 		return errors.Join(errors.New("unproven live publication is still owned"), err)
 	}
 	if err := store.checkLiveResumeSnapshot(ctx, run, snapshot); err != nil {
-		return err
-	}
-	if err := store.adoptCommittedSnapshot(run, snapshot); err != nil {
-		return err
-	}
-	if err := store.syncResumeJournal(run, witness); err != nil {
 		return err
 	}
 	return updateResumePublication(run, pin, resumePublicationCommitted)
@@ -930,22 +895,7 @@ func activeResumePinNamespace(run ports.PublicationRun) (bool, error) {
 	return true, nil
 }
 
-func (store *PublicationStore) syncResumeJournal(run ports.PublicationRun, witness publicationFile) error {
-	artifact, err := ports.NewImmutablePublicationArtifact(publicationJournalPath(run), witness.sha256, witness.bytes)
-	if err != nil {
-		return err
-	}
-	if _, exists, err := store.durableExistingImmutable(run, artifact, "publication_journal"); err != nil || !exists {
-		return errors.Join(errResumeJournalNotDurable, err)
-	}
-	current, err := readPublicationFile(run.Root(), artifact.Path(), publicationMaximumReadBytes)
-	if err != nil || current.identity != witness.identity || current.sha256 != witness.sha256 {
-		return errors.Join(errResumeJournalNotDurable, errors.New("resume journal changed during durability confirmation"), err)
-	}
-	return nil
-}
-
-func writeResumePinState(run ports.PublicationRun, directory int, record resumePinRecord, replace bool) (err error) {
+func writeResumePinState(run ports.PublicationRun, directory int, record resumePinRecord, replace bool) error {
 	if err := record.validFor(run); err != nil {
 		return err
 	}
@@ -960,68 +910,12 @@ func writeResumePinState(run ports.PublicationRun, directory int, record resumeP
 	if err != nil {
 		return err
 	}
-	ops := defaultSecureWriterOperations()
-	fd, name, err := createPrivateTempFile(ops, directory)
+	identity, err := atomicWritePrivateFile(directory, resumePinState, data, replace)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		err = errors.Join(err, purgeTemporaryFile(ops, directory, &fd, &name))
-	}()
-	if err := writeAllWith(fd, data, ops.write); err != nil {
+	if err := validateSecureFileAt(directory, resumePinState, identity); err != nil {
 		return err
 	}
-	if err := ops.fsync(fd); err != nil {
-		return err
-	}
-	identity, err := secureFileIdentityForFD(fd)
-	if err != nil {
-		return err
-	}
-	if err := revalidatePrivateDirectory(run.Root(), resumePinPath(run), dirIdentity, ops); err != nil {
-		return err
-	}
-	if err := validateSecureFileAt(directory, name, identity); err != nil {
-		return err
-	}
-	flags := uint32(unix.RENAME_EXCL)
-	var displaced secureFileIdentity
-	if replace {
-		oldFD, err := unix.Openat(directory, resumePinState, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
-		if err != nil {
-			return err
-		}
-		defer closeFD(oldFD)
-		displaced, err = secureFileIdentityForFD(oldFD)
-		if err != nil {
-			return err
-		}
-		if err := validateSecureFileAt(directory, resumePinState, displaced); err != nil {
-			return err
-		}
-		flags = unix.RENAME_SWAP
-	}
-	if err := ops.renameatxNp(directory, name, directory, resumePinState, flags); err != nil {
-		return err
-	}
-	if !replace {
-		name = ""
-	}
-	digest := sha256.Sum256(data)
-	if err := verifyInstalledFileAt(directory, resumePinState, identity, digest[:], int64(len(data))); err != nil {
-		return err
-	}
-	if replace {
-		if err := validateSecureFileAt(directory, name, displaced); err != nil {
-			return err
-		}
-		if err := ops.unlinkat(directory, name, 0); err != nil {
-			return err
-		}
-		name = ""
-	}
-	if err := revalidatePrivateDirectory(run.Root(), resumePinPath(run), dirIdentity, ops); err != nil {
-		return err
-	}
-	return ops.fsync(directory)
+	return revalidatePrivateDirectoryPath(run.Root(), resumePinPath(run), dirIdentity)
 }

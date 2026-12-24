@@ -3,9 +3,7 @@ package publication
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,7 +17,7 @@ func TestRunSupportContractRejectsArbitraryPathsAndRejectedSecretBytes(t *testin
 	t.Parallel()
 
 	fixture := retainedLiveServiceFixture(t)
-	bytes := []byte("support")
+	data := []byte("support")
 	for _, value := range []string{
 		fixture.run.SessionID().String() + "/" + fixture.run.RunID().String() + "/notes/support.raw",
 		fixture.run.SessionID().String() + "/" + fixture.run.RunID().String() + "/excerpts/nested/F001_1.md",
@@ -29,7 +27,7 @@ func TestRunSupportContractRejectsArbitraryPathsAndRejectedSecretBytes(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		artifact, err := ports.NewImmutablePublicationArtifact(path, sha256Identifier(bytes), bytes)
+		artifact, err := ports.NewImmutablePublicationArtifact(path, sha256Identifier(data), data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,11 +39,12 @@ func TestRunSupportContractRejectsArbitraryPathsAndRejectedSecretBytes(t *testin
 		t.Fatal("security-rejected secret bytes were accepted")
 	}
 }
+
 func TestRunSupportContractAcceptsOnlyCanonicalRuntimeInventoryPaths(t *testing.T) {
 	t.Parallel()
 
 	fixture := retainedLiveServiceFixture(t)
-	bytes := []byte("runtime inventory")
+	data := []byte("runtime inventory")
 	base := fixture.run.SessionID().String() + "/" + fixture.run.RunID().String() + "/"
 	attemptID := retainedLiveCandidate(t, false).roles[0].attempts[0].id.String()
 	cases := []struct {
@@ -64,7 +63,7 @@ func TestRunSupportContractAcceptsOnlyCanonicalRuntimeInventoryPaths(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		artifact, err := ports.NewImmutablePublicationArtifact(path, sha256Identifier(bytes), bytes)
+		artifact, err := ports.NewImmutablePublicationArtifact(path, sha256Identifier(data), data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +81,7 @@ func TestRunSupportContractAcceptsOnlyCanonicalRuntimeInventoryPaths(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		artifact, err := ports.NewImmutablePublicationArtifact(path, sha256Identifier(bytes), bytes)
+		artifact, err := ports.NewImmutablePublicationArtifact(path, sha256Identifier(data), data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,6 +123,7 @@ func TestPublicationVariableSizedSupportPathsUseCanonicalKindPolicy(t *testing.T
 		}
 	}
 }
+
 func TestRepairedCandidateAndPatchStdoutHaveDistinctCanonicalArtifacts(t *testing.T) {
 	t.Parallel()
 
@@ -200,6 +200,7 @@ func TestChildPublicationContextRejectsInvalidTruthTable(t *testing.T) {
 		t.Fatal("delta with a rerun source attempt was accepted")
 	}
 }
+
 func publicationLineageWireEqual(left, right immutableLineageWire) bool {
 	return left.LineageEdgePath == right.LineageEdgePath &&
 		left.LineageEdgeSHA256 == right.LineageEdgeSHA256 &&
@@ -224,6 +225,7 @@ func publicationOptionalStringEqual(left, right *string) bool {
 	}
 	return *left == *right
 }
+
 func publicationReplayModeEqual(left *string, right *ReplayMode) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
@@ -359,10 +361,9 @@ func TestPublishNextUsesRootBoundEpochTransaction(t *testing.T) {
 	if result.Decision().Authority() != domain.PublicationAuthorityP2 {
 		t.Fatalf("authority = %q, want P2", result.Decision().Authority())
 	}
-	want := append([]string{"next_epoch", "observe_live_start", "read_unjournaled"}, publicationServiceExpectedPersistCalls(fixture, "prepare", "journal", "stage", "journal", "install",
-		"journal", "commit", "journal", "status", "journal", "observe")...)
+	want := append([]string{"next_epoch", "observe_live_start"}, publicationServiceExpectedPersistCalls(fixture, "install", "commit", "observe")...)
 	if !publicationServiceCallsEqual(store.calls, want) {
-		t.Fatalf("publication calls = %#v", store.calls)
+		t.Fatalf("publication calls = %#v, want %#v", store.calls, want)
 	}
 }
 
@@ -467,10 +468,6 @@ func (*publicationServiceStore) ObserveRun(context.Context, ports.ObserveRunRequ
 	return ports.PublicationObservation{}, errors.New("unexpected observe")
 }
 
-func (*publicationServiceStore) PersistValidatedCandidate(context.Context, ports.PersistValidatedCandidateRequest) (ports.PersistValidatedCandidateResult, error) {
-	return ports.PersistValidatedCandidateResult{}, errors.New("unexpected candidate persistence")
-}
-
 func (*publicationServiceStore) PersistAuxiliaryArtifact(context.Context, ports.PersistAuxiliaryArtifactRequest) (ports.PersistAuxiliaryArtifactResult, error) {
 	return ports.PersistAuxiliaryArtifactResult{}, errors.New("unexpected auxiliary persistence")
 }
@@ -479,35 +476,16 @@ func (*publicationServiceStore) ReadAuxiliaryArtifact(context.Context, ports.Rea
 	return ports.ImmutablePublicationArtifact{}, errors.New("unexpected auxiliary read")
 }
 
-func (*publicationServiceStore) PrepareComposite(context.Context, ports.PrepareCompositeRequest) (ports.PreparedComposite, error) {
-	return ports.PreparedComposite{}, errors.New("unexpected preparation")
+func (*publicationServiceStore) InstallFinalReview(context.Context, ports.PublicationRun, ports.FinalReviewArtifact) (ports.SecureWriteReceipt, error) {
+	return ports.SecureWriteReceipt{}, errors.New("unexpected install")
 }
 
-func (*publicationServiceStore) StageFinal(context.Context, ports.StageFinalRequest) (ports.StageFinalResult, error) {
-	return ports.StageFinalResult{}, errors.New("unexpected stage")
-}
-func (*publicationServiceStore) AdoptStagedFinal(context.Context, ports.AdoptStagedFinalRequest) (ports.StageFinalResult, error) {
-	return ports.StageFinalResult{}, errors.New("unexpected staged durability adoption")
-}
-
-func (*publicationServiceStore) InstallFinal(context.Context, ports.InstallFinalRequest) (ports.InstallFinalResult, error) {
-	return ports.InstallFinalResult{}, errors.New("unexpected install")
-}
-
-func (*publicationServiceStore) ReplaceMutable(context.Context, ports.MutableReplaceRequest) (ports.MutableReplaceResult, error) {
-	return ports.MutableReplaceResult{}, errors.New("unexpected replacement")
-}
-
-func (*publicationServiceStore) CommitPreparedComposite(context.Context, ports.PreparedComposite) (ports.CompositeCommitResult, error) {
-	return ports.CompositeCommitResult{}, errors.New("unexpected prepared composite commit")
+func (*publicationServiceStore) CommitPublication(context.Context, ports.CommitCompositeRequest) (ports.SecureWriteReceipt, error) {
+	return ports.SecureWriteReceipt{}, errors.New("unexpected commit")
 }
 
 func (*publicationServiceStore) ReadCommittedSnapshot(context.Context, ports.ReadCommittedSnapshotRequest) (ports.CommittedPublicationSnapshot, error) {
 	return ports.CommittedPublicationSnapshot{}, errors.New("unexpected snapshot")
-}
-
-func (*publicationServiceStore) WriteCorruptionDiagnostic(context.Context, ports.CorruptionDiagnosticRequest) (ports.CorruptionDiagnosticResult, error) {
-	return ports.CorruptionDiagnosticResult{}, errors.New("unexpected diagnostic")
 }
 
 var _ ports.PublicationStore = (*publicationServiceStore)(nil)
@@ -551,27 +529,18 @@ type publicationServiceFixture struct {
 }
 
 type publicationServiceScriptedStore struct {
-	calls              []string
-	issueRequests      []ports.IssueReviewIDRequest
-	candidateRequests  []ports.PersistValidatedCandidateRequest
-	prepareRequests    []ports.PrepareCompositeRequest
-	replacements       []ports.MutableReplaceRequest
-	diagnosticRequests []ports.CorruptionDiagnosticRequest
-	stageBytes         [][]byte
+	calls          []string
+	issueRequests  []ports.IssueReviewIDRequest
+	installedFinal []ports.FinalReviewArtifact
+	commitRequests []ports.CommitCompositeRequest
 
 	issue            func(ports.IssueReviewIDRequest) (ports.IssuedReviewID, error)
 	observe          func() (ports.PublicationObservation, error)
-	persistCandidate func(ports.PersistValidatedCandidateRequest) (ports.PersistValidatedCandidateResult, error)
 	persistAuxiliary func(ports.PersistAuxiliaryArtifactRequest) (ports.PersistAuxiliaryArtifactResult, error)
 	readAuxiliary    func(ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error)
-	prepare          func(ports.PrepareCompositeRequest) (ports.PreparedComposite, error)
-	stage            func(ports.StageFinalRequest) (ports.StageFinalResult, error)
-	adopt            func(ports.AdoptStagedFinalRequest) (ports.StageFinalResult, error)
-	install          func(ports.InstallFinalRequest) (ports.InstallFinalResult, error)
-	replace          func(ports.MutableReplaceRequest) (ports.MutableReplaceResult, error)
-	commit           func(ports.PreparedComposite) (ports.CompositeCommitResult, error)
+	install          func(ports.PublicationRun, ports.FinalReviewArtifact) (ports.SecureWriteReceipt, error)
+	commit           func(ports.CommitCompositeRequest) (ports.SecureWriteReceipt, error)
 	snapshot         func() (ports.CommittedPublicationSnapshot, error)
-	diagnostic       func(ports.CorruptionDiagnosticRequest) (ports.CorruptionDiagnosticResult, error)
 	withNextEpoch    func(context.Context, ports.AnchoredRoot, func(context.Context, uint64) error) error
 }
 
@@ -616,6 +585,7 @@ func (store *publicationServiceScriptedStore) WithNextPublicationEpoch(
 	}
 	return store.withNextEpoch(ctx, root, publish)
 }
+
 func (store *publicationServiceScriptedStore) IssueReviewID(_ context.Context, request ports.IssueReviewIDRequest) (ports.IssuedReviewID, error) {
 	store.calls = append(store.calls, "issue")
 	store.issueRequests = append(store.issueRequests, request)
@@ -638,15 +608,6 @@ func (store *publicationServiceScriptedStore) ObserveRun(_ context.Context, _ po
 	return store.observe()
 }
 
-func (store *publicationServiceScriptedStore) PersistValidatedCandidate(_ context.Context, request ports.PersistValidatedCandidateRequest) (ports.PersistValidatedCandidateResult, error) {
-	store.calls = append(store.calls, "candidate")
-	store.candidateRequests = append(store.candidateRequests, request)
-	if store.persistCandidate == nil {
-		return ports.PersistValidatedCandidateResult{}, errors.New("unexpected candidate persistence")
-	}
-	return store.persistCandidate(request)
-}
-
 func (store *publicationServiceScriptedStore) PersistAuxiliaryArtifact(_ context.Context, request ports.PersistAuxiliaryArtifactRequest) (ports.PersistAuxiliaryArtifactResult, error) {
 	store.calls = append(store.calls, "auxiliary")
 	if store.persistAuxiliary == nil {
@@ -663,66 +624,22 @@ func (store *publicationServiceScriptedStore) ReadAuxiliaryArtifact(_ context.Co
 	return store.readAuxiliary(request)
 }
 
-func (store *publicationServiceScriptedStore) PrepareComposite(_ context.Context, request ports.PrepareCompositeRequest) (ports.PreparedComposite, error) {
-	store.calls = append(store.calls, "prepare")
-	store.prepareRequests = append(store.prepareRequests, request)
-	if store.prepare == nil {
-		return ports.PreparedComposite{}, errors.New("unexpected preparation")
-	}
-	return store.prepare(request)
-}
-
-func (store *publicationServiceScriptedStore) StageFinal(_ context.Context, request ports.StageFinalRequest) (ports.StageFinalResult, error) {
-	store.calls = append(store.calls, "stage")
-	bytes, err := io.ReadAll(request.Source())
-	if err != nil {
-		return ports.StageFinalResult{}, err
-	}
-	store.stageBytes = append(store.stageBytes, bytes)
-	if store.stage == nil {
-		return ports.StageFinalResult{}, errors.New("unexpected stage")
-	}
-	return store.stage(request)
-}
-
-func (store *publicationServiceScriptedStore) AdoptStagedFinal(
-	_ context.Context,
-	request ports.AdoptStagedFinalRequest,
-) (ports.StageFinalResult, error) {
-	store.calls = append(store.calls, "adopt")
-	if store.adopt == nil {
-		return ports.StageFinalResult{}, errors.New("unexpected staged durability adoption")
-	}
-	return store.adopt(request)
-}
-
-func (store *publicationServiceScriptedStore) InstallFinal(_ context.Context, request ports.InstallFinalRequest) (ports.InstallFinalResult, error) {
+func (store *publicationServiceScriptedStore) InstallFinalReview(_ context.Context, run ports.PublicationRun, final ports.FinalReviewArtifact) (ports.SecureWriteReceipt, error) {
 	store.calls = append(store.calls, "install")
+	store.installedFinal = append(store.installedFinal, final)
 	if store.install == nil {
-		return ports.InstallFinalResult{}, errors.New("unexpected install")
+		return ports.SecureWriteReceipt{}, errors.New("unexpected install")
 	}
-	return store.install(request)
+	return store.install(run, final)
 }
 
-func (store *publicationServiceScriptedStore) ReplaceMutable(_ context.Context, request ports.MutableReplaceRequest) (ports.MutableReplaceResult, error) {
-	if request.Document() == ports.MutablePublicationJournal {
-		store.calls = append(store.calls, "journal")
-	} else {
-		store.calls = append(store.calls, "status")
-	}
-	store.replacements = append(store.replacements, request)
-	if store.replace == nil {
-		return ports.MutableReplaceResult{}, errors.New("unexpected replacement")
-	}
-	return store.replace(request)
-}
-
-func (store *publicationServiceScriptedStore) CommitPreparedComposite(_ context.Context, prepared ports.PreparedComposite) (ports.CompositeCommitResult, error) {
+func (store *publicationServiceScriptedStore) CommitPublication(_ context.Context, request ports.CommitCompositeRequest) (ports.SecureWriteReceipt, error) {
 	store.calls = append(store.calls, "commit")
+	store.commitRequests = append(store.commitRequests, request)
 	if store.commit == nil {
-		return ports.CompositeCommitResult{}, errors.New("unexpected prepared composite commit")
+		return ports.SecureWriteReceipt{}, errors.New("unexpected commit")
 	}
-	return store.commit(prepared)
+	return store.commit(request)
 }
 
 func (store *publicationServiceScriptedStore) ReadCommittedSnapshot(context.Context, ports.ReadCommittedSnapshotRequest) (ports.CommittedPublicationSnapshot, error) {
@@ -731,15 +648,6 @@ func (store *publicationServiceScriptedStore) ReadCommittedSnapshot(context.Cont
 		return ports.CommittedPublicationSnapshot{}, errors.New("unexpected snapshot")
 	}
 	return store.snapshot()
-}
-
-func (store *publicationServiceScriptedStore) WriteCorruptionDiagnostic(_ context.Context, request ports.CorruptionDiagnosticRequest) (ports.CorruptionDiagnosticResult, error) {
-	store.calls = append(store.calls, "diagnostic")
-	store.diagnosticRequests = append(store.diagnosticRequests, request)
-	if store.diagnostic == nil {
-		return ports.CorruptionDiagnosticResult{}, errors.New("unexpected diagnostic")
-	}
-	return store.diagnostic(request)
 }
 
 var _ ports.PublicationStore = (*publicationServiceScriptedStore)(nil)
@@ -753,13 +661,6 @@ func newPublicationServiceHappyStore(t *testing.T, fixture publicationServiceFix
 			return ports.IssuedReviewID{}, errors.New("unexpected issuance binding")
 		}
 		return fixture.issued, nil
-	}
-	store.persistCandidate = func(request ports.PersistValidatedCandidateRequest) (ports.PersistValidatedCandidateResult, error) {
-		if !sameFinalArtifact(request.Candidate(), fixture.bundle.Final()) {
-			return ports.PersistValidatedCandidateResult{}, errors.New("candidate bytes differ from issued final")
-		}
-		receipt := publicationServiceReceipt(t, fixture.root, request.Path(), request.Candidate().Identity().SHA256(), len(request.Candidate().Bytes()))
-		return ports.NewPersistValidatedCandidateResult(request.Candidate(), request.Path(), receipt, ports.ValidatedCandidateDurable)
 	}
 	store.persistAuxiliary = func(request ports.PersistAuxiliaryArtifactRequest) (ports.PersistAuxiliaryArtifactResult, error) {
 		artifact := request.Artifact()
@@ -795,227 +696,33 @@ func newPublicationServiceHappyStore(t *testing.T, fixture publicationServiceFix
 		}
 		return ports.ImmutablePublicationArtifact{}, errors.New("run support artifact is absent")
 	}
-	store.prepare = func(request ports.PrepareCompositeRequest) (ports.PreparedComposite, error) {
-		return publicationServicePreparedCompositeForRequest(t, fixture.root, request), nil
-	}
-	store.stage = func(request ports.StageFinalRequest) (ports.StageFinalResult, error) {
-		expectedLength, lengthPresent := request.ExpectedByteLength()
-		if request.IssuedReviewID() != fixture.issued ||
-			request.Final() != fixture.bundle.Final().Identity() ||
-			request.StagedPath() != fixture.bundle.StagedFinal().Path() ||
-			!lengthPresent || expectedLength != int64(len(fixture.bundle.Final().Bytes())) ||
-			!bytes.Equal(store.stageBytes[len(store.stageBytes)-1], fixture.bundle.Final().Bytes()) {
-			return ports.StageFinalResult{}, errors.New("staged source differs from deterministic bundle")
+	store.install = func(run ports.PublicationRun, final ports.FinalReviewArtifact) (ports.SecureWriteReceipt, error) {
+		if run != fixture.run || !final.Equal(fixture.bundle.Final()) {
+			return ports.SecureWriteReceipt{}, errors.New("installed final differs from deterministic bundle")
 		}
-		receipt := publicationServiceReceipt(t, fixture.root, request.StagedPath(), request.Final().SHA256(), len(fixture.bundle.Final().Bytes()))
-		return ports.NewStageFinalResult(request.StagedPath(), request.Final(), receipt, ports.StageFinalDurable)
+		return publicationServiceReceipt(t, fixture.root, final.Identity().Path(), final.Identity().SHA256(), len(final.Bytes())), nil
 	}
-	store.adopt = func(request ports.AdoptStagedFinalRequest) (ports.StageFinalResult, error) {
-		if request.IssuedReviewID() != fixture.issued ||
-			!sameFinalArtifact(request.Final(), fixture.bundle.Final()) {
-			return ports.StageFinalResult{}, errors.New("adopted staged final differs from durable candidate")
-		}
-		receipt := publicationServiceReceipt(
-			t,
-			fixture.root,
-			request.StagedPath(),
-			request.Final().Identity().SHA256(),
-			len(request.Final().Bytes()),
-		)
-		return ports.NewStageFinalResult(
-			request.StagedPath(),
-			request.Final().Identity(),
-			receipt,
-			ports.StageFinalDurable,
-		)
+	store.commit = func(request ports.CommitCompositeRequest) (ports.SecureWriteReceipt, error) {
+		return publicationServiceReceipt(t, fixture.root, request.Manifest().Path(), request.Manifest().SHA256(), len(request.Manifest().Bytes())), nil
 	}
-	store.install = func(request ports.InstallFinalRequest) (ports.InstallFinalResult, error) {
-		staged := request.Staged()
-		receipt := publicationServiceReceipt(t, fixture.root, staged.Final().Path(), staged.Final().SHA256(), len(fixture.bundle.Final().Bytes()))
-		return ports.NewInstallFinalResult(staged.Final(), receipt, ports.InstallFinalDurable)
-	}
-	store.replace = func(request ports.MutableReplaceRequest) (ports.MutableReplaceResult, error) {
-		receipt := publicationServiceReceipt(t, fixture.root, request.Path(), request.SHA256(), len(request.Replacement()))
-		return ports.NewMutableReplaceResult(request, receipt, ports.MutableReplaceDurable)
-	}
-	store.commit = func(prepared ports.PreparedComposite) (ports.CompositeCommitResult, error) {
-		return publicationServiceCommittedComposite(t, fixture.root, prepared), nil
-	}
-	snapshot, err := ports.NewCommittedPublicationSnapshot(
-		fixture.bundle.Final(),
-		fixture.bundle.Manifest(),
-		fixture.bundle.LineageEdge(),
-		fixture.bundle.Epoch(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snapshot := publicationServiceSnapshot(t, fixture.bundle)
 	normalExit, err := validateCommittedSnapshotSemantics(fixture.run, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	completedJournal := publicationServiceJournalForState(t, fixture.bundle.Journal(), domain.JournalCompleted)
-	material := publicationServiceP2RecoveryMaterial(t, fixture.bundle, completedJournal)
 	store.observe = func() (ports.PublicationObservation, error) {
 		return publicationServiceP2Observation(
 			t,
 			domain.JournalCompleted,
 			normalExit,
 			fixture.bundle.Epoch().Value(),
-			material,
+			snapshot,
 		), nil
 	}
 	store.snapshot = func() (ports.CommittedPublicationSnapshot, error) {
 		return snapshot, nil
 	}
 	return store
-}
-
-func publicationServicePreparedComposite(
-	t *testing.T,
-	root ports.AnchoredRoot,
-	run ports.PublicationRun,
-	bundle PublicationBundle,
-) ports.PreparedComposite {
-	t.Helper()
-
-	composite, err := ports.NewCommitCompositeRequest(run, bundle.Final().Identity(), bundle.Manifest(), bundle.LineageEdge(), bundle.Epoch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	request, err := ports.NewPrepareCompositeRequest(composite)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return publicationServicePreparedCompositeForRequest(t, root, request)
-}
-
-func publicationServicePreparedCompositeForRequest(
-	t *testing.T,
-	root ports.AnchoredRoot,
-	request ports.PrepareCompositeRequest,
-) ports.PreparedComposite {
-	t.Helper()
-
-	composite := request.Composite()
-	manifest, err := ports.NewImmutablePublicationArtifact(request.StagedManifestPath(), composite.Manifest().SHA256(), composite.Manifest().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	lineage, err := ports.NewImmutablePublicationArtifact(request.StagedLineageEdgePath(), composite.LineageEdge().SHA256(), composite.LineageEdge().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	epoch, err := ports.NewImmutablePublicationArtifact(request.StagedEpochPath(), composite.Epoch().Record().SHA256(), composite.Epoch().Record().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	receipts := []ports.SecureWriteReceipt{
-		publicationServiceReceipt(t, root, manifest.Path(), manifest.SHA256(), len(manifest.Bytes())),
-		publicationServiceReceipt(t, root, lineage.Path(), lineage.SHA256(), len(lineage.Bytes())),
-		publicationServiceReceipt(t, root, epoch.Path(), epoch.SHA256(), len(epoch.Bytes())),
-	}
-	prepared, err := ports.NewPreparedComposite(
-		request,
-		manifest,
-		lineage,
-		epoch,
-		receipts,
-		ports.CompositePreparationDurable,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return prepared
-}
-
-func publicationServiceCommittedComposite(
-	t *testing.T,
-	root ports.AnchoredRoot,
-	prepared ports.PreparedComposite,
-) ports.CompositeCommitResult {
-	t.Helper()
-
-	composite := prepared.Composite()
-	receipts := []ports.SecureWriteReceipt{
-		publicationServiceReceipt(t, root, composite.Manifest().Path(), composite.Manifest().SHA256(), len(composite.Manifest().Bytes())),
-		publicationServiceReceipt(t, root, composite.LineageEdge().Path(), composite.LineageEdge().SHA256(), len(composite.LineageEdge().Bytes())),
-		publicationServiceReceipt(t, root, composite.Epoch().Record().Path(), composite.Epoch().Record().SHA256(), len(composite.Epoch().Record().Bytes())),
-	}
-	result, err := ports.NewCompositeCommitResult(ports.CompositeCommittedDurable, receipts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return result
-}
-
-func publicationServiceRecoveryMaterial(
-	t *testing.T,
-	bundle PublicationBundle,
-	journal PublicationDocument,
-	stagedPath *ports.SafeRelativePath,
-	prepared ports.PreparedComposite,
-) ports.PublicationRecoveryMaterial {
-	t.Helper()
-
-	observed, err := ports.NewObservedMutablePublicationDocument(
-		ports.MutablePublicationJournal,
-		journal.Path(),
-		journal.SHA256(),
-		journal.Bytes(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	material, err := ports.NewPublicationRecoveryMaterialWithPrepared(
-		bundle.Final(),
-		stagedPath,
-		observed,
-		nil,
-		bundle.Final(),
-		prepared,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return material
-}
-
-func publicationServiceP2RecoveryMaterial(
-	t *testing.T,
-	bundle PublicationBundle,
-	journal PublicationDocument,
-) ports.PublicationRecoveryMaterial {
-	t.Helper()
-	observedJournal, err := ports.NewObservedMutablePublicationDocument(
-		ports.MutablePublicationJournal,
-		journal.Path(),
-		journal.SHA256(),
-		journal.Bytes(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	status := bundle.Status()
-	observedStatus, err := ports.NewObservedMutablePublicationDocument(
-		ports.MutablePublicationStatus,
-		status.Path(),
-		status.SHA256(),
-		status.Bytes(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	material, err := ports.NewPublicationRecoveryMaterialWithCommittedSnapshot(
-		bundle.Final(),
-		observedJournal,
-		observedStatus,
-		publicationServiceSnapshot(t, bundle),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return material
 }
 
 func publicationServiceSnapshot(t *testing.T, bundle PublicationBundle) ports.CommittedPublicationSnapshot {
@@ -1037,37 +744,14 @@ func publicationServiceP2Observation(
 	state domain.PersistedJournalState,
 	normalExit domain.OperationalExitCode,
 	epoch uint64,
-	material ports.PublicationRecoveryMaterial,
+	snapshot ports.CommittedPublicationSnapshot,
 ) ports.PublicationObservation {
 	t.Helper()
-	observation, err := ports.NewPublicationObservationWithRecovery(
-		state,
-		domain.DurableObservationP2Committed,
-		&normalExit,
-		nil,
-		epoch,
-		material,
-	)
+	observation, err := ports.NewCommittedPublicationObservation(state, normalExit, epoch, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return observation
-}
-
-func publicationServiceObservationWithMaterial(
-	t *testing.T,
-	state domain.PersistedJournalState,
-	observation domain.DurableObservationClass,
-	epoch uint64,
-	material ports.PublicationRecoveryMaterial,
-) ports.PublicationObservation {
-	t.Helper()
-
-	value, err := ports.NewPublicationObservationWithRecovery(state, observation, nil, nil, epoch, material)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return value
 }
 
 func publicationServiceObservation(
@@ -1085,42 +769,6 @@ func publicationServiceObservation(
 		t.Fatal(err)
 	}
 	return value
-}
-
-func publicationServiceJournalForState(
-	t *testing.T,
-	document PublicationDocument,
-	state domain.PersistedJournalState,
-) PublicationDocument {
-	t.Helper()
-
-	journal, err := journalForState(document, state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return journal
-}
-func publicationServiceJournalWithCandidateHash(
-	t *testing.T,
-	document PublicationDocument,
-	candidateHash string,
-) PublicationDocument {
-	t.Helper()
-
-	var wire publicationJournalWire
-	if err := json.Unmarshal(document.Bytes(), &wire); err != nil {
-		t.Fatal(err)
-	}
-	wire.ValidatedCandidateSHA256 = candidateHash
-	bytes, err := marshalCanonical(wire)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated, err := mutableDocument(document.Path(), bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return updated
 }
 
 func publicationServiceReceipt(
@@ -1151,55 +799,20 @@ func publicationServiceCallsEqual(left, right []string) bool {
 	return true
 }
 
-// publicationServiceExpectedPersistCalls builds the durable publish call prefix
-// for a fixture: issue, candidate, then one auxiliary/read pair per support
-// artifact, then any caller-owned suffix.
 func publicationServiceExpectedPersistCalls(fixture publicationServiceFixture, suffix ...string) []string {
-	calls := []string{"issue", "candidate"}
+	calls := []string{"issue"}
 	for range fixture.bundle.SupportArtifacts() {
 		calls = append(calls, "auxiliary", "read_auxiliary")
 	}
 	return append(calls, suffix...)
 }
 
-// publicationServiceObserveReadCalls appends one read_auxiliary call per support
-// artifact after a recovery observe sequence.
 func publicationServiceObserveReadCalls(fixture publicationServiceFixture, prefix ...string) []string {
 	calls := append([]string(nil), prefix...)
 	for range fixture.bundle.SupportArtifacts() {
 		calls = append(calls, "read_auxiliary")
 	}
 	return calls
-}
-
-func publicationServiceAssertJournalCAS(t *testing.T, replacements []ports.MutableReplaceRequest) {
-	t.Helper()
-
-	if len(replacements) != 6 {
-		t.Fatalf("mutable replacements = %d, want 6", len(replacements))
-	}
-	wantDocuments := []ports.MutablePublicationDocument{
-		ports.MutablePublicationJournal,
-		ports.MutablePublicationJournal,
-		ports.MutablePublicationJournal,
-		ports.MutablePublicationJournal,
-		ports.MutablePublicationStatus,
-		ports.MutablePublicationJournal,
-	}
-	for index, document := range wantDocuments {
-		if replacements[index].Document() != document {
-			t.Fatalf("replacement %d document = %q, want %q", index, replacements[index].Document(), document)
-		}
-	}
-	if !replacements[0].ExpectedPrior().MustBeAbsent() || !replacements[4].ExpectedPrior().MustBeAbsent() {
-		t.Fatal("initial journal and status replacements must require absence")
-	}
-	for _, edge := range [][2]int{{0, 1}, {1, 2}, {2, 3}, {3, 5}} {
-		expected, ok := replacements[edge[1]].ExpectedPrior().ExpectedSHA256()
-		if !ok || expected != replacements[edge[0]].SHA256() {
-			t.Fatalf("replacement %d CAS = (%q, %t), want journal %d SHA %q", edge[1], expected, ok, edge[0], replacements[edge[0]].SHA256())
-		}
-	}
 }
 
 func publicationServiceRequireFailureClass(t *testing.T, err error, want domain.FailureClass) {

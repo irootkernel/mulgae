@@ -4,13 +4,11 @@ package filesystem
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"golang.org/x/sys/unix"
 )
@@ -59,7 +57,7 @@ func (store *PublicationStore) WithResumePreflightStore(ctx context.Context, roo
 		return readErr
 	}
 	readErr := read(ResumePreflightStore{store, root})
-	if err := revalidatePrivateDirectory(root, nil, identity, defaultSecureWriterOperations()); err != nil {
+	if err := revalidatePrivateDirectoryPath(root, nil, identity); err != nil {
 		return err
 	}
 	appeared, err := openExistingResumeLock(ctx, root)
@@ -226,50 +224,5 @@ func inspectExactRunNamespace(run ports.PublicationRun) error {
 	if err != nil {
 		return err
 	}
-	return revalidatePrivateDirectory(run.Root(), components, identity, defaultSecureWriterOperations())
-}
-
-func confirmPublicationDurabilityProof(req ports.ObserveRunRequest, immutable publicationJournalFacts, snapshot ports.CommittedPublicationSnapshot, live bool) error {
-	if live {
-		// A visible journal can precede its directory sync. An active pin
-		// leaves proof to settlement under the store transaction.
-		pin, active, err := readActiveResumePin(req.Run())
-		if err != nil {
-			return err
-		}
-		if active && (pin.Outcome != resumePublicationCommitted || !resumeReservationMatchesSnapshot(pin.Reservation, snapshot)) {
-			return errors.New("live publication durability is pending resume settlement")
-		}
-	}
-	_, err := readPublicationDurabilityWitness(req, immutable, snapshot.Manifest().Bytes())
-	return err
-}
-
-func readPublicationDurabilityWitness(req ports.ObserveRunRequest, immutable publicationJournalFacts, manifest []byte) (publicationFile, error) {
-	path := publicationJournalPath(req.Run())
-	file, err := readPublicationFile(req.Run().Root(), path, req.MaxReadBytes())
-	if err != nil {
-		return publicationFile{}, fmt.Errorf("committed epoch durability proof is unavailable: %w", err)
-	}
-	_, witness, err := parsePublicationJournal(req.Run(), path, file.bytes)
-	if err != nil {
-		return publicationFile{}, err
-	}
-	var binding struct {
-		RecoveryJournal struct {
-			ValidatedCandidateSHA256 string `json:"validated_candidate_sha256"`
-		} `json:"recovery_journal"`
-	}
-	if err := json.Unmarshal(manifest, &binding); err != nil {
-		return publicationFile{}, err
-	}
-	if witness.state != domain.JournalManifestCommitted && witness.state != domain.JournalCompleted ||
-		witness.sessionID != immutable.sessionID || witness.runID != immutable.runID || witness.reviewID != immutable.reviewID ||
-		witness.finalPath != immutable.finalPath || witness.finalSHA256 != immutable.finalSHA256 ||
-		witness.manifest != immutable.manifest || witness.lineageEdge != immutable.lineageEdge || witness.epoch != immutable.epoch ||
-		witness.storeEpoch != immutable.storeEpoch || witness.normalExit != immutable.normalExit ||
-		witness.validatedCandidateSHA256 != binding.RecoveryJournal.ValidatedCandidateSHA256 {
-		return publicationFile{}, errors.New("publication epoch durability is unproven")
-	}
-	return file, nil
+	return revalidatePrivateDirectoryPath(run.Root(), components, identity)
 }

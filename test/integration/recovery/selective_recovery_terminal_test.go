@@ -76,7 +76,7 @@ func TestIntegrationSelectiveRecoveryTerminalAndCoordination(t *testing.T) {
 	t.Run("qualification-unavailable", func(t *testing.T) {
 		controller := haeparifixture.New(t)
 		env := binaryfixture.WithHaepariHome(originalEnv, controller.Home)
-		binaryfixture.BuildFakeZCodeWithReport(t, root, node, launcher, filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl"), "probe-unavailable", "", binaryfixture.FakeZCodeReportTemplate)
+		binaryfixture.BuildFakeZCodeWithReport(t, root, node, launcher, filepath.Join(binaryfixture.CanonicalTestTempDir(t), "provider.jsonl"), "offline-unavailable", "", binaryfixture.FakeZCodeReportTemplate)
 		wire := binaryfixture.LoginFixtureCLI(t, binary, project, env, 4, "review", "--resume-run", parentID)
 		all, _ := json.Marshal(wire)
 		result := wire["result"].(map[string]any)

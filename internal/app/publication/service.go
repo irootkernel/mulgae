@@ -1,7 +1,6 @@
 package publication
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,12 +15,8 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-const publicationRecoveryActionLimit = 12
-
-var errPublicationReobserve = errors.New("publication post-effect requires re-observation")
-
-// Service owns publication ordering and recovery policy. PublicationStore owns
-// only mechanics and durable observation.
+// Service owns publication ordering and recovery classification. PublicationStore
+// owns mechanics and single-manifest atomic P2 observation.
 type Service struct {
 	store     ports.PublicationStore
 	validator SchemaValidator
@@ -69,9 +64,7 @@ func (result PublicationResult) Final() (ports.FinalReviewIdentity, bool) {
 // Decision returns the app-owned durable classification.
 func (result PublicationResult) Decision() domain.PublicationDecision { return result.decision }
 
-// Exit returns the optional exact domain-reduced terminal exit decision. A
-// nonterminal P0/P1 recovery result has no exit, so it cannot project a
-// zero-value committed-pass outcome.
+// Exit returns the optional exact domain-reduced terminal exit decision.
 func (result PublicationResult) Exit() *domain.OperationalExitDecision {
 	if result.exit == nil {
 		return nil
@@ -104,8 +97,7 @@ func (result PublicationResult) PersistedRunSupportArtifacts() []RunSupportArtif
 }
 
 // PromptManifestArtifact returns the exact persisted prompt-manifest identity
-// for one attempt invocation. It fails closed when this result has no verified
-// support view, or the attempt/invocation is absent or ambiguous.
+// for one attempt invocation.
 func (result PublicationResult) PromptManifestArtifact(
 	attemptID domain.AttemptID,
 	invocationSequence uint64,
@@ -130,7 +122,7 @@ func (result PublicationResult) PromptManifestArtifact(
 	return match, true
 }
 
-// NewService constructs a publication state-machine service.
+// NewService constructs a publication service.
 func NewService(
 	store ports.PublicationStore,
 	validator SchemaValidator,
@@ -244,59 +236,24 @@ func (service *Service) publishCandidate(
 	if candidateHash == "" {
 		return PublicationResult{}, publicationFailure("publish.validate", domain.FailureConfiguration, "invalid validated candidate", nil)
 	}
-	_, isLiveCandidate := candidate.(PreparedLiveCandidate)
-	var resumed ports.FinalReviewArtifact
-	var preparationStore ports.CompositePreparationStore
-	if isLiveCandidate {
+	if _, isLiveCandidate := candidate.(PreparedLiveCandidate); isLiveCandidate {
 		existing, decision, observeErr := service.observe(ctx, run)
 		if observeErr != nil {
 			return PublicationResult{}, observeErr
 		}
 		if decision.Authority() == domain.PublicationAuthorityP2 {
-			material, ok := existing.RecoveryMaterial()
-			if !ok {
-				return PublicationResult{}, publicationFailure("publish.validate", domain.FailureArtifact, "committed composition omitted recovery material", nil)
-			}
-			snapshot, ok := material.CommittedSnapshot()
+			snapshot, ok := existing.CommittedSnapshot()
 			if !ok {
 				return PublicationResult{}, publicationFailure("publish.validate", domain.FailureArtifact, "committed composition omitted snapshot", nil)
 			}
 			bound, bindingErr := committedSnapshotValidatedCandidateSHA256(snapshot)
-			matches := bound == candidateHash
-
-			if bindingErr != nil || !matches {
+			if bindingErr != nil || bound != candidateHash {
 				return PublicationResult{}, publicationFailure("publish.validate", domain.FailureArtifact, "run identity is already bound to different composition inputs", bindingErr)
 			}
 			return service.p2ResultFromDecision(ctx, run, existing, decision, nil, nil, true)
 		}
-		if decision.Action() != domain.RecoveryActionResumeCollection {
-			material, ok := existing.RecoveryMaterial()
-			if !ok {
-				return PublicationResult{}, publicationFailure("publish.resume", domain.FailureArtifact, "interrupted composition omitted recovery material", nil)
-			}
-			persisted, hasCandidate := material.ValidatedCandidate()
-			prepared, hasPrepared := material.PreparedComposite()
-			if !hasCandidate || !hasPrepared {
-				return PublicationResult{}, publicationFailure("publish.resume", domain.FailureArtifact, "interrupted composition omitted candidate binding", nil)
-			}
-			issued, bindingErr := issuedReviewIDFromMaterial(material, persisted, prepared)
-			if bindingErr != nil || issued.ValidatedCandidateSHA256() != candidateHash {
-				return PublicationResult{}, publicationFailure("publish.resume", domain.FailureArtifact, "run identity is already bound to different composition inputs", bindingErr)
-			}
+		if decision.Status() == domain.PublicationCorrupt {
 			return service.Recover(ctx, run)
-		}
-		var ok bool
-		preparationStore, ok = service.store.(ports.CompositePreparationStore)
-		if !ok {
-			return PublicationResult{}, publicationFailure("publish.resume", domain.FailureConfiguration, "store does not support composite preparation recovery", nil)
-		}
-		request, err := ports.NewObserveRunRequest(run, service.maxBytes)
-		if err != nil {
-			return PublicationResult{}, err
-		}
-		resumed, _, err = preparationStore.ReadUnjournaledCompositeCandidate(ctx, request)
-		if err != nil {
-			return PublicationResult{}, service.storeFailure(ctx, "publish.resume", "composite preparation inspection failed", err)
 		}
 	}
 	if err := observePublicationLifecycle(ctx, observer, LifecyclePreparationStarted, nil); err != nil {
@@ -306,24 +263,10 @@ func (service *Service) publishCandidate(
 		return PublicationResult{}, err
 	}
 	createdAt := service.clock.Now()
-	if resumed.Valid() {
-		var wire struct {
-			CreatedAt string `json:"created_at"`
-		}
-		if err := json.Unmarshal(resumed.Bytes(), &wire); err != nil {
-			return PublicationResult{}, publicationFailure("publish.resume", domain.FailureArtifact, "invalid persisted composite candidate", err)
-		}
-		createdAt, err = time.Parse(time.RFC3339Nano, wire.CreatedAt)
-		if err != nil {
-			return PublicationResult{}, publicationFailure("publish.resume", domain.FailureArtifact, "invalid persisted creation time", err)
-		}
-	}
 	preflightID, err := domain.ParseReviewID("019f596a-d174-7321-b920-c2d312c82cc2")
 	if err != nil {
 		return PublicationResult{}, publicationFailure("publish.preflight", domain.FailureInternal, "preflight review ID is invalid", err)
 	}
-	// A live candidate constructs its review-independent support once for this
-	// publication invocation and reuses it for the issued binding.
 	bind := candidate.Build
 	if live, ok := candidate.(PreparedLiveCandidate); ok {
 		builder, builderErr := newLivePublicationBuilder(live)
@@ -346,43 +289,15 @@ func (service *Service) publishCandidate(
 	if err != nil {
 		return PublicationResult{}, publicationFailure("publish.issue_review_id", domain.FailureConfiguration, "invalid issuance request", err)
 	}
-	var issued ports.IssuedReviewID
-	var issueErr error
-	if resumed.Valid() {
-		issued, issueErr = ports.NewIssuedReviewID(resumed.Identity().ReviewID(), candidateHash)
-	} else {
-		issued, issueErr = service.store.IssueReviewID(ctx, issueRequest)
-	}
-	if issueErr != nil && issued.Valid() {
-		observation, decision, observeErr := service.observe(ctx, run)
-		if observeErr != nil {
-			return PublicationResult{}, service.storeFailure(
-				ctx,
-				"publish.issue_review_id",
-				"ambiguous review ID issuance could not be reconciled",
-				errors.Join(issueErr, observeErr),
-			)
-		}
-		if issued.ValidatedCandidateSHA256() != candidateHash {
-			return PublicationResult{}, service.storeFailure(
-				ctx,
-				"publish.issue_review_id",
-				"review ID issuance returned a mismatched binding",
-				issueErr,
-			)
-		}
-		if decision.Authority() == domain.PublicationAuthorityP2 {
-			return service.p2ResultFromDecision(ctx, run, observation, decision, &issued, nil, true)
-		}
-		if decision.Action() != domain.RecoveryActionResumeCollection {
-			return service.publishIssuedRecovered(ctx, run, issued)
-		}
-	}
+	issued, issueErr := service.store.IssueReviewID(ctx, issueRequest)
 	if !issued.Valid() || issued.ValidatedCandidateSHA256() != candidateHash {
 		if issueErr != nil {
 			return PublicationResult{}, service.storeFailure(ctx, "publish.issue_review_id", "review ID issuance failed without a valid binding", issueErr)
 		}
 		return PublicationResult{}, publicationFailure("publish.issue_review_id", domain.FailureArtifact, "store returned inconsistent review ID", nil)
+	}
+	if issueErr != nil {
+		return PublicationResult{}, service.storeFailure(ctx, "publish.issue_review_id", "review ID issuance returned an error", issueErr)
 	}
 
 	if err := service.checkpoint(ctx, "publish.build"); err != nil {
@@ -392,9 +307,6 @@ func (service *Service) publishCandidate(
 	if err != nil {
 		return PublicationResult{}, service.classifyBuildFailure(ctx, err)
 	}
-	if resumed.Valid() && (resumed.Identity() != bundle.Final().Identity() || !bytes.Equal(resumed.Bytes(), bundle.Final().Bytes())) {
-		return PublicationResult{}, publicationFailure("publish.resume", domain.FailureArtifact, "persisted candidate differs from composition inputs", nil)
-	}
 	if !bundle.Valid() {
 		return PublicationResult{}, publicationFailure("publish.build", domain.FailureArtifact, "publication bundle is inconsistent", nil)
 	}
@@ -402,39 +314,7 @@ func (service *Service) publishCandidate(
 		return PublicationResult{}, publicationFailure("publish.build", domain.FailureInternal, "issued publication bundle changed preflight size bounds", err)
 	}
 
-	if err := service.checkpoint(ctx, "publish.persist_candidate"); err != nil {
-		return PublicationResult{}, err
-	}
-	candidateRequest, err := ports.NewPersistValidatedCandidateRequest(run, bundle.Final())
-	if err != nil {
-		return PublicationResult{}, publicationFailure("publish.persist_candidate", domain.FailureInternal, "candidate request is invalid", err)
-	}
-	adopted := false
-	if resumed.Valid() {
-		artifact, err := ports.NewImmutablePublicationArtifact(candidateRequest.Path(), resumed.Identity().SHA256(), resumed.Bytes())
-		if err != nil {
-			return PublicationResult{}, err
-		}
-		adopted, err = preparationStore.AdoptCompositePreparationArtifact(ctx, run, artifact)
-		if err != nil || !adopted {
-			return PublicationResult{}, service.storeFailure(ctx, "publish.resume", "persisted candidate could not be adopted", err)
-		}
-	}
-	if !adopted {
-		candidatePersisted, candidateErr := service.store.PersistValidatedCandidate(ctx, candidateRequest)
-		if candidateErr != nil {
-			if candidatePersisted.Valid() || candidatePersisted.Durability().Valid() {
-				return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-			}
-			return PublicationResult{}, service.storeFailure(ctx, "publish.persist_candidate", "validated candidate persistence failed", candidateErr)
-		}
-		if candidatePersisted.Durability() != ports.ValidatedCandidateDurable ||
-			!persistedCandidateMatches(candidatePersisted, run, bundle.Final()) {
-			return PublicationResult{}, publicationFailure("publish.persist_candidate", domain.FailureArtifact, "store returned inconsistent candidate receipt", nil)
-		}
-	}
 	persistedSupportArtifacts := make([]ports.ImmutablePublicationArtifact, 0, len(bundle.SupportArtifacts()))
-
 	for _, support := range bundle.SupportArtifacts() {
 		request, err := ports.NewPersistRunSupportArtifactRequest(run, support)
 		if err != nil {
@@ -443,30 +323,23 @@ func (service *Service) publishCandidate(
 		if err := service.checkpoint(ctx, "publish.persist_support"); err != nil {
 			return PublicationResult{}, err
 		}
-		adopted := false
-		if resumed.Valid() {
-			adopted, err = preparationStore.AdoptCompositePreparationArtifact(ctx, run, support)
-			if err != nil {
-				return PublicationResult{}, service.storeFailure(ctx, "publish.resume", "persisted support differs or is unsafe", err)
-			}
-		}
-		if !adopted {
-			persisted, persistErr := service.store.PersistAuxiliaryArtifact(ctx, request)
-			if persistErr != nil {
-				if persisted.Valid() || persisted.Durability().Valid() {
-					return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-				}
-				return PublicationResult{}, service.storeFailure(ctx, "publish.persist_support", "run support persistence failed", persistErr)
-			}
-			if persisted.Durability() != ports.AuxiliaryArtifactDurable ||
-				!persistedAuxiliaryMatches(persisted, run, support) {
-				return PublicationResult{}, publicationFailure("publish.persist_support", domain.FailureArtifact, "store returned inconsistent run support receipt", nil)
-			}
-		}
 		readMaximum := max(service.maxBytes, int64(support.ByteLength()))
 		readRequest, err := ports.NewReadRunSupportArtifactRequest(run, support.Path(), support.SHA256(), readMaximum)
 		if err != nil {
 			return PublicationResult{}, publicationFailure("publish.verify_support", domain.FailureInternal, "run support read request is invalid", err)
+		}
+		persisted, persistErr := service.store.PersistAuxiliaryArtifact(ctx, request)
+		if persistErr != nil {
+			observed, readErr := service.store.ReadAuxiliaryArtifact(ctx, readRequest)
+			if readErr != nil || !sameImmutableArtifact(observed, support) {
+				return PublicationResult{}, service.storeFailure(ctx, "publish.persist_support", "run support persistence failed", persistErr)
+			}
+			persistedSupportArtifacts = append(persistedSupportArtifacts, observed)
+			continue
+		}
+		if persisted.Durability() != ports.AuxiliaryArtifactDurable ||
+			!persistedAuxiliaryMatches(persisted, run, support) {
+			return PublicationResult{}, publicationFailure("publish.persist_support", domain.FailureArtifact, "store returned inconsistent run support receipt", nil)
 		}
 		observed, readErr := service.store.ReadAuxiliaryArtifact(ctx, readRequest)
 		if readErr != nil {
@@ -478,136 +351,43 @@ func (service *Service) publishCandidate(
 		persistedSupportArtifacts = append(persistedSupportArtifacts, observed)
 	}
 
-	composite, err := ports.NewCommitCompositeRequest(run, bundle.Final().Identity(), bundle.Manifest(), bundle.LineageEdge(), bundle.Epoch())
-	if err != nil {
-		return PublicationResult{}, publicationFailure("publish.prepare_composite", domain.FailureInternal, "composite request is invalid", err)
-	}
-	prepareRequest, err := ports.NewPrepareCompositeRequest(composite)
-	if err != nil {
-		return PublicationResult{}, publicationFailure("publish.prepare_composite", domain.FailureInternal, "prepared composite request is invalid", err)
-	}
-	if err := service.checkpoint(ctx, "publish.prepare_composite"); err != nil {
-		return PublicationResult{}, err
-	}
-	prepared, preparedErr := service.store.PrepareComposite(ctx, prepareRequest)
-	if preparedErr != nil {
-		if prepared.Valid() || prepared.Durability().Valid() {
-			return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-		}
-		return PublicationResult{}, service.storeFailure(ctx, "publish.prepare_composite", "composite preparation failed", preparedErr)
-	}
-	if prepared.Durability() != ports.CompositePreparationDurable ||
-		!preparedMatchesComposite(prepared, composite) {
-		return PublicationResult{}, publicationFailure("publish.prepare_composite", domain.FailureArtifact, "store returned inconsistent prepared composite", nil)
-	}
-
-	journal, err := journalForState(bundle.Journal(), domain.JournalContentValidated)
-	if err != nil {
-		return PublicationResult{}, publicationFailure("publish.content_validated", domain.FailureInternal, "journal transition is invalid", err)
-	}
-	if recovered, err := service.replaceJournal(ctx, run, journal, ports.ExpectMutableAbsent()); err != nil {
-		return PublicationResult{}, err
-	} else if recovered {
-		return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-	}
-	contentJournal := journal
-
-	staged, recovered, err := service.stageFinal(ctx, run, issued, bundle.Final(), bundle.StagedFinal().Path())
-	if err != nil {
-		return PublicationResult{}, err
-	}
-	if recovered {
-		return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-	}
 	if err := observePublicationLifecycle(ctx, observer, LifecycleStaged, nil); err != nil {
 		return PublicationResult{}, err
 	}
-	journal, err = journalForState(bundle.Journal(), domain.JournalFinalStaged)
-	if err != nil {
-		return PublicationResult{}, publicationFailure("publish.final_staged", domain.FailureInternal, "journal transition is invalid", err)
-	}
-	if recovered, err := service.replaceJournal(ctx, run, journal, expectationForDocument(contentJournal)); err != nil {
-		return PublicationResult{}, err
-	} else if recovered {
-		return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-	}
-	stagedJournal := journal
-
 	if err := service.checkpoint(ctx, "publish.install_final"); err != nil {
 		return PublicationResult{}, err
 	}
-	installRequest := mustInstallRequest(run, staged)
-	installed, installErr := service.store.InstallFinal(ctx, installRequest)
+	finalReceipt, installErr := service.store.InstallFinalReview(ctx, run, bundle.Final())
 	if installErr != nil {
-		if installed.Valid() || installed.Durability().Valid() {
-			return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-		}
 		return PublicationResult{}, service.storeFailure(ctx, "publish.install_final", "final installation failed", installErr)
 	}
-	if installed.Durability() != ports.InstallFinalDurable ||
-		!installedFinalMatches(installed, run, bundle.Final()) {
+	if !receiptMatchesFinal(finalReceipt, run, bundle.Final()) {
 		return PublicationResult{}, publicationFailure("publish.install_final", domain.FailureArtifact, "store returned inconsistent final receipt", nil)
 	}
 	if err := observePublicationLifecycle(ctx, observer, LifecycleInstalled, nil); err != nil {
 		return PublicationResult{}, err
 	}
-	journal, err = journalForState(bundle.Journal(), domain.JournalFinalFileInstalled)
-	if err != nil {
-		return PublicationResult{}, publicationFailure("publish.final_installed", domain.FailureInternal, "journal transition is invalid", err)
-	}
-	if recovered, err := service.replaceJournal(ctx, run, journal, expectationForDocument(stagedJournal)); err != nil {
-		return PublicationResult{}, err
-	} else if recovered {
-		return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-	}
-	installedJournal := journal
 
-	if err := service.checkpoint(ctx, "publish.commit_composite"); err != nil {
+	composite, err := ports.NewCommitCompositeRequest(run, bundle.Final().Identity(), bundle.Manifest(), bundle.LineageEdge(), bundle.Epoch())
+	if err != nil {
+		return PublicationResult{}, publicationFailure("publish.commit_publication", domain.FailureInternal, "composite request is invalid", err)
+	}
+	if err := service.checkpoint(ctx, "publish.commit_publication"); err != nil {
 		return PublicationResult{}, err
 	}
-	committed, commitErr := service.store.CommitPreparedComposite(ctx, prepared)
+	manifestReceipt, commitErr := service.store.CommitPublication(ctx, composite)
 	if commitErr != nil {
-		if committed.Valid() || committed.Phase().Valid() {
-			return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-		}
-		return PublicationResult{}, service.storeFailure(ctx, "publish.commit_composite", "prepared composite commit failed", commitErr)
+		return PublicationResult{}, service.storeFailure(ctx, "publish.commit_publication", "manifest commit failed", commitErr)
 	}
-	if !committed.Valid() || !commitMatchesPreparedComposite(committed, prepared) ||
-		committed.Phase() != ports.CompositeCommittedDurable {
-		return PublicationResult{}, publicationFailure("publish.commit_composite", domain.FailureArtifact, "store returned inconsistent prepared composite commit", nil)
+	if !receiptMatchesImmutable(manifestReceipt, run, bundle.Manifest()) {
+		return PublicationResult{}, publicationFailure("publish.commit_publication", domain.FailureArtifact, "store returned inconsistent manifest receipt", nil)
 	}
-	journal, err = journalForState(bundle.Journal(), domain.JournalManifestCommitted)
-	if err != nil {
-		return PublicationResult{}, publicationFailure("publish.manifest_committed", domain.FailureInternal, "journal transition is invalid", err)
-	}
-	if recovered, err := service.replaceJournal(ctx, run, journal, expectationForDocument(installedJournal)); err != nil {
-		return PublicationResult{}, err
-	} else if recovered {
-		return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-	}
-	manifestJournal := journal
 
-	if recovered, err := service.replaceStatus(ctx, run, bundle.Status(), ports.ExpectMutableAbsent()); err != nil {
-		return PublicationResult{}, err
-	} else if recovered {
-		return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-	}
-	journal, err = journalForState(bundle.Journal(), domain.JournalCompleted)
-	if err != nil {
-		return PublicationResult{}, publicationFailure("publish.completed", domain.FailureInternal, "journal transition is invalid", err)
-	}
-	if recovered, err := service.replaceJournal(ctx, run, journal, expectationForDocument(manifestJournal)); err != nil {
-		return PublicationResult{}, err
-	} else if recovered {
-		return service.publishRecovered(ctx, run, issued, bundle.Final().Identity())
-	}
 	final := bundle.Final().Identity()
 	return service.p2Result(ctx, run, &issued, &final, persistedSupportArtifacts)
 }
 
-// Recover applies only the action selected by a fresh domain classification.
-// It never adopts ambiguous files, regenerates final/composite bytes, or
-// downgrades P2 authority.
+// Recover classifies the run from its single-manifest durable observation.
 func (service *Service) Recover(ctx context.Context, run ports.PublicationRun) (PublicationResult, error) {
 	if err := service.ready(ctx, "recover.observe"); err != nil {
 		return PublicationResult{}, err
@@ -615,324 +395,21 @@ func (service *Service) Recover(ctx context.Context, run ports.PublicationRun) (
 	if !run.Valid() {
 		return PublicationResult{}, publicationFailure("recover.observe", domain.FailureConfiguration, "invalid publication run", nil)
 	}
-	for attempt := 0; attempt < publicationRecoveryActionLimit; attempt++ {
-		observation, decision, err := service.observe(ctx, run)
-		if err != nil {
-			return PublicationResult{}, err
-		}
-		switch decision.Action() {
-		case domain.RecoveryActionResumeCollection:
-			return PublicationResult{decision: decision}, nil
-		case domain.RecoveryActionReconstructCompletedStatus:
-			result, err := service.p2ResultFromDecision(ctx, run, observation, decision, nil, nil, true)
-			if err != nil {
-				return result, err
-			}
-			snapshot, ok := result.Snapshot()
-			if !ok {
-				return service.p2RecoveryFailure(ctx, result, "recover.reconstruct", "P2 result omitted committed snapshot", nil)
-			}
-			changed, err := service.reconstructCompletedStatus(ctx, run, observation, snapshot)
-			if err != nil {
-				return service.p2RecoveryFailure(ctx, result, "recover.reconstruct", "completed status reconstruction failed", err)
-			}
-			if changed {
-				continue
-			}
-			return result, nil
-		case domain.RecoveryActionEmitImmutableCorruptionDiagnostic:
-			artifactExit := artifactExit(decision.Reasons())
-			if err := service.writeDiagnostic(ctx, run, observation, decision); err != nil {
-				if errors.Is(err, ports.ErrCorruptionObservationStale) ||
-					errors.Is(err, errPublicationReobserve) {
-					continue
-				}
-				exit := combineExitDecisions(artifactExit, publicationExitFromError(err))
-				return PublicationResult{decision: decision, exit: &exit}, err
-			}
-			return PublicationResult{decision: decision, exit: &artifactExit}, publicationFailure("recover.corruption", domain.FailureArtifact, "publication corruption observed", nil)
-		}
-
-		material, ok := observation.RecoveryMaterial()
-		if !ok {
-			return PublicationResult{}, publicationFailure("recover.material", domain.FailureArtifact, "recovery observation omitted material", nil)
-		}
-		prepared, ok := material.PreparedComposite()
-		if !ok {
-			return PublicationResult{}, publicationFailure("recover.material", domain.FailureArtifact, "recovery observation omitted prepared composite", nil)
-		}
-		candidate, ok := material.ValidatedCandidate()
-		if !ok {
-			return PublicationResult{}, publicationFailure("recover.material", domain.FailureArtifact, "recovery observation omitted validated candidate", nil)
-		}
-		if err := validateRecoveryMaterial(run, observation, material, candidate, prepared); err != nil {
-			return PublicationResult{}, publicationFailure("recover.material", domain.FailureArtifact, "recovery material is inconsistent", err)
-		}
-
-		switch decision.Action() {
-		case domain.RecoveryActionRestageValidatedCandidate:
-			stagedPath, err := canonicalStagedFinalPath(run, candidate.Identity())
-			if err != nil {
-				return PublicationResult{}, publicationFailure("recover.restage", domain.FailureInternal, "staged path is invalid", err)
-			}
-			issued, err := issuedReviewIDFromMaterial(material, candidate, prepared)
-			if err != nil {
-				return PublicationResult{}, publicationFailure("recover.restage", domain.FailureArtifact, "candidate review ID binding is invalid", err)
-			}
-			_, recovered, err := service.stageFinal(ctx, run, issued, candidate, stagedPath)
-			if err != nil {
-				return PublicationResult{}, err
-			}
-			if recovered {
-				continue
-			}
-			if observation.ClassifierInput().JournalState() == domain.JournalContentValidated {
-				journal, err := observedJournalForState(material.Journal(), domain.JournalFinalStaged)
-				if err != nil {
-					return PublicationResult{}, publicationFailure("recover.final_staged", domain.FailureArtifact, "journal transition is invalid", err)
-				}
-				_, err = service.replaceJournal(ctx, run, journal, expectationForObserved(material.Journal()))
-				if err != nil {
-					return PublicationResult{}, err
-				}
-			}
-		case domain.RecoveryActionInstallStagedFinal:
-			stagedPath, ok := material.StagedPath()
-			if !ok {
-				return PublicationResult{}, publicationFailure(
-					"recover.install",
-					domain.FailureArtifact,
-					"recovered staged final has no staged path",
-					nil,
-				)
-			}
-			issued, err := issuedReviewIDFromMaterial(material, candidate, prepared)
-			if err != nil {
-				return PublicationResult{}, publicationFailure(
-					"recover.install",
-					domain.FailureArtifact,
-					"candidate review ID binding is invalid",
-					err,
-				)
-			}
-			binding, err := ports.NewIssuedFinalBinding(issued, candidate.Identity())
-			if err != nil {
-				return PublicationResult{}, publicationFailure(
-					"recover.install",
-					domain.FailureArtifact,
-					"candidate review ID binding is invalid",
-					err,
-				)
-			}
-			adoptRequest, err := ports.NewAdoptStagedFinalRequest(
-				run,
-				stagedPath,
-				binding,
-				candidate,
-				service.maxBytes,
-			)
-			if err != nil {
-				return PublicationResult{}, publicationFailure(
-					"recover.install",
-					domain.FailureArtifact,
-					"staged durability request is invalid",
-					err,
-				)
-			}
-			staged, adoptErr := service.store.AdoptStagedFinal(ctx, adoptRequest)
-			if adoptErr != nil {
-				if staged.Valid() || staged.Durability().Valid() {
-					continue
-				}
-				return PublicationResult{}, service.storeFailure(
-					ctx,
-					"recover.install",
-					"staged durability adoption failed",
-					adoptErr,
-				)
-			}
-			if staged.Durability() != ports.StageFinalDurable ||
-				!stagedFinalMatches(staged, run, candidate, stagedPath) {
-				return PublicationResult{}, publicationFailure(
-					"recover.install",
-					domain.FailureArtifact,
-					"store returned inconsistent staged durability proof",
-					nil,
-				)
-			}
-			installRequest := mustInstallRequest(run, staged)
-			installed, installErr := service.store.InstallFinal(ctx, installRequest)
-			if installErr != nil {
-				if installed.Valid() || installed.Durability().Valid() {
-					continue
-				}
-				return PublicationResult{}, service.storeFailure(
-					ctx,
-					"recover.install",
-					"final installation failed",
-					installErr,
-				)
-			}
-			if installed.Durability() != ports.InstallFinalDurable ||
-				!installedFinalMatches(installed, run, candidate) {
-				return PublicationResult{}, publicationFailure(
-					"recover.install",
-					domain.FailureArtifact,
-					"store returned inconsistent final receipt",
-					nil,
-				)
-			}
-			continue
-		case domain.RecoveryActionCommitCompositeEpoch:
-			if err := service.checkpoint(ctx, "recover.commit_composite"); err != nil {
-				return PublicationResult{}, err
-			}
-			committed, commitErr := service.store.CommitPreparedComposite(ctx, prepared)
-			if commitErr != nil {
-				if committed.Valid() || committed.Phase().Valid() {
-					continue
-				}
-				return PublicationResult{}, service.storeFailure(ctx, "recover.commit_composite", "prepared composite commit failed", commitErr)
-			}
-			if !committed.Valid() || !commitMatchesPreparedComposite(committed, prepared) ||
-				committed.Phase() != ports.CompositeCommittedDurable {
-				return PublicationResult{}, publicationFailure("recover.commit_composite", domain.FailureArtifact, "store returned inconsistent prepared composite commit", nil)
-			}
-			journal, err := observedJournalForState(material.Journal(), domain.JournalManifestCommitted)
-			if err != nil {
-				return PublicationResult{}, publicationFailure("recover.manifest_committed", domain.FailureArtifact, "journal transition is invalid", err)
-			}
-			_, err = service.replaceJournal(ctx, run, journal, expectationForObserved(material.Journal()))
-			if err != nil {
-				return PublicationResult{}, err
-			}
-		default:
-			return PublicationResult{}, publicationFailure("recover.classify", domain.FailureArtifact, "unsupported recovery action", nil)
-		}
-	}
-	return PublicationResult{}, publicationFailure("recover", domain.FailureArtifact, "recovery action limit exceeded", nil)
-}
-
-func (service *Service) publishRecovered(ctx context.Context, run ports.PublicationRun, issued ports.IssuedReviewID, final ports.FinalReviewIdentity) (PublicationResult, error) {
-	result, err := service.Recover(ctx, run)
+	observation, decision, err := service.observe(ctx, run)
 	if err != nil {
-		return result, err
+		return PublicationResult{}, err
 	}
-	recoveredFinal, finalOK := result.Final()
-	snapshot, snapshotOK := result.Snapshot()
-	if result.Decision().Authority() != domain.PublicationAuthorityP2 || !finalOK || !snapshotOK ||
-		recoveredFinal != final || issued.ReviewID() != recoveredFinal.ReviewID() {
-		return service.p2RecoveryFailure(ctx, result, "publish.recover", "recovery did not reach the issued P2 final", nil)
+	switch decision.Action() {
+	case domain.RecoveryActionResumeCollection:
+		return PublicationResult{decision: decision}, nil
+	case domain.RecoveryActionReconstructCompletedStatus:
+		return service.p2ResultFromDecision(ctx, run, observation, decision, nil, nil, true)
+	case domain.RecoveryActionEmitImmutableCorruptionDiagnostic:
+		exit := artifactExit(decision.Reasons())
+		return PublicationResult{decision: decision, exit: &exit}, publicationFailure("recover.corruption", domain.FailureArtifact, "publication corruption observed", nil)
+	default:
+		return PublicationResult{}, publicationFailure("recover.classify", domain.FailureArtifact, "unsupported recovery action", nil)
 	}
-	recoveredCandidateSHA256, bindingErr := committedSnapshotValidatedCandidateSHA256(snapshot)
-	if bindingErr != nil || !issued.Valid() || issued.ValidatedCandidateSHA256() != recoveredCandidateSHA256 {
-		return service.p2RecoveryFailure(ctx, result, "publish.recover", "recovery candidate binding does not match issued review ID", bindingErr)
-	}
-	issuedCopy := issued
-	result.issued = &issuedCopy
-	return result, nil
-}
-
-func (service *Service) publishIssuedRecovered(ctx context.Context, run ports.PublicationRun, issued ports.IssuedReviewID) (PublicationResult, error) {
-	result, err := service.Recover(ctx, run)
-	if err != nil {
-		return result, err
-	}
-	recoveredFinal, finalOK := result.Final()
-	snapshot, snapshotOK := result.Snapshot()
-	if result.Decision().Authority() != domain.PublicationAuthorityP2 || !finalOK || !snapshotOK ||
-		issued.ReviewID() != recoveredFinal.ReviewID() {
-		return service.p2RecoveryFailure(ctx, result, "publish.recover", "recovery did not reach the issued P2 final", nil)
-	}
-	recoveredCandidateSHA256, bindingErr := committedSnapshotValidatedCandidateSHA256(snapshot)
-	if bindingErr != nil || !issued.Valid() || issued.ValidatedCandidateSHA256() != recoveredCandidateSHA256 {
-		return service.p2RecoveryFailure(ctx, result, "publish.recover", "recovery candidate binding does not match issued review ID", bindingErr)
-	}
-	issuedCopy := issued
-	result.issued = &issuedCopy
-	return result, nil
-}
-
-func (service *Service) stageFinal(ctx context.Context, run ports.PublicationRun, issued ports.IssuedReviewID, final ports.FinalReviewArtifact, stagedPath ports.SafeRelativePath) (ports.StageFinalResult, bool, error) {
-	if err := service.checkpoint(ctx, "publication.stage"); err != nil {
-		return ports.StageFinalResult{}, false, err
-	}
-	binding, err := ports.NewIssuedFinalBinding(issued, final.Identity())
-	if err != nil {
-		return ports.StageFinalResult{}, false, publicationFailure("publication.stage", domain.FailureInternal, "issued final binding is invalid", err)
-	}
-	finalBytes := final.Bytes()
-	request, err := ports.NewStageFinalRequestWithExpectedByteLength(
-		run,
-		stagedPath,
-		binding,
-		bytes.NewReader(finalBytes),
-		service.maxBytes,
-		int64(len(finalBytes)),
-		[]string{"validated_candidate"},
-		func(error) {},
-	)
-	if err != nil {
-		return ports.StageFinalResult{}, false, publicationFailure("publication.stage", domain.FailureInternal, "stage request is invalid", err)
-	}
-	staged, stageErr := service.store.StageFinal(ctx, request)
-	if stageErr != nil {
-		if staged.Valid() || staged.Durability().Valid() {
-			return staged, true, nil
-		}
-		return ports.StageFinalResult{}, false, service.storeFailure(ctx, "publication.stage", "final staging failed", stageErr)
-	}
-	if staged.Durability() != ports.StageFinalDurable ||
-		!stagedFinalMatches(staged, run, final, stagedPath) {
-		return ports.StageFinalResult{}, false, publicationFailure("publication.stage", domain.FailureArtifact, "store returned inconsistent staged receipt", nil)
-	}
-	return staged, false, nil
-}
-
-func (service *Service) replaceJournal(ctx context.Context, run ports.PublicationRun, document PublicationDocument, expectation ports.MutableCASExpectation) (bool, error) {
-	if err := service.checkpoint(ctx, "publication.journal"); err != nil {
-		return false, err
-	}
-	request, err := ports.NewMutableReplaceRequest(run, ports.MutablePublicationJournal, document.Path(), expectation, document.Bytes(), document.SHA256())
-	if err != nil {
-		return false, publicationFailure("publication.journal", domain.FailureInternal, "journal replace request is invalid", err)
-	}
-	result, replaceErr := service.store.ReplaceMutable(ctx, request)
-	if replaceErr != nil {
-		if errors.Is(replaceErr, ports.ErrMutableCASConflict) ||
-			result.Valid() || result.Durability().Valid() {
-			return true, nil
-		}
-		return false, service.storeFailure(ctx, "publication.journal", "journal replacement failed", replaceErr)
-	}
-	if result.Durability() != ports.MutableReplaceDurable ||
-		!mutableReplacementMatches(result, run, request) {
-		return false, publicationFailure("publication.journal", domain.FailureArtifact, "store returned inconsistent journal receipt", nil)
-	}
-	return false, nil
-}
-
-func (service *Service) replaceStatus(ctx context.Context, run ports.PublicationRun, document PublicationDocument, expectation ports.MutableCASExpectation) (bool, error) {
-	if err := service.checkpoint(ctx, "publication.status"); err != nil {
-		return false, err
-	}
-	request, err := ports.NewMutableReplaceRequest(run, ports.MutablePublicationStatus, document.Path(), expectation, document.Bytes(), document.SHA256())
-	if err != nil {
-		return false, publicationFailure("publication.status", domain.FailureInternal, "status replace request is invalid", err)
-	}
-	result, replaceErr := service.store.ReplaceMutable(ctx, request)
-	if replaceErr != nil {
-		if errors.Is(replaceErr, ports.ErrMutableCASConflict) ||
-			result.Valid() || result.Durability().Valid() {
-			return true, nil
-		}
-		return false, service.storeFailure(ctx, "publication.status", "status replacement failed", replaceErr)
-	}
-	if result.Durability() != ports.MutableReplaceDurable ||
-		!mutableReplacementMatches(result, run, request) {
-		return false, publicationFailure("publication.status", domain.FailureArtifact, "store returned inconsistent status receipt", nil)
-	}
-	return false, nil
 }
 
 func (service *Service) p2Result(
@@ -983,11 +460,7 @@ func (service *Service) p2ResultFromDecision(
 	if !ok {
 		return PublicationResult{}, publicationFailure("publication.p2", domain.FailureArtifact, "P2 observation omitted normal exit", nil)
 	}
-	material, ok := observation.RecoveryMaterial()
-	if !ok {
-		return PublicationResult{}, publicationFailure("publication.snapshot", domain.FailureArtifact, "P2 observation omitted recovery material", nil)
-	}
-	snapshot, ok := material.CommittedSnapshot()
+	snapshot, ok := observation.CommittedSnapshot()
 	if !ok || !snapshot.Valid() {
 		return PublicationResult{}, publicationFailure("publication.snapshot", domain.FailureArtifact, "P2 observation omitted a valid committed snapshot", nil)
 	}
@@ -1137,6 +610,7 @@ func terminalManifestFailureReasons(manifest runManifestWire) []string {
 	}
 	return reasons
 }
+
 func (service *Service) readManifestBoundSupportArtifacts(
 	ctx context.Context,
 	run ports.PublicationRun,
@@ -1147,16 +621,7 @@ func (service *Service) readManifestBoundSupportArtifacts(
 		SchemaVersion string `json:"schema_version"`
 	}
 	_ = json.Unmarshal(snapshot.Manifest().Bytes(), &envelope)
-	if artifactwire.CompositeManifestFormat(envelope.SchemaVersion) {
-		var composite compositeManifestReadWire
-		if err := unmarshalCanonicalPublicationRecord(snapshot.Manifest().Bytes(), &composite, "committed composite manifest"); err != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed composite manifest is invalid", err)
-		}
-		manifest.CompositeIdentity = composite.CompositeIdentity
-		for _, report := range composite.RoleReports {
-			manifest.RoleReports = append(manifest.RoleReports, manifestRoleReportWire{Path: report.Path, ByteLength: report.ByteLength})
-		}
-	} else if err := unmarshalCanonicalPublicationRecord(snapshot.Manifest().Bytes(), &manifest, "committed manifest"); err != nil {
+	if err := unmarshalCanonicalPublicationRecord(snapshot.Manifest().Bytes(), &manifest, "committed manifest"); err != nil {
 		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed manifest is invalid", err)
 	}
 	index := manifest.CompositeIdentity.SupportIndex
@@ -1182,7 +647,12 @@ func (service *Service) readManifestBoundSupportArtifacts(
 	if err := unmarshalCanonicalPublicationRecord(indexArtifact.Bytes(), &supportIndex, "committed support index"); err != nil {
 		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index is invalid", err)
 	}
-	if !artifactwire.LiveManifestFormat(envelope.SchemaVersion) || supportIndex.SchemaVersion != artifactwire.LiveSupportIndexVersion(envelope.SchemaVersion) {
+	live := artifactwire.LiveManifestFormat(envelope.SchemaVersion) || artifactwire.CompositeManifestFormat(envelope.SchemaVersion)
+	expectedLiveIndex := artifactwire.LiveSupportIndexVersion(envelope.SchemaVersion)
+	if artifactwire.CompositeManifestFormat(envelope.SchemaVersion) {
+		expectedLiveIndex = artifactwire.SupportIndexV6
+	}
+	if !live || supportIndex.SchemaVersion != expectedLiveIndex {
 		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index schema is invalid", nil)
 	}
 	captureArtifacts := make(map[string]ports.ImmutablePublicationArtifact)
@@ -1194,40 +664,60 @@ func (service *Service) readManifestBoundSupportArtifacts(
 		roleReportLengths[run.SessionID().String()+"/"+run.RunID().String()+"/"+report.Path] = int64(report.ByteLength)
 	}
 	for _, item := range supportIndex.Artifacts {
-		path, pathErr := ports.NewSafeRelativePath(run.SessionID().String() + "/" + run.RunID().String() + "/" + item.Path)
-		if _, dup := seen[path.String()]; pathErr != nil || dup {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index entry is invalid", pathErr)
+		if !validSHA256(item.SHA256) {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support identity is invalid", nil)
+		}
+		path, err := ports.NewSafeRelativePath(item.Path)
+		if err != nil {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support path is invalid", err)
+		}
+		if _, duplicate := seen[path.String()]; duplicate {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support paths are ambiguous", nil)
 		}
 		seen[path.String()] = struct{}{}
-		readReq, reqErr := ports.NewReadRunSupportArtifactRequest(run, path, item.SHA256, math.MaxInt64-1)
-		if reqErr != nil {
-			return nil, reqErr
+		readMaximum := service.maxBytes
+		if publicationVariableSizedSupportPath(path) {
+			readMaximum = math.MaxInt64 - 1
 		}
-		artifact, readErr := service.store.ReadAuxiliaryArtifact(ctx, readReq)
-		if readErr != nil {
-			return nil, readErr
+		if reportLength := roleReportLengths[path.String()]; reportLength > readMaximum {
+			readMaximum = reportLength
 		}
-		if !artifact.Valid() || artifact.SHA256() != item.SHA256 {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support artifact is missing or mismatched", nil)
+		request, err := ports.NewReadRunSupportArtifactRequest(run, path, item.SHA256, readMaximum)
+		if err != nil {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support read request is invalid", err)
 		}
-		if expectedLen, ok := roleReportLengths[path.String()]; ok && int64(artifact.ByteLength()) != expectedLen {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed role report byte length mismatch", nil)
+		artifact, err := service.store.ReadAuxiliaryArtifact(ctx, request)
+		if err != nil {
+			return nil, service.storeFailure(ctx, "publication.support", "committed support read failed", err)
 		}
-		if _, classifyErr := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path); classifyErr != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support path invalid", classifyErr)
+		if !artifact.Valid() || artifact.Path() != path || artifact.SHA256() != item.SHA256 {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support artifact does not match", nil)
 		}
 		identities = append(identities, runSupportArtifactIdentity(artifact))
+		kind, classifyErr := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path)
+		if classifyErr != nil {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support path invalid", classifyErr)
+		}
+		if kind == ports.RunSupportArtifactSelectiveRecovery && expectedLiveIndex != artifactwire.SupportIndexV5 && expectedLiveIndex != artifactwire.SupportIndexV6 {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "legacy index declares recovery support", nil)
+		}
+		if kind == ports.RunSupportArtifactCaptureManifest || kind == ports.RunSupportArtifactCompositeMetadata || kind == ports.RunSupportArtifactSourceFinding {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "legacy capture or composite support is unsupported", nil)
+		}
 		captureArtifacts[path.String()] = artifact
 	}
-	var final finalReviewWire
-	if err := unmarshalCanonicalPublicationRecord(snapshot.Final().Bytes(), &final, "committed live final"); err != nil {
-		return nil, err
-	}
-	if err := validateLiveSupport(final, captureArtifacts); err != nil {
-		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed source support is invalid", err)
+	if artifactwire.LiveManifestFormat(envelope.SchemaVersion) {
+		var final finalReviewWire
+		if err := unmarshalCanonicalPublicationRecord(snapshot.Final().Bytes(), &final, "committed live final"); err != nil {
+			return nil, err
+		}
+		if err := validateLiveSupport(final, captureArtifacts); err != nil {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed source support is invalid", err)
+		}
 	}
 	return identities, nil
 }
+
 func (service *Service) p2RecoveryFailure(
 	ctx context.Context,
 	result PublicationResult,
@@ -1248,13 +738,6 @@ func (service *Service) p2RecoveryFailure(
 }
 
 func committedSnapshotValidatedCandidateSHA256(snapshot ports.CommittedPublicationSnapshot) (string, error) {
-	var composite compositeManifestReadWire
-	if err := unmarshalCanonicalPublicationRecord(snapshot.Manifest().Bytes(), &composite, "committed composite manifest"); err == nil && artifactwire.CompositeManifestFormat(composite.SchemaVersion) {
-		if !validSHA256(composite.RecoveryJournal.ValidatedCandidateSHA256) {
-			return "", fmt.Errorf("manifest candidate binding is invalid")
-		}
-		return composite.RecoveryJournal.ValidatedCandidateSHA256, nil
-	}
 	var manifest runManifestWire
 	if err := unmarshalCanonicalPublicationRecord(snapshot.Manifest().Bytes(), &manifest, "committed manifest"); err != nil {
 		return "", err
@@ -1264,210 +747,6 @@ func committedSnapshotValidatedCandidateSHA256(snapshot ports.CommittedPublicati
 		return "", fmt.Errorf("manifest candidate binding is invalid")
 	}
 	return candidateSHA256, nil
-}
-
-type compositeManifestRoleReadWire = artifactwire.CompositeManifestRole
-
-type compositeManifestReadWire struct {
-	SchemaVersion              string                          `json:"schema_version"`
-	SessionID                  json.RawMessage                 `json:"session_id"`
-	RunID                      json.RawMessage                 `json:"run_id"`
-	RunType                    json.RawMessage                 `json:"run_type"`
-	State                      json.RawMessage                 `json:"state"`
-	Sealed                     json.RawMessage                 `json:"sealed"`
-	CreatedAt                  json.RawMessage                 `json:"created_at"`
-	CompletedAt                json.RawMessage                 `json:"completed_at"`
-	Target                     json.RawMessage                 `json:"target"`
-	ImmutableLineage           json.RawMessage                 `json:"immutable_lineage"`
-	ReviewComposition          json.RawMessage                 `json:"review_composition"`
-	SelectedRoles              json.RawMessage                 `json:"selected_roles"`
-	RequiredRoles              json.RawMessage                 `json:"required_roles"`
-	ContentVerdict             json.RawMessage                 `json:"content_verdict"`
-	CoverageStatus             json.RawMessage                 `json:"coverage_status"`
-	StructuredExtractionStatus json.RawMessage                 `json:"structured_extraction_status"`
-	PublicationStatus          json.RawMessage                 `json:"publication_status"`
-	CIDecision                 json.RawMessage                 `json:"ci_decision"`
-	CIReasonCodes              json.RawMessage                 `json:"ci_reason_codes"`
-	PersistedJournalState      json.RawMessage                 `json:"persisted_journal_state"`
-	DurableObservationClass    json.RawMessage                 `json:"durable_observation_class"`
-	DerivedPublicationStatus   json.RawMessage                 `json:"derived_publication_status"`
-	PublicationAuthority       json.RawMessage                 `json:"publication_authority"`
-	RecoveryJournal            recoveryJournalWire             `json:"recovery_journal"`
-	CompositeIdentity          compositeIdentityWire           `json:"composite_identity"`
-	RecoveryAction             json.RawMessage                 `json:"recovery_action"`
-	FinalReview                json.RawMessage                 `json:"final_review"`
-	RoleReports                []compositeManifestRoleReadWire `json:"role_reports"`
-	ExitCode                   json.RawMessage                 `json:"exit_code"`
-}
-
-func (service *Service) reconstructCompletedStatus(
-	ctx context.Context,
-	run ports.PublicationRun,
-	observation ports.PublicationObservation,
-	snapshot ports.CommittedPublicationSnapshot,
-) (bool, error) {
-	material, ok := observation.RecoveryMaterial()
-	if !ok || !material.Valid() || !sameFinalArtifact(material.Final(), snapshot.Final()) {
-		return false, publicationFailure(
-			"recover.reconstruct",
-			domain.FailureArtifact,
-			"P2 observation omitted exact mutable recovery material",
-			nil,
-		)
-	}
-	status, completedJournal, err := completedRecoveryDocuments(run, snapshot)
-	if err != nil {
-		return false, publicationFailure("recover.reconstruct", domain.FailureArtifact, "P2 recovery documents are inconsistent", err)
-	}
-
-	changed := false
-	observedStatus, hasStatus := material.Status()
-	if hasStatus && observedStatus.Path() != status.Path() {
-		return false, publicationFailure("recover.reconstruct", domain.FailureArtifact, "observed status path is not canonical", nil)
-	}
-	if !hasStatus || !observedStatus.Present() ||
-		observedStatus.SHA256() != status.SHA256() ||
-		!bytes.Equal(observedStatus.Bytes(), status.Bytes()) {
-		expectation := ports.ExpectMutableAbsent()
-		if hasStatus && observedStatus.Present() {
-			expectation, err = ports.ExpectMutableSHA256(observedStatus.SHA256())
-			if err != nil {
-				return false, publicationFailure("recover.reconstruct", domain.FailureInternal, "status CAS expectation is invalid", err)
-			}
-		}
-		uncertain, err := service.replaceStatus(ctx, run, status, expectation)
-		if err != nil {
-			return false, err
-		}
-		if uncertain {
-			return true, nil
-		}
-		changed = true
-	}
-
-	observedJournal := material.Journal()
-	if observedJournal.Path() != completedJournal.Path() {
-		return false, publicationFailure("recover.reconstruct", domain.FailureArtifact, "observed journal path is not canonical", nil)
-	}
-	if !observedJournal.Present() ||
-		observedJournal.SHA256() != completedJournal.SHA256() ||
-		!bytes.Equal(observedJournal.Bytes(), completedJournal.Bytes()) {
-		expectation := expectationForObserved(observedJournal)
-		uncertain, err := service.replaceJournal(ctx, run, completedJournal, expectation)
-		if err != nil {
-			return false, err
-		}
-		if uncertain {
-			return true, nil
-		}
-		changed = true
-	}
-	return changed, nil
-}
-
-func completedRecoveryDocuments(
-	run ports.PublicationRun,
-	snapshot ports.CommittedPublicationSnapshot,
-) (PublicationDocument, PublicationDocument, error) {
-	if !run.Valid() || !snapshot.Valid() {
-		return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("invalid run or snapshot")
-	}
-	if _, err := validateCommittedSnapshotSemantics(run, snapshot); err != nil {
-		return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("committed snapshot semantics: %w", err)
-	}
-	var manifest runManifestWire
-	manifestBytes := snapshot.Manifest().Bytes()
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("decode committed manifest: %w", err)
-	}
-	var canonicalValue any = manifest
-	if artifactwire.CompositeManifestFormat(manifest.SchemaVersion) {
-		var composite compositeManifestReadWire
-		if err := json.Unmarshal(manifestBytes, &composite); err != nil {
-			return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("decode committed composite manifest: %w", err)
-		}
-		canonicalValue = composite
-	}
-	canonicalManifest, err := marshalCanonical(canonicalValue)
-	if err != nil {
-		return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("canonicalize committed manifest: %w", err)
-	}
-	if !bytes.Equal(canonicalManifest, manifestBytes) {
-		return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("committed manifest is not canonical")
-	}
-
-	final := snapshot.Final().Identity()
-	epoch := snapshot.Epoch()
-	paths, err := publicationPaths(run.SessionID(), run.RunID(), final.ReviewID(), epoch.Value())
-	if err != nil {
-		return PublicationDocument{}, PublicationDocument{}, err
-	}
-	normalExit := domain.OperationalExitCode(manifest.ExitCode)
-	if (!artifactwire.LiveManifestFormat(manifest.SchemaVersion) && !artifactwire.CompositeManifestFormat(manifest.SchemaVersion)) ||
-		manifest.SessionID != run.SessionID().String() ||
-		manifest.RunID != run.RunID().String() ||
-		manifest.PersistedJournalState != string(domain.JournalManifestCommitted) ||
-		manifest.DurableObservationClass != string(domain.DurableObservationP2Committed) ||
-		manifest.DerivedPublicationStatus != string(domain.PublicationCommitted) ||
-		manifest.PublicationAuthority != string(domain.PublicationAuthorityP2) ||
-		manifest.FinalReview.ReviewID != final.ReviewID().String() ||
-		manifest.FinalReview.Path != final.Path().String() ||
-		manifest.FinalReview.SHA256 != final.SHA256() ||
-		manifest.RecoveryJournal.ExpectedStaged.Path != paths.staged.String() ||
-		manifest.RecoveryJournal.ExpectedStaged.SHA256 != final.SHA256() ||
-		manifest.RecoveryJournal.ExpectedFinal.Path != final.Path().String() ||
-		manifest.RecoveryJournal.ExpectedFinal.SHA256 != final.SHA256() ||
-		!validSHA256(manifest.RecoveryJournal.ValidatedCandidateSHA256) ||
-		manifest.CompositeIdentity.Manifest.Path != snapshot.Manifest().Path().String() ||
-		manifest.CompositeIdentity.LineageEdge.Path != snapshot.LineageEdge().Path().String() ||
-		manifest.CompositeIdentity.LineageEdge.SHA256 != snapshot.LineageEdge().SHA256() ||
-		manifest.CompositeIdentity.Epoch.Path != epoch.Record().Path().String() ||
-		(normalExit != domain.ExitCommittedPass &&
-			normalExit != domain.ExitCommittedCIRejected &&
-			normalExit != domain.ExitIncompleteCoverage) {
-		return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("committed manifest recovery facts do not match snapshot")
-	}
-
-	restart := restartStateWire{
-		SessionID:                run.SessionID().String(),
-		RunID:                    run.RunID().String(),
-		PersistedJournalState:    string(domain.JournalManifestCommitted),
-		ExpectedStaged:           manifest.RecoveryJournal.ExpectedStaged,
-		ExpectedFinal:            manifest.RecoveryJournal.ExpectedFinal,
-		ValidatedCandidateSHA256: manifest.RecoveryJournal.ValidatedCandidateSHA256,
-		StoreEpoch:               epoch.Value(),
-		NormalExit:               manifest.ExitCode,
-		ManifestPath:             snapshot.Manifest().Path().String(),
-		LineageEdgePath:          snapshot.LineageEdge().Path().String(),
-		EpochPath:                epoch.Record().Path().String(),
-	}
-	statusBytes, err := marshalCanonical(publicationStatusWire{
-		SchemaVersion:        publicationStatusV1,
-		PublicationStatus:    string(domain.PublicationCommitted),
-		PublicationAuthority: string(domain.PublicationAuthorityP2),
-		RestartState:         restart,
-	})
-	if err != nil {
-		return PublicationDocument{}, PublicationDocument{}, err
-	}
-	status, err := mutableDocument(paths.status, statusBytes)
-	if err != nil {
-		return PublicationDocument{}, PublicationDocument{}, err
-	}
-
-	restart.PersistedJournalState = string(domain.JournalCompleted)
-	journalBytes, err := marshalCanonical(publicationJournalWire{
-		SchemaVersion: publicationJournalV1,
-		RestartState:  restart,
-	})
-	if err != nil {
-		return PublicationDocument{}, PublicationDocument{}, err
-	}
-	journal, err := mutableDocument(paths.journal, journalBytes)
-	if err != nil {
-		return PublicationDocument{}, PublicationDocument{}, err
-	}
-	return status, journal, nil
 }
 
 func (service *Service) observe(ctx context.Context, run ports.PublicationRun) (ports.PublicationObservation, domain.PublicationDecision, error) {
@@ -1492,143 +771,8 @@ func (service *Service) observe(ctx context.Context, run ports.PublicationRun) (
 	return observation, decision, nil
 }
 
-func (service *Service) writeDiagnostic(
-	ctx context.Context,
-	run ports.PublicationRun,
-	observation ports.PublicationObservation,
-	decision domain.PublicationDecision,
-) error {
-	epoch := observation.StoreEpoch()
-	reasons := decision.Reasons()
-	if !observation.Valid() ||
-		!decision.Valid() ||
-		decision.Status() != domain.PublicationCorrupt ||
-		decision.Action() != domain.RecoveryActionEmitImmutableCorruptionDiagnostic ||
-		epoch == 0 ||
-		len(reasons) == 0 {
-		return publicationFailure("recover.diagnostic", domain.FailureArtifact, "corruption observation is incomplete", nil)
-	}
-	observedDecision, err := domain.ClassifyPublication(observation.ClassifierInput())
-	if err != nil || !reflect.DeepEqual(observedDecision, decision) {
-		return publicationFailure("recover.diagnostic", domain.FailureArtifact, "corruption decision does not match the observation", err)
-	}
-	observationCAS, err := ports.NewCorruptionObservationCAS(observation)
-	if err != nil {
-		return publicationFailure("recover.diagnostic", domain.FailureArtifact, "corruption observation CAS is invalid", err)
-	}
-	if !reflect.DeepEqual(observationCAS.ReasonCodes(), reasons) {
-		return publicationFailure("recover.diagnostic", domain.FailureArtifact, "corruption diagnostic reasons do not match the observation", nil)
-	}
-	wire := publicationCorruptionDiagnosticWire{
-		SchemaVersion:    artifactwire.CorruptionDiagnosticV1,
-		SessionID:        run.SessionID().String(),
-		RunID:            run.RunID().String(),
-		ObservationEpoch: epoch,
-		ReasonCodes:      reasons,
-	}
-	bytes, err := marshalCanonical(wire)
-	if err != nil {
-		return publicationFailure("recover.diagnostic", domain.FailureInternal, "diagnostic serialization failed", err)
-	}
-	if len(bytes) == 0 || int64(len(bytes)) > service.maxBytes {
-		return publicationFailure("recover.diagnostic", domain.FailureArtifact, "corruption diagnostic exceeds configured byte limit", nil)
-	}
-	path, err := ports.NewSafeRelativePath(artifactwire.CorruptionDiagnosticPath(run.SessionID().String(), run.RunID().String(), epoch))
-	if err != nil {
-		return publicationFailure("recover.diagnostic", domain.FailureInternal, "diagnostic path is invalid", err)
-	}
-	diagnostic, err := ports.NewImmutablePublicationArtifact(path, sha256Identifier(bytes), bytes)
-	if err != nil {
-		return publicationFailure("recover.diagnostic", domain.FailureInternal, "diagnostic artifact is invalid", err)
-	}
-	request, err := ports.NewCorruptionDiagnosticRequest(run, observationCAS, diagnostic)
-	if err != nil {
-		return publicationFailure("recover.diagnostic", domain.FailureInternal, "diagnostic request is invalid", err)
-	}
-	if err := service.checkpoint(ctx, "recover.diagnostic"); err != nil {
-		return err
-	}
-	result, writeErr := service.store.WriteCorruptionDiagnostic(ctx, request)
-	if writeErr != nil {
-		if result.Valid() || result.Durability().Valid() {
-			cause := writeErr
-			if result.Valid() && !diagnosticResultMatches(result, run, diagnostic) {
-				cause = errors.Join(
-					cause,
-					publicationFailure("recover.diagnostic", domain.FailureArtifact, "store returned a mismatched diagnostic after write failure", nil),
-				)
-			}
-			return errors.Join(errPublicationReobserve, cause)
-		}
-		return service.storeFailure(ctx, "recover.diagnostic", "corruption diagnostic write failed", writeErr)
-	}
-	if result.Durability() != ports.CorruptionDiagnosticDurable ||
-		!diagnosticResultMatches(result, run, diagnostic) {
-		return publicationFailure("recover.diagnostic", domain.FailureArtifact, "store returned inconsistent diagnostic receipt", nil)
-	}
-	return nil
-}
-
-type publicationCorruptionDiagnosticWire = artifactwire.CorruptionDiagnostic
-
-func journalForState(document PublicationDocument, state domain.PersistedJournalState) (PublicationDocument, error) {
-	var wire publicationJournalWire
-	if err := json.Unmarshal(document.Bytes(), &wire); err != nil {
-		return PublicationDocument{}, fmt.Errorf("decode journal: %w", err)
-	}
-	wire.PersistedJournalState = string(state)
-	bytes, err := marshalCanonical(wire)
-	if err != nil {
-		return PublicationDocument{}, fmt.Errorf("encode journal: %w", err)
-	}
-	return mutableDocument(document.Path(), bytes)
-}
-
-func observedJournalForState(document ports.ObservedMutablePublicationDocument, state domain.PersistedJournalState) (PublicationDocument, error) {
-	if document.Document() != ports.MutablePublicationJournal {
-		return PublicationDocument{}, fmt.Errorf("not a journal")
-	}
-	return journalForState(PublicationDocument{path: document.Path(), sha256: document.SHA256(), bytes: document.Bytes()}, state)
-}
-
-func issuedReviewIDFromMaterial(
-	material ports.PublicationRecoveryMaterial,
-	candidate ports.FinalReviewArtifact,
-	prepared ports.PreparedComposite,
-) (ports.IssuedReviewID, error) {
-	var journal publicationJournalWire
-	if err := unmarshalCanonicalPublicationRecord(material.Journal().Bytes(), &journal, "recovery journal"); err != nil {
-		return ports.IssuedReviewID{}, err
-	}
-	if journal.SchemaVersion != publicationJournalV1 {
-		return ports.IssuedReviewID{}, fmt.Errorf("recovery journal schema version is invalid")
-	}
-	recovery, err := decodePublicationRecoveryJournal(prepared.Composite().Manifest().Bytes())
-	if err != nil {
-		return ports.IssuedReviewID{}, err
-	}
-	if journal.ValidatedCandidateSHA256 == "" ||
-		journal.ValidatedCandidateSHA256 != recovery.ValidatedCandidateSHA256 {
-		return ports.IssuedReviewID{}, fmt.Errorf("recovery material candidate binding does not match the immutable manifest")
-	}
-	return ports.NewIssuedReviewID(candidate.Identity().ReviewID(), journal.ValidatedCandidateSHA256)
-}
-func sameFinalArtifact(left, right ports.FinalReviewArtifact) bool {
-	return left.Equal(right)
-}
-
 func sameImmutableArtifact(left, right ports.ImmutablePublicationArtifact) bool {
 	return left.Equal(right)
-}
-
-func persistedCandidateMatches(
-	result ports.PersistValidatedCandidateResult,
-	run ports.PublicationRun,
-	expected ports.FinalReviewArtifact,
-) bool {
-	return result.Valid() &&
-		result.Receipt().Root() == run.Root() &&
-		sameFinalArtifact(result.Candidate(), expected)
 }
 
 func persistedAuxiliaryMatches(
@@ -1641,52 +785,26 @@ func persistedAuxiliaryMatches(
 		sameImmutableArtifact(result.Artifact(), expected)
 }
 
-func stagedFinalMatches(
-	result ports.StageFinalResult,
-	run ports.PublicationRun,
-	expected ports.FinalReviewArtifact,
-	stagedPath ports.SafeRelativePath,
-) bool {
-	return result.Valid() &&
-		result.Final() == expected.Identity() &&
-		result.StagedPath() == stagedPath &&
-		result.Receipt().Root() == run.Root() &&
-		result.Receipt().ByteLength() == int64(expected.ByteLength())
-}
-
-func installedFinalMatches(
-	result ports.InstallFinalResult,
+func receiptMatchesFinal(
+	receipt ports.SecureWriteReceipt,
 	run ports.PublicationRun,
 	expected ports.FinalReviewArtifact,
 ) bool {
-	return result.Valid() &&
-		result.Final() == expected.Identity() &&
-		result.Receipt().Root() == run.Root() &&
-		result.Receipt().ByteLength() == int64(expected.ByteLength())
+	return receipt.Root() == run.Root() &&
+		receipt.Destination() == expected.Identity().Path() &&
+		receipt.SHA256() == expected.Identity().SHA256() &&
+		receipt.ByteLength() == int64(expected.ByteLength())
 }
 
-func mutableReplacementMatches(
-	result ports.MutableReplaceResult,
-	run ports.PublicationRun,
-	request ports.MutableReplaceRequest,
-) bool {
-	return result.Valid() &&
-		result.Document() == request.Document() &&
-		result.Path() == request.Path() &&
-		result.Receipt().Root() == run.Root() &&
-		result.Receipt().SHA256() == request.SHA256() &&
-		result.Receipt().ByteLength() == int64(len(request.Replacement()))
-}
-
-func diagnosticResultMatches(
-	result ports.CorruptionDiagnosticResult,
+func receiptMatchesImmutable(
+	receipt ports.SecureWriteReceipt,
 	run ports.PublicationRun,
 	expected ports.ImmutablePublicationArtifact,
 ) bool {
-	return result.Valid() &&
-		result.Receipt().Root() == run.Root() &&
-		result.Receipt().ByteLength() == int64(expected.ByteLength()) &&
-		sameImmutableArtifact(result.Diagnostic(), expected)
+	return receipt.Root() == run.Root() &&
+		receipt.Destination() == expected.Path() &&
+		receipt.SHA256() == expected.SHA256() &&
+		receipt.ByteLength() == int64(expected.ByteLength())
 }
 
 func validatePublicationBundleSize(bundle PublicationBundle, maximum int64) error {
@@ -1750,155 +868,6 @@ func publicationSupportArtifactKind(path ports.SafeRelativePath) (ports.RunSuppo
 func publicationRoleReportPath(path ports.SafeRelativePath) bool {
 	kind, ok := publicationSupportArtifactKind(path)
 	return ok && kind == ports.RunSupportArtifactRoleReport
-}
-
-func sameCommitComposite(left, right ports.CommitCompositeRequest) bool {
-	return left.Run() == right.Run() &&
-		left.Final() == right.Final() &&
-		sameImmutableArtifact(left.Manifest(), right.Manifest()) &&
-		sameImmutableArtifact(left.LineageEdge(), right.LineageEdge()) &&
-		left.Epoch().Value() == right.Epoch().Value() &&
-		sameImmutableArtifact(left.Epoch().Record(), right.Epoch().Record())
-}
-func preparedMatchesComposite(prepared ports.PreparedComposite, composite ports.CommitCompositeRequest) bool {
-	if !prepared.Valid() || !sameCommitComposite(prepared.Composite(), composite) {
-		return false
-	}
-	for _, receipt := range prepared.Receipts() {
-		if receipt.Root() != composite.Run().Root() {
-			return false
-		}
-	}
-	return true
-}
-
-func commitMatchesPreparedComposite(committed ports.CompositeCommitResult, prepared ports.PreparedComposite) bool {
-	if !committed.Valid() || !prepared.Valid() {
-		return false
-	}
-	expected := []ports.ImmutablePublicationArtifact{prepared.Composite().Manifest()}
-	switch committed.Phase() {
-	case ports.CompositeManifestInstalled:
-	case ports.CompositeMembersInstalled:
-		expected = append(expected, prepared.Composite().LineageEdge())
-	default:
-		expected = append(
-			expected,
-			prepared.Composite().LineageEdge(),
-			prepared.Composite().Epoch().Record(),
-		)
-	}
-	receipts := committed.Receipts()
-	if len(receipts) != len(expected) {
-		return false
-	}
-	for index, receipt := range receipts {
-		if receipt.Root() != prepared.Composite().Run().Root() ||
-			receipt.Destination() != expected[index].Path() ||
-			receipt.SHA256() != expected[index].SHA256() ||
-			receipt.ByteLength() != int64(expected[index].ByteLength()) {
-			return false
-		}
-	}
-	return true
-}
-
-func validateRecoveryMaterial(
-	run ports.PublicationRun,
-	observation ports.PublicationObservation,
-	material ports.PublicationRecoveryMaterial,
-	candidate ports.FinalReviewArtifact,
-	prepared ports.PreparedComposite,
-) error {
-	if !material.Valid() || !candidate.Valid() ||
-		prepared.Durability() != ports.CompositePreparationDurable ||
-		!preparedMatchesComposite(prepared, prepared.Composite()) ||
-		prepared.Composite().Run() != run || prepared.Composite().Final() != candidate.Identity() {
-		return fmt.Errorf("candidate or prepared composite does not match recovery run")
-	}
-	journal := material.Journal()
-	expectedJournalPath, err := ports.NewSafeRelativePath(
-		artifactwire.RunPath(run.SessionID().String(), run.RunID().String(), artifactwire.JournalPath),
-	)
-	if err != nil {
-		return err
-	}
-	if journal.Path() != expectedJournalPath {
-		return fmt.Errorf("journal path is not canonical")
-	}
-	var wire publicationJournalWire
-	if err := unmarshalCanonicalPublicationRecord(journal.Bytes(), &wire, "recovery journal"); err != nil {
-		return err
-	}
-	if wire.SchemaVersion != publicationJournalV1 {
-		return fmt.Errorf("recovery journal schema version is invalid")
-	}
-	normalExit, err := validatePublicationMaterialSemantics(
-		run,
-		candidate,
-		prepared.Composite().Manifest(),
-		prepared.Composite().LineageEdge(),
-		prepared.Composite().Epoch(),
-	)
-	if err != nil {
-		return fmt.Errorf("recovery immutable composite: %w", err)
-	}
-	if err := validateRestartStateSemantics(
-		wire.RestartState,
-		observation.ClassifierInput().JournalState(),
-		normalExit,
-		candidate.Identity(),
-		prepared.Composite().Manifest(),
-		prepared.Composite().LineageEdge(),
-		prepared.Composite().Epoch(),
-	); err != nil {
-		return fmt.Errorf("recovery journal does not match durable material: %w", err)
-	}
-	if wire.StoreEpoch != observation.StoreEpoch() {
-		return fmt.Errorf("recovery journal epoch does not match observation")
-	}
-	if _, err := ports.NewIssuedReviewID(candidate.Identity().ReviewID(), wire.ValidatedCandidateSHA256); err != nil {
-		return fmt.Errorf("recovery journal candidate binding: %w", err)
-	}
-	expectedStaged, err := canonicalStagedFinalPath(run, candidate.Identity())
-	if err != nil {
-		return err
-	}
-	if stagedPath, ok := material.StagedPath(); ok && stagedPath != expectedStaged {
-		return fmt.Errorf("staged path does not match recovery journal")
-	}
-	return nil
-}
-
-func expectationForDocument(document PublicationDocument) ports.MutableCASExpectation {
-	expectation, err := ports.ExpectMutableSHA256(document.SHA256())
-	if err != nil {
-		panic(err)
-	}
-	return expectation
-}
-
-func expectationForObserved(document ports.ObservedMutablePublicationDocument) ports.MutableCASExpectation {
-	if !document.Present() {
-		return ports.ExpectMutableAbsent()
-	}
-	expectation, err := ports.ExpectMutableSHA256(document.SHA256())
-	if err != nil {
-		panic(err)
-	}
-	return expectation
-}
-
-func canonicalStagedFinalPath(run ports.PublicationRun, final ports.FinalReviewIdentity) (ports.SafeRelativePath, error) {
-	return ports.NewSafeRelativePath(artifactwire.StagedFinalPath(run.SessionID().String(), run.RunID().String(), final.ReviewID().String()))
-}
-
-func mustInstallRequest(run ports.PublicationRun, staged ports.StageFinalResult) ports.InstallFinalRequest {
-	request, err := ports.NewInstallFinalRequest(run, staged)
-	if err != nil {
-		panic(err)
-	}
-	return request
 }
 
 func reduceExit(code domain.OperationalExitCode, reason string) (domain.OperationalExitDecision, error) {
@@ -2108,6 +1077,7 @@ func (service *Service) ready(ctx context.Context, stage string) error {
 	}
 	return service.checkpoint(ctx, stage)
 }
+
 func (service *Service) checkpoint(ctx context.Context, stage string) error {
 	if ctx == nil {
 		return publicationFailure(stage, domain.FailureConfiguration, "context is required", nil)

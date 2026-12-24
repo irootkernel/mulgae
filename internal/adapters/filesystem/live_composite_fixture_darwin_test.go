@@ -69,7 +69,7 @@ func newLegacyLiveCompositeStoreFixture(t *testing.T) liveCompositeStoreFixture 
 var liveCompositeFixtureVersions = []struct {
 	name    string
 	fixture func(*testing.T) liveCompositeStoreFixture
-}{{"v3", newLegacyLiveCompositeStoreFixture}, {"v4", newLiveCompositeStoreFixture}}
+}{{"v4", newLiveCompositeStoreFixture}}
 
 func newLiveCompositeStoreFixtureVersion(t *testing.T, refs *domain.ConstrainedContextRefs) liveCompositeStoreFixture {
 	t.Helper()
@@ -313,14 +313,10 @@ func (fixture compositeFixtureReview) Invoke(ctx context.Context, job review.Inv
 	return outcome
 }
 
-func (fixture liveCompositeStoreFixture) prepare(t *testing.T) (*ResumePin, ports.PreparedComposite, publicationStoreTestFixture) {
+func (fixture liveCompositeStoreFixture) prepare(t *testing.T) (*ResumePin, struct{}, publicationStoreTestFixture) {
 	t.Helper()
 	pin, test := fixture.prepareInputs(t)
-	prepared, err := fixture.store.PrepareComposite(t.Context(), test.prepare)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pin, prepared, test
+	return pin, struct{}{}, test
 }
 
 func (fixture liveCompositeStoreFixture) prepareInputs(t *testing.T) (*ResumePin, publicationStoreTestFixture) {
@@ -332,15 +328,10 @@ func (fixture liveCompositeStoreFixture) prepareInputs(t *testing.T) (*ResumePin
 		root: run.Root().String(), run: run, store: store, writer: store.writer.(*SecureWriter),
 		final: bundle.Final(), stagedPath: bundle.StagedFinal().Path(),
 	}
-	persistPublicationCandidate(t, test)
 	for _, member := range bundle.SupportArtifacts() {
 		writePrivatePublicationTestFile(t, test.writer, run.Root(), member.Path(), member.Bytes())
 	}
 	test.composite, err = ports.NewCommitCompositeRequest(run, bundle.Final().Identity(), bundle.Manifest(), bundle.LineageEdge(), bundle.Epoch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	test.prepare, err = ports.NewPrepareCompositeRequest(test.composite)
 	if err != nil {
 		t.Fatal(err)
 	}

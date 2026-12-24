@@ -37,9 +37,6 @@ func canonicalV6StoreFixture(t *testing.T) publicationStoreTestFixture {
 	return canonicalOrdinaryStoreFixture(t, nil)
 }
 
-// canonicalOrdinaryStoreFixture builds the production no-change candidate:
-// manifest v6 through the legacy builder when refs is nil, and manifest v7
-// recording refs otherwise.
 func canonicalOrdinaryStoreFixture(t *testing.T, refs *domain.ConstrainedContextRefs) publicationStoreTestFixture {
 	t.Helper()
 	fixture := newPublicationStoreFixture(t)
@@ -82,10 +79,6 @@ func canonicalOrdinaryStoreFixture(t *testing.T, refs *domain.ConstrainedContext
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.prepare, err = ports.NewPrepareCompositeRequest(fixture.composite)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, member := range bundle.SupportArtifacts() {
 		writePrivatePublicationTestFile(t, fixture.writer, fixture.run.Root(), member.Path(), member.Bytes())
 	}
@@ -111,7 +104,7 @@ func bindOrdinaryRecoveryFixture(t *testing.T, fixture *publicationStoreTestFixt
 		}
 		return object
 	}
-	final, manifest, recovery := read("review-artifact.v6"), read("run-manifest.v6"), read("selective-recovery.v1")
+	final, manifest, recovery := read("review-artifact.v6"), read("run-manifest.v7"), read("selective-recovery.v1")
 	execution := recovery["execution"].(map[string]any)
 	invocations := execution["invocations"].([]any)
 	first := invocations[0].(map[string]any)
@@ -158,15 +151,10 @@ func bindOrdinaryRecoveryFixture(t *testing.T, fixture *publicationStoreTestFixt
 	ref := map[string]any{"path": artifactwire.SelectiveRecoveryPath, "sha256": recoveryDigest}
 	final["recovery_support"], manifest["recovery_support"] = ref, ref
 	indexVersion := artifactwire.SupportIndexV5
-	if mutation == "legacy" {
-		final["schema_version"], manifest["schema_version"], indexVersion = artifactwire.ReviewArtifactV6, artifactwire.RunManifestV7, artifactwire.SupportIndexV5
-		delete(final, "recovery_support")
-		delete(manifest, "recovery_support")
-		delete(final["provenance"].(map[string]any), "recovery_source_comparison")
-	}
 	terminal := fmt.Sprintf("mulgae-source-terminal/v1\x00%s\x00%s\x00%s\x00%s", recovery["session_id"], recovery["run_id"], recovery["project_binding"], recovery["source_identity_sha256"])
 	final["provenance"].(map[string]any)["live_production"].(map[string]any)["source_terminal_receipt"] = "source-terminal:v1:" + coreapp.RecoveryDigest([]byte(terminal))
-	edge, epoch := fixture.composite.LineageEdge(), fixture.composite.Epoch()
+	edge := synthesizeTestLineageEdge(t, fixture.run, fixture.final.Identity().ReviewID(), manifest["immutable_lineage"])
+	epoch := fixture.composite.Epoch()
 	for _, value := range []map[string]any{final, manifest} {
 		lineage := value["immutable_lineage"].(map[string]any)
 		lineage["lineage_edge_path"], lineage["lineage_edge_sha256"] = edge.Path().String(), edge.SHA256()
@@ -218,10 +206,6 @@ func bindOrdinaryRecoveryFixture(t *testing.T, fixture *publicationStoreTestFixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.prepare, err = ports.NewPrepareCompositeRequest(fixture.composite)
-	if err != nil {
-		t.Fatal(err)
-	}
 	writePrivatePublicationTestFile(t, fixture.writer, fixture.run.Root(), indexPath, index)
 }
 
@@ -239,102 +223,21 @@ func restartOrdinaryFixture(t *testing.T, fixture publicationStoreTestFixture) (
 	return store, service
 }
 
-func writeOrdinaryFixtureJournal(t *testing.T, fixture publicationStoreTestFixture, state domain.PersistedJournalState) {
-	t.Helper()
-	final := fixture.final.Identity()
-	epoch := fixture.composite.Epoch()
-	var manifest struct {
-		Exit int `json:"exit_code"`
-	}
-	if err := json.Unmarshal(fixture.composite.Manifest().Bytes(), &manifest); err != nil {
-		t.Fatal(err)
-	}
-	restart := artifactwire.RestartState{
-		SessionID: fixture.run.SessionID().String(), RunID: fixture.run.RunID().String(), PersistedJournalState: string(state),
-		ExpectedStaged:           artifactwire.ArtifactIdentity{Path: fixture.stagedPath.String(), SHA256: final.SHA256()},
-		ExpectedFinal:            artifactwire.ArtifactIdentity{Path: final.Path().String(), SHA256: final.SHA256()},
-		ValidatedCandidateSHA256: final.SHA256(), StoreEpoch: epoch.Value(), NormalExit: manifest.Exit,
-		ManifestPath: fixture.composite.Manifest().Path().String(), LineageEdgePath: fixture.composite.LineageEdge().Path().String(),
-		EpochPath: epoch.Record().Path().String(),
-	}
-	raw := cleanupJSON(t, artifactwire.PublicationJournal{SchemaVersion: artifactwire.PublicationJournalV1, RestartState: restart})
-	writePrivatePublicationTestFile(t, fixture.writer, fixture.run.Root(), publicationJournalPath(fixture.run), raw)
-}
-
-func prepareOrdinaryFixture(t *testing.T, fixture publicationStoreTestFixture) ports.PreparedComposite {
-	t.Helper()
-	persistPublicationCandidate(t, fixture)
-	prepared, err := fixture.store.PrepareComposite(t.Context(), fixture.prepare)
-	if err != nil {
-		t.Fatal(err)
-	}
-	installPublicationFinal(t, fixture)
-	writeOrdinaryFixtureJournal(t, fixture, domain.JournalFinalFileInstalled)
-	return prepared
-}
-
-func installUndurableOrdinaryEpoch(t *testing.T, fixture publicationStoreTestFixture, prepared ports.PreparedComposite) {
-	t.Helper()
-	syncs := 0
-	fixture.store.operations.fsync = func(int) error {
-		syncs++
-		if syncs >= 4 {
-			return errors.New("injected epoch sync failure")
-		}
-		return nil
-	}
-	result, err := fixture.store.CommitPreparedComposite(t.Context(), prepared)
-	if err == nil || result.Phase() != ports.CompositeEpochInstalledUndurable {
-		t.Fatalf("expected visible but undurable epoch: %v / %v", result.Phase(), err)
-	}
-}
-
-func TestJournalAdoptionWithMissingTerminalStatus(t *testing.T) {
-	fixture := canonicalV6StoreFixture(t)
-	prepared := prepareOrdinaryFixture(t, fixture)
-	installUndurableOrdinaryEpoch(t, fixture, prepared)
-	store, _ := restartOrdinaryFixture(t, fixture)
-	request, err := ports.NewObserveRunRequest(fixture.run, publicationMaximumReadBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, reasons := store.readPublicationJournal(request)
-	if len(reasons) != 0 || files.facts == nil || files.status != nil {
-		t.Fatalf("expected a journal and no terminal status: %v", reasons)
-	}
-	err = store.withLockContext(t.Context(), fixture.run.Root(), func(tx context.Context) error {
-		observation, snapshot, err := store.observeWithJournal(tx, request, files, false)
-		if err != nil {
-			return err
-		}
-		material, ok := observation.RecoveryMaterial()
-		status, statusObserved := material.Status()
-		if snapshot == nil || !ok || !statusObserved || status.Present() || status.Path() != publicationStatusPath(fixture.run) {
-			t.Fatal("adoption did not preserve absence of terminal status for recovery")
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestIntegrationResumePreflightReadOnlyStore(t *testing.T) {
 	fixture := canonicalV6StoreFixture(t)
-	prepared := prepareOrdinaryFixture(t, fixture)
-	installUndurableOrdinaryEpoch(t, fixture, prepared)
+	installPublicationFinal(t, fixture)
 	store, service := restartOrdinaryFixture(t, fixture)
 	observe, _ := ports.NewObserveRunRequest(fixture.run, publicationMaximumReadBytes)
-	syncCalls := 0
-	store.operations.fsync = func(int) error {
-		syncCalls++
-		return errors.New("read path attempted fsync")
-	}
 	check := func(expect bool) {
 		t.Helper()
 		err := store.WithResumePreflightStore(t.Context(), fixture.run.Root(), func(view ResumePreflightStore) error {
 			selectRun, _ := ports.NewResolvePublicationRunRequest(fixture.run.Root(), fixture.run.RunID(), publicationMaximumReadBytes)
-			if run, err := view.ResolveRun(t.Context(), selectRun); err != nil || run != fixture.run {
+			if run, err := view.ResolveRun(t.Context(), selectRun); !expect {
+				if err == nil {
+					t.Fatalf("uncommitted run resolved via preflight view: %v", run)
+				}
+				return err
+			} else if err != nil || run != fixture.run {
 				t.Fatalf("resolve exact parent: %v", err)
 			}
 			observation, err := view.ObserveRun(context.Background(), observe)
@@ -348,16 +251,17 @@ func TestIntegrationResumePreflightReadOnlyStore(t *testing.T) {
 			_, err = view.ReadCommittedSnapshot(t.Context(), snapshot)
 			return err
 		})
-		if (err == nil) != expect || syncCalls != 0 {
-			t.Fatalf("preflight committed=%t want=%t syncs=%d: %v", err == nil, expect, syncCalls, err)
+		if (err == nil) != expect {
+			t.Fatalf("preflight committed=%t want=%t: %v", err == nil, expect, err)
 		}
 	}
 	check(false)
-	store.operations.fsync = nil
+	if _, err := fixture.store.CommitPublication(t.Context(), fixture.composite); err != nil {
+		t.Fatal(err)
+	}
 	if result, err := service.Recover(t.Context(), fixture.run); err != nil || result.Decision().Authority() != domain.PublicationAuthorityP2 {
 		t.Fatalf("restart failed to recover intact publication: %v", err)
 	}
-	store.operations.fsync = func(int) error { syncCalls++; return errors.New("unexpected sync") }
 	check(true)
 	lock := filepath.Join(fixture.root, publicationLockDirectory, publicationLockFile)
 	if err := os.Remove(lock); err != nil {
@@ -414,145 +318,57 @@ func TestOrdinaryRecoverySupportReadLimits(t *testing.T) {
 	}
 }
 
-// TestIntegrationCleanupDoesNotAdoptUndurableV6 runs over manifest v6 and
-// v7: cleanup inspection without a durability proof never adopts either.
-func TestIntegrationCleanupDoesNotAdoptUndurableV6(t *testing.T) {
-	refs, err := domain.ParseContextRefs([]string{"aq:test:ref:1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, fixture := range map[string]func(*testing.T) publicationStoreTestFixture{
-		"v6": canonicalV6StoreFixture,
-		"v7": func(t *testing.T) publicationStoreTestFixture { return canonicalOrdinaryStoreFixture(t, &refs) },
-	} {
-		t.Run(name, func(t *testing.T) { testCleanupDoesNotAdoptUndurable(t, fixture(t)) })
-	}
-}
-
-func testCleanupDoesNotAdoptUndurable(t *testing.T, fixture publicationStoreTestFixture) {
-	prepared := prepareOrdinaryFixture(t, fixture)
-	installUndurableOrdinaryEpoch(t, fixture, prepared)
-	store, service := restartOrdinaryFixture(t, fixture)
-	syncCalls := 0
-	store.operations.fsync = func(int) error { syncCalls++; return errors.New("dry run attempted to sync") }
-	cleanup, err := NewCleanupStore(fixture.run.Root(), store, publicationStoreTestClock{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	observe := func(committed bool) {
-		t.Helper()
-		snapshot, err := cleanup.Observe(t.Context())
-		if err != nil || len(snapshot.Runs) != 1 || snapshot.Runs[0].Committed != committed || snapshot.Runs[0].Corrupt == committed || syncCalls != 0 {
-			t.Fatalf("cleanup observed %#v, syncs %d: %v", snapshot.Runs, syncCalls, err)
-		}
-	}
-	observe(false)
-	store.operations.fsync = nil
-	if result, err := service.Recover(t.Context(), fixture.run); err != nil || result.Decision().Authority() != domain.PublicationAuthorityP2 {
-		t.Fatalf("locked recovery failed: %v", err)
-	}
-	store.operations.fsync = func(int) error { syncCalls++; return errors.New("dry run attempted to sync") }
-	observe(true)
-}
-
 func TestIntegrationSelectiveRecoveryPublication(t *testing.T) {
 	fixture := ordinaryRecoveryStoreFixture(t)
-	prepared := prepareOrdinaryFixture(t, fixture)
-	result, err := fixture.store.CommitPreparedComposite(t.Context(), prepared)
-	if err != nil || result.Phase() != ports.CompositeCommittedDurable {
-		t.Fatalf("v6 locked commit failed: %v", err)
+	installPublicationFinal(t, fixture)
+	receipt, err := fixture.store.CommitPublication(t.Context(), fixture.composite)
+	if err != nil || receipt.Destination() != fixture.composite.Manifest().Path() {
+		t.Fatalf("v7 locked commit failed: %v", err)
 	}
 }
 
-func TestIntegrationSelectiveRecoveryPreP2Restart(t *testing.T) {
+func TestIntegrationSelectiveRecoveryValidationRejectsTamperedSupport(t *testing.T) {
 	for _, mode := range []string{
-		"intact", "prepared-missing", "prepared-purpose", "prepared-missing-invocation", "prepared-duplicate-invocation",
-		"prepared-requirements-unindexed", "prepared-requirements-mismatch",
-		"visible-missing", "visible-policy", "visible-legacy", "visible-duplicate-invocation",
+		"intact", "missing", "policy", "purpose", "missing-invocation", "duplicate-invocation",
+		"requirements-unindexed", "requirements-mismatch",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			fixture := ordinaryRecoveryStoreFixture(t)
 			if mode == "intact" {
 				fixture = canonicalV6StoreFixture(t)
-			}
-			location, mutation, _ := strings.Cut(mode, "-")
-			prepared := prepareOrdinaryFixture(t, fixture)
-			if location == "visible" || mode == "intact" {
-				installUndurableOrdinaryEpoch(t, fixture, prepared)
-			}
-			recoveryPath := artifactwire.RunPath(fixture.run.SessionID().String(), fixture.run.RunID().String(), artifactwire.SelectiveRecoveryPath)
-			if mutation != "" && mutation != "missing" {
-				bindOrdinaryRecoveryFixture(t, &fixture, mutation)
-				manifestPath, epochPath := fixture.composite.Manifest().Path(), fixture.composite.Epoch().Record().Path()
-				if location == "prepared" {
-					manifestPath, epochPath = fixture.prepare.StagedManifestPath(), fixture.prepare.StagedEpochPath()
-					candidatePath, err := ports.ValidatedCandidatePath(fixture.run)
-					if err != nil {
-						t.Fatal(err)
-					}
-					writePrivatePublicationTestFile(t, fixture.writer, fixture.run.Root(), candidatePath, fixture.final.Bytes())
-					writeOrdinaryFixtureJournal(t, fixture, domain.JournalFinalFileInstalled)
-				}
-				for _, member := range []struct {
-					path  ports.SafeRelativePath
-					bytes []byte
-				}{
-					{fixture.final.Identity().Path(), fixture.final.Bytes()}, {manifestPath, fixture.composite.Manifest().Bytes()},
-					{epochPath, fixture.composite.Epoch().Record().Bytes()},
-				} {
-					writePrivatePublicationTestFile(t, fixture.writer, fixture.run.Root(), member.path, member.bytes)
-				}
-			} else if mutation == "missing" {
-				if err := os.Remove(filepath.Join(fixture.root, recoveryPath)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			store, service := restartOrdinaryFixture(t, fixture)
-			if mode == "intact" {
+				commitPublicationFixture(t, fixture)
+				_, service := restartOrdinaryFixture(t, fixture)
 				result, err := service.Recover(t.Context(), fixture.run)
 				if err != nil || result.Decision().Authority() != domain.PublicationAuthorityP2 {
 					t.Fatalf("intact restart did not recover to P2: %v", err)
 				}
 				return
 			}
-			adoptionSyncCalls := 0
-			store.operations.fsync = func(int) error { adoptionSyncCalls++; return nil }
+			recoveryPath := artifactwire.RunPath(fixture.run.SessionID().String(), fixture.run.RunID().String(), artifactwire.SelectiveRecoveryPath)
+			if mode == "missing" {
+				if err := os.Remove(filepath.Join(fixture.root, recoveryPath)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				bindOrdinaryRecoveryFixture(t, &fixture, mode)
+			}
+			writePrivatePublicationTestFile(t, fixture.writer, fixture.run.Root(), fixture.final.Identity().Path(), fixture.final.Bytes())
+			writePrivatePublicationTestFile(t, fixture.writer, fixture.run.Root(), fixture.composite.Manifest().Path(), fixture.composite.Manifest().Bytes())
+
+			store, service := restartOrdinaryFixture(t, fixture)
 			expected := map[string]string{
 				"missing": "ordinary recovery support is missing or changed", "policy": "ordinary recovery policy differs",
 				"purpose": "invocation differs from attempt status", "missing-invocation": "invocation differs from attempt status",
 				"duplicate-invocation":   "duplicate ordinary recovery invocation sequence",
 				"requirements-unindexed": "requirements support is not bound to the index", "requirements-mismatch": "input or selected-set mismatch",
-				"legacy": "legacy record declares ordinary recovery support",
-			}[mutation]
-			version := artifactwire.ReviewArtifactV6
-			if mutation == "legacy" {
-				version = artifactwire.ReviewArtifactV6
-			}
-			if err := store.validateLiveRecovery(t.Context(), fixture.run, version, fixture.composite.Manifest().Bytes(), fixture.final.Bytes()); err == nil || !strings.Contains(err.Error(), expected) {
+			}[mode]
+			if err := store.validateLiveRecovery(t.Context(), fixture.run, artifactwire.ReviewArtifactV6, fixture.composite.Manifest().Bytes(), fixture.final.Bytes()); err == nil || !strings.Contains(err.Error(), expected) {
 				t.Fatalf("fixture reached wrong validation failure, want %q: %v", expected, err)
-			}
-			if mutation == "legacy" {
-				cleanup, err := NewCleanupStore(fixture.run.Root(), store, publicationStoreTestClock{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				observation, err := cleanup.Observe(t.Context())
-				if err != nil || len(observation.Runs) != 1 || !observation.Runs[0].Corrupt || observation.Runs[0].Committed {
-					t.Fatalf("legacy cleanup accepted indexed recovery support: %#v / %v", observation.Runs, err)
-				}
 			}
 			result, err := service.Recover(t.Context(), fixture.run)
 			var failure *domain.Failure
 			if !errors.As(err, &failure) || failure.Class() != domain.FailureArtifact || result.Decision().Authority() == domain.PublicationAuthorityP2 {
 				t.Fatalf("restart promoted invalid support: %v / %v", result.Decision().Authority(), err)
-			}
-			if location == "prepared" {
-				if _, err := os.Lstat(filepath.Join(fixture.root, fixture.composite.Epoch().Record().Path().String())); !os.IsNotExist(err) {
-					t.Fatalf("invalid support installed epoch: %v", err)
-				}
-			}
-			if adoptionSyncCalls != 0 {
-				t.Fatalf("invalid support was adopted: %d syncs", adoptionSyncCalls)
 			}
 		})
 	}

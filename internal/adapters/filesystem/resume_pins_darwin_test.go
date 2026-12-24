@@ -18,8 +18,7 @@ import (
 
 func TestResumeSiblingPinsProtectThroughSettlement(t *testing.T) {
 	fixture := canonicalV6StoreFixture(t)
-	prepared := prepareOrdinaryFixture(t, fixture)
-	installUndurableOrdinaryEpoch(t, fixture, prepared)
+	commitPublicationFixture(t, fixture)
 	store, publisher := restartOrdinaryFixture(t, fixture)
 	if _, err := publisher.Recover(t.Context(), fixture.run); err != nil {
 		t.Fatal(err)

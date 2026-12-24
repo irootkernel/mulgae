@@ -3,22 +3,19 @@
 package filesystem
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"golang.org/x/sys/unix"
 )
 
-// ResumePublicationRecovery runs the existing provider-free publication
-// recovery while the store transaction continues to own the guarded state.
+// ResumePublicationRecovery runs provider-free publication observation while
+// the store transaction continues to own the guarded state.
 type ResumePublicationRecovery func(context.Context, ports.PublicationRun) error
 
 const retiredResumePinsDir = "store/retired-resume-pins"
@@ -52,8 +49,6 @@ func (store *PublicationStore) reconcileResumePins(ctx context.Context, root por
 }
 
 func (store *PublicationStore) reconcileResumePin(ctx context.Context, run ports.PublicationRun, pin resumePinRecord, recover ResumePublicationRecovery) error {
-	// Only the store transaction can acquire an existing child's lock.
-	// Probe without keeping it held so the same transaction can adopt P2.
 	held, err := resumeOwnerHeld(run, resumePinPath(run), pin)
 	if err != nil || held {
 		return err
@@ -61,7 +56,7 @@ func (store *PublicationStore) reconcileResumePin(ctx context.Context, run ports
 	if pin.Phase == resumePinDispatched {
 		proof, err := observeResumeDrain(ctx, run)
 		if err != nil {
-			return nil // No verified native termination, so the protection remains.
+			return nil
 		}
 		pin.Phase, pin.DrainProof = resumePinDrained, proof
 		if err := replaceResumePinRecord(run, pin); err != nil {
@@ -69,8 +64,6 @@ func (store *PublicationStore) reconcileResumePin(ctx context.Context, run ports
 		}
 	}
 	if pin.Reservation == nil && pin.Phase == resumePinDrained {
-		// With the owner gone, verified drain and the absent publication
-		// boundary are sufficient to discard unreserved candidate writes.
 		return store.abandonResumePreparation(ctx, run, pin)
 	}
 	terminal, err := nonPublishableResumeTerminal(run, pin)
@@ -93,44 +86,21 @@ func (store *PublicationStore) reconcileResumePin(ctx context.Context, run ports
 	if err != nil {
 		return err
 	}
-	// Inspect first. A terminal child can settle an already committed P2, but
-	// cannot recreate a journal or acquire P2 from merely installed bytes.
-	_, snapshot, _, _, proofErr := store.discoverImmutableP2(ctx, request, inspectPublicationForSettlement)
-	if errors.Is(proofErr, errResumeJournalNotDurable) {
+	_, snapshot, _, complete, proofErr := store.discoverImmutableP2(ctx, request, inspectPublicationForSettlement)
+	if complete && proofErr != nil {
 		return proofErr
 	}
-	if terminal && snapshot == nil {
-		if proofErr != nil {
-			return proofErr
-		}
-		return store.abandonResumePreparation(ctx, run, pin)
-	}
 	if snapshot == nil {
-		if _, err := store.checkLiveResumeParent(ctx, run, pin); err != nil {
-			return err
-		}
-		files, reasons := store.readPublicationJournal(request)
-		if len(reasons) != 0 {
-			return fmt.Errorf("resume publication journal is ambiguous: %v", reasons)
-		}
-		if files.facts == nil && proofErr == nil {
-			count, err := publicationPreparedMemberCount(run, request.MaxReadBytes())
-			if err != nil {
-				return err
-			}
-			if count < len(publicationPreparedPaths(run)) {
-				return store.abandonResumePreparation(ctx, run, pin)
-			}
-		}
-		ready, err := store.restoreResumePreparationJournal(ctx, request, pin)
-		if err != nil || !ready {
-			return err
-		}
+		return store.abandonResumePreparation(ctx, run, pin)
 	}
 	if err := recover(ctx, run); err != nil {
 		return err
 	}
-	return store.settleResumePin(ctx, run, pin)
+	reloaded, err := loadResumePin(run)
+	if err != nil {
+		return err
+	}
+	return store.settleResumePin(ctx, run, reloaded)
 }
 
 func nonPublishableResumeTerminal(run ports.PublicationRun, pin resumePinRecord) (bool, error) {
@@ -151,8 +121,6 @@ func nonPublishableResumeTerminal(run ports.PublicationRun, pin resumePinRecord)
 	return !committed && (status.State() == domain.RunCancelled || status.State() == domain.RunFailed), nil
 }
 
-// Once the owner is drained, an unpublishable preparation can leave the active
-// namespace. Move it as one unit so a failed cleanup cannot restore its journal.
 func (store *PublicationStore) abandonResumePreparation(ctx context.Context, run ports.PublicationRun, pin resumePinRecord) error {
 	if err := verifyResumeDrain(ctx, run, pin); err != nil {
 		return err
@@ -184,51 +152,11 @@ func (store *PublicationStore) abandonResumePreparation(ctx context.Context, run
 }
 
 func (store *PublicationStore) verifyAbandonedResumePreparation(run ports.PublicationRun, pin resumePinRecord) error {
-	request, err := ports.NewObserveRunRequest(run, publicationMaximumReadBytes)
-	if err != nil {
-		return err
+	if pin.Outcome == resumePublicationCommitted {
+		return errors.New("cannot abandon a committed resume pin")
 	}
-	files, reasons := store.readPublicationJournal(request)
-	if len(reasons) != 0 {
-		return fmt.Errorf("cannot abandon ambiguous resume journal: %v", reasons)
-	}
-	count, err := publicationPreparedMemberCount(run, request.MaxReadBytes())
-	if err != nil {
-		return err
-	}
-	reservation := pin.Reservation
-	if reservation == nil {
-		if files.facts != nil || count != 0 {
-			return errors.New("unreserved resume has a journal or prepared members")
-		}
-		if _, err := readPublicationFile(run.Root(), publicationManifestPath(run), request.MaxReadBytes()); !errors.Is(err, errPublicationAbsent) {
-			return errors.Join(errors.New("unreserved resume has a visible or unsafe manifest"), err)
-		}
-		return nil
-	}
-	epoch := mustPublicationSafePath(artifactwire.EpochPath(reservation.Epoch))
-	if _, err := readPublicationFile(run.Root(), epoch, request.MaxReadBytes()); !errors.Is(err, errPublicationAbsent) {
-		return errors.Join(errors.New("cannot abandon a visible or unsafe resume epoch"), err)
-	}
-	if files.facts != nil {
-		facts := files.facts
-		if facts.storeEpoch != reservation.Epoch || facts.finalSHA256 != reservation.CandidateSHA256 ||
-			facts.state == domain.JournalManifestCommitted || facts.state == domain.JournalCompleted {
-			return errors.New("cannot abandon a mismatched or committed resume journal")
-		}
-		if _, err := readPublicationFile(run.Root(), facts.lineageEdge, request.MaxReadBytes()); !errors.Is(err, errPublicationAbsent) {
-			return errors.Join(errors.New("cannot abandon a visible or unsafe resume lineage edge"), err)
-		}
-	}
-	digests := []string{reservation.ManifestSHA256, reservation.LineageEdgeSHA256, reservation.EpochSHA256}
-	for i, path := range publicationPreparedPaths(run) {
-		file, err := readPublicationFile(run.Root(), path, request.MaxReadBytes())
-		if errors.Is(err, errPublicationAbsent) {
-			continue
-		}
-		if err != nil || file.sha256 != digests[i] {
-			return errors.Join(errors.New("cannot abandon a mismatched resume preparation"), err)
-		}
+	if _, err := readPublicationFile(run.Root(), publicationManifestPath(run), publicationMaximumReadBytes); !errors.Is(err, errPublicationAbsent) {
+		return errors.Join(errors.New("cannot abandon a visible or unsafe resume manifest"), err)
 	}
 	return nil
 }
@@ -238,15 +166,14 @@ func (store *PublicationStore) moveAbandonedResumeRun(run ports.PublicationRun, 
 	if err != nil || expected != (resumePinIdentity{targetIdentity.device, targetIdentity.inode}) {
 		return errors.Join(errors.New("abandoned preparation pin directory changed"), err)
 	}
-	operations := defaultSecureWriterOperations()
-	if err := revalidatePrivateDirectory(run.Root(), resumePinPath(run), targetIdentity, operations); err != nil {
+	if err := revalidatePrivateDirectoryPath(run.Root(), resumePinPath(run), targetIdentity); err != nil {
 		return err
 	}
 	sessionIdentity, err := privateDirectoryIdentityForFD(session)
 	if err != nil {
 		return err
 	}
-	if err := revalidatePrivateDirectory(run.Root(), []string{run.SessionID().String()}, sessionIdentity, operations); err != nil {
+	if err := revalidatePrivateDirectoryPath(run.Root(), []string{run.SessionID().String()}, sessionIdentity); err != nil {
 		return err
 	}
 	name := run.RunID().String()
@@ -254,23 +181,20 @@ func (store *PublicationStore) moveAbandonedResumeRun(run ports.PublicationRun, 
 	if err != nil && !errors.Is(err, unix.ENOENT) {
 		return err
 	}
-	publicationOps := store.publicationOperations()
 	if err == nil {
 		defer closeFD(source)
 		identity, err := privateDirectoryIdentityForFD(source)
 		if err != nil {
 			return err
 		}
-		if err := revalidatePrivateDirectory(run.Root(), []string{run.SessionID().String(), name}, identity, defaultSecureWriterOperations()); err != nil {
+		if err := revalidatePrivateDirectoryPath(run.Root(), []string{run.SessionID().String(), name}, identity); err != nil {
 			return err
 		}
-		if err := publicationOps.renameatxNp(session, name, target, "abandoned-publication", unix.RENAME_EXCL); err != nil {
+		if err := unix.RenameatxNp(session, name, target, "abandoned-publication", unix.RENAME_EXCL); err != nil {
 			return err
 		}
 	}
-	// Repeat both synchronizations if a prior process moved the directory
-	// but did not reach durable pin retirement.
-	return errors.Join(publicationOps.fsync(session), publicationOps.fsync(target))
+	return errors.Join(unix.Fsync(session), unix.Fsync(target))
 }
 
 func (store *PublicationStore) reapSettledResumePins(root ports.AnchoredRoot) error {
@@ -368,10 +292,7 @@ func (store *PublicationStore) discardRetiredResumePin(run ports.PublicationRun,
 		return err
 	}
 	defer closeFD(storeDir)
-	ops := store.publicationOperations()
-	// The previous retirement rename may have been interrupted. Establish
-	// both sides before detaching the verified directory for deletion.
-	if err := errors.Join(ops.fsync(session), ops.fsync(parent)); err != nil {
+	if err := errors.Join(unix.Fsync(session), unix.Fsync(parent)); err != nil {
 		return err
 	}
 	name := run.RunID().String()
@@ -384,13 +305,11 @@ func (store *PublicationStore) discardRetiredResumePin(run ports.PublicationRun,
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
-	// After detachment, recursive unlink can never leave a pin with a
-	// missing proof in a scanned namespace.
 	detached := fmt.Sprintf(".resume-pin-discard-%x", nonce)
-	if err := ops.renameatxNp(parent, name, storeDir, detached, unix.RENAME_EXCL); err != nil {
+	if err := unix.RenameatxNp(parent, name, storeDir, detached, unix.RENAME_EXCL); err != nil {
 		return err
 	}
-	if err := errors.Join(ops.fsync(parent), ops.fsync(storeDir)); err != nil {
+	if err := errors.Join(unix.Fsync(parent), unix.Fsync(storeDir)); err != nil {
 		return err
 	}
 	if err := cleanupRemoveTreeAtGuarded(storeDir, detached, func(fd int) error {
@@ -402,7 +321,7 @@ func (store *PublicationStore) discardRetiredResumePin(run ports.PublicationRun,
 	}); err != nil {
 		return err
 	}
-	return ops.fsync(storeDir)
+	return unix.Fsync(storeDir)
 }
 
 func (store *PublicationStore) reapSettledResumeSession(root ports.AnchoredRoot, session string) error {
@@ -437,97 +356,14 @@ func (store *PublicationStore) reapSettledResumeSession(root ports.AnchoredRoot,
 }
 
 func (store *PublicationStore) removeSettledResumePin(run ports.PublicationRun, parent int, name string) error {
-	// Keep the complete proof together until the retired entry is reaped.
 	trash, err := walkPrivateDirectory(run.Root(), []string{"store", "retired-resume-pins", run.SessionID().String()}, true)
 	if err != nil {
 		return err
 	}
 	defer closeFD(trash)
-	operations := store.publicationOperations()
 	id := run.RunID().String()
-	if err := operations.renameatxNp(parent, name, trash, id, unix.RENAME_EXCL); err != nil {
+	if err := unix.RenameatxNp(parent, name, trash, id, unix.RENAME_EXCL); err != nil {
 		return err
 	}
-	return errors.Join(operations.fsync(trash), operations.fsync(parent))
-}
-
-func (store *PublicationStore) restoreResumePreparationJournal(ctx context.Context, request ports.ObserveRunRequest, pin resumePinRecord) (bool, error) {
-	run := request.Run()
-	files, reasons := store.readPublicationJournal(request)
-	if len(reasons) != 0 {
-		return false, fmt.Errorf("resume publication journal is ambiguous: %v", reasons)
-	}
-	if files.facts != nil {
-		return true, nil
-	}
-	count, err := publicationPreparedMemberCount(run, request.MaxReadBytes())
-	if err != nil || count != len(publicationPreparedPaths(run)) {
-		return false, err
-	}
-	file, err := readPublicationFile(run.Root(), publicationPreparedPaths(run)[0], request.MaxReadBytes())
-	if err != nil {
-		return false, err
-	}
-	facts, err := parsePublicationManifestFacts(file.bytes)
-	if err != nil || !artifactwire.CompositeManifestFormat(facts.schemaVersion) || facts.finalSHA256 != pin.Reservation.CandidateSHA256 ||
-		file.sha256 != pin.Reservation.ManifestSHA256 {
-		return false, errors.Join(errors.New("resume prepared manifest differs from reservation"), err)
-	}
-	var manifest struct {
-		Recovery struct {
-			Staged    artifactwire.ArtifactIdentity `json:"expected_staged"`
-			Candidate string                        `json:"validated_candidate_sha256"`
-		} `json:"recovery_journal"`
-	}
-	if err := json.Unmarshal(file.bytes, &manifest); err != nil {
-		return false, err
-	}
-	journal := artifactwire.PublicationJournal{SchemaVersion: artifactwire.PublicationJournalV1, RestartState: artifactwire.RestartState{
-		SessionID: run.SessionID().String(), RunID: run.RunID().String(), PersistedJournalState: string(domain.JournalContentValidated),
-		ExpectedStaged: manifest.Recovery.Staged, ExpectedFinal: artifactwire.ArtifactIdentity{Path: facts.finalPath, SHA256: facts.finalSHA256},
-		ValidatedCandidateSHA256: manifest.Recovery.Candidate, StoreEpoch: pin.Reservation.Epoch, NormalExit: facts.exitCode,
-		ManifestPath: facts.manifestPath, LineageEdgePath: facts.lineagePath, EpochPath: facts.epochPath,
-	}}
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(journal); err != nil {
-		return false, err
-	}
-	data := buffer.Bytes()
-	journalPath := publicationJournalPath(run)
-	_, recoveryFacts, err := parsePublicationJournal(run, journalPath, data)
-	if err != nil {
-		return false, err
-	}
-	candidatePath, err := ports.ValidatedCandidatePath(run)
-	if err != nil {
-		return false, err
-	}
-	candidate, err := readPublicationFile(run.Root(), candidatePath, request.MaxReadBytes())
-	if err != nil {
-		return false, err
-	}
-	identity, err := ports.NewFinalReviewIdentity(recoveryFacts.reviewID, recoveryFacts.finalPath, candidate.sha256)
-	if err != nil {
-		return false, err
-	}
-	final, err := ports.NewFinalReviewArtifact(identity, candidate.bytes)
-	if err != nil {
-		return false, err
-	}
-	prepared, err := store.readPreparedComposite(ctx, run, recoveryFacts, final, request.MaxReadBytes())
-	if err != nil {
-		return false, err
-	}
-	composite := prepared.Composite()
-	if err := store.checkLiveResumeCommit(ctx, run, composite.Manifest(), composite.LineageEdge(), composite.Epoch().Record(), candidate.bytes, pin.Reservation.Epoch, false); err != nil {
-		return false, err
-	}
-	replace, err := ports.NewMutableReplaceRequest(run, ports.MutablePublicationJournal, journalPath, ports.ExpectMutableAbsent(), data, publicationSHA256(data))
-	if err != nil {
-		return false, err
-	}
-	_, err = store.ReplaceMutable(ctx, replace)
-	return err == nil, err
+	return errors.Join(unix.Fsync(trash), unix.Fsync(parent))
 }

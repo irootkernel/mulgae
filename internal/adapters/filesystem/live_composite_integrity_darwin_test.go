@@ -9,6 +9,7 @@ import (
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
+	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
@@ -169,16 +170,25 @@ func TestIntegrationLiveCompositeRejectsRehashedLineageParent(t *testing.T) {
 	}
 	assertRejected("writer", fixture.store.validateCompositePayload(t.Context(), req, finalBytes))
 
-	wire := fixture.decodeJournal(t)
-	wire.ExpectedFinal.SHA256, wire.ExpectedStaged.SHA256 = finalDigest, finalDigest
-	_, facts, err := parsePublicationJournal(run, publicationJournalPath(run), append(cleanupJSON(t, wire), '\n'))
+	manifestFacts, err := parsePublicationManifestFacts(manifestBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	file := func(data []byte) publicationFile {
 		return publicationFile{bytes: data, sha256: publicationSHA256(data)}
 	}
-	_, err = fixture.store.validateCommittedSnapshot(t.Context(), run, facts, file(finalBytes), file(manifestBytes), file(edgeBytes), file(epochBytes))
+	_, err = fixture.store.validateCommittedSnapshot(
+		t.Context(),
+		run,
+		identity.ReviewID(),
+		identity.Path(),
+		manifestFacts,
+		domain.OperationalExitCode(manifestFacts.exitCode),
+		file(finalBytes),
+		file(manifestBytes),
+		req.LineageEdge(),
+		req.Epoch(),
+	)
 	assertRejected("reader", err)
 }
 

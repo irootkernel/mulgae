@@ -20,8 +20,7 @@ const (
 	compositeManifestSchemaAsset = artifactwire.CompositeRunManifestV4Schema
 )
 
-// PublicationSchemaValidator validates the two consumer-owned publication
-// schemas. The concrete JSON Schema adapter satisfies this interface directly.
+// PublicationSchemaValidator validates the consumer-owned publication schemas.
 type PublicationSchemaValidator interface {
 	Validate(context.Context, ports.AssetID, []byte) error
 }
@@ -35,8 +34,8 @@ type ReviewIDGenerator interface {
 // non-adopting view.
 type ResumeParentVerifier func(context.Context, ports.AnchoredRoot, domain.RunID) (*coreapp.LiveCompositeParentMaterial, error)
 
-// PublicationStore is the Darwin durable publication authority. Mutations are
-// serialized by the project-local on-disk flock.
+// PublicationStore is the Darwin single-manifest atomic publication authority.
+// Mutations are serialized by the project-local on-disk flock.
 type PublicationStore struct {
 	validator            PublicationSchemaValidator
 	clock                ports.Clock
@@ -48,7 +47,6 @@ type PublicationStore struct {
 	manifestSchema          ports.AssetID
 	compositeFinalSchema    ports.AssetID
 	compositeManifestSchema ports.AssetID
-	operations              publicationStoreOperations
 }
 
 // validatedFinalSecureWriter is an adapter-private capability. Only canonical
@@ -60,10 +58,6 @@ type validatedFinalSecureWriter interface {
 
 type authorizedRunSupportSecureWriter interface {
 	writeAuthorizedRunSupport(context.Context, ports.SecureWriteRequest) (ports.SecureWriteReceipt, *ports.DropMetadata, error)
-}
-type publicationStoreOperations struct {
-	fsync       func(int) error
-	renameatxNp func(int, string, int, string, uint32) error
 }
 
 // NewPublicationStore constructs a durable publication adapter. It performs no
