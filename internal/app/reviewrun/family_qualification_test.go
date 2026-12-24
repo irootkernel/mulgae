@@ -70,21 +70,13 @@ func TestGroupCandidatesByFamilyRuntimeProfileSharesEquivalentZCodeProfiles(t *t
 
 func TestFamilyQualificationSharesEquivalentZCodeProfile(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
-	runQualification := func(t *testing.T, candidates []QualifiedRunCandidate) (*QualifiedRun, int32, int32) {
+	runQualification := func(t *testing.T, candidates []QualifiedRunCandidate) (*QualifiedRun, int32) {
 		t.Helper()
 		var calls atomic.Int32
-		var derives atomic.Int32
 		qualifier := &familyDerivingQualifier{
 			qualify: func(_ context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
 				calls.Add(1)
 				return syntheticFamilyQualificationResult(t, request, now), nil
-			},
-			derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-				derives.Add(1)
-				if request.SourceDefinition.FamilyQualificationKey() != request.Destination.Definition.FamilyQualificationKey() {
-					t.Fatal("derivation invoked across unequal family profiles")
-				}
-				return syntheticDerivedFamilyRoute(t, request, now), nil
 			},
 		}
 		factory, err := NewQualifiedRunFactory(qualifier, guardRegistryFactoryFor(t, candidates...), qualifierClock{now: now})
@@ -100,20 +92,17 @@ func TestFamilyQualificationSharesEquivalentZCodeProfile(t *testing.T) {
 				return nil
 			}())
 		}
-		return run, calls.Load(), derives.Load()
+		return run, calls.Load()
 	}
 
-	t.Run("same-profile ZCode shares one probe and derives sibling", func(t *testing.T) {
+	t.Run("same-profile ZCode shares one probe and remaps sibling", func(t *testing.T) {
 		candidates := []QualifiedRunCandidate{
 			authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic),
 			authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity),
 		}
-		run, calls, derives := runQualification(t, candidates)
+		run, calls := runQualification(t, candidates)
 		if calls != 1 {
 			t.Fatalf("QualifyCurrent calls = %d, want 1 shared ZCode probe", calls)
-		}
-		if derives != 1 {
-			t.Fatalf("DeriveEquivalentFamilyRoute calls = %d, want 1 sibling derivation", derives)
 		}
 		if len(run.Routes()) != 2 {
 			t.Fatalf("routes = %d, want 2 role routes", len(run.Routes()))
@@ -137,9 +126,9 @@ func TestFamilyQualificationSharesEquivalentZCodeProfile(t *testing.T) {
 	t.Run("distinct-profile ZCode probes independently", func(t *testing.T) {
 		logic := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
 		security := withFamilyTestSettings(t, authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleSecurity), "account:zai-individual-coding-plan/GLM-5.3-Flash")
-		run, calls, derives := runQualification(t, []QualifiedRunCandidate{logic, security})
-		if calls != 2 || derives != 0 || len(run.Routes()) != 2 {
-			t.Fatalf("distinct ZCode calls=%d derives=%d routes=%d, want 2/0/2", calls, derives, len(run.Routes()))
+		run, calls := runQualification(t, []QualifiedRunCandidate{logic, security})
+		if calls != 2 || len(run.Routes()) != 2 {
+			t.Fatalf("distinct ZCode calls=%d routes=%d, want 2/2", calls, len(run.Routes()))
 		}
 	})
 }
@@ -155,9 +144,6 @@ func TestFamilyQualificationRetainsRetryMitigatedRejectionOnSuccess(t *testing.T
 				qualifiedQualificationObservation(request.Definition.Instance()),
 			}
 			return result, nil
-		},
-		derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-			return syntheticDerivedFamilyRoute(t, request, now), nil
 		},
 	}
 	registryFactory := qualifierRegistryFactory{registry: newAuthorityRegistry(t)}
@@ -194,41 +180,31 @@ func TestFamilyQualificationRetainsRetryMitigatedRejectionOnSuccess(t *testing.T
 	}
 }
 
-func TestRemapCurrentQualificationResultRejectsAuthorityBleedAcrossInstances(t *testing.T) {
+func TestRemapCurrentQualificationResultRebindsSiblingIdentity(t *testing.T) {
 	expires := time.Unix(1_700_000_000, 0).UTC().Add(time.Minute)
 	sourceIdentity := Identity{
 		Family: FamilyZCode, Instance: "zcode-logic", ProfileGeneration: productionProfileGeneration,
-		AdapterProfile: "zcode-logic", Version: "0.16.3", Executable: "/private/bin/node",
-		ExecutableSHA256: "sha256:runtime", Launcher: testZCodeLauncher, LauncherSHA256: "sha256:launcher",
-		ApplicationVersion: "3.12.3", ApplicationMetadata: testZCodeApplicationMetadata, ApplicationMetadataSHA256: testZCodeApplicationMetadataSHA256,
-		ExecutionTargetIdentity: "snapshot", NamespaceLease: "zcode-logic:generation", NamespaceGeneration: "generation",
+		AdapterProfile: "zcode-logic", Version: "0.2.0", Executable: "/private/bin/herdr-zcode",
+		ExecutableSHA256: "sha256:runtime", Launcher: "/private/bin/herdr-zcode", LauncherSHA256: "sha256:runtime",
+		ApplicationVersion:      "4.0.0",
+		ExecutionTargetIdentity: "snapshot", NamespaceLease: "zcode-logic:generation-1", NamespaceGeneration: "generation-1",
 	}
-	authorityID := "sha256:authority"
-	proof := &validatedAuthorityProof{directAuthorityID: authorityID, identity: sourceIdentity, expiresAt: expires}
-	source := authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic)
+	receipts := make([]Receipt, 0, len(ReceiptKinds()))
+	for _, kind := range ReceiptKinds() {
+		receipts = append(receipts, Receipt{Kind: kind, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity})
+	}
 	result := CurrentQualificationResult{
-		VersionArgv: []string{"provider", "--version"}, Version: "0.16.3",
-		SupportedRoles: []domain.Role{domain.RoleLogic}, BaseRole: domain.RoleLogic,
-		familyAuthority:  fakeFamilyAuthority{id: authorityID, expires: expires},
-		familyDefinition: source.Definition, familyNamespaceGeneration: "generation",
-		familyProvedRoles: []domain.Role{domain.RoleLogic},
-		Receipts: []Receipt{
-			{Kind: ReceiptWorkspace, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity},
-			{Kind: ReceiptEnvironment, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity},
-			{Kind: ReceiptTransport, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity},
-			{Kind: ReceiptNativeReference, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity},
-			{Kind: ReceiptCapability, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity, AuthorityID: authorityID, AuthorityScope: AuthorityScopeDirectExecution, authority: proof},
-			{Kind: ReceiptBaseRole, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity},
-			{Kind: ReceiptAssignment, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity},
-			{Kind: ReceiptSecurityPolicy, State: ReceiptPass, ExpiresAt: expires, Identity: sourceIdentity, AuthorityID: authorityID, AuthorityScope: AuthorityScopeDirectExecution, authority: proof},
-		},
+		VersionArgv: []string{"/private/bin/herdr-zcode", "--version", "--json"}, Version: "0.2.0",
+		SupportedRoles: []domain.Role{domain.RoleLogic}, BaseRole: domain.RoleLogic, Receipts: receipts,
 	}
 	siblingIdentity := sourceIdentity
 	siblingIdentity.Instance = "zcode-security"
 	siblingIdentity.AdapterProfile = "zcode-security"
-	siblingIdentity.NamespaceLease = "zcode-security:generation"
-	if _, err := remapCurrentQualificationResult(result, siblingIdentity, []domain.Role{domain.RoleSecurity}, domain.RoleSecurity); err == nil {
-		t.Fatal("remap manufactured sibling authority by rewriting app identity")
+	siblingIdentity.NamespaceLease = "zcode-security:generation-2"
+	siblingIdentity.NamespaceGeneration = "generation-2"
+	remapped, err := remapCurrentQualificationResult(result, siblingIdentity, []domain.Role{domain.RoleSecurity}, domain.RoleSecurity)
+	if err != nil || len(remapped.Receipts) != len(ReceiptKinds()) || remapped.Receipts[0].Identity != siblingIdentity {
+		t.Fatalf("remap sibling identity = %+v, err=%v", remapped, err)
 	}
 }
 
@@ -296,31 +272,11 @@ func authorityCandidateForFamilyRole(t *testing.T, family Family, role domain.Ro
 
 type familyDerivingQualifier struct {
 	qualify func(context.Context, CurrentQualificationRequest) (CurrentQualificationResult, error)
-	derive  func(context.Context, FamilyRouteDerivationRequest) (CurrentQualificationResult, error)
 }
 
 func (qualifier *familyDerivingQualifier) QualifyCurrent(ctx context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
 	return qualifier.qualify(ctx, request)
 }
-
-func (qualifier *familyDerivingQualifier) DeriveEquivalentFamilyRoute(ctx context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-	return qualifier.derive(ctx, request)
-}
-
-type fakeFamilyAuthority struct {
-	id      string
-	expires time.Time
-}
-
-func (authority fakeFamilyAuthority) AuthorityID() string { return authority.id }
-func (authority fakeFamilyAuthority) ExpiresAt() time.Time {
-	return authority.expires
-}
-func (authority fakeFamilyAuthority) Valid() bool { return authority.id != "" }
-func (authority fakeFamilyAuthority) Matches(ports.ProviderRuntimeDefinition, string, string, []domain.Role) bool {
-	return true
-}
-func (authority fakeFamilyAuthority) GrokControlAuthorityID() (string, bool) { return "", false }
 
 func syntheticFamilyQualificationResult(t *testing.T, request CurrentQualificationRequest, now time.Time) CurrentQualificationResult {
 	t.Helper()
@@ -328,22 +284,20 @@ func syntheticFamilyQualificationResult(t *testing.T, request CurrentQualificati
 	if companion := request.Profile.ZCodeCompanion(); companion.Valid() {
 		version = companion.Version
 	} else if version == "" {
-		version = "1.0.34"
+		version = "1.0.89"
 	}
 	identity := request.Identity
 	identity.Version = version
 	expires := now.Add(time.Minute)
-	authorityID := "sha256:family-authority:" + request.Definition.Instance()
-	proof := &validatedAuthorityProof{directAuthorityID: authorityID, identity: identity, expiresAt: expires}
 	receipts := []Receipt{
 		{Kind: ReceiptWorkspace, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 		{Kind: ReceiptEnvironment, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 		{Kind: ReceiptTransport, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 		{Kind: ReceiptNativeReference, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-		{Kind: ReceiptCapability, State: ReceiptPass, ExpiresAt: expires, Identity: identity, AuthorityID: authorityID, AuthorityScope: AuthorityScopeDirectExecution, authority: proof},
+		{Kind: ReceiptCapability, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 		{Kind: ReceiptBaseRole, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 		{Kind: ReceiptAssignment, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-		{Kind: ReceiptSecurityPolicy, State: ReceiptPass, ExpiresAt: expires, Identity: identity, AuthorityID: authorityID, AuthorityScope: AuthorityScopeDirectExecution, authority: proof},
+		{Kind: ReceiptSecurityPolicy, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 	}
 	roleReceipts := make([]CurrentRoleReceipt, 0, len(request.RequestedRoles))
 	for _, role := range request.RequestedRoles {
@@ -360,50 +314,7 @@ func syntheticFamilyQualificationResult(t *testing.T, request CurrentQualificati
 		VersionArgv: argv, Version: version,
 		Receipts: receipts, SupportedRoles: append([]domain.Role(nil), request.RequestedRoles...),
 		RoleReceipts: roleReceipts, BaseRole: request.BaseRole,
-		Observations:              []ProviderQualificationObservation{qualifiedQualificationObservation(request.Definition.Instance())},
-		familyAuthority:           fakeFamilyAuthority{id: authorityID, expires: expires},
-		familyDefinition:          request.Definition,
-		familyNamespaceGeneration: request.Namespace.Generation(),
-		familyProvedRoles:         []domain.Role{request.BaseRole},
-	}
-}
-
-func syntheticDerivedFamilyRoute(t *testing.T, request FamilyRouteDerivationRequest, now time.Time) CurrentQualificationResult {
-	t.Helper()
-	if request.Source.familyAuthority == nil {
-		t.Fatal("derivation missing source family authority")
-	}
-	identity := request.DestinationIdentity
-	identity.Version = request.Source.Version
-	expires := now.Add(time.Minute)
-	authorityID := "sha256:derived-authority:" + request.Destination.Definition.Instance()
-	if authorityID == request.Source.familyAuthority.AuthorityID() {
-		t.Fatal("synthetic derivation reused source authority id")
-	}
-	proof := &validatedAuthorityProof{directAuthorityID: authorityID, identity: identity, expiresAt: expires}
-	receipts := []Receipt{
-		{Kind: ReceiptWorkspace, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-		{Kind: ReceiptEnvironment, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-		{Kind: ReceiptTransport, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-		{Kind: ReceiptNativeReference, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-		{Kind: ReceiptCapability, State: ReceiptPass, ExpiresAt: expires, Identity: identity, AuthorityID: authorityID, AuthorityScope: AuthorityScopeDirectExecution, authority: proof},
-		{Kind: ReceiptBaseRole, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-		{Kind: ReceiptAssignment, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-		{Kind: ReceiptSecurityPolicy, State: ReceiptPass, ExpiresAt: expires, Identity: identity, AuthorityID: authorityID, AuthorityScope: AuthorityScopeDirectExecution, authority: proof},
-	}
-	roles := append([]domain.Role(nil), request.Destination.SupportedRoles...)
-	roleReceipts := make([]CurrentRoleReceipt, 0, len(roles))
-	for _, role := range roles {
-		roleReceipts = append(roleReceipts, CurrentRoleReceipt{Role: role, State: ReceiptPass, Identity: identity})
-	}
-	return CurrentQualificationResult{
-		VersionArgv: append([]string(nil), request.Source.VersionArgv...), Version: request.Source.Version,
-		Receipts: receipts, SupportedRoles: roles, RoleReceipts: roleReceipts, BaseRole: request.Destination.BaseRole,
-		Observations:              append([]ProviderQualificationObservation(nil), request.Source.Observations...),
-		familyAuthority:           fakeFamilyAuthority{id: authorityID, expires: expires},
-		familyDefinition:          request.Destination.Definition,
-		familyNamespaceGeneration: request.DestinationNamespace.Generation(),
-		familyProvedRoles:         append([]domain.Role(nil), request.Source.familyProvedRoles...),
+		Observations: []ProviderQualificationObservation{qualifiedQualificationObservation(request.Definition.Instance())},
 	}
 }
 
@@ -534,15 +445,10 @@ func TestDerivedZCodeSiblingExecutionConfigurationFailureBlocksPublication(t *te
 			candidates := []QualifiedRunCandidate{logic, security}
 
 			var probeCalls atomic.Int32
-			var deriveCalls atomic.Int32
 			qualifier := &familyDerivingQualifier{
 				qualify: func(_ context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
 					probeCalls.Add(1)
 					return syntheticFamilyQualificationResult(t, request, now), nil
-				},
-				derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-					deriveCalls.Add(1)
-					return syntheticDerivedFamilyRoute(t, request, now), nil
 				},
 			}
 
@@ -705,8 +611,8 @@ func TestDerivedZCodeSiblingExecutionConfigurationFailureBlocksPublication(t *te
 			result, err := service.Execute(context.Background(), LiveRequest{
 				ProjectRoot: root, ArtifactRoot: root, Target: selector, Selection: selection,
 			})
-			if probeCalls.Load() != 1 || deriveCalls.Load() != 1 {
-				t.Fatalf("shared ZCode qualification calls=%d derives=%d, want 1/1", probeCalls.Load(), deriveCalls.Load())
+			if probeCalls.Load() != 1 {
+				t.Fatalf("shared ZCode qualification calls=%d, want 1", probeCalls.Load())
 			}
 			if observedLogic.Load() != 1 || observedSecurity.Load() != 1 {
 				t.Fatalf("execution observations logic=%d security=%d, want 1/1", observedLogic.Load(), observedSecurity.Load())

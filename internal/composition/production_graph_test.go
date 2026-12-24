@@ -13,9 +13,7 @@ import (
 
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
 	"github.com/irootkernel/mulgae/internal/adapters/environment"
-	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
-	"github.com/irootkernel/mulgae/internal/adapters/workspace"
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -339,7 +337,7 @@ func TestProductionInstanceFamiliesMatchesGrokHeartbeatCandidateInstance(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	materializer, err := workspace.NewMaterializer(anchoredWorkspace, filesystem.NewContentDetector())
+	materializer, err := providercli.NewScratchWorkspaceFactory(anchoredWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}

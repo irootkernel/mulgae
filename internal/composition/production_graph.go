@@ -14,7 +14,6 @@ import (
 	herdradapter "github.com/irootkernel/mulgae/internal/adapters/herdr"
 	processadapter "github.com/irootkernel/mulgae/internal/adapters/process"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
-	"github.com/irootkernel/mulgae/internal/adapters/workspace"
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
 	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/app/publication"
@@ -44,6 +43,7 @@ type productionRuntimeGraph struct {
 	liveCommon           prompt.TrustedLayer
 	authority            *reviewrun.RunAuthorityAdapter
 	qualified            *reviewrun.QualifiedRunFactory
+	heartbeatQualified   *reviewrun.QualifiedRunFactory
 	candidates           *configuredProductionCandidateSource
 	fixtures             *providercli.ProbeFixtureLeaseFactory
 	reviewValidator      *validation.ReviewValidator
@@ -184,9 +184,9 @@ func composeProductionRuntimeGraph(
 		staticRequest: policy.localityRequest, staticContext: policy.locality,
 	}
 	detector := filesystem.NewContentDetector()
-	materializer, err := workspace.NewMaterializer(workspaceRoot, detector)
+	materializer, err := providercli.NewScratchWorkspaceFactory(workspaceRoot)
 	if err != nil {
-		return nil, fmt.Errorf("production graph: workspace materializer: %w", err)
+		return nil, fmt.Errorf("production graph: scratch workspace factory: %w", err)
 	}
 	runner, err := processadapter.NewRunner(clock)
 	if err != nil {
@@ -243,9 +243,13 @@ func composeProductionRuntimeGraph(
 	if err != nil {
 		return nil, fmt.Errorf("production graph: fixture adapter: %w", err)
 	}
-	current, err := reviewrun.NewProviderCurrentQualifier(probePort, fixturePort)
+	offlineQualifier, err := reviewrun.NewProviderOfflineQualifier(probePort)
 	if err != nil {
-		return nil, fmt.Errorf("production graph: qualifier: %w", err)
+		return nil, fmt.Errorf("production graph: offline qualifier: %w", err)
+	}
+	heartbeatQualifier, err := reviewrun.NewProviderCurrentQualifier(probePort, fixturePort)
+	if err != nil {
+		return nil, fmt.Errorf("production graph: heartbeat qualifier: %w", err)
 	}
 	registries, err := providercli.NewQualificationRegistryFactoryWithTerminalRunner(runner, terminalSession, projected, nil, func(ctx context.Context) (providercli.SpawnVerifier, error) {
 		return boundLocalitySpawnVerifier(ctx, baseSpawnVerifier)
@@ -253,9 +257,13 @@ func composeProductionRuntimeGraph(
 	if err != nil {
 		return nil, fmt.Errorf("production graph: registry factory: %w", err)
 	}
-	qualified, err := reviewrun.NewQualifiedRunFactory(current, registries, clock)
+	qualified, err := reviewrun.NewQualifiedRunFactory(offlineQualifier, registries, clock)
 	if err != nil {
 		return nil, fmt.Errorf("production graph: qualified run factory: %w", err)
+	}
+	heartbeatQualified, err := reviewrun.NewQualifiedRunFactory(heartbeatQualifier, registries, clock)
+	if err != nil {
+		return nil, fmt.Errorf("production graph: heartbeat qualified run factory: %w", err)
 	}
 	authority, err := reviewrun.NewRunAuthorityAdapter(qualified, candidates, policy.planner, build)
 	if err != nil {
@@ -281,7 +289,7 @@ func composeProductionRuntimeGraph(
 	if err != nil {
 		return nil, fmt.Errorf("production graph: templates: %w", err)
 	}
-	graph.detector, graph.authority, graph.qualified, graph.candidates, graph.fixtures, graph.reviewValidator = detector, authority, qualified, candidates, fixtures, reviewValidator
+	graph.detector, graph.authority, graph.qualified, graph.heartbeatQualified, graph.candidates, graph.fixtures, graph.reviewValidator = detector, authority, qualified, heartbeatQualified, candidates, fixtures, reviewValidator
 	graph.publisher, graph.diagnostics, graph.templates = publisher, diagnostics, templates
 	return graph, nil
 }

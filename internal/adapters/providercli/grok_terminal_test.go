@@ -418,8 +418,8 @@ func TestGrokRegistryLiveReviewExtractionAndLabelScopedDrain(t *testing.T) {
 					t.Fatalf("argv %q missing --tools %s", joined, tc.wantTools)
 				}
 				boundary, guarded := req.Process().LiveReadOnlyBoundary()
-				if !guarded || !boundary.PaneTTY() || boundary.OwnedPTY() || boundary.BashGate() != tc.wantBash {
-					t.Fatalf("boundary guarded=%t paneTTY=%t ownedPTY=%t bash=%t, want true/true/false/%t", guarded, boundary.PaneTTY(), boundary.OwnedPTY(), boundary.BashGate(), tc.wantBash)
+				if !guarded || !boundary.PaneTTY() || boundary.BashGate() != tc.wantBash {
+					t.Fatalf("boundary guarded=%t paneTTY=%t bash=%t, want true/true/%t", guarded, boundary.PaneTTY(), boundary.BashGate(), tc.wantBash)
 				}
 				if len(boundary.ControlPlaneRoots()) == 0 {
 					t.Fatal("ControlPlaneRoots missing from Grok live boundary")
@@ -644,14 +644,21 @@ func TestGrokQualificationVersionZeroHerdrAndProofBindsStagedAndRuntimeIdentity(
 	if receiptByKind["capability"].EvidenceID != wantCapID {
 		t.Fatalf("capability receipt = %q, want staged JSON hash receipt %q (must not hash screen capture)", receiptByKind["capability"].EvidenceID, wantCapID)
 	}
-	authReceipt, ok := receiptByKind["direct-execution-authority"]
-	if !ok || authReceipt.EvidenceID == "" {
-		t.Fatalf("direct-execution-authority receipt missing: %#v", receiptByKind)
+	for _, wantKind := range []string{
+		"workspace", "manifest", "namespace", "environment", "transport",
+		"native-reference", "version", "capability", "base-role", "assignment",
+	} {
+		if receipt, ok := receiptByKind[wantKind]; !ok || receipt.EvidenceID == "" {
+			t.Fatalf("expected %s receipt in %#v", wantKind, receiptByKind)
+		}
 	}
-	// Verify herdr-core identity change changes the direct-execution-authority ID.
+	// Verify same-namespace herdr-core identity drift fails closed after first qualification.
 	altID, err := ports.NewTerminalRuntimeIdentity("/opt/homebrew/bin/herdr-core", "sha256:"+strings.Repeat("b", 64), "0.1.0", 1)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := concreteLease.bindGrokTerminalRuntimeIdentity(altID); err == nil {
+		t.Fatal("same-namespace herdr-core identity drift was not rejected after first qualification")
 	}
 	termRunner.identity = altID
 	versionRunner.observations = []ports.ProcessObservation{
@@ -684,19 +691,10 @@ func TestGrokQualificationVersionZeroHerdrAndProofBindsStagedAndRuntimeIdentity(
 		Definition: def, Namespace: qualNS2, Fixture: fixture, Invocation: NativeProbeInvocation{},
 		Now: time.Unix(2000, 0).UTC(), TTL: time.Minute,
 	})
-	if err != nil {
-		t.Fatalf("second QualifyCurrent(Grok) failed: %v", err)
+	if err != nil || len(res2.Receipts) != 10 {
+		t.Fatalf("second QualifyCurrent(Grok) failed: %v (receipts=%d)", err, len(res2.Receipts))
 	}
-	var authID2 string
-	for _, receipt := range res2.Receipts {
-		if receipt.Kind == "direct-execution-authority" {
-			authID2 = receipt.EvidenceID
-		}
-	}
-	if authID2 == "" || authID2 == authReceipt.EvidenceID {
-		t.Fatalf("changing herdr-core SHA-256 did not change direct-execution-authority ID (%q == %q)", authID2, authReceipt.EvidenceID)
-	}
-	// Also verify same-namespace herdr-core identity drift fails closed!
+	// Also verify same-namespace herdr-core identity drift fails closed on the second namespace!
 	if err := concreteLease.bindGrokTerminalRuntimeIdentity(defaultFakeTerminalIdentity(t)); err == nil {
 		t.Fatal("same-namespace herdr-core identity drift was not rejected")
 	}
@@ -750,9 +748,6 @@ type liveCaptureRunner struct {
 }
 
 func (r *liveCaptureRunner) Run(_ context.Context, req ports.ProcessRequest) (ports.ProcessObservation, error) {
-	return r.onConverse(req)
-}
-func (r *liveCaptureRunner) Converse(_ context.Context, req ports.ProcessRequest, _ ports.ProviderSessionDriver) (ports.ProcessObservation, error) {
 	return r.onConverse(req)
 }
 

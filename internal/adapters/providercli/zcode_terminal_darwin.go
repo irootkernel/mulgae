@@ -192,6 +192,54 @@ type zcodePreparationReceipt struct {
 	ProviderID     string `json:"providerId"`
 }
 
+func (profile zcodeTerminalProfile) prepareOfflineReadiness(ctx context.Context, lease *namespaceLease, nativeHome ports.AnchoredRoot) (ZCodeTerminalObservation, error) {
+	if ctx == nil || lease == nil || !nativeHome.Valid() ||
+		profile.desktop.AppVersion == "" || profile.desktop.MinimumVersion == "" || !validCanonicalAbsolute(profile.desktop.AppBundle) ||
+		(profile.appBundle != "" && profile.appBundle != profile.desktop.AppBundle) {
+		return ZCodeTerminalObservation{}, zcodePreparationSecurityError("invalid offline preparation authority")
+	}
+	if lease.managedParent.Valid() {
+		if err := lease.verifyZCodeNativeHome(nativeHome); err != nil {
+			return ZCodeTerminalObservation{}, err
+		}
+	}
+	lease.terminalMu.Lock()
+	defer lease.terminalMu.Unlock()
+	if lease.cleanupStage != namespaceCleanupInitial || lease.drained {
+		return ZCodeTerminalObservation{}, zcodePreparationSecurityError("namespace is closing")
+	}
+	dir, err := retainZCodeProjectionDirectory(lease)
+	if err != nil {
+		return ZCodeTerminalObservation{}, err
+	}
+	dirPath := dir.Name()
+	if err := validateZCodeProjectionDirectory(dirPath, dir); err != nil {
+		return ZCodeTerminalObservation{}, err
+	}
+	output, runErr := profile.runPreparation(ctx, nativeHome.String(), dirPath)
+	defer zeroBytes(output)
+	if runErr != nil {
+		return ZCodeTerminalObservation{}, runErr
+	}
+	if err := validateZCodeProjectionDirectory(dirPath, dir); err != nil {
+		return ZCodeTerminalObservation{}, err
+	}
+	receipt, err := profile.validatePreparationReceipt(output, dirPath)
+	if err != nil {
+		return ZCodeTerminalObservation{}, err
+	}
+	if _, _, err := validateZCodePreparedFiles(dir, receipt); err != nil {
+		return ZCodeTerminalObservation{}, err
+	}
+	if err := zcodeWipeProjectedAuth(dir); err != nil {
+		return ZCodeTerminalObservation{}, err
+	}
+	if err := lease.bindZCodePreparedObservation(receipt.ZCodeTerminalObservation); err != nil {
+		return ZCodeTerminalObservation{}, zcodePreparationSecurityError("qualified desktop account or catalog identity drift")
+	}
+	return receipt.ZCodeTerminalObservation, nil
+}
+
 func (profile zcodeTerminalProfile) PrepareHost(ctx context.Context, inv *terminalProfileInvocation) (terminalHostPreparation, error) {
 	if ctx == nil || inv == nil || inv.Namespace == nil || inv.Namespace.root != inv.NamespaceRoot || !inv.NativeHome.Valid() ||
 		profile.pkg.Launcher.Path != inv.Definition.Executable() || profile.pkg.Launcher.SHA256 != inv.Definition.ExecutableSHA256() ||
@@ -423,6 +471,10 @@ func (profile zcodeTerminalProfile) validatePreparationReceipt(data []byte, dir 
 func (observation ZCodeTerminalObservation) valid() bool {
 	return observation.AppVersion != "" && observation.CatalogRevision > 0 &&
 		validSHA256Identity("sha256:"+observation.CatalogSHA256) && validSHA256Identity("sha256:"+observation.AccountIdentitySHA256)
+}
+
+func isZCodePreparationTimeout(err error) bool {
+	return errors.Is(err, herdr.ErrZCodeCompanionTimeout)
 }
 
 func zcodePreparationSecurityError(message string) error {

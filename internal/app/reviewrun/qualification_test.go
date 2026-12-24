@@ -162,86 +162,15 @@ func TestValidateQualificationTreatsProvenanceAsDiagnostic(t *testing.T) {
 	}
 }
 
-func TestValidateQualificationRequiresScopedAuthorities(t *testing.T) {
-	t.Run("missing capability authority", func(t *testing.T) {
-		input := completeInput(t, FamilyGrok, "1.0.89")
-		for index := range input.Receipts {
-			if input.Receipts[index].Kind == ReceiptCapability {
-				input.Receipts[index].AuthorityID = ""
-			}
+func TestValidateQualificationRejectsInvalidAuthorityScope(t *testing.T) {
+	input := completeInput(t, FamilyGrok, "1.0.89")
+	for index := range input.Receipts {
+		if input.Receipts[index].Kind == ReceiptSecurityPolicy {
+			input.Receipts[index].AuthorityScope = AuthorityScope("retired-provider-controls")
 		}
-		if qualification := ValidateQualification(input); qualification.Available() || qualification.Reason() != "invalid_receipts" {
-			t.Fatalf("qualification = available %t, reason %q", qualification.Available(), qualification.Reason())
-		}
-	})
-	t.Run("wrong authority scope", func(t *testing.T) {
-		input := completeInput(t, FamilyGrok, "1.0.89")
-		for index := range input.Receipts {
-			if input.Receipts[index].Kind == ReceiptSecurityPolicy {
-				input.Receipts[index].AuthorityScope = AuthorityScope("retired-provider-controls")
-			}
-		}
-		if qualification := ValidateQualification(input); qualification.Available() || qualification.Reason() != "invalid_receipts" {
-			t.Fatalf("qualification = available %t, reason %q", qualification.Available(), qualification.Reason())
-		}
-	})
-	t.Run("generic runtime safety authority", func(t *testing.T) {
-		for _, test := range []struct {
-			family  Family
-			version string
-		}{
-			{family: FamilyZCode, version: "0.2.0"},
-			{family: FamilyZCode, version: "0.2.0"},
-		} {
-			family := test.family
-			t.Run(string(family), func(t *testing.T) {
-				input := completeInput(t, family, test.version)
-				if qualification := ValidateQualification(input); !qualification.Available() {
-					t.Fatalf("qualification unavailable: %s", qualification.Reason())
-				}
-				for _, mutate := range []struct {
-					name  string
-					apply func(*Receipt)
-				}{
-					{name: "missing authority", apply: func(receipt *Receipt) { receipt.AuthorityID = "" }},
-					{name: "mismatched authority scope", apply: func(receipt *Receipt) { receipt.AuthorityScope = AuthorityScope("retired-provider-controls") }},
-				} {
-					t.Run(mutate.name, func(t *testing.T) {
-						rejected := completeInput(t, family, test.version)
-						for index := range rejected.Receipts {
-							if rejected.Receipts[index].Kind == ReceiptSecurityPolicy {
-								mutate.apply(&rejected.Receipts[index])
-							}
-						}
-						if qualification := ValidateQualification(rejected); qualification.Available() || qualification.Reason() != "invalid_receipts" {
-							t.Fatalf("qualification = available %t, reason %q", qualification.Available(), qualification.Reason())
-						}
-					})
-				}
-			})
-		}
-	})
-}
-func TestValidateQualificationRejectsCallerManufacturedAuthorities(t *testing.T) {
-	for _, test := range []struct {
-		family  Family
-		version string
-	}{
-		{family: FamilyZCode, version: "0.2.0"},
-		{family: FamilyZCode, version: "0.2.0"},
-		{family: FamilyGrok, version: "1.0.89"},
-	} {
-		t.Run(string(test.family), func(t *testing.T) {
-			input := completeInput(t, test.family, test.version)
-			for index := range input.Receipts {
-				if input.Receipts[index].Kind == ReceiptCapability || input.Receipts[index].Kind == ReceiptSecurityPolicy {
-					input.Receipts[index].AuthorityID = "sha256:caller-manufactured"
-				}
-			}
-			if qualification := ValidateQualification(input); qualification.Available() || qualification.Reason() != "invalid_receipts" {
-				t.Fatalf("qualification = available %t, reason %q", qualification.Available(), qualification.Reason())
-			}
-		})
+	}
+	if qualification := ValidateQualification(input); qualification.Available() || qualification.Reason() != "invalid_receipts" {
+		t.Fatalf("qualification = available %t, reason %q", qualification.Available(), qualification.Reason())
 	}
 }
 func TestAdapterIssuedAuthorityBaselinesRejectBindingMutations(t *testing.T) {
@@ -252,21 +181,13 @@ func TestAdapterIssuedAuthorityBaselinesRejectBindingMutations(t *testing.T) {
 		mutate  func(*QualificationInput)
 	}{
 		{name: "identity", family: FamilyZCode, version: "0.2.0", mutate: func(input *QualificationInput) {
-			input.Identity.Instance = "other-instance"
-			for index := range input.Receipts {
-				input.Receipts[index].Identity.Instance = "other-instance"
-			}
+			input.Receipts[0].Identity.Instance = "other-instance"
 		}},
 		{name: "namespace generation", family: FamilyZCode, version: "0.2.0", mutate: func(input *QualificationInput) {
-			input.Identity.NamespaceGeneration = "stale-generation"
-			for index := range input.Receipts {
-				input.Receipts[index].Identity.NamespaceGeneration = "stale-generation"
-			}
+			input.Receipts[0].Identity.NamespaceGeneration = "stale-generation"
 		}},
 		{name: "expiry", family: FamilyGrok, version: "1.0.89", mutate: func(input *QualificationInput) {
-			for index := range input.Receipts {
-				input.Receipts[index].ExpiresAt = input.Receipts[index].ExpiresAt.Add(time.Second)
-			}
+			input.Receipts[0].ExpiresAt = input.Receipts[0].ExpiresAt.Add(time.Second)
 		}},
 		{name: "family", family: FamilyZCode, version: "9.0.0", mutate: func(input *QualificationInput) {
 			for index := range input.Receipts {

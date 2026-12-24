@@ -1,8 +1,11 @@
 package providercli
 
 import (
+	"context"
 	"crypto/sha256"
-	"fmt"
+	"encoding/hex"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,11 +14,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
-
-func sha256Hex(bytes []byte) string {
-	sum := sha256.Sum256(bytes)
-	return fmt.Sprintf("%x", sum[:])
-}
 
 func directExecutionNamespaceEnvironment(t *testing.T, root, home string) []ports.EnvironmentVariable {
 	t.Helper()
@@ -31,163 +29,182 @@ func directExecutionNamespaceEnvironment(t *testing.T, root, home string) []port
 	}
 }
 
-func TestCurrentProbeDirectExecutionAuthorityBindsDirectRoleProofs(t *testing.T) {
-	expires := time.Unix(1_000, 0).UTC()
-	proof := currentProbeDirectExecutionTestProof()
-	receipt, err := newCurrentProbeDirectExecutionAuthorityReceipt([]currentProbeDirectExecutionRoleProof{proof}, expires)
-	if err != nil || !receipt.Valid() || receipt.AuthorityID() == "" {
-		t.Fatalf("typed authority = %#v, %v", receipt, err)
+func TestRuntimeSafetyPolicyIdentitiesAreDeterministicAndDistinct(t *testing.T) {
+	zcodePolicy, err := RuntimeSafetyPolicyForFamily(CredentialSourceZCode)
+	if err != nil || !validSHA256Identity(zcodePolicy.Identity()) {
+		t.Fatalf("ZCode policy = %#v, %v", zcodePolicy, err)
 	}
-	for name, mutate := range map[string]func(*currentProbeDirectExecutionRoleProof){
-		"family": func(proof *currentProbeDirectExecutionRoleProof) {
-			proof.Family = FamilyGrok
-			proof.ZCodePreparation = nil
-			proof.ZCodeProviderConfig = ""
-			proof.ZCodeProviderConfigSHA256 = ""
-			proof.ApplicationVersion = ""
-			proof.ApplicationMetadata = ""
-			proof.ApplicationMetadataSHA256 = ""
-			proof.TerminalRuntimeExecutable = "/private/bin/herdr-core"
-			proof.TerminalRuntimeExecutableSHA256 = "sha256:" + strings.Repeat("d", 64)
-			proof.TerminalRuntimeVersion = "0.1.0"
-			proof.TerminalRuntimePolicyIdentity = "sha256:" + strings.Repeat("e", 64)
-		},
-		"instance":       func(proof *currentProbeDirectExecutionRoleProof) { proof.ProviderInstance = "other" },
-		"version":        func(proof *currentProbeDirectExecutionRoleProof) { proof.ObservedVersion = "2.0.0" },
-		"executable":     func(proof *currentProbeDirectExecutionRoleProof) { proof.Executable = "/private/bin/other" },
-		"executable SHA": func(proof *currentProbeDirectExecutionRoleProof) { proof.ExecutableSHA256 = "sha256:other-executable" },
-		"launcher":       func(proof *currentProbeDirectExecutionRoleProof) { proof.Launcher = "/private/bin/other-launcher" },
-		"launcher SHA":   func(proof *currentProbeDirectExecutionRoleProof) { proof.LauncherSHA256 = "sha256:other-launcher" },
-		"provider config": func(proof *currentProbeDirectExecutionRoleProof) {
-			proof.ZCodeProviderConfig = "/private/config/other.json"
-		},
-		"provider config SHA": func(proof *currentProbeDirectExecutionRoleProof) {
-			proof.ZCodeProviderConfigSHA256 = "sha256:" + strings.Repeat("b", 64)
-		},
-		"application version": func(proof *currentProbeDirectExecutionRoleProof) {
-			prepared := *proof.ZCodePreparation
-			prepared.AppVersion, proof.ApplicationVersion = "4.1.0", "4.1.0"
-			proof.ZCodePreparation = &prepared
-		},
-		"application metadata": func(proof *currentProbeDirectExecutionRoleProof) {
-			proof.ApplicationMetadata = "/Applications/Other.app/Contents/Info.plist"
-		},
-		"application metadata SHA": func(proof *currentProbeDirectExecutionRoleProof) {
-			proof.ApplicationMetadataSHA256 = "sha256:" + strings.Repeat("c", 64)
-		},
-		"profile version":      func(proof *currentProbeDirectExecutionRoleProof) { proof.ProviderVersion = "2.0.0" },
-		"profile":              func(proof *currentProbeDirectExecutionRoleProof) { proof.ProfileID = "other-profile" },
-		"namespace generation": func(proof *currentProbeDirectExecutionRoleProof) { proof.NamespaceGeneration = "other-generation" },
-		"snapshot":             func(proof *currentProbeDirectExecutionRoleProof) { proof.SnapshotPath = "/snapshot/other" },
-		"argv":                 func(proof *currentProbeDirectExecutionRoleProof) { proof.ArgvSHA256 = "sha256:other" },
-		"native reference":     func(proof *currentProbeDirectExecutionRoleProof) { proof.NativeReference = "@other.md" },
-		"role outcome":         func(proof *currentProbeDirectExecutionRoleProof) { proof.OutputSHA256 = "sha256:other" },
-		"effective environment": func(proof *currentProbeDirectExecutionRoleProof) {
-			proof.EffectiveEnvironmentSHA256 = "sha256:other-environment"
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			mutated := proof
-			mutate(&mutated)
-			changed, err := newCurrentProbeDirectExecutionAuthorityReceipt([]currentProbeDirectExecutionRoleProof{mutated}, expires)
-			if err != nil || changed.AuthorityID() == receipt.AuthorityID() {
-				t.Fatalf("bound fact did not change authority: %#v, %v", changed, err)
-			}
-		})
+	grokPolicy, err := RuntimeSafetyPolicyForFamily(CredentialSourceGrok)
+	if err != nil || !validSHA256Identity(grokPolicy.Identity()) {
+		t.Fatalf("Grok policy = %#v, %v", grokPolicy, err)
 	}
-	forged := receipt
-	forged.authorityID = "sha256:forged"
-	if forged.Valid() {
-		t.Fatal("forged authority ID accepted")
+	if zcodePolicy.Identity() == grokPolicy.Identity() {
+		t.Fatal("distinct provider families shared runtime safety policy identity")
 	}
-	forgedProof := proof
-	forgedProof.Family = "forged"
-	if _, err := newCurrentProbeDirectExecutionAuthorityReceipt([]currentProbeDirectExecutionRoleProof{forgedProof}, expires); err == nil {
-		t.Fatal("forged role proof accepted")
+	runtimeIdentity, err := ports.NewTerminalRuntimeIdentity("/private/bin/hc", "sha256:"+strings.Repeat("a", 64), "0.1.20", 1)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, mutate := range []func(*currentProbeDirectExecutionRoleProof){
-		func(proof *currentProbeDirectExecutionRoleProof) { proof.Executable = "" },
-		func(proof *currentProbeDirectExecutionRoleProof) { proof.ExecutableSHA256 = "" },
-		func(proof *currentProbeDirectExecutionRoleProof) { proof.Launcher = "" },
-		func(proof *currentProbeDirectExecutionRoleProof) { proof.LauncherSHA256 = "" },
-	} {
-		invalid := proof
-		mutate(&invalid)
-		if _, err := newCurrentProbeDirectExecutionAuthorityReceipt([]currentProbeDirectExecutionRoleProof{invalid}, expires); err == nil {
-			t.Fatal("incomplete executable identity accepted")
-		}
-	}
-	if _, err := newCurrentProbeDirectExecutionAuthorityReceipt([]currentProbeDirectExecutionRoleProof{proof, proof}, expires); err == nil {
-		t.Fatal("replayed role proof accepted")
-	}
-	if _, err := newCurrentProbeDirectExecutionAuthorityReceipt(nil, expires); err == nil {
-		t.Fatal("missing role proof accepted")
-	}
-
-	// Verify every Grok terminal runtime identity field is bound and required.
-	grokProof := proof
-	grokProof.Family = FamilyGrok
-	grokProof.ZCodePreparation = nil
-	grokProof.ProviderInstance = "grok_current"
-	grokProof.Executable = "/private/bin/grok"
-	grokProof.Launcher = "/private/bin/grok"
-	grokProof.ZCodeProviderConfig = ""
-	grokProof.ZCodeProviderConfigSHA256 = ""
-	grokProof.ApplicationVersion = ""
-	grokProof.ApplicationMetadata = ""
-	grokProof.ApplicationMetadataSHA256 = ""
-	grokProof.TerminalRuntimeExecutable = "/private/bin/herdr-core"
-	grokProof.TerminalRuntimeExecutableSHA256 = "sha256:" + strings.Repeat("d", 64)
-	grokProof.TerminalRuntimeVersion = "0.1.0"
-	grokProof.TerminalRuntimePolicyIdentity = "sha256:" + strings.Repeat("e", 64)
-	grokReceipt, err := newCurrentProbeDirectExecutionAuthorityReceipt([]currentProbeDirectExecutionRoleProof{grokProof}, expires)
-	if err != nil || !grokReceipt.Valid() {
-		t.Fatalf("grok terminal receipt = %#v, %v", grokReceipt, err)
-	}
-	for name, mutate := range map[string]func(*currentProbeDirectExecutionRoleProof){
-		"grok terminal executable": func(p *currentProbeDirectExecutionRoleProof) { p.TerminalRuntimeExecutable = "/private/bin/hc-other" },
-		"grok terminal sha256": func(p *currentProbeDirectExecutionRoleProof) {
-			p.TerminalRuntimeExecutableSHA256 = "sha256:" + strings.Repeat("f", 64)
-		},
-		"grok terminal version": func(p *currentProbeDirectExecutionRoleProof) { p.TerminalRuntimeVersion = "0.2.0" },
-		"grok terminal policy": func(p *currentProbeDirectExecutionRoleProof) {
-			p.TerminalRuntimePolicyIdentity = "sha256:" + strings.Repeat("9", 64)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			mutated := grokProof
-			mutate(&mutated)
-			changed, err := newCurrentProbeDirectExecutionAuthorityReceipt([]currentProbeDirectExecutionRoleProof{mutated}, expires)
-			if err != nil || changed.AuthorityID() == grokReceipt.AuthorityID() {
-				t.Fatalf("bound grok terminal fact %q did not change authority: %#v, %v", name, changed, err)
-			}
-		})
-	}
-	for _, clearField := range []func(*currentProbeDirectExecutionRoleProof){
-		func(p *currentProbeDirectExecutionRoleProof) { p.TerminalRuntimeExecutable = "" },
-		func(p *currentProbeDirectExecutionRoleProof) { p.TerminalRuntimeExecutableSHA256 = "" },
-		func(p *currentProbeDirectExecutionRoleProof) { p.TerminalRuntimeVersion = "" },
-		func(p *currentProbeDirectExecutionRoleProof) { p.TerminalRuntimePolicyIdentity = "" },
-	} {
-		invalid := grokProof
-		clearField(&invalid)
-		if _, err := newCurrentProbeDirectExecutionAuthorityReceipt([]currentProbeDirectExecutionRoleProof{invalid}, expires); err == nil {
-			t.Fatal("incomplete Grok terminal runtime proof accepted")
-		}
+	grokTerminal, err := RuntimeSafetyPolicyForGrokTerminal(runtimeIdentity)
+	if err != nil || !validSHA256Identity(grokTerminal.Identity()) || grokTerminal.Identity() == grokPolicy.Identity() {
+		t.Fatalf("Grok terminal policy = %#v, %v", grokTerminal, err)
 	}
 }
 
-func currentProbeDirectExecutionTestProof() currentProbeDirectExecutionRoleProof {
-	return currentProbeDirectExecutionRoleProof{
-		Family: FamilyZcode, ProviderInstance: "zcode_current", ProviderVersion: "1.2.3", ObservedVersion: "1.2.3",
-		Executable: "/private/bin/zcode", ExecutableSHA256: "sha256:executable", Launcher: "/private/bin/zcode", LauncherSHA256: "sha256:executable",
-		TerminalRuntimeExecutable: "/private/bin/hc", TerminalRuntimeExecutableSHA256: "sha256:" + strings.Repeat("a", 64),
-		TerminalRuntimeVersion: "0.1.0", TerminalRuntimeGeneration: 1, TerminalRuntimePolicyIdentity: "sha256:" + strings.Repeat("b", 64),
-		ApplicationVersion: "4.0.0",
-		ZCodePreparation:   &ZCodeTerminalObservation{AppVersion: "4.0.0", CatalogRevision: 1, CatalogSHA256: strings.Repeat("a", 64), AccountIdentitySHA256: strings.Repeat("b", 64)},
-		ProfileID:          "profile", ProfileGeneration: "generation", NamespaceGeneration: "namespace", Role: string(domain.RoleLogic),
-		SnapshotManifestSHA256: "sha256:snapshot", SnapshotName: "snapshot", SnapshotPath: "/snapshot/path", SnapshotPolicyIdentity: "sha256:snapshot-policy",
-		SnapshotDevice: 1, SnapshotInode: 2, RootDevice: 3, RootInode: 4, ArgvSHA256: "sha256:argv", NativeReference: "@roadmap.md",
-		OutputSHA256: "sha256:output", EffectiveEnvironmentSHA256: "sha256:environment", Termination: string(ports.ProcessTerminationExited), HasExitCode: true, ExitCode: 0,
+func TestScratchWorkspaceFactoryMaterializesDetectsDriftAndDrains(t *testing.T) {
+	rawDir := t.TempDir()
+	canonical, err := filepath.EvalSymlinks(rawDir)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := os.Chmod(canonical, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := ports.NewAnchoredRoot(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory, err := NewScratchWorkspaceFactory(root)
+	if err != nil {
+		t.Fatalf("NewScratchWorkspaceFactory: %v", err)
+	}
+	rel, err := ports.NewSafeRelativePath("fixture_file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("synthetic-fixture-body")
+	sum := sha256.Sum256(body)
+	file, err := ports.NewWorkspaceSnapshotFile(rel, body, "sha256:"+hex.EncodeToString(sum[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := ports.NewWorkspaceSnapshotRequest([]ports.WorkspaceSnapshotFile{file}, "scratch-test-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := factory.MaterializeQualificationLease(t.Context(), req)
+	if err != nil {
+		t.Fatalf("MaterializeQualificationLease: %v", err)
+	}
+	guard, err := lease.RevalidateForExecution()
+	if err != nil {
+		t.Fatalf("RevalidateForExecution: %v", err)
+	}
+	dir, err := guard.DuplicateLaunchDirectory()
+	if err != nil {
+		t.Fatalf("DuplicateLaunchDirectory: %v", err)
+	}
+	_ = dir.Close()
+	if err := guard.RevalidateAfterExecution(); err != nil {
+		t.Fatalf("RevalidateAfterExecution: %v", err)
+	}
+	snapshotPath := lease.WorkspaceSnapshotIdentity().SnapshotPath()
+	extra := filepath.Join(snapshotPath, "unexpected_entry")
+	if err := os.WriteFile(extra, []byte("drift"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.RevalidateAfterExecution(); !errors.Is(err, ports.ErrWorkspaceSnapshotDrift) {
+		t.Fatalf("RevalidateAfterExecution after extra file = %v, want ErrWorkspaceSnapshotDrift", err)
+	}
+	_ = os.Remove(extra)
+	if err := guard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := lease.DrainTerminal(t.Context())
+	if err != nil || !receipt.Valid() {
+		t.Fatalf("DrainTerminal = %#v, %v", receipt, err)
+	}
+	if _, statErr := os.Lstat(snapshotPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("snapshot directory survived DrainTerminal: %v", statErr)
+	}
+}
+
+func TestCurrentProbeAdmitOfflineChecksVersionAndGrokCredentialSeed(t *testing.T) {
+	rawDir := t.TempDir()
+	baseDir, err := filepath.EvalSymlinks(rawDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeHome := filepath.Join(baseDir, "native")
+	nsDir := filepath.Join(baseDir, "ns")
+	for _, p := range []string{filepath.Join(nativeHome, ".grok"), nsDir} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseNS, err := NewNamespaceFactory(nsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grokPolicy, err := RuntimeSafetyPolicyForFamily(CredentialSourceGrok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const instance = "grok-logic"
+	projectedMissingAuth, err := NewCredentialProjectingNamespaceFactoryWithPolicies(
+		baseNS, nativeHome,
+		map[string]CredentialSourceFamily{instance: CredentialSourceGrok},
+		map[string]RuntimeSafetyPolicy{instance: grokPolicy},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defPort, err := (RuntimeBuilder{}).BuildProductionRuntime(ports.ProviderRuntimeSpec{
+		Family: FamilyGrok, Instance: instance, Executable: "/private/bin/grok",
+		ExecutableSHA256: "sha256:" + strings.Repeat("a", 64),
+		Launcher:         "/private/bin/grok", LauncherSHA256: "sha256:" + strings.Repeat("a", 64),
+		ProfileID: instance, ProfileGeneration: "v1", RuntimeSafetyPolicyIdentity: grokPolicy.Identity(),
+		Timeout: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := defPort.(RuntimeDefinition)
+	runner := &currentProbeRunner{
+		observations: []ports.ProcessObservation{
+			testProcessObservation(t, []byte("grok 2.0.25 (abcdef123456)\n"), nil, ports.ProcessTerminationExited, 0),
+			testProcessObservation(t, []byte("grok 2.0.25 (abcdef123456)\n"), nil, ports.ProcessTerminationExited, 0),
+		},
+	}
+	reg1, err := NewProductionRegistryWithContext(t.Context(), runner, projectedMissingAuth, testSpawnVerifier{}, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = reg1.Close(context.Background()) }()
+	ns1, _ := reg1.QualificationNamespace(instance)
+	probe, err := NewCurrentProbe(runner, testSpawnVerifier{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = probe.AdmitOffline(t.Context(), OfflineProbeRequest{
+		Definition: def, Namespace: ns1, Invocation: NativeProbeInvocation{}, Now: time.Now().UTC(),
+	})
+	if !errors.Is(err, ports.ErrProviderLoginRequired) {
+		t.Fatalf("AdmitOffline without Grok auth.json = %v, want ErrProviderLoginRequired", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(nativeHome, ".grok", "auth.json"), []byte(`{"token":"ok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projectedWithAuth, err := NewCredentialProjectingNamespaceFactoryWithPolicies(
+		baseNS, nativeHome,
+		map[string]CredentialSourceFamily{instance: CredentialSourceGrok},
+		map[string]RuntimeSafetyPolicy{instance: grokPolicy},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg2, err := NewProductionRegistryWithContext(t.Context(), runner, projectedWithAuth, testSpawnVerifier{}, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = reg2.Close(context.Background()) }()
+	ns2, _ := reg2.QualificationNamespace(instance)
+	res, err := probe.AdmitOffline(t.Context(), OfflineProbeRequest{
+		Definition: def, Namespace: ns2, Invocation: NativeProbeInvocation{}, Now: time.Now().UTC(),
+	})
+	if err != nil || res.Version != "2.0.25" {
+		t.Fatalf("AdmitOffline with Grok auth.json = %+v, %v", res, err)
+	}
+	var _ = domain.RoleLogic
 }

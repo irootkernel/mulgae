@@ -6,34 +6,30 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/irootkernel/mulgae/internal/domain"
 	"io"
 	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync/atomic"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
-// AssetID is the stable, opaque identifier of a built-in contract asset.
-type AssetID struct{ value string }
+type AssetID struct {
+	value string
+}
 
-// ParseAssetID validates a stable contract asset identifier.
 func ParseAssetID(value string) (AssetID, error) {
 	if err := validateAssetID(value); err != nil {
 		return AssetID{}, fmt.Errorf("asset ID: %w", err)
 	}
 	return AssetID{value: value}, nil
 }
-
-// String returns the canonical asset identifier.
 func (id AssetID) String() string { return id.value }
+func (id AssetID) Valid() bool    { return validateAssetID(id.value) == nil }
 
-// Valid reports whether id is a valid stable asset identifier.
-func (id AssetID) Valid() bool { return validateAssetID(id.value) == nil }
-
-// AssetKind classifies a contract asset by the consumer-facing surface it serves.
 type AssetKind string
 
 const (
@@ -44,7 +40,6 @@ const (
 	AssetKindDefaults AssetKind = "defaults"
 )
 
-// Valid reports whether kind is a known contract asset kind.
 func (kind AssetKind) Valid() bool {
 	switch kind {
 	case AssetKindSOT, AssetKindSchema, AssetKindExample, AssetKindHelp, AssetKindDefaults:
@@ -54,18 +49,14 @@ func (kind AssetKind) Valid() bool {
 	}
 }
 
-// AssetMetadata is the immutable identity, source, media type, and integrity
-// metadata of one catalog asset.
 type AssetMetadata struct {
-	id         AssetID
-	kind       AssetKind
-	source     SafeRelativePath
-	mediaType  string
-	sha256     string
-	byteLength int64
+	id                AssetID
+	kind              AssetKind
+	source            SafeRelativePath
+	mediaType, sha256 string
+	byteLength        int64
 }
 
-// NewAssetMetadata validates immutable asset metadata.
 func NewAssetMetadata(id AssetID, kind AssetKind, source SafeRelativePath, mediaType, sha256 string, byteLength int64) (AssetMetadata, error) {
 	if !id.Valid() {
 		return AssetMetadata{}, fmt.Errorf("asset metadata: invalid asset ID")
@@ -85,81 +76,45 @@ func NewAssetMetadata(id AssetID, kind AssetKind, source SafeRelativePath, media
 	if byteLength < 0 {
 		return AssetMetadata{}, fmt.Errorf("asset metadata: byte length must not be negative")
 	}
-	return AssetMetadata{
-		id:         id,
-		kind:       kind,
-		source:     source,
-		mediaType:  mediaType,
-		sha256:     sha256,
-		byteLength: byteLength,
-	}, nil
+	return AssetMetadata{id: id, kind: kind, source: source, mediaType: mediaType, sha256: sha256, byteLength: byteLength}, nil
 }
-
-// ID returns the stable asset identifier.
-func (metadata AssetMetadata) ID() AssetID { return metadata.id }
-
-// Kind returns the asset kind.
-func (metadata AssetMetadata) Kind() AssetKind { return metadata.kind }
-
-// Source returns the canonical contract-relative asset source path.
+func (metadata AssetMetadata) ID() AssetID              { return metadata.id }
+func (metadata AssetMetadata) Kind() AssetKind          { return metadata.kind }
 func (metadata AssetMetadata) Source() SafeRelativePath { return metadata.source }
+func (metadata AssetMetadata) MediaType() string        { return metadata.mediaType }
+func (metadata AssetMetadata) SHA256() string           { return metadata.sha256 }
+func (metadata AssetMetadata) ByteLength() int64        { return metadata.byteLength }
 
-// MediaType returns the canonical media type of the asset bytes.
-func (metadata AssetMetadata) MediaType() string { return metadata.mediaType }
-
-// SHA256 returns the canonical sha256:<lowercase-hex> integrity identifier.
-func (metadata AssetMetadata) SHA256() string { return metadata.sha256 }
-
-// ByteLength returns the exact asset byte length.
-func (metadata AssetMetadata) ByteLength() int64 { return metadata.byteLength }
-
-// ContractCatalog reads contract assets. Read must return newly allocated bytes
-// owned by the caller. List must return every asset exactly once in ascending
-// AssetID.String() order; callers must not infer order from map iteration.
-// The List slice is newly allocated and caller-owned.
 type ContractCatalog interface {
 	Read(context.Context, AssetID) (AssetMetadata, []byte, error)
 	List(context.Context) ([]AssetMetadata, error)
 }
+type AnchoredRoot struct {
+	value string
+}
 
-// AnchoredRoot is a canonical absolute filesystem root approved by a caller.
-type AnchoredRoot struct{ value string }
-
-// NewAnchoredRoot validates an absolute, canonical root. It deliberately
-// rejects backslashes so the portable port contract has one separator syntax.
 func NewAnchoredRoot(value string) (AnchoredRoot, error) {
 	if err := validateAnchoredRoot(value); err != nil {
 		return AnchoredRoot{}, fmt.Errorf("anchored root: %w", err)
 	}
 	return AnchoredRoot{value: value}, nil
 }
-
-// String returns the canonical absolute root.
 func (root AnchoredRoot) String() string { return root.value }
+func (root AnchoredRoot) Valid() bool    { return validateAnchoredRoot(root.value) == nil }
 
-// Valid reports whether root is an absolute canonical root.
-func (root AnchoredRoot) Valid() bool { return validateAnchoredRoot(root.value) == nil }
+type SafeRelativePath struct {
+	value string
+}
 
-// SafeRelativePath is a canonical, non-empty path beneath an AnchoredRoot.
-type SafeRelativePath struct{ value string }
-
-// NewSafeRelativePath validates a portable relative path that cannot traverse
-// or use an alternate separator.
 func NewSafeRelativePath(value string) (SafeRelativePath, error) {
 	if err := validateSafeRelativePath(value); err != nil {
 		return SafeRelativePath{}, fmt.Errorf("safe relative path: %w", err)
 	}
 	return SafeRelativePath{value: value}, nil
 }
-
-// String returns the canonical relative path.
 func (relative SafeRelativePath) String() string { return relative.value }
+func (relative SafeRelativePath) Valid() bool    { return validateSafeRelativePath(relative.value) == nil }
 
-// Valid reports whether relative is a canonical, traversal-free relative path.
-func (relative SafeRelativePath) Valid() bool { return validateSafeRelativePath(relative.value) == nil }
-
-// SecureWriteRequest streams untrusted bytes through the mandatory
-// scan-before-write boundary. SourceIDs returns a defensive copy.
 type SecureWriteRequest struct {
 	root        AnchoredRoot
 	destination SafeRelativePath
@@ -170,18 +125,7 @@ type SecureWriteRequest struct {
 	abort       func(error)
 }
 
-// NewSecureWriteRequest validates a streaming secure write request. Source is
-// consumed by SecureFileWriter, MaxBytes is an exact positive cap, and Abort
-// must terminate the producer when scanning rejects or overflows the stream.
-func NewSecureWriteRequest(
-	root AnchoredRoot,
-	destination SafeRelativePath,
-	channel string,
-	source io.Reader,
-	maxBytes int64,
-	sourceIDs []string,
-	abort func(error),
-) (SecureWriteRequest, error) {
+func NewSecureWriteRequest(root AnchoredRoot, destination SafeRelativePath, channel string, source io.Reader, maxBytes int64, sourceIDs []string, abort func(error)) (SecureWriteRequest, error) {
 	if !root.Valid() {
 		return SecureWriteRequest{}, fmt.Errorf("secure write request: invalid root")
 	}
@@ -203,41 +147,16 @@ func NewSecureWriteRequest(
 	if abort == nil {
 		return SecureWriteRequest{}, fmt.Errorf("secure write request: abort must be non-nil")
 	}
-	return SecureWriteRequest{
-		root:        root,
-		destination: destination,
-		channel:     channel,
-		source:      source,
-		maxBytes:    maxBytes,
-		sourceIDs:   cloneStrings(sourceIDs),
-		abort:       abort,
-	}, nil
+	return SecureWriteRequest{root: root, destination: destination, channel: channel, source: source, maxBytes: maxBytes, sourceIDs: cloneStrings(sourceIDs), abort: abort}, nil
 }
-
-// Root returns the approved destination root.
-func (request SecureWriteRequest) Root() AnchoredRoot { return request.root }
-
-// Destination returns the canonical destination beneath Root.
+func (request SecureWriteRequest) Root() AnchoredRoot            { return request.root }
 func (request SecureWriteRequest) Destination() SafeRelativePath { return request.destination }
+func (request SecureWriteRequest) Channel() string               { return request.channel }
+func (request SecureWriteRequest) Source() io.Reader             { return request.source }
+func (request SecureWriteRequest) MaxBytes() int64               { return request.maxBytes }
+func (request SecureWriteRequest) SourceIDs() []string           { return cloneStrings(request.sourceIDs) }
+func (request SecureWriteRequest) Abort() func(error)            { return request.abort }
 
-// Channel returns the audited untrusted-byte channel name.
-func (request SecureWriteRequest) Channel() string { return request.channel }
-
-// Source returns the one-shot untrusted input stream owned by SecureFileWriter.
-func (request SecureWriteRequest) Source() io.Reader { return request.source }
-
-// MaxBytes returns the exact positive scan and persistence cap.
-func (request SecureWriteRequest) MaxBytes() int64 { return request.maxBytes }
-
-// SourceIDs returns a caller-owned copy of redacted source identifiers.
-func (request SecureWriteRequest) SourceIDs() []string { return cloneStrings(request.sourceIDs) }
-
-// Abort returns the producer-cancellation function used on scan rejection.
-func (request SecureWriteRequest) Abort() func(error) { return request.abort }
-
-// SecureWriteReceipt records a completed accepted write, its exact approved root,
-// and its exact input lineage. A writer must not return a receipt for bytes it
-// dropped or rejected.
 type SecureWriteReceipt struct {
 	root        AnchoredRoot
 	destination SafeRelativePath
@@ -247,8 +166,6 @@ type SecureWriteReceipt struct {
 	sourceIDs   []string
 }
 
-// NewSecureWriteReceipt validates a completed accepted write receipt bound to an
-// exact approved root and retains a defensive copy of its non-empty source IDs.
 func NewSecureWriteReceipt(root AnchoredRoot, destination SafeRelativePath, sha256 string, byteLength int64, channel string, sourceIDs []string) (SecureWriteReceipt, error) {
 	if !root.Valid() {
 		return SecureWriteReceipt{}, fmt.Errorf("secure write receipt: invalid root")
@@ -268,44 +185,21 @@ func NewSecureWriteReceipt(root AnchoredRoot, destination SafeRelativePath, sha2
 	if err := validateSourceIDs(sourceIDs); err != nil {
 		return SecureWriteReceipt{}, fmt.Errorf("secure write receipt: %w", err)
 	}
-	return SecureWriteReceipt{
-		root:        root,
-		destination: destination,
-		sha256:      sha256,
-		byteLength:  byteLength,
-		channel:     channel,
-		sourceIDs:   cloneStrings(sourceIDs),
-	}, nil
+	return SecureWriteReceipt{root: root, destination: destination, sha256: sha256, byteLength: byteLength, channel: channel, sourceIDs: cloneStrings(sourceIDs)}, nil
 }
-
-// Root returns the exact approved root for the accepted destination.
-func (receipt SecureWriteReceipt) Root() AnchoredRoot { return receipt.root }
-
-// Destination returns the accepted destination beneath the request root.
+func (receipt SecureWriteReceipt) Root() AnchoredRoot            { return receipt.root }
 func (receipt SecureWriteReceipt) Destination() SafeRelativePath { return receipt.destination }
+func (receipt SecureWriteReceipt) SHA256() string                { return receipt.sha256 }
+func (receipt SecureWriteReceipt) ByteLength() int64             { return receipt.byteLength }
+func (receipt SecureWriteReceipt) Channel() string               { return receipt.channel }
+func (receipt SecureWriteReceipt) SourceIDs() []string           { return cloneStrings(receipt.sourceIDs) }
 
-// SHA256 returns the accepted byte integrity identifier.
-func (receipt SecureWriteReceipt) SHA256() string { return receipt.sha256 }
-
-// ByteLength returns the number of accepted bytes.
-func (receipt SecureWriteReceipt) ByteLength() int64 { return receipt.byteLength }
-
-// Channel returns the exact audited channel that supplied the accepted bytes.
-func (receipt SecureWriteReceipt) Channel() string { return receipt.channel }
-
-// SourceIDs returns a caller-owned copy of the accepted bytes' source IDs.
-func (receipt SecureWriteReceipt) SourceIDs() []string { return cloneStrings(receipt.sourceIDs) }
-
-// DropMetadata is the redacted record of a rejected untrusted-byte channel. It
-// intentionally cannot hold source bytes, excerpts, or hashes of blocked bytes.
 type DropMetadata struct {
-	channel   string
-	detector  string
-	count     int
-	sourceIDs []string
+	channel, detector string
+	count             int
+	sourceIDs         []string
 }
 
-// NewDropMetadata validates redacted metadata for a rejected write.
 func NewDropMetadata(channel, detector string, count int, sourceIDs []string) (DropMetadata, error) {
 	if err := validateAuditToken(channel, 128); err != nil {
 		return DropMetadata{}, fmt.Errorf("drop metadata: channel must be non-empty and safe")
@@ -319,138 +213,38 @@ func NewDropMetadata(channel, detector string, count int, sourceIDs []string) (D
 	if err := validateSourceIDs(sourceIDs); err != nil {
 		return DropMetadata{}, fmt.Errorf("drop metadata: %w", err)
 	}
-	return DropMetadata{
-		channel:   channel,
-		detector:  detector,
-		count:     count,
-		sourceIDs: cloneStrings(sourceIDs),
-	}, nil
+	return DropMetadata{channel: channel, detector: detector, count: count, sourceIDs: cloneStrings(sourceIDs)}, nil
 }
-
-// Channel returns the rejected byte channel.
-func (metadata DropMetadata) Channel() string { return metadata.channel }
-
-// Detector returns the detector name, never detector input or matched bytes.
-func (metadata DropMetadata) Detector() string { return metadata.detector }
-
-// Count returns the number of detections recorded by the detector.
-func (metadata DropMetadata) Count() int { return metadata.count }
-
-// SourceIDs returns a caller-owned copy of redacted source identifiers.
+func (metadata DropMetadata) Channel() string     { return metadata.channel }
+func (metadata DropMetadata) Detector() string    { return metadata.detector }
+func (metadata DropMetadata) Count() int          { return metadata.count }
 func (metadata DropMetadata) SourceIDs() []string { return cloneStrings(metadata.sourceIDs) }
 
-// SecureFileWriter is the mandatory scan-before-write boundary for untrusted
-// bytes. EnsurePrivateDir creates only canonical directories beneath root and
-// fails when a newly created parent directory cannot be synced before descent.
-// Write fsyncs accepted bytes before atomically creating a destination once and
-// never replaces an existing destination. It fsyncs the containing directory
-// after installation; a post-install sync failure returns the installed receipt
-// with a non-nil error. Receipts bind only accepted bytes to the request root,
-// destination, channel, and source IDs. On a scan rejection or cap overflow it
-// returns no receipt, redacted drop metadata, and a non-nil error.
 type SecureFileWriter interface {
 	EnsurePrivateDir(AnchoredRoot, SafeRelativePath) error
 	Write(context.Context, SecureWriteRequest) (SecureWriteReceipt, *DropMetadata, error)
 }
+type GitObjectID struct {
+	value string
+}
 
-// GitObjectID is a canonical SHA-1 or SHA-256 Git object identifier.
-type GitObjectID struct{ value string }
-
-// ParseGitObjectID validates a lowercase 40- or 64-hex Git object identifier.
 func ParseGitObjectID(value string) (GitObjectID, error) {
 	if err := validateGitObjectID(value); err != nil {
 		return GitObjectID{}, fmt.Errorf("Git object ID: %w", err)
 	}
 	return GitObjectID{value: value}, nil
 }
-
-// String returns the canonical Git object identifier.
 func (id GitObjectID) String() string { return id.value }
+func (id GitObjectID) Valid() bool    { return validateGitObjectID(id.value) == nil }
 
-// Valid reports whether id is a canonical Git object identifier.
-func (id GitObjectID) Valid() bool { return validateGitObjectID(id.value) == nil }
-
-// CapturedGitTarget is the immutable Git target identity and its canonical
-// captured bytes. Bytes returns a defensive copy.
-type CapturedGitTarget struct {
-	repositoryID string
-	baseObjectID GitObjectID
-	headObjectID GitObjectID
-	headTreeID   GitObjectID
-	indexTreeID  *GitObjectID
-	sha256       string
-	bytes        []byte
-}
-
-// NewCapturedGitTarget validates resolved Git identity and takes ownership of
-// the canonical captured target bytes. indexTreeID is nil when no index tree
-// applies to the selected target mode.
-func NewCapturedGitTarget(repositoryID string, baseObjectID, headObjectID, headTreeID GitObjectID, indexTreeID *GitObjectID, bytes []byte) (CapturedGitTarget, error) {
-	if err := validateRedactedText(repositoryID, 4096); err != nil || repositoryID == "" {
-		return CapturedGitTarget{}, fmt.Errorf("captured Git target: repository ID must be non-empty and safe")
-	}
-	if !baseObjectID.Valid() || !headObjectID.Valid() || !headTreeID.Valid() {
-		return CapturedGitTarget{}, fmt.Errorf("captured Git target: base, head, and head tree object IDs are required")
-	}
-	if indexTreeID != nil && !indexTreeID.Valid() {
-		return CapturedGitTarget{}, fmt.Errorf("captured Git target: invalid index tree object ID")
-	}
-
-	target := CapturedGitTarget{
-		repositoryID: repositoryID,
-		baseObjectID: baseObjectID,
-		headObjectID: headObjectID,
-		headTreeID:   headTreeID,
-		sha256:       sha256Identifier(bytes),
-		bytes:        cloneBytes(bytes),
-	}
-	if indexTreeID != nil {
-		indexTreeCopy := *indexTreeID
-		target.indexTreeID = &indexTreeCopy
-	}
-	return target, nil
-}
-
-// RepositoryID returns the stable repository identity recorded at capture.
-func (target CapturedGitTarget) RepositoryID() string { return target.repositoryID }
-
-// BaseObjectID returns the resolved base object identifier.
-func (target CapturedGitTarget) BaseObjectID() GitObjectID { return target.baseObjectID }
-
-// HeadObjectID returns the resolved head object identifier.
-func (target CapturedGitTarget) HeadObjectID() GitObjectID { return target.headObjectID }
-
-// HeadTreeID returns the resolved head tree object identifier.
-func (target CapturedGitTarget) HeadTreeID() GitObjectID { return target.headTreeID }
-
-// IndexTreeID returns the optional resolved index tree object identifier.
-func (target CapturedGitTarget) IndexTreeID() (GitObjectID, bool) {
-	if target.indexTreeID == nil {
-		return GitObjectID{}, false
-	}
-	return *target.indexTreeID, true
-}
-
-// SHA256 returns the canonical target-byte integrity identifier.
-func (target CapturedGitTarget) SHA256() string { return target.sha256 }
-
-// Bytes returns a caller-owned copy of the canonical captured target bytes.
-func (target CapturedGitTarget) Bytes() []byte { return cloneBytes(target.bytes) }
-
-// TrustedProjectReader binds project configuration reads to a resolved immutable
-// commit. ReadFileAtCommit must return newly allocated bytes owned by the caller.
 type TrustedProjectReader interface {
 	ResolveCommit(context.Context, AnchoredRoot, string) (GitObjectID, error)
 	ReadFileAtCommit(context.Context, AnchoredRoot, GitObjectID, SafeRelativePath) ([]byte, error)
 }
-
-// PlatformObservation describes the platform observed by a readiness check.
 type PlatformObservation struct {
-	operatingSystem string
-	architecture    string
+	operatingSystem, architecture string
 }
 
-// NewPlatformObservation validates one observed operating system and architecture.
 func NewPlatformObservation(operatingSystem, architecture string) (PlatformObservation, error) {
 	if err := validateRedactedText(operatingSystem, 128); err != nil || operatingSystem == "" {
 		return PlatformObservation{}, fmt.Errorf("platform observation: operating system must be non-empty and safe")
@@ -460,26 +254,15 @@ func NewPlatformObservation(operatingSystem, architecture string) (PlatformObser
 	}
 	return PlatformObservation{operatingSystem: operatingSystem, architecture: architecture}, nil
 }
-
-// OperatingSystem returns the observed operating system name.
 func (observation PlatformObservation) OperatingSystem() string { return observation.operatingSystem }
+func (observation PlatformObservation) Architecture() string    { return observation.architecture }
 
-// Architecture returns the observed architecture name.
-func (observation PlatformObservation) Architecture() string { return observation.architecture }
-
-// ExecutableObservation describes one readiness executable lookup. An absent
-// executable is represented by Found false rather than an invented substitute.
 type ExecutableObservation struct {
-	name         string
-	found        bool
-	resolvedPath string
-	version      string
-	sha256       string
+	name                          string
+	found                         bool
+	resolvedPath, version, sha256 string
 }
 
-// NewExecutableObservation validates one executable observation. A found
-// executable must have an absolute canonical resolved path; an absent one must
-// not claim path, version, or hash provenance.
 func NewExecutableObservation(name string, found bool, resolvedPath, version, sha256 string) (ExecutableObservation, error) {
 	if err := validateRedactedText(name, 256); err != nil || name == "" {
 		return ExecutableObservation{}, fmt.Errorf("executable observation: name must be non-empty and safe")
@@ -501,41 +284,20 @@ func NewExecutableObservation(name string, found bool, resolvedPath, version, sh
 			return ExecutableObservation{}, fmt.Errorf("executable observation: %w", err)
 		}
 	}
-	return ExecutableObservation{
-		name:         name,
-		found:        true,
-		resolvedPath: resolvedPath,
-		version:      version,
-		sha256:       sha256,
-	}, nil
+	return ExecutableObservation{name: name, found: true, resolvedPath: resolvedPath, version: version, sha256: sha256}, nil
 }
-
-// Name returns the executable lookup name.
-func (observation ExecutableObservation) Name() string { return observation.name }
-
-// Found reports whether an executable was resolved without substitution.
-func (observation ExecutableObservation) Found() bool { return observation.found }
-
-// ResolvedPath returns the canonical resolved executable path, if Found.
+func (observation ExecutableObservation) Name() string         { return observation.name }
+func (observation ExecutableObservation) Found() bool          { return observation.found }
 func (observation ExecutableObservation) ResolvedPath() string { return observation.resolvedPath }
+func (observation ExecutableObservation) Version() string      { return observation.version }
+func (observation ExecutableObservation) SHA256() string       { return observation.sha256 }
 
-// Version returns the observed version string, if recorded.
-func (observation ExecutableObservation) Version() string { return observation.version }
-
-// SHA256 returns the optional executable provenance hash.
-func (observation ExecutableObservation) SHA256() string { return observation.sha256 }
-
-// FileIdentityObservation describes one identity-only readable file lookup.
-// A found file has a canonical absolute path and optional content hash, but no
-// executable or version semantics.
 type FileIdentityObservation struct {
-	name         string
-	found        bool
-	resolvedPath string
-	sha256       string
+	name                 string
+	found                bool
+	resolvedPath, sha256 string
 }
 
-// NewFileIdentityObservation validates one readable file identity observation.
 func NewFileIdentityObservation(name string, found bool, resolvedPath, sha256 string) (FileIdentityObservation, error) {
 	if err := validateRedactedText(name, 256); err != nil || name == "" {
 		return FileIdentityObservation{}, fmt.Errorf("file identity observation: name must be non-empty and safe")
@@ -556,16 +318,11 @@ func NewFileIdentityObservation(name string, found bool, resolvedPath, sha256 st
 	}
 	return FileIdentityObservation{name: name, found: true, resolvedPath: resolvedPath, sha256: sha256}, nil
 }
-
 func (observation FileIdentityObservation) Name() string         { return observation.name }
 func (observation FileIdentityObservation) Found() bool          { return observation.found }
 func (observation FileIdentityObservation) ResolvedPath() string { return observation.resolvedPath }
 func (observation FileIdentityObservation) SHA256() string       { return observation.sha256 }
 
-// IdentityObservationFailureKind classifies failures that are safe for
-// provider-family scoped admission handling. Unknown failures remain ordinary
-// errors and must not be downgraded by callers.
-// ErrProviderDiscoveryDrainUnverified means a discovery process may still be live.
 var ErrProviderDiscoveryDrainUnverified = errors.New("provider discovery process termination is unverified")
 
 type IdentityObservationFailureKind string
@@ -575,15 +332,11 @@ const (
 	IdentityObservationSecurity    IdentityObservationFailureKind = "security"
 )
 
-// IdentityObservationError is a redacted, typed identity-observation failure.
 type IdentityObservationError struct {
 	kind   IdentityObservationFailureKind
 	reason IdentityObservationFailureReason
 	text   string
 }
-
-// IdentityObservationFailureReason distinguishes operational availability
-// failures without exposing a native path or operating-system error.
 type IdentityObservationFailureReason string
 
 const (
@@ -593,13 +346,9 @@ const (
 	IdentityObservationReasonMalformed         IdentityObservationFailureReason = "malformed"
 )
 
-// NewIdentityObservationError constructs a redacted classified failure.
 func NewIdentityObservationError(kind IdentityObservationFailureKind, text string) error {
 	return NewIdentityObservationErrorWithReason(kind, IdentityObservationReasonObservationFailed, text)
 }
-
-// NewIdentityObservationErrorWithReason constructs a redacted classified
-// failure with a stable unavailable subreason.
 func NewIdentityObservationErrorWithReason(kind IdentityObservationFailureKind, reason IdentityObservationFailureReason, text string) error {
 	if kind != IdentityObservationUnavailable && kind != IdentityObservationSecurity {
 		return fmt.Errorf("identity observation: invalid failure kind")
@@ -612,9 +361,6 @@ func NewIdentityObservationErrorWithReason(kind IdentityObservationFailureKind, 
 	}
 	return &IdentityObservationError{kind: kind, reason: reason, text: text}
 }
-
-// IdentityObservationReason returns the stable subreason when err is a
-// classified identity-observation failure.
 func IdentityObservationReason(err error) (IdentityObservationFailureReason, bool) {
 	var failure *IdentityObservationError
 	if !errors.As(err, &failure) || failure == nil {
@@ -622,16 +368,12 @@ func IdentityObservationReason(err error) (IdentityObservationFailureReason, boo
 	}
 	return failure.reason, true
 }
-
 func (failure *IdentityObservationError) Error() string {
 	if failure == nil {
 		return "identity observation failed"
 	}
 	return failure.text
 }
-
-// IdentityObservationFailure returns the classified failure kind when err is
-// safe for family-scoped admission handling.
 func IdentityObservationFailure(err error) (IdentityObservationFailureKind, bool) {
 	var failure *IdentityObservationError
 	if !errors.As(err, &failure) || failure == nil {
@@ -640,41 +382,22 @@ func IdentityObservationFailure(err error) (IdentityObservationFailureKind, bool
 	return failure.kind, true
 }
 
-// PermissionObservation records access bits for one approved relative path.
 type PermissionObservation struct {
-	path       SafeRelativePath
-	readable   bool
-	writable   bool
-	executable bool
+	path                           SafeRelativePath
+	readable, writable, executable bool
 }
 
-// NewPermissionObservation validates one permission observation.
 func NewPermissionObservation(path SafeRelativePath, readable, writable, executable bool) (PermissionObservation, error) {
 	if !path.Valid() {
 		return PermissionObservation{}, fmt.Errorf("permission observation: invalid path")
 	}
-	return PermissionObservation{
-		path:       path,
-		readable:   readable,
-		writable:   writable,
-		executable: executable,
-	}, nil
+	return PermissionObservation{path: path, readable: readable, writable: writable, executable: executable}, nil
 }
-
-// Path returns the observed project-relative path.
 func (observation PermissionObservation) Path() SafeRelativePath { return observation.path }
+func (observation PermissionObservation) Readable() bool         { return observation.readable }
+func (observation PermissionObservation) Writable() bool         { return observation.writable }
+func (observation PermissionObservation) Executable() bool       { return observation.executable }
 
-// Readable reports whether the path is readable by the inspected process.
-func (observation PermissionObservation) Readable() bool { return observation.readable }
-
-// Writable reports whether the path is writable by the inspected process.
-func (observation PermissionObservation) Writable() bool { return observation.writable }
-
-// Executable reports whether the path is executable by the inspected process.
-func (observation PermissionObservation) Executable() bool { return observation.executable }
-
-// EnvironmentInspector observes platform, executable, and permission readiness
-// without importing operating-system or process implementations into the application.
 type EnvironmentInspector interface {
 	ObservePlatform(context.Context) (PlatformObservation, error)
 	ObserveExecutable(context.Context, string) (ExecutableObservation, error)
@@ -683,10 +406,6 @@ type EnvironmentInspector interface {
 	ObserveNativeHomeIdentity(context.Context, string) (NativeHomeLaunchAuthority, error)
 	ObservePermission(context.Context, AnchoredRoot, SafeRelativePath) (PermissionObservation, error)
 }
-
-// ProviderVersionState is the closed outcome of an adapter-owned local version
-// command. The command is observational: it carries no prompt, provider packet,
-// credential projection, or project workspace authority.
 type ProviderVersionState string
 
 const (
@@ -697,14 +416,11 @@ const (
 	ProviderVersionUnsafeIdentity  ProviderVersionState = "unsafe_identity"
 )
 
-// ProviderVersionObservation is the redacted result of one exact local version
-// invocation. Raw process output and native paths never cross this port.
 type ProviderVersionObservation struct {
 	state   ProviderVersionState
 	version string
 }
 
-// NewProviderVersionObservation constructs a closed version observation.
 func NewProviderVersionObservation(state ProviderVersionState, version string) (ProviderVersionObservation, error) {
 	switch state {
 	case ProviderVersionObserved:
@@ -720,20 +436,12 @@ func NewProviderVersionObservation(state ProviderVersionState, version string) (
 	}
 	return ProviderVersionObservation{state: state, version: version}, nil
 }
-
 func (observation ProviderVersionObservation) State() ProviderVersionState { return observation.state }
 func (observation ProviderVersionObservation) Version() string             { return observation.version }
 
-// ProviderVersionObserver runs only the family-owned local version command.
 type ProviderVersionIdentity struct {
-	ExecutableSHA256          string
-	LauncherSHA256            string
-	ZCodeProviderConfig       string
-	ZCodeProviderConfigSHA256 string
-	ApplicationMetadata       string
-	ApplicationMetadataSHA256 string
+	ExecutableSHA256, LauncherSHA256, ZCodeProviderConfig, ZCodeProviderConfigSHA256, ApplicationMetadata, ApplicationMetadataSHA256 string
 }
-
 type ProviderVersionObserver interface {
 	ObserveProviderVersion(context.Context, string, []string, ProviderVersionIdentity) (ProviderVersionObservation, error)
 }
@@ -753,7 +461,6 @@ func validateAssetID(value string) error {
 	}
 	return nil
 }
-
 func validateAnchoredRoot(value string) error {
 	if value == "" {
 		return fmt.Errorf("must be non-empty")
@@ -772,7 +479,6 @@ func validateAnchoredRoot(value string) error {
 	}
 	return nil
 }
-
 func validateSafeRelativePath(value string) error {
 	if value == "" {
 		return fmt.Errorf("must be non-empty")
@@ -799,7 +505,6 @@ func validateSafeRelativePath(value string) error {
 	}
 	return nil
 }
-
 func validateMediaType(value string) error {
 	if value == "" || strings.Count(value, "/") != 1 {
 		return fmt.Errorf("must contain one type/subtype separator")
@@ -810,22 +515,18 @@ func validateMediaType(value string) error {
 	}
 	return nil
 }
-
 func validMediaToken(value string) bool {
 	if value == "" {
 		return false
 	}
 	for _, character := range value {
-		if character >= 'a' && character <= 'z' ||
-			character >= '0' && character <= '9' ||
-			strings.ContainsRune("!#$&^_.+-", character) {
+		if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || strings.ContainsRune("!#$&^_.+-", character) {
 			continue
 		}
 		return false
 	}
 	return true
 }
-
 func validateSHA256(value string) error {
 	const prefix = "sha256:"
 	if !strings.HasPrefix(value, prefix) || len(value) != len(prefix)+sha256.Size*2 {
@@ -838,7 +539,6 @@ func validateSHA256(value string) error {
 	}
 	return nil
 }
-
 func validateGitObjectID(value string) error {
 	if len(value) != 40 && len(value) != 64 {
 		return fmt.Errorf("must contain 40 or 64 lowercase hexadecimal characters")
@@ -850,7 +550,6 @@ func validateGitObjectID(value string) error {
 	}
 	return nil
 }
-
 func validateGitReference(value string) error {
 	if err := validateRedactedText(value, 4096); err != nil {
 		return err
@@ -863,7 +562,6 @@ func validateGitReference(value string) error {
 	}
 	return nil
 }
-
 func validateRedactedText(value string, maximumLength int) error {
 	if len(value) > maximumLength {
 		return fmt.Errorf("must contain at most %d bytes", maximumLength)
@@ -887,12 +585,12 @@ func validateAuditToken(value string, maximumLength int) error {
 	}
 	return nil
 }
-
 func validateSourceIDs(sourceIDs []string) error {
 	if len(sourceIDs) == 0 {
 		return fmt.Errorf("source IDs must be non-empty")
 	}
-	seen := make(map[string]struct{}, len(sourceIDs))
+	seen := make(map[string]struct {
+	}, len(sourceIDs))
 	for _, sourceID := range sourceIDs {
 		if err := validateAuditToken(sourceID, 256); err != nil {
 			return fmt.Errorf("source ID must be non-empty and safe")
@@ -900,11 +598,11 @@ func validateSourceIDs(sourceIDs []string) error {
 		if _, duplicate := seen[sourceID]; duplicate {
 			return fmt.Errorf("duplicate source ID %q", sourceID)
 		}
-		seen[sourceID] = struct{}{}
+		seen[sourceID] = struct {
+		}{}
 	}
 	return nil
 }
-
 func isNilReader(source io.Reader) bool {
 	if source == nil {
 		return true
@@ -920,44 +618,11 @@ func isNilReader(source io.Reader) bool {
 func isLowerHex(character rune) bool {
 	return character >= '0' && character <= '9' || character >= 'a' && character <= 'f'
 }
-
-// Verification counting is a disabled-by-default instrumentation hook used
-// only by in-package tests to count exact-byte digest computations and
-// defensive byte-copy helper calls deterministically. Each instrumented helper
-// pays one disabled atomic load per call; production never enables counting,
-// and the counts never serve as evidence about external state.
-var verificationCounting atomic.Bool
-
-var providerPacketDigestCalls atomic.Int64
-var sha256IdentifierCalls atomic.Int64
-var cloneBytesCalls atomic.Int64
-
-func noteProviderPacketDigest() {
-	if verificationCounting.Load() {
-		providerPacketDigestCalls.Add(1)
-	}
-}
-
-func noteSha256Identifier() {
-	if verificationCounting.Load() {
-		sha256IdentifierCalls.Add(1)
-	}
-}
-
-func noteCloneBytes() {
-	if verificationCounting.Load() {
-		cloneBytesCalls.Add(1)
-	}
-}
-
 func sha256Identifier(bytes []byte) string {
-	noteSha256Identifier()
 	sum := sha256.Sum256(bytes)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
-
 func cloneBytes(value []byte) []byte {
-	noteCloneBytes()
 	if value == nil {
 		return nil
 	}
@@ -965,7 +630,6 @@ func cloneBytes(value []byte) []byte {
 	copy(copyValue, value)
 	return copyValue
 }
-
 func cloneStrings(value []string) []string {
 	if value == nil {
 		return nil
@@ -973,4 +637,34 @@ func cloneStrings(value []string) []string {
 	copyValue := make([]string, len(value))
 	copy(copyValue, value)
 	return copyValue
+}
+
+const (
+	PublicationStructuredMemberMaxBytes int64 = 8 << 20
+	PublicationStoreMaxReadBytes        int64 = 32 << 20
+)
+
+func ValidateResourceLimits() error {
+	if PublicationStructuredMemberMaxBytes <= 0 || PublicationStoreMaxReadBytes < PublicationStructuredMemberMaxBytes {
+		return fmt.Errorf("resource limits are incompatible")
+	}
+	return nil
+}
+
+type Clock interface {
+	Now() time.Time
+}
+type IDGenerator interface {
+	NewSessionID(now time.Time) (domain.SessionID, error)
+	NewRunID(now time.Time) (domain.RunID, error)
+	NewAttemptID(now time.Time) (domain.AttemptID, error)
+	NewReviewID(now time.Time) (domain.ReviewID, error)
+}
+type InvocationIdentityGenerator interface {
+	NewRoleTaskID(now time.Time) (string, error)
+	NewSourceInvocationID(now time.Time) (string, error)
+	NewExecutionInvocationID(now time.Time) (string, error)
+}
+type SequenceGenerator interface {
+	Next() (uint64, error)
 }

@@ -25,7 +25,6 @@ import (
 	processadapter "github.com/irootkernel/mulgae/internal/adapters/process"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	runtimeadapter "github.com/irootkernel/mulgae/internal/adapters/runtime"
-	workspaceadapter "github.com/irootkernel/mulgae/internal/adapters/workspace"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -177,7 +176,7 @@ func certifyLiveCapability(t *testing.T, config liveCapabilityConfig) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	materializer, err := workspaceadapter.NewMaterializer(anchoredWorkspace, filesystemadapter.NewContentDetector())
+	materializer, err := providercli.NewScratchWorkspaceFactory(anchoredWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,19 +398,6 @@ type liveCapabilityRecordingRunner struct {
 func (runner *liveCapabilityRecordingRunner) Run(ctx context.Context, request ports.ProcessRequest) (ports.ProcessObservation, error) {
 	runner.requests = append(runner.requests, request)
 	observation, err := runner.runner.Run(ctx, request)
-	runner.observations = append(runner.observations, observation)
-	return observation, err
-}
-
-// Converse carries protocol-channel routes through the same recording so live
-// zcode certification exercises the real conversation runner.
-func (runner *liveCapabilityRecordingRunner) Converse(ctx context.Context, request ports.ProcessRequest, driver ports.ProviderSessionDriver) (ports.ProcessObservation, error) {
-	conversationRunner, ok := runner.runner.(ports.ProviderConversationRunner)
-	if !ok {
-		return ports.ProcessObservation{}, fmt.Errorf("live capability recording runner cannot converse")
-	}
-	runner.requests = append(runner.requests, request)
-	observation, err := conversationRunner.Converse(ctx, request, driver)
 	runner.observations = append(runner.observations, observation)
 	return observation, err
 }

@@ -430,21 +430,6 @@ type runtimeDiagnosticInvocationStatusWire struct {
 	LastSequence          uint64                          `json:"last_seq"`
 	Stdout                *runtimeDiagnosticRawWire       `json:"stdout,omitempty"`
 	Stderr                *runtimeDiagnosticRawWire       `json:"stderr,omitempty"`
-	Protocol              *runtimeDiagnosticProtocolWire  `json:"protocol,omitempty"`
-}
-
-type runtimeDiagnosticProtocolWire struct {
-	Phase             ports.ProviderSessionPhase    `json:"phase"`
-	Terminal          ports.ProviderSessionTerminal `json:"terminal"`
-	ProviderSessionID string                        `json:"provider_session_id,omitempty"`
-	ProviderTurnID    string                        `json:"provider_turn_id,omitempty"`
-	CreateAccepted    bool                          `json:"create_accepted"`
-	SendAccepted      bool                          `json:"send_accepted"`
-	TurnObserved      bool                          `json:"turn_observed"`
-	MessagesReceived  bool                          `json:"messages_received"`
-	CloseSent         bool                          `json:"close_sent"`
-	CloseAccepted     bool                          `json:"close_accepted"`
-	ProviderErrorCode *int                          `json:"provider_error_code,omitempty"`
 }
 
 func encodeRuntimeDiagnosticInvocationStatus(status ports.RuntimeDiagnosticInvocationStatus) ([]byte, error) {
@@ -463,16 +448,6 @@ func encodeRuntimeDiagnosticInvocationStatus(status ports.RuntimeDiagnosticInvoc
 	}
 	if stderr, ok := status.Stderr(); ok {
 		wire.Stderr = diagnosticRawWire(stderr)
-	}
-	if protocol, ok := status.SessionObservation(); ok {
-		create, send, turn, messages, closeSent, closeAccepted := protocol.Receipts()
-		wire.Protocol = &runtimeDiagnosticProtocolWire{
-			Phase: protocol.Phase(), Terminal: protocol.Terminal(), ProviderSessionID: protocol.ProviderSessionID(), ProviderTurnID: protocol.ProviderTurnID(),
-			CreateAccepted: create, SendAccepted: send, TurnObserved: turn, MessagesReceived: messages, CloseSent: closeSent, CloseAccepted: closeAccepted,
-		}
-		if code, hasCode := protocol.ProviderErrorCode(); hasCode {
-			wire.Protocol.ProviderErrorCode = &code
-		}
 	}
 	return marshalDiagnosticStatus(wire)
 }

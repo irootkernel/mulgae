@@ -24,11 +24,7 @@ func (probe *qualificationGuardProbe) QualifyProviderCurrent(_ context.Context, 
 	expires := request.Now.Add(time.Minute)
 	receipts := make([]ports.ProviderCurrentProbeReceipt, 0, len(currentProbeReceiptKinds)+1)
 	for _, kind := range currentProbeReceiptKinds {
-		receipt := ports.ProviderCurrentProbeReceipt{Kind: kind, ExpiresAt: expires}
-		if kind == "direct-execution-authority" {
-			receipt.DirectExecutionAuthority = fakeFamilyAuthority{id: "sha256:guard-authority", expires: expires}
-		}
-		receipts = append(receipts, receipt)
+		receipts = append(receipts, ports.ProviderCurrentProbeReceipt{Kind: kind, ExpiresAt: expires})
 	}
 	if probe.mutate != nil {
 		receipts = probe.mutate(receipts)
@@ -122,16 +118,15 @@ func TestValidateQualificationRejectsInvalidFirstAndLaterReceipts(t *testing.T) 
 		identity := qualificationIdentity(candidate, candidate.Definition, "generation-1")
 		identity.Version = "1.0.89"
 		expires := now.Add(time.Minute)
-		proof := &validatedAuthorityProof{directAuthorityID: "sha256:guard-authority", identity: identity, expiresAt: expires}
 		receipts := []Receipt{
 			{Kind: ReceiptWorkspace, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 			{Kind: ReceiptEnvironment, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 			{Kind: ReceiptTransport, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 			{Kind: ReceiptNativeReference, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-			{Kind: ReceiptCapability, State: ReceiptPass, ExpiresAt: expires, Identity: identity, AuthorityID: "sha256:guard-authority", AuthorityScope: AuthorityScopeDirectExecution, authority: proof},
+			{Kind: ReceiptCapability, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 			{Kind: ReceiptBaseRole, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 			{Kind: ReceiptAssignment, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
-			{Kind: ReceiptSecurityPolicy, State: ReceiptPass, ExpiresAt: expires, Identity: identity, AuthorityID: "sha256:guard-authority", AuthorityScope: AuthorityScopeDirectExecution, authority: proof},
+			{Kind: ReceiptSecurityPolicy, State: ReceiptPass, ExpiresAt: expires, Identity: identity},
 		}
 		if mutate != nil {
 			receipts = mutate(0, receipts)
@@ -277,9 +272,6 @@ func TestQualifiedRunOperationalInvalidOutputObservationKeepsRemainingRoutes(t *
 					}
 					return syntheticFamilyQualificationResult(t, request, now), nil
 				},
-				derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-					return syntheticDerivedFamilyRoute(t, request, now), nil
-				},
 			}
 			factory, err := NewQualifiedRunFactory(qualifier, guardRegistryFactoryFor(t, zcode, grok), qualifierClock{now: now})
 			if err != nil {
@@ -395,9 +387,6 @@ func TestQualifiedRunFatalCapabilityStageFailsClosed(t *testing.T) {
 				return CurrentQualificationResult{}, cause
 			}
 			return syntheticFamilyQualificationResult(t, request, now), nil
-		},
-		derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-			return syntheticDerivedFamilyRoute(t, request, now), nil
 		},
 	}
 	factory, err := NewQualifiedRunFactory(qualifier, guardRegistryFactoryFor(t, zcode, grok), qualifierClock{now: now})

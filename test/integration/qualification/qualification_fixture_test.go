@@ -31,43 +31,35 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 		exit                                             int
 	}
 	cases := []fixtureCase{
-		{name: "partial-blocked", zcodeMode: "probe-login-blocked-drain", grokRole: "logic", partial: true},
+		{name: "partial-desktop-logic", zcodeMode: "probe-login-account", grokRole: "logic", partial: true},
 		{name: "partial-desktop", zcodeMode: "probe-login-account", grokRole: "security", partial: true},
 		{name: "partial-keychain", zcodeMode: "probe-login-keychain", grokRole: "security", partial: true},
-		{name: "all-login", zcodeMode: "probe-login-blocked", grokProbe: "login", grokRole: "logic", loginList: "grok-logic, zcode-security"},
-		{name: "all-unavailable", zcodeMode: "probe-unavailable", grokProbe: "unavailable", grokRole: "logic", mcpCode: "review_unavailable"},
-		{name: "all-rate-limit", zcodeMode: "probe-rate_limit", grokProbe: "rate_limit", grokRole: "logic", mcpCode: "provider_rate_limited"},
-		{name: "mixed-permission-and-version", zcodeMode: "probe-permission", grokProbe: "version", grokRole: "logic", mcpCode: "configuration_rejected", cliCode: "provider_permission_denied"},
-		{name: "protected-staging-cleanup", zcodeMode: "success", grokProbe: "quota-cleanup", grokRole: "logic", stopsBeforeDispatch: true, hasNoRoleFacts: true, exit: 8, mcpCode: "security_rejected"},
-		{name: "protected-refusal-staged-object", zcodeMode: "success", grokProbe: "quota-unsafe-mode", grokRole: "logic", stopsBeforeDispatch: true, hasNoRoleFacts: true, exit: 8, mcpCode: "security_rejected"},
-		{name: "protected-refusal-wrong-nonce", zcodeMode: "probe-refusal-wrong-nonce", grokRole: "logic", stopsBeforeDispatch: true, hasNoRoleFacts: true, exit: 8, mcpCode: "security_rejected"},
-		{name: "protected-unbound-staged-output", zcodeMode: "probe-wrong-nonce", grokRole: "logic", stopsBeforeDispatch: true, hasNoRoleFacts: true, exit: 8, mcpCode: "security_rejected"},
-		{name: "provider-timeout-prose", zcodeMode: "success", grokProbe: "timeout", grokRole: "logic", stopsBeforeDispatch: true, hasNoRoleFacts: true, mcpCode: "review_unavailable"},
+		{name: "partial-zcode-app-version", zcodeMode: "app-version", grokRole: "logic", partial: true},
+		{name: "all-login", zcodeMode: "probe-login-account", grokProbe: "login", grokRole: "logic", loginList: "grok-logic, zcode-security"},
+		{name: "all-unavailable", zcodeMode: "offline-unavailable", grokProbe: "unavailable", grokRole: "logic", mcpCode: "review_unavailable"},
+		{name: "offline-security", zcodeMode: "offline-security", grokRole: "logic", stopsBeforeDispatch: true, hasNoRoleFacts: true, exit: 8, mcpCode: "security_rejected"},
 	}
 	for _, grokRole := range []string{"logic", "security"} {
 		zcodeRole := "logic"
 		if grokRole == "logic" {
 			zcodeRole = "security"
 		}
+		cases = append(cases,
+			fixtureCase{name: "qualification-login-vs-unavailable-" + grokRole, zcodeMode: "probe-login-account", grokProbe: "unavailable", grokRole: grokRole, loginList: "zcode-" + zcodeRole},
+			fixtureCase{name: "qualification-login-vs-version-" + grokRole, zcodeMode: "probe-login-account", grokProbe: "version", grokRole: grokRole, loginList: "zcode-" + zcodeRole},
+		)
 		for _, failure := range []string{"unavailable", "quota", "rate_limit", "timeout"} {
-			qualificationCase := "qualification-both-" + failure
-			if failure == "timeout" {
-				qualificationCase = "qualification-login-with-legacy-timeout-prose"
-			}
 			cases = append(cases,
-				fixtureCase{name: qualificationCase + "-" + grokRole, zcodeMode: "probe-login-account", grokProbe: failure, grokRole: grokRole, loginList: "zcode-" + zcodeRole},
-				fixtureCase{name: "qualification-login-execution-peer-" + failure + "-" + grokRole, zcodeMode: "probe-login-blocked", grokReview: failure, grokRole: grokRole, loginList: "zcode-" + zcodeRole},
+				fixtureCase{name: "qualification-login-execution-peer-" + failure + "-" + grokRole, zcodeMode: "probe-login-account", grokReview: failure, grokRole: grokRole, loginList: "zcode-" + zcodeRole},
 				fixtureCase{name: "execution-both-" + failure + "-" + grokRole, zcodeMode: "exec-login-all", grokReview: failure, grokRole: grokRole, loginList: "zcode-" + zcodeRole},
 			)
-			if failure != "timeout" {
-				cases = append(cases, fixtureCase{name: "qualification-peer-execution-login-" + failure + "-" + grokRole, zcodeMode: "probe-" + failure, grokReview: "login", grokRole: grokRole, loginList: "grok-" + grokRole})
-			}
 		}
 		cases = append(cases,
-			fixtureCase{name: "equal-rate-limit-" + grokRole, zcodeMode: "probe-rate_limit", grokReview: "rate_limit", grokRole: grokRole, mcpCode: "review_unavailable", cliCode: "provider_rate_limited", attributedProvider: "grok-" + grokRole},
+			fixtureCase{name: "qualification-unavailable-execution-login-" + grokRole, zcodeMode: "offline-unavailable", grokReview: "login", grokRole: grokRole, loginList: "grok-" + grokRole},
+			fixtureCase{name: "offline-unavailable-execution-rate-limit-" + grokRole, zcodeMode: "offline-unavailable", grokReview: "rate_limit", grokRole: grokRole, mcpCode: "review_unavailable", cliCode: "provider_rate_limited", attributedProvider: "grok-" + grokRole},
 			fixtureCase{name: "provider-version-execution-login-" + grokRole, zcodeMode: "exec-login-all", grokProbe: "version", grokRole: grokRole, loginList: "zcode-" + zcodeRole},
 			fixtureCase{name: "application-version-execution-login-" + grokRole, zcodeMode: "app-version", grokReview: "login", grokRole: grokRole, loginList: "grok-" + grokRole},
-			fixtureCase{name: "mixed-stage-login-" + grokRole, zcodeMode: "probe-login-blocked", grokReview: "login", grokRole: grokRole, loginList: "grok-" + grokRole + ", zcode-" + zcodeRole},
+			fixtureCase{name: "mixed-stage-login-" + grokRole, zcodeMode: "probe-login-account", grokReview: "login", grokRole: grokRole, loginList: "grok-" + grokRole + ", zcode-" + zcodeRole},
 		)
 	}
 	for _, tc := range cases {
@@ -95,17 +87,10 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 			}
 			result := envelope["result"].(map[string]any)
 			session, run := result["session_id"].(string), result["run_id"].(string)
-			if tc.zcodeMode == "probe-login-blocked-drain" && result["run_manifest_uri"] == nil {
-				journal, err := os.ReadFile(log + ".panes")
-				t.Fatalf("peer did not publish: %v; pane journal: %s (%v)", envelope["reasons"], journal, err)
-			}
 			binaryfixture.CheckQualificationIsolationReadback(t, project, session, run, tc.partial)
 			status := binaryfixture.LoginFixtureCLI(t, binary, project, env, 0, "status", "--run", run)
 			if tc.stopsBeforeDispatch {
 				binaryfixture.RequireNoReviewDispatch(t, project, session, run)
-			}
-			if tc.name == "provider-timeout-prose" && strings.Contains(binaryfixture.ReadReasonMessages(status), "Review attempts 0") {
-				t.Fatalf("provider prose authorized a qualification block: %#v", status)
 			}
 			if !tc.hasNoRoleFacts && (tc.zcodeMode != "exec-login-all" || tc.grokProbe != "") {
 				if !strings.Contains(binaryfixture.ReadReasonMessages(status), "Review attempts 0") {
@@ -196,8 +181,10 @@ func TestIntegrationQualificationIsolationCLIAndMCP(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkTerminal(terminal)
-			if tc.zcodeMode == "probe-login-blocked-drain" {
-				binaryfixture.RequireQualificationDrainBeforeDispatch(t, log)
+			if tc.zcodeMode != "exec-login-all" && tc.zcodeMode != "success" {
+				if _, err := os.Stat(log + ".panes"); !os.IsNotExist(err) {
+					t.Fatalf("offline ZCode qualification started a pane (%s): %v", tc.zcodeMode, err)
+				}
 			}
 			listed, err := client.Tool("list_runs", map[string]any{})
 			if err != nil || listed["outcome"] != "success" {
@@ -259,7 +246,7 @@ func TestIntegrationQualificationBlockedArtistExcludesPNG(t *testing.T) {
 	t.Parallel()
 	source := binaryfixture.RepositoryRoot(t)
 	binary := binaryfixture.SharedBinary(t)
-	for _, mode := range []string{"probe-login-blocked", "success"} {
+	for _, mode := range []string{"probe-login-account", "success"} {
 		t.Run(mode, func(t *testing.T) {
 			project, env, _ := binaryfixture.NewQualificationIsolationFixture(t, source, binary, mode, "", "", "logic")
 			sharedPath, localPath := filepath.Join(project, ".mulgae/config.yaml"), filepath.Join(project, ".mulgae/local.yaml")

@@ -69,19 +69,13 @@ const (
 )
 
 type streamResult struct {
-	stream   streamKind
-	artifact ports.ContentArtifact
-	err      error
+	stream streamKind
+	err    error
 }
 
 type stdinResult struct {
 	receipt ports.StdinWriteReceipt
 	err     error
-}
-
-type contentSpoolResult struct {
-	artifact ports.ContentArtifact
-	err      error
 }
 
 type streamCapture struct {
@@ -363,25 +357,11 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, cleanupCause, nil, nil,
 			fmt.Errorf("process runner: close parent output pipes: %w", errors.Join(err, cleanupErr)))
 	}
-	if lifecycle, ok := request.PostOutputLifecycle(); ok {
-		return runner.runBoundedPostOutput(
-			ctx, timer, request, child, processGroupID, stdoutReader, stderrReader, stdinWriter,
-			stdin, initialReceipt, expectedStdinSHA256, binding, providerRequest,
-			preStartIdentity, lifecycle, startedAt,
-		)
-	}
-
 	stdout := streamCapture{}
-	stdoutPreview := streamCapture{}
 	stderr := streamCapture{}
 	streamResults := make(chan streamResult, 2)
-	if request.SpoolStdout() {
-		go copySpooledStream(ctx, runner.spooler, stdoutReader, &stdoutPreview, streamResults)
-	} else {
-		go copyStream(stdoutStream, stdoutReader, &stdout, streamResults)
-	}
+	go copyStream(stdoutStream, stdoutReader, &stdout, streamResults)
 	go copyStream(stderrStream, stderrReader, &stderr, streamResults)
-	var stdoutArtifact ports.ContentArtifact
 
 	stdinResults := make(chan stdinResult, 1)
 	if needsStdinPipe {
@@ -424,7 +404,6 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 			streamResults,
 			stdinResults,
 			&signals,
-			&stdoutArtifact,
 		) {
 		}
 		snapshotTerminalFacts(ctx, timer, &signals)
@@ -492,18 +471,17 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 				waitErr = err
 			case result := <-streamResults:
 				streamsRead++
-				recordStreamResult(&signals, result, &stdoutArtifact)
+				signals.record(result)
 			case result := <-stdinResults:
 				stdinWritten = true
 				stdinReceipt = result.receipt
 				signals.recordStdin(result)
 			case <-teardownTimer.C:
 				closeErr := errors.Join(closeStdin(stdinWriter), stdoutReader.Close(), stderrReader.Close())
-				closeContentArtifact(stdoutArtifact)
 				return processExecutionFailure(
 					domain.DiagnosticCauseProviderProcessWaitFailed,
 					domain.DiagnosticCauseProcessGroupCleanupFailed,
-					processStdoutBytes(request, &stdout, &stdoutPreview),
+					stdout.bytes,
 					stderr.bytes,
 					fmt.Errorf(
 						"process runner: bounded group teardown did not complete: %w",
@@ -520,7 +498,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 			waitErr = err
 		case result := <-streamResults:
 			streamsRead++
-			recordStreamResult(&signals, result, &stdoutArtifact)
+			signals.record(result)
 		case result := <-stdinResults:
 			stdinWritten = true
 			stdinReceipt = result.receipt
@@ -543,31 +521,25 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 		streamResults,
 		stdinResults,
 		&signals,
-		&stdoutArtifact,
 	) {
 	}
 	snapshotTerminalFacts(ctx, timer, &signals)
 	if tearingDown {
 		if err := verifyProcessGroupAbsent(processGroupID, teardownDeadline, runner.effectiveProbeInterval()); err != nil {
-			closeContentArtifact(stdoutArtifact)
-			return processExecutionFailure(domain.DiagnosticCauseProcessGroupCleanupFailed, "", processStdoutBytes(request, &stdout, &stdoutPreview), stderr.bytes, err)
+			return processExecutionFailure(domain.DiagnosticCauseProcessGroupCleanupFailed, "", stdout.bytes, stderr.bytes, err)
 		}
 	} else if err := verifyProcessGroupAbsentAfterNaturalCompletion(processGroupID, runner.effectiveProbeInterval()); err != nil {
-		closeContentArtifact(stdoutArtifact)
-		return processExecutionFailure(domain.DiagnosticCauseProcessGroupCleanupFailed, "", processStdoutBytes(request, &stdout, &stdoutPreview), stderr.bytes, err)
+		return processExecutionFailure(domain.DiagnosticCauseProcessGroupCleanupFailed, "", stdout.bytes, stderr.bytes, err)
 	}
 
 	if teardownErr != nil {
-		closeContentArtifact(stdoutArtifact)
-		return processExecutionFailure(domain.DiagnosticCauseProcessGroupCleanupFailed, "", processStdoutBytes(request, &stdout, &stdoutPreview), stderr.bytes, teardownErr)
+		return processExecutionFailure(domain.DiagnosticCauseProcessGroupCleanupFailed, "", stdout.bytes, stderr.bytes, teardownErr)
 	}
 	if signals.internal != nil {
-		closeContentArtifact(stdoutArtifact)
-		return processExecutionFailure(domain.DiagnosticCauseProviderProcessWaitFailed, "", processStdoutBytes(request, &stdout, &stdoutPreview), stderr.bytes, signals.internal)
+		return processExecutionFailure(domain.DiagnosticCauseProviderProcessWaitFailed, "", stdout.bytes, stderr.bytes, signals.internal)
 	}
-	stdoutBytes := processStdoutBytes(request, &stdout, &stdoutPreview)
+	stdoutBytes := stdout.bytes
 	if termination := signals.termination(); termination != "" {
-		closeContentArtifact(stdoutArtifact)
 		transportReceipt, err := providerTransportReceipt(binding, providerRequest, preStartIdentity)
 		if err != nil {
 			return processExecutionFailure(providerTransportReceiptCause(binding), "", stdoutBytes, stderr.bytes, err)
@@ -575,29 +547,20 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 		return runner.observationWithTransport(stdoutBytes, stderr.bytes, nil, termination, stdinReceipt, transportReceipt, startedAt)
 	}
 	if err := normalWaitError(waitErr); err != nil {
-		closeContentArtifact(stdoutArtifact)
 		return processExecutionFailure(domain.DiagnosticCauseProviderProcessWaitFailed, "", stdoutBytes, stderr.bytes, err)
 	}
 	exitCode, signal, err := processExitStatus(child.ProcessState)
 	if err != nil {
-		closeContentArtifact(stdoutArtifact)
 		return processExecutionFailure(domain.DiagnosticCauseProviderProcessWaitFailed, "", stdoutBytes, stderr.bytes, err)
 	}
 	transportReceipt, err := providerTransportReceipt(binding, providerRequest, preStartIdentity)
 	if err != nil {
-		closeContentArtifact(stdoutArtifact)
 		return processExecutionFailure(providerTransportReceiptCause(binding), "", stdoutBytes, stderr.bytes, err)
 	}
 	if signal != nil {
-		closeContentArtifact(stdoutArtifact)
 		return runner.signaledObservation(stdoutBytes, stderr.bytes, *signal, stdinReceipt, transportReceipt, startedAt)
 	}
-	observation, observationErr := runner.observationWithTransport(stdoutBytes, stderr.bytes, exitCode, ports.ProcessTerminationExited, stdinReceipt, transportReceipt, startedAt)
-	if observationErr != nil || exitCode == nil || *exitCode != 0 || !request.SpoolStdout() {
-		closeContentArtifact(stdoutArtifact)
-		return observation, observationErr
-	}
-	return bindProcessStdoutArtifact(observation, stdoutArtifact, false)
+	return runner.observationWithTransport(stdoutBytes, stderr.bytes, exitCode, ports.ProcessTerminationExited, stdinReceipt, transportReceipt, startedAt)
 }
 func (runner *Runner) signaledObservation(
 	stdout []byte,
@@ -648,422 +611,6 @@ func (runner *Runner) signaledObservation(
 			fmt.Errorf("process runner: construct signaled observation: %w", err))
 	}
 	return observation, nil
-}
-
-type outputChunk struct {
-	stream streamKind
-	bytes  []byte
-	err    error
-}
-
-func readOutputChunks(stream streamKind, reader *os.File, output chan<- outputChunk, cancelled <-chan struct{}, complete chan<- struct{}) {
-	defer func() {
-		_ = reader.Close()
-		complete <- struct{}{}
-	}()
-	buffer := make([]byte, 32768)
-	send := func(chunk outputChunk) bool {
-		select {
-		case <-cancelled:
-			return false
-		default:
-		}
-		select {
-		case <-cancelled:
-			return false
-		case output <- chunk:
-			return true
-		}
-	}
-	for {
-		count, err := reader.Read(buffer)
-		if count > 0 && !send(outputChunk{stream: stream, bytes: append([]byte(nil), buffer[:count]...)}) {
-			return
-		}
-		if err != nil {
-			select {
-			case <-cancelled:
-				return
-			default:
-			}
-			if errors.Is(err, io.EOF) {
-				send(outputChunk{stream: stream})
-			} else {
-				send(outputChunk{stream: stream, err: err})
-			}
-			return
-		}
-	}
-}
-
-func processSignalName(signal syscall.Signal) string {
-	return ports.SignalNameFromNumber(int(signal))
-}
-func (runner *Runner) runBoundedPostOutput(ctx context.Context, outer *time.Timer, request ports.ProcessRequest, child *exec.Cmd, pgid int, out, errOut *os.File, in io.WriteCloser, stdin []byte, initial ports.StdinWriteReceipt, expected string, binding ports.ProviderPacketBinding, provider bool, pre ports.ProviderPacketIdentity, lifecycle ports.BoundedPostOutputLifecycle, started time.Time) (ports.ProcessObservation, error) {
-	stdout, stderr := streamCapture{}, streamCapture{}
-	stdoutPreview := streamCapture{}
-	var spoolWriter *io.PipeWriter
-	spoolResults := make(chan contentSpoolResult, 1)
-	spoolFinished := !request.SpoolStdout()
-	var stdoutArtifact ports.ContentArtifact
-	artifactTransferred := false
-	defer func() {
-		if !artifactTransferred {
-			closeContentArtifact(stdoutArtifact)
-		}
-	}()
-	if request.SpoolStdout() {
-		spoolReader, writer := io.Pipe()
-		spoolWriter = writer
-		go func() {
-			spoolRequest, err := ports.NewContentSpoolRequest(spoolReader, "application/octet-stream")
-			if err != nil {
-				_ = spoolReader.CloseWithError(err)
-				spoolResults <- contentSpoolResult{err: err}
-				return
-			}
-			lease, err := runner.spooler.Spool(context.Background(), spoolRequest)
-			closeErr := spoolReader.Close()
-			spoolResults <- contentSpoolResult{artifact: lease, err: errors.Join(err, closeErr)}
-		}()
-	}
-	stdoutBytes := func() []byte {
-		if request.SpoolStdout() {
-			return stdoutPreview.bytes
-		}
-		return stdout.bytes
-	}
-	chunks := make(chan outputChunk, 8)
-	producerCancelled := make(chan struct{})
-	producerComplete := make(chan struct{}, 2)
-	go readOutputChunks(stdoutStream, out, chunks, producerCancelled, producerComplete)
-	go readOutputChunks(stderrStream, errOut, chunks, producerCancelled, producerComplete)
-	stdinResults := make(chan stdinResult, 1)
-	needsStdin := !provider || binding.Channel() == ports.ProviderPacketChannelStdin
-	stdinDone, outDone, errDone, waited := !needsStdin, false, false, false
-	receipt := initial
-	if needsStdin {
-		go copyStdin(in, stdin, stdinResults)
-	}
-	waitResults := make(chan error, 1)
-	go func() { waitResults <- child.Wait() }()
-	var signals terminationSignals
-	var requests []ports.ProcessGroupSignalRequestReceipt
-	var frame ports.ProcessOutputFrameReceipt
-	hasFrame, termSent, escalated, groupAbsent := false, false, false, false
-	var waitErr, cleanupErr error
-	var stable, termination, terminal *time.Timer
-	var stableC, terminationC, terminalC <-chan time.Time
-	var terminalDeadline time.Time
-	beginTerminal := func() {
-		if !terminalDeadline.IsZero() {
-			return
-		}
-		terminalDeadline = time.Now().Add(processGroupTeardownTimeout)
-		terminal = time.NewTimer(max(0, time.Until(terminalDeadline)))
-		terminalC = terminal.C
-	}
-	remainingTerminalBudget := func() time.Duration {
-		if terminalDeadline.IsZero() {
-			panic("process runner: terminal deadline is not initialized")
-		}
-		return max(0, time.Until(terminalDeadline))
-	}
-	producersClosed, producersJoined := false, 0
-	closeOwnedStreams := func() {
-		if producersClosed {
-			return
-		}
-		producersClosed = true
-		close(producerCancelled)
-		_ = out.Close()
-		_ = errOut.Close()
-		_ = closeStdin(in)
-		if spoolWriter != nil {
-			_ = spoolWriter.Close()
-			spoolWriter = nil
-		}
-	}
-	defer func() {
-		if stable != nil {
-			stable.Stop()
-		}
-		if termination != nil {
-			termination.Stop()
-		}
-		if terminal != nil {
-			terminal.Stop()
-		}
-		closeOwnedStreams()
-	}()
-	send := func(reason ports.ProcessGroupSignalRequestReason, signal syscall.Signal, post bool) error {
-		if groupAbsent {
-			return nil
-		}
-		err := signalProcessGroup(pgid, signal)
-		if errors.Is(err, syscall.ESRCH) {
-			groupAbsent = true
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("process runner: signal process group: %w", err)
-		}
-		fact, err := ports.NewProcessSignal(int(signal), processSignalName(signal))
-		if err != nil {
-			return err
-		}
-		var item ports.ProcessGroupSignalRequestReceipt
-		if post {
-			if reason == ports.ProcessGroupSignalRequestPostOutputEscalation {
-				item, err = ports.NewAcceptedPostOutputEscalationProcessGroupSignalRequestReceipt(fact, binding.PacketIdentity(), frame)
-			} else {
-				item, err = ports.NewAcceptedPostOutputProcessGroupSignalRequestReceipt(fact, binding.PacketIdentity(), frame)
-			}
-		} else {
-			item, err = ports.NewAcceptedProcessGroupSignalRequestReceipt(reason, fact)
-		}
-		if err == nil {
-			requests = append(requests, item)
-		}
-		return err
-	}
-	watch := newTerminalWatchForRun(ctx, outer)
-	for !(outDone && errDone && stdinDone && waited && producersJoined == 2 && spoolFinished) {
-		watch.snapshot(ctx, &signals)
-		if stdinDone && receipt.Valid() && (!receipt.Complete() || receipt.SHA256() != expected) {
-			signals.stdinIncomplete = true
-		}
-		if (signals.termination() != "" || signals.internal != nil) && !termSent {
-			beginTerminal()
-			if err := send(ports.ProcessGroupSignalRequestInternalTeardown, syscall.SIGKILL, false); err != nil {
-				cleanupErr = errors.Join(cleanupErr, err)
-				if signals.internal == nil {
-					signals.internal = err
-				}
-			} else {
-				escalated = true
-			}
-			termSent = true
-			closeOwnedStreams()
-		}
-		select {
-		case chunk := <-chunks:
-			if chunk.err != nil {
-				if signals.internal == nil {
-					signals.internal = fmt.Errorf("process runner: capture stream: %w", chunk.err)
-				}
-				continue
-			}
-			if chunk.bytes == nil {
-				if chunk.stream == stdoutStream {
-					outDone = true
-					if spoolWriter != nil {
-						if err := spoolWriter.Close(); err != nil && signals.internal == nil {
-							signals.internal = fmt.Errorf("process runner: close stdout spool: %w", err)
-						}
-						spoolWriter = nil
-					}
-				} else {
-					errDone = true
-				}
-				continue
-			}
-			capture := &stdout
-			if chunk.stream == stderrStream {
-				capture = &stderr
-			}
-			if chunk.stream == stdoutStream && request.SpoolStdout() {
-				if spoolWriter == nil {
-					if signals.internal == nil {
-						signals.internal = fmt.Errorf("process runner: stdout arrived after spool closure")
-					}
-					continue
-				}
-				if _, err := spoolWriter.Write(chunk.bytes); err != nil {
-					if signals.internal == nil {
-						signals.internal = fmt.Errorf("process runner: spool stdout: %w", err)
-					}
-					continue
-				}
-				_, _ = stdoutPreview.Write(chunk.bytes)
-			} else if _, err := capture.Write(chunk.bytes); err != nil {
-				if signals.internal == nil {
-					signals.internal = fmt.Errorf("process runner: capture stream: %w", err)
-				}
-				continue
-			}
-			if chunk.stream == stdoutStream && !termSent {
-				hasFrame = false
-				if stable != nil {
-					stable.Stop()
-				}
-				stableC = nil
-				if candidate, err := ports.NewProcessOutputFrameReceipt(lifecycle.Framing(), stdoutBytes(), lifecycle.StabilityGrace()); err == nil {
-					frame, hasFrame = candidate, true
-					stable = time.NewTimer(lifecycle.StabilityGrace())
-					stableC = stable.C
-				}
-			}
-		case result := <-stdinResults:
-			stdinDone, receipt = true, result.receipt
-			signals.recordStdin(result)
-		case waitErr = <-waitResults:
-			waited = true
-		case <-producerComplete:
-			producersJoined++
-		case spooled := <-spoolResults:
-			spoolFinished = true
-			stdoutArtifact = spooled.artifact
-			if spooled.err != nil && signals.internal == nil {
-				signals.internal = fmt.Errorf("process runner: spool stdout: %w", spooled.err)
-			}
-		case <-stableC:
-			stableC = nil
-			if hasFrame && signals.termination() == "" && !termSent {
-				before := len(requests)
-				beginTerminal()
-				if err := send(ports.ProcessGroupSignalRequestPostOutput, syscall.SIGTERM, true); err != nil {
-					if signals.internal == nil {
-						signals.internal = err
-					}
-				}
-				termSent = true
-				_ = closeStdin(in)
-				if len(requests) > before {
-					// Reserve time after SIGKILL for Wait, readers, and stdout spooling.
-					termination = time.NewTimer(min(lifecycle.TerminationGrace(), remainingTerminalBudget()/2))
-					terminationC = termination.C
-				}
-			}
-		case <-terminationC:
-			terminationC = nil
-			members, err := probeProcessGroup(pgid)
-			if err != nil {
-				if signals.internal == nil {
-					signals.internal = fmt.Errorf("process runner: probe process group: %w", err)
-				}
-				continue
-			}
-			if members.absent() {
-				groupAbsent = true
-				closeOwnedStreams()
-			} else {
-				if err := send(ports.ProcessGroupSignalRequestPostOutputEscalation, syscall.SIGKILL, true); err != nil {
-					cleanupErr = errors.Join(cleanupErr, err)
-					if signals.internal == nil {
-						signals.internal = err
-					}
-				} else {
-					escalated = true
-				}
-				closeOwnedStreams()
-			}
-		case <-terminalC:
-			terminalC = nil
-			if termSent && !escalated && !groupAbsent {
-				if err := send(ports.ProcessGroupSignalRequestPostOutputEscalation, syscall.SIGKILL, true); err != nil {
-					cleanupErr = errors.Join(cleanupErr, err)
-					if signals.internal == nil {
-						signals.internal = err
-					}
-				} else {
-					escalated = true
-				}
-			}
-			closeOwnedStreams()
-			if !stdinDone {
-				select {
-				case result := <-stdinResults:
-					stdinDone, receipt = true, result.receipt
-					signals.recordStdin(result)
-				default:
-				}
-			}
-			if !waited || producersJoined != 2 || !stdinDone {
-				return processExecutionFailure(
-					domain.DiagnosticCauseProviderProcessWaitFailed,
-					domain.DiagnosticCauseProcessGroupCleanupFailed,
-					stdoutBytes(),
-					stderr.bytes,
-					errors.Join(
-						signals.internal,
-						cleanupErr,
-						errors.New("process runner: terminal cleanup did not complete before terminal deadline"),
-					),
-				)
-			}
-			outDone, errDone = true, true
-		case <-watch.ctxDone:
-			watch.receiveCancellation(ctx, &signals)
-		case <-watch.timeoutC:
-			watch.receiveDeadline(&signals)
-		}
-	}
-	var absenceErr error
-	if terminalDeadline.IsZero() {
-		absenceErr = verifyProcessGroupAbsentAfterNaturalCompletion(pgid, runner.effectiveProbeInterval())
-	} else if !groupAbsent {
-		absenceErr = verifyProcessGroupAbsent(pgid, terminalDeadline, runner.effectiveProbeInterval())
-	}
-	if signals.internal != nil || cleanupErr != nil || absenceErr != nil {
-		primary := domain.DiagnosticCauseProviderProcessWaitFailed
-		cleanup := domain.RuntimeDiagnosticCause("")
-		if signals.internal == nil {
-			primary = domain.DiagnosticCauseProcessGroupCleanupFailed
-		} else if cleanupErr != nil || absenceErr != nil {
-			cleanup = domain.DiagnosticCauseProcessGroupCleanupFailed
-		}
-		return processExecutionFailure(primary, cleanup, stdoutBytes(), stderr.bytes, errors.Join(signals.internal, cleanupErr, absenceErr))
-	}
-	if err := normalWaitError(waitErr); err != nil {
-		return processExecutionFailure(domain.DiagnosticCauseProviderProcessWaitFailed, "", stdoutBytes(), stderr.bytes, err)
-	}
-	exit, signal, err := processExitStatus(child.ProcessState)
-	if err != nil {
-		return processExecutionFailure(domain.DiagnosticCauseProviderProcessWaitFailed, "", stdoutBytes(), stderr.bytes, err)
-	}
-	var final ports.ProcessFinalTermination
-	if signal != nil {
-		final, err = ports.NewSignaledProcessFinalTermination(*signal)
-	} else {
-		final, err = ports.NewExitedProcessFinalTermination(*exit)
-	}
-	if err != nil {
-		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", stdout.bytes, stderr.bytes, err)
-	}
-	disposition := signals.termination()
-	if disposition == "" {
-		if escalated {
-			disposition = ports.ProcessTerminationSignaled
-		} else if signal != nil {
-			disposition = ports.ProcessTerminationSignaled
-		} else {
-			disposition = ports.ProcessTerminationExited
-		}
-	}
-	transport, err := providerTransportReceipt(binding, provider, pre)
-	if err != nil {
-		return processExecutionFailure(providerTransportReceiptCause(binding), "", stdout.bytes, stderr.bytes, err)
-	}
-	frames := []ports.ProcessOutputFrameReceipt(nil)
-	if hasFrame {
-		frames = append(frames, frame)
-	}
-	lifecycleReceipt, err := ports.NewProcessLifecycleReceipt(final, true, requests, frames...)
-	if err != nil {
-		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", stdout.bytes, stderr.bytes, err)
-	}
-	observation, observationErr := runner.observationWithLifecycleTransport(
-		stdoutBytes(), stderr.bytes, disposition, receipt, *transport, lifecycleReceipt, started,
-	)
-	if observationErr != nil || !request.SpoolStdout() || !observation.Succeeded() {
-		return observation, observationErr
-	}
-	bound, bindErr := bindProcessStdoutArtifact(observation, stdoutArtifact, false)
-	if bindErr == nil {
-		artifactTransferred = true
-	}
-	return bound, bindErr
 }
 
 // assembleDirectChild builds the exec.Cmd for one direct child-process launch.
@@ -1213,62 +760,6 @@ func copyStream(stream streamKind, reader *os.File, capture io.Writer, results c
 	results <- streamResult{stream: stream, err: err}
 }
 
-func copySpooledStream(_ context.Context, spooler ports.ContentSpooler, reader *os.File, preview io.Writer, results chan<- streamResult) {
-	if spooler == nil {
-		_ = reader.Close()
-		results <- streamResult{stream: stdoutStream, err: fmt.Errorf("process runner: missing content spooler")}
-		return
-	}
-	request, err := ports.NewContentSpoolRequest(io.TeeReader(reader, preview), "application/octet-stream")
-	if err != nil {
-		_ = reader.Close()
-		results <- streamResult{stream: stdoutStream, err: err}
-		return
-	}
-	lease, spoolErr := spooler.Spool(context.Background(), request)
-	closeErr := reader.Close()
-	if spoolErr != nil || closeErr != nil {
-		if lease != nil {
-			_ = lease.Close()
-		}
-		results <- streamResult{stream: stdoutStream, err: errors.Join(spoolErr, closeErr)}
-		return
-	}
-	results <- streamResult{stream: stdoutStream, artifact: lease}
-}
-
-func recordStreamResult(signals *terminationSignals, result streamResult, stdoutArtifact *ports.ContentArtifact) {
-	if result.artifact != nil && result.stream == stdoutStream && stdoutArtifact != nil {
-		*stdoutArtifact = result.artifact
-	}
-	signals.record(result)
-}
-
-func processStdoutBytes(request ports.ProcessRequest, captured, preview *streamCapture) []byte {
-	if request.SpoolStdout() {
-		return preview.bytes
-	}
-	return captured.bytes
-}
-
-func bindProcessStdoutArtifact(observation ports.ProcessObservation, artifact ports.ContentArtifact, truncated bool) (ports.ProcessObservation, error) {
-	if artifact == nil {
-		return ports.ProcessObservation{}, fmt.Errorf("process runner: missing spooled stdout artifact")
-	}
-	bound, err := ports.NewProcessObservationWithStdoutArtifact(observation, artifact, truncated)
-	if err != nil {
-		closeContentArtifact(artifact)
-		return ports.ProcessObservation{}, err
-	}
-	return bound, nil
-}
-
-func closeContentArtifact(artifact ports.ContentArtifact) {
-	if lease, ok := artifact.(ports.ContentLease); ok && lease != nil {
-		_ = lease.Close()
-	}
-}
-
 type stdinWriteCounter struct {
 	writer  io.Writer
 	written int
@@ -1326,7 +817,7 @@ func providerTransportReceipt(
 		err     error
 	)
 	switch binding.Channel() {
-	case ports.ProviderPacketChannelArgvLiteral, ports.ProviderPacketChannelStdin, ports.ProviderPacketChannelProtocol:
+	case ports.ProviderPacketChannelArgvLiteral, ports.ProviderPacketChannelStdin:
 		receipt, err = ports.NewProviderPacketTransportReceipt(
 			binding.Channel(), packetIdentity, "", "", ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{},
 		)
@@ -1442,7 +933,6 @@ func consumeRunnerCompletion(
 	streamResults <-chan streamResult,
 	stdinResults <-chan stdinResult,
 	signals *terminationSignals,
-	stdoutArtifact *ports.ContentArtifact,
 ) bool {
 	if !*waited {
 		select {
@@ -1457,7 +947,7 @@ func consumeRunnerCompletion(
 		select {
 		case result := <-streamResults:
 			*streamsRead++
-			recordStreamResult(signals, result, stdoutArtifact)
+			signals.record(result)
 			return true
 		default:
 		}

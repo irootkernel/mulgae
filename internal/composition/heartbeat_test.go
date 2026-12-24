@@ -18,10 +18,8 @@ import (
 
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
 	"github.com/irootkernel/mulgae/internal/adapters/environment"
-	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
-	"github.com/irootkernel/mulgae/internal/adapters/workspace"
 	appheartbeat "github.com/irootkernel/mulgae/internal/app/heartbeat"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -203,10 +201,6 @@ func (r *heartbeatProbeProcessRunner) Run(_ context.Context, request ports.Proce
 		[]byte("grok 1.0.89 (abcdef0)\n"), nil, &exitCode, ports.ProcessTerminationExited, stdin,
 		time.Unix(0, 0).UTC(), time.Unix(1, 0).UTC(),
 	)
-}
-
-func (*heartbeatProbeProcessRunner) Converse(context.Context, ports.ProcessRequest, ports.ProviderSessionDriver) (ports.ProcessObservation, error) {
-	return ports.ProcessObservation{}, errors.New("unexpected protocol Converse call")
 }
 
 type heartbeatProbeTerminalRunner struct {
@@ -461,7 +455,7 @@ func newRealGrokHeartbeatTestGraph(
 	if err != nil {
 		t.Fatal(err)
 	}
-	materializer, err := workspace.NewMaterializer(anchoredWorkspace, filesystem.NewContentDetector())
+	materializer, err := providercli.NewScratchWorkspaceFactory(anchoredWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,9 +535,10 @@ func newRealGrokHeartbeatTestGraph(
 		t.Fatal(err)
 	}
 	return &productionRuntimeGraph{
-		clock:     mcpTestClock{},
-		fixtures:  fixtures,
-		qualified: qualified,
+		clock:              mcpTestClock{},
+		fixtures:           fixtures,
+		qualified:          qualified,
+		heartbeatQualified: qualified,
 		candidates: &configuredProductionCandidateSource{
 			inspector:        environment.NewInspector(),
 			config:           cfg,

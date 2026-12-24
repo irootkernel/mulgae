@@ -336,17 +336,19 @@ func (r *Registry) runInLiveTerminal(
 	nativeHomePath := concrete.grokRuntimeHome
 	if definition.family == FamilyZcode {
 		concrete.policyMu.RLock()
-		prepared, runtime, qualified := concrete.zcodePrepared, concrete.zcodeTerminal, concrete.zcodeQualified
+		prepared, runtime := concrete.zcodePrepared, concrete.zcodeTerminal
 		concrete.policyMu.RUnlock()
-		if !concrete.managedParent.Valid() || !qualified || !prepared.valid() || !runtime.Valid() {
-			return observation, nil, fail(fmt.Errorf("missing qualified ZCode terminal authority"))
+		if !concrete.managedParent.Valid() || !validCanonicalAbsolute(concrete.zcodeNativeHome) {
+			return observation, nil, fail(fmt.Errorf("missing ZCode namespace authority"))
 		}
 		zcodeRuntime = runtime
 		zcodeProfile, profileErr := zcodeProfileForDefinition(RuntimeDefinition(definition))
 		if profileErr != nil {
 			return observation, nil, profileErr
 		}
-		zcodeProfile.expected = &prepared
+		if prepared.valid() {
+			zcodeProfile.expected = &prepared
+		}
 		profile = zcodeProfile
 		nativeHomePath = concrete.zcodeNativeHome
 	} else if !validCanonicalAbsolute(nativeHomePath) {
@@ -429,6 +431,11 @@ func (r *Registry) runInLiveTerminal(
 	})
 	if definition.family == FamilyGrok && termRes.RuntimeIdentity.Valid() {
 		if bindErr := concrete.bindGrokTerminalRuntimeIdentity(termRes.RuntimeIdentity); bindErr != nil {
+			return termRes.Process, nil, fail(bindErr)
+		}
+	}
+	if definition.family == FamilyZcode && termRes.ZCodePreparation.valid() && termRes.RuntimeIdentity.Valid() {
+		if bindErr := concrete.bindZCodeTerminalRuntimeIdentity(termRes.ZCodePreparation, termRes.RuntimeIdentity); bindErr != nil {
 			return termRes.Process, nil, fail(bindErr)
 		}
 	}

@@ -134,13 +134,6 @@ func (runner *observationRunner) Run(_ context.Context, request ports.ProcessReq
 	return runner.observation, runner.err
 }
 
-// Converse lets the fake runner carry protocol-channel routes so zcode tests
-// exercise the conversation dispatch with canned observations.
-func (runner *observationRunner) Converse(_ context.Context, request ports.ProcessRequest, _ ports.ProviderSessionDriver) (ports.ProcessObservation, error) {
-	runner.request = request
-	return runner.observation, runner.err
-}
-
 func testProcessObservation(t *testing.T, stdout, stderr []byte, termination ports.ProcessTermination, exitCode int) ports.ProcessObservation {
 	t.Helper()
 	packet := []byte("review bytes")
@@ -294,12 +287,6 @@ func (runner *barrierRunner) Run(_ context.Context, request ports.ProcessRequest
 	}
 	exitCode := 0
 	return ports.NewProviderProcessObservation([]byte("{}"), nil, &exitCode, ports.ProcessTerminationExited, receipt, transport, time.Unix(0, 0).UTC(), time.Unix(1, 0).UTC())
-}
-
-// Converse carries protocol-channel routes through the same barrier so
-// concurrency assertions cover the conversation dispatch.
-func (runner *barrierRunner) Converse(ctx context.Context, request ports.ProcessRequest, _ ports.ProviderSessionDriver) (ports.ProcessObservation, error) {
-	return runner.Run(ctx, request)
 }
 
 func (runner *barrierRunner) workingDirectories() []string {
@@ -862,7 +849,7 @@ func protocolTeardownObservationWithStderr(t *testing.T, stdout, stderr []byte) 
 		t.Fatal(err)
 	}
 	transport, err := ports.NewProviderPacketTransportReceipt(
-		ports.ProviderPacketChannelProtocol, packetIdentity, "", "",
+		ports.ProviderPacketChannelArgvLiteral, packetIdentity, "", "",
 		ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{},
 	)
 	if err != nil {
@@ -876,7 +863,7 @@ func protocolTeardownObservationWithStderr(t *testing.T, stdout, stderr []byte) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := ports.NewAcceptedProcessGroupSignalRequestReceipt(ports.ProcessGroupSignalRequestConversationTeardown, signal)
+	request, err := ports.NewAcceptedProcessGroupSignalRequestReceipt(ports.ProcessGroupSignalRequestTerminalTeardown, signal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -905,7 +892,7 @@ func protocolInterruptedObservation(t *testing.T, termination ports.ProcessTermi
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := ports.NewProviderPacketTransportReceipt(ports.ProviderPacketChannelProtocol, packetIdentity, "", "", ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{})
+	transport, err := ports.NewProviderPacketTransportReceipt(ports.ProviderPacketChannelArgvLiteral, packetIdentity, "", "", ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{})
 	if err != nil {
 		t.Fatal(err)
 	}

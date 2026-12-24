@@ -16,12 +16,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	filesystemadapter "github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	gittargetadapter "github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	herdradapter "github.com/irootkernel/mulgae/internal/adapters/herdr"
 	processadapter "github.com/irootkernel/mulgae/internal/adapters/process"
 	runtimeadapter "github.com/irootkernel/mulgae/internal/adapters/runtime"
-	workspaceadapter "github.com/irootkernel/mulgae/internal/adapters/workspace"
 	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/builtin"
@@ -282,19 +280,6 @@ func liveReportRegistry(t *testing.T, family, instance string, fixture liveSourc
 	t.Cleanup(func() { _, _ = registry.Close(context.Background()) })
 	registry.terminalRunner = liveReportTerminalInspection{inner: session, t: t, neutral: fixture.neutral}
 	if family == FamilyZcode {
-		materializer, err := workspaceadapter.NewMaterializer(liveReportRoot(t, mustCanonicalLiveTempDir(t)), filesystemadapter.NewContentDetector())
-		if err != nil {
-			t.Fatal(err)
-		}
-		fixtures, err := NewProbeFixtureLeaseFactory(materializer, SecureProbeNonceGenerator{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		fixture, err := fixtures.Acquire(t.Context(), domain.RoleLogic)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _, _ = fixture.DrainTerminal(context.Background()) }()
 		namespace, ok := registry.QualificationNamespace(instance)
 		if !ok {
 			t.Fatal("live report qualification namespace unavailable")
@@ -303,19 +288,10 @@ func liveReportRegistry(t *testing.T, family, instance string, fixture liveSourc
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := probe.QualifyCurrent(t.Context(), CurrentProbeRequest{
-			Definition: definition, Namespace: namespace, Fixture: fixture, Invocation: NativeProbeInvocation{}, Now: time.Now().UTC(), TTL: time.Minute,
-		})
-		if err != nil {
+		if _, err := probe.AdmitOffline(t.Context(), OfflineProbeRequest{
+			Definition: definition, Namespace: namespace, Invocation: NativeProbeInvocation{}, Now: time.Now().UTC(),
+		}); err != nil {
 			t.Fatal(err)
-		}
-		for _, receipt := range result.Receipts {
-			if receipt.DirectExecutionAuthority != nil {
-				if err := registry.BindProviderQualification(definition, receipt.DirectExecutionAuthority, result.Version, []domain.Role{domain.RoleLogic}); err != nil {
-					t.Fatal(err)
-				}
-				break
-			}
 		}
 	}
 	return registry
@@ -337,8 +313,8 @@ func (inspection liveReportTerminalInspection) RunTerminal(ctx context.Context, 
 	if !guarded {
 		inspection.t.Fatal("native terminal live execution omitted the required outer guard")
 	}
-	if !boundary.PaneTTY() || boundary.OwnedPTY() {
-		inspection.t.Fatal("terminal boundary must enable PaneTTY without OwnedPTY")
+	if !boundary.PaneTTY() {
+		inspection.t.Fatal("terminal boundary must enable PaneTTY")
 	}
 	isZCode := filepath.Base(proc.Executable()) == "herdr-zcode"
 	runtimeTemp, hasRuntimeTemp := boundary.RuntimeTempRoot()

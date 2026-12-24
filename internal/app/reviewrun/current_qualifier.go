@@ -16,27 +16,85 @@ const (
 	currentQualificationDrainWait = 5 * time.Second
 )
 
-// ProviderCurrentQualifier adapts descriptor-bound provider probes into
-// provider-independent current admission evidence.
+// ProviderOfflineQualifier performs fast offline route admission for review
+// execution without live synthetic LLM probe turns.
+type ProviderOfflineQualifier struct {
+	probe ports.ProviderOfflineProbe
+}
+
+var _ CurrentQualifier = (*ProviderOfflineQualifier)(nil)
+
+// NewProviderOfflineQualifier constructs the offline review route qualifier.
+func NewProviderOfflineQualifier(probe ports.ProviderOfflineProbe) (*ProviderOfflineQualifier, error) {
+	if nilInterface(probe) {
+		return nil, fmt.Errorf("review run: offline qualifier probe unavailable")
+	}
+	return &ProviderOfflineQualifier{probe: probe}, nil
+}
+
+func (qualifier *ProviderOfflineQualifier) QualifyCurrent(ctx context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
+	if qualifier == nil || nilInterface(qualifier.probe) || ctx == nil || request.Now.IsZero() {
+		return CurrentQualificationResult{}, fmt.Errorf("review run: invalid offline qualification authority")
+	}
+	roles, err := validateQualificationRequestRoles(request)
+	if err != nil {
+		return CurrentQualificationResult{}, err
+	}
+	provider := request.Definition.Instance()
+	probeResult, probeErr := qualifier.probe.AdmitProviderOffline(ctx, ports.ProviderOfflineProbeRequest{
+		Definition: request.Definition,
+		Namespace:  request.Namespace,
+		Now:        request.Now,
+	})
+	if probeErr != nil {
+		observations := []ProviderQualificationObservation{rejectedQualificationObservation(provider, probeErr, false)}
+		if errors.Is(probeErr, ports.ErrProviderLoginRequired) && runtimeDiagnosticFailureClass(probeErr) == domain.FailureAuthentication {
+			probeErr = newProviderLoginRequiredError([]string{provider}, probeErr)
+		}
+		return CurrentQualificationResult{}, withQualificationObservations(probeErr, observations)
+	}
+	observed := request.Identity
+	observed.Version = probeResult.Version
+	expiresAt := request.Now.Add(currentQualificationTTL)
+	kinds := ReceiptKinds()
+	receipts := make([]Receipt, 0, len(kinds))
+	for _, kind := range kinds {
+		receipts = append(receipts, Receipt{
+			Kind:      kind,
+			State:     ReceiptPass,
+			ExpiresAt: expiresAt,
+			Identity:  observed,
+		})
+	}
+	roleReceipts := make([]CurrentRoleReceipt, 0, len(roles))
+	for _, role := range roles {
+		roleReceipts = append(roleReceipts, CurrentRoleReceipt{Role: role, State: ReceiptPass, Identity: observed})
+	}
+	return CurrentQualificationResult{
+		VersionArgv:    append([]string(nil), probeResult.VersionArgv...),
+		Version:        probeResult.Version,
+		Receipts:       receipts,
+		SupportedRoles: append([]domain.Role(nil), roles...),
+		RoleReceipts:   roleReceipts,
+		BaseRole:       request.BaseRole,
+		Observations:   []ProviderQualificationObservation{qualifiedQualificationObservation(provider)},
+	}, nil
+}
+
+// ProviderCurrentQualifier adapts live synthetic provider probes for heartbeat.
 type ProviderCurrentQualifier struct {
 	probe    ports.ProviderCurrentProbe
 	fixtures ports.ProviderQualificationFixtureFactory
-	deriver  ports.ProviderEquivalentRouteAuthorityDeriver
 }
 
 var _ CurrentQualifier = (*ProviderCurrentQualifier)(nil)
-var _ FamilyRouteDeriver = (*ProviderCurrentQualifier)(nil)
 
-// NewProviderCurrentQualifier constructs the production current qualifier.
+// NewProviderCurrentQualifier constructs the live synthetic probe qualifier.
 func NewProviderCurrentQualifier(probe ports.ProviderCurrentProbe, fixtures ports.ProviderQualificationFixtureFactory) (*ProviderCurrentQualifier, error) {
 	if nilInterface(probe) || nilInterface(fixtures) {
 		return nil, fmt.Errorf("review run: current qualifier dependencies unavailable")
 	}
-	qualifier := &ProviderCurrentQualifier{probe: probe, fixtures: fixtures}
-	if deriver, ok := probe.(ports.ProviderEquivalentRouteAuthorityDeriver); ok {
-		qualifier.deriver = deriver
-	}
-	return qualifier, nil
+	return &ProviderCurrentQualifier{probe: probe, fixtures: fixtures}, nil
 }
 
 // QualifyCurrent acquires one base-role fixture, performs one descriptor-bound
@@ -114,20 +172,7 @@ func (qualifier *ProviderCurrentQualifier) QualifyCurrent(ctx context.Context, r
 	observations = append(observations, qualifiedQualificationObservation(provider))
 	observed := request.Identity
 	observed.Version = probeResult.Version
-	// Direct-execution Matches binds the exact probed role set; family role
-	// admission is derived at the application layer from that exact proof.
-	provedRoles := []domain.Role{request.BaseRole}
-	familyAuthority, authorityErr := directExecutionAuthorityFromProbeReceipts(probeResult.Receipts)
-	if authorityErr != nil {
-		return CurrentQualificationResult{}, authorityErr
-	}
-	receipts, receiptErr := currentProbeAppReceipts(
-		probeResult.Receipts,
-		observed,
-		request.Definition,
-		request.Namespace.Generation(),
-		provedRoles,
-	)
+	receipts, receiptErr := currentProbeAppReceipts(probeResult.Receipts, observed)
 	if receiptErr != nil {
 		return CurrentQualificationResult{}, receiptErr
 	}
@@ -139,105 +184,15 @@ func (qualifier *ProviderCurrentQualifier) QualifyCurrent(ctx context.Context, r
 		VersionArgv: append([]string(nil), probeResult.VersionArgv...), Version: probeResult.Version,
 		Receipts: receipts, SupportedRoles: append([]domain.Role(nil), roles...),
 		RoleReceipts: roleReceipts, BaseRole: request.BaseRole, Observations: observations,
-		familyAuthority: familyAuthority, familyDefinition: request.Definition,
-		familyNamespaceGeneration: request.Namespace.Generation(),
-		familyProvedRoles:         append([]domain.Role(nil), provedRoles...),
 	}
 	return result, nil
 }
 
-// DeriveEquivalentFamilyRoute mints destination-bound receipts from a live
-// family authority through the adapter derivation boundary.
-func (qualifier *ProviderCurrentQualifier) DeriveEquivalentFamilyRoute(
-	ctx context.Context,
-	request FamilyRouteDerivationRequest,
-) (CurrentQualificationResult, error) {
-	if qualifier == nil || nilInterface(qualifier.deriver) || ctx == nil || request.Now.IsZero() {
-		return CurrentQualificationResult{}, fmt.Errorf("review run: family route derivation unavailable")
-	}
-	if request.Source.familyAuthority == nil || request.SourceDefinition == nil || request.Destination.Definition == nil ||
-		request.DestinationNamespace == nil || request.Source.Version == "" || len(request.Source.familyProvedRoles) == 0 {
-		return CurrentQualificationResult{}, fmt.Errorf("review run: incomplete family route derivation request")
-	}
-	sourceKey := request.SourceDefinition.FamilyQualificationKey()
-	if request.SourceDefinition.Family() != request.Destination.Definition.Family() ||
-		sourceKey == "" || sourceKey != request.Destination.Definition.FamilyQualificationKey() {
-		return CurrentQualificationResult{}, fmt.Errorf("review run: destination runtime is outside the shareable family profile")
-	}
-	destinationGeneration := request.DestinationNamespace.Generation()
-	if destinationGeneration == "" || request.DestinationNamespace.ProviderInstance() != request.Destination.Definition.Instance() {
-		return CurrentQualificationResult{}, fmt.Errorf("review run: destination namespace binding drift")
-	}
-	destinationRoles, roleErr := canonicalQualificationRoles(request.Destination.BaseRole, request.Destination.SupportedRoles)
-	if roleErr != nil {
-		return CurrentQualificationResult{}, fmt.Errorf("review run: invalid destination family roles: %w", roleErr)
-	}
-	derivedAuthority, err := qualifier.deriver.DeriveEquivalentRouteDirectExecutionAuthority(
-		request.Source.familyAuthority,
-		request.SourceDefinition,
-		request.Destination.Definition,
-		request.Source.Version,
-		request.SourceNamespaceGen,
-		destinationGeneration,
-		append([]domain.Role(nil), request.Source.familyProvedRoles...),
-		append([]domain.Role(nil), destinationRoles...),
-	)
-	if err != nil {
-		return CurrentQualificationResult{}, fmt.Errorf("review run: derive equivalent route authority: %w", err)
-	}
-	observed := request.DestinationIdentity
-	observed.Version = request.Source.Version
-	templated, remapErr := remapCurrentQualificationResultWithoutAuthority(
-		request.Source, observed, destinationRoles, request.Destination.BaseRole,
-	)
-	if remapErr != nil {
-		return CurrentQualificationResult{}, remapErr
-	}
-	authorityReceipts, receiptErr := appReceiptsFromDirectExecutionAuthority(
-		derivedAuthority,
-		observed,
-		request.Destination.Definition,
-		destinationGeneration,
-		destinationRoles,
-	)
-	if receiptErr != nil {
-		return CurrentQualificationResult{}, receiptErr
-	}
-	merged := make([]Receipt, 0, len(templated.Receipts))
-	for _, receipt := range templated.Receipts {
-		if receipt.Kind == ReceiptCapability || receipt.Kind == ReceiptSecurityPolicy {
-			continue
-		}
-		merged = append(merged, receipt)
-	}
-	merged = append(merged, authorityReceipts...)
-	sort.Slice(merged, func(i, j int) bool {
-		return receiptKindOrdinal(merged[i].Kind) < receiptKindOrdinal(merged[j].Kind)
-	})
-	return CurrentQualificationResult{
-		VersionArgv: append([]string(nil), request.Source.VersionArgv...), Version: request.Source.Version,
-		KnownIncompatible: request.Source.KnownIncompatible, Receipts: merged,
-		SupportedRoles: templated.SupportedRoles, RoleReceipts: templated.RoleReceipts,
-		BaseRole: request.Destination.BaseRole, Observations: append([]ProviderQualificationObservation(nil), request.Source.Observations...),
-		familyAuthority: derivedAuthority, familyDefinition: request.Destination.Definition,
-		familyNamespaceGeneration: destinationGeneration,
-		familyProvedRoles:         append([]domain.Role(nil), destinationRoles...),
-	}, nil
-}
-
-func directExecutionAuthorityFromProbeReceipts(receipts []ports.ProviderCurrentProbeReceipt) (ports.ProviderDirectExecutionAuthority, error) {
-	for _, receipt := range receipts {
-		if receipt.Kind == "direct-execution-authority" {
-			if receipt.DirectExecutionAuthority == nil || !receipt.DirectExecutionAuthority.Valid() {
-				return nil, fmt.Errorf("review run: invalid current probe direct-execution authority")
-			}
-			return receipt.DirectExecutionAuthority, nil
-		}
-	}
-	return nil, fmt.Errorf("review run: missing current probe direct-execution authority")
-}
-
 func (qualifier *ProviderCurrentQualifier) rolesFor(request CurrentQualificationRequest) ([]domain.Role, error) {
+	return validateQualificationRequestRoles(request)
+}
+
+func validateQualificationRequestRoles(request CurrentQualificationRequest) ([]domain.Role, error) {
 	definition := request.Definition
 	identity := request.Identity
 	if request.Namespace == nil || nilInterface(definition) || !request.Profile.matchesCompanion(definition) || definition.Instance() == "" || request.Profile.Family() != Family(definition.Family()) ||
@@ -388,18 +343,15 @@ func retryableOperationalProbeFailure(err error) bool {
 func currentProbeAppReceipts(
 	receipts []ports.ProviderCurrentProbeReceipt,
 	identity Identity,
-	definition ports.ProviderRuntimeDefinition,
-	namespaceGeneration string,
-	roles []domain.Role,
 ) ([]Receipt, error) {
 	kinds := map[string]ReceiptKind{
 		"workspace": ReceiptWorkspace, "environment": ReceiptEnvironment, "transport": ReceiptTransport,
-		"native-reference": ReceiptNativeReference, "base-role": ReceiptBaseRole, "assignment": ReceiptAssignment,
+		"native-reference": ReceiptNativeReference, "capability": ReceiptCapability,
+		"base-role": ReceiptBaseRole, "assignment": ReceiptAssignment,
 	}
 	expected := map[string]struct{}{
 		"workspace": {}, "manifest": {}, "namespace": {}, "environment": {}, "transport": {},
 		"native-reference": {}, "version": {}, "capability": {}, "base-role": {}, "assignment": {},
-		"direct-execution-authority": {},
 	}
 	seen := make(map[string]struct{}, len(receipts))
 	mapped := make([]Receipt, 0, len(ReceiptKinds()))
@@ -417,25 +369,6 @@ func currentProbeAppReceipts(
 			return nil, fmt.Errorf("review run: current probe receipt expiry mismatch")
 		}
 		seen[receipt.Kind] = struct{}{}
-		if receipt.Kind == "direct-execution-authority" {
-			if receipt.DirectExecutionAuthority == nil {
-				return nil, fmt.Errorf("review run: invalid current probe direct-execution authority")
-			}
-			authorityReceipts, authorityErr := appReceiptsFromDirectExecutionAuthority(
-				receipt.DirectExecutionAuthority, identity, definition, namespaceGeneration, roles,
-			)
-			if authorityErr != nil {
-				return nil, authorityErr
-			}
-			if !receipt.ExpiresAt.Equal(receipt.DirectExecutionAuthority.ExpiresAt()) {
-				return nil, fmt.Errorf("review run: invalid current probe direct-execution authority")
-			}
-			mapped = append(mapped, authorityReceipts...)
-			continue
-		}
-		if receipt.DirectExecutionAuthority != nil {
-			return nil, fmt.Errorf("review run: unexpected current probe direct-execution authority")
-		}
 		if kind, ok := kinds[receipt.Kind]; ok {
 			mapped = append(mapped, Receipt{Kind: kind, State: ReceiptPass, ExpiresAt: receipt.ExpiresAt, Identity: identity})
 		}
@@ -443,38 +376,9 @@ func currentProbeAppReceipts(
 	if len(seen) != len(expected) {
 		return nil, fmt.Errorf("review run: incomplete current probe receipts")
 	}
+	mapped = append(mapped, Receipt{Kind: ReceiptSecurityPolicy, State: ReceiptPass, ExpiresAt: expiresAt, Identity: identity})
 	sort.Slice(mapped, func(i, j int) bool {
 		return receiptKindOrdinal(mapped[i].Kind) < receiptKindOrdinal(mapped[j].Kind)
-	})
-	return mapped, nil
-}
-
-func appReceiptsFromDirectExecutionAuthority(
-	authority ports.ProviderDirectExecutionAuthority,
-	identity Identity,
-	definition ports.ProviderRuntimeDefinition,
-	namespaceGeneration string,
-	roles []domain.Role,
-) ([]Receipt, error) {
-	if authority == nil || !authority.Valid() || authority.AuthorityID() == "" ||
-		!authority.Matches(definition, identity.Version, namespaceGeneration, roles) {
-		return nil, fmt.Errorf("review run: invalid current probe direct-execution authority")
-	}
-	proof := &validatedAuthorityProof{
-		directAuthorityID: authority.AuthorityID(),
-		identity:          identity,
-		expiresAt:         authority.ExpiresAt(),
-	}
-	mapped := []Receipt{{
-		Kind: ReceiptCapability, State: ReceiptPass, ExpiresAt: authority.ExpiresAt(), Identity: identity,
-		AuthorityID: authority.AuthorityID(), AuthorityScope: AuthorityScopeDirectExecution, authority: proof,
-	}}
-	if !identity.Family.Valid() {
-		return nil, fmt.Errorf("review run: unsupported current probe authority family")
-	}
-	mapped = append(mapped, Receipt{
-		Kind: ReceiptSecurityPolicy, State: ReceiptPass, ExpiresAt: authority.ExpiresAt(), Identity: identity,
-		AuthorityID: authority.AuthorityID(), AuthorityScope: AuthorityScopeDirectExecution, authority: proof,
 	})
 	return mapped, nil
 }

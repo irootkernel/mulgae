@@ -267,7 +267,7 @@ func TestDiagnosticStatusDecoderReadsV2WithSummary(t *testing.T) {
 	// v2 predates the v5 admission members.
 	wire.ContextRefs, wire.ParentRunID, wire.Scope, wire.BaseOID, wire.HeadOID, wire.HeadState = nil, nil, nil, nil, nil, nil
 	wire.DiagnosticSummary = &runtimeDiagnosticSummaryWire{
-		InvariantID: ports.ProviderObservationInvariantRejected, Component: "provider_registry", Phase: "provider_observation",
+		InvariantID: "provider_observation_rejected", Component: "provider_registry", Phase: "provider_observation",
 		ProtocolTerminal: "failed", ProviderSessionFingerprint: "sha256:" + strings.Repeat("a", 64),
 	}
 	data, err = json.Marshal(wire)
@@ -278,7 +278,7 @@ func TestDiagnosticStatusDecoderReadsV2WithSummary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("v2 status rejected: %v", err)
 	}
-	if summary, ok := status.DiagnosticSummary(); !ok || summary.InvariantID() != ports.ProviderObservationInvariantRejected {
+	if summary, ok := status.DiagnosticSummary(); !ok || summary.InvariantID() != "provider_observation_rejected" {
 		t.Fatalf("v2 summary = %#v, present = %t", summary.Input(), ok)
 	}
 }
@@ -293,7 +293,7 @@ func TestDiagnosticStoreRetainsInvariantSummaryOverLaterProtocolSummary(t *testi
 		{Level: domain.RuntimeDiagnosticError, Component: "provider_registry", Operation: "assemble", Event: domain.DiagnosticInternalInvariantDetected,
 			SessionID: fixture.request.SessionID(), RunID: fixture.request.RunID(), AttemptID: attempt,
 			Provider: "zcode_invariant", Cause: domain.DiagnosticCauseObservationInvalid, ProtocolPhase: "provider_observation",
-			ProtocolTerminal: "failed", InvariantID: ports.ProviderObservationInvariantRejected},
+			ProtocolTerminal: "failed", InvariantID: "provider_observation_rejected"},
 		{Level: domain.RuntimeDiagnosticInfo, Component: "provider_runtime", Operation: "protocol", Event: domain.DiagnosticProviderProtocolTerminal,
 			SessionID: fixture.request.SessionID(), RunID: fixture.request.RunID(), AttemptID: attempt,
 			Provider: "zcode_late", ProtocolPhase: "turn", ProtocolTerminal: "failed"},
@@ -307,7 +307,7 @@ func TestDiagnosticStoreRetainsInvariantSummaryOverLaterProtocolSummary(t *testi
 		}
 	}
 	concrete := fixture.store.(*DiagnosticStore)
-	if !concrete.hasDiagnosticSummary || concrete.diagnosticSummary.InvariantID() != ports.ProviderObservationInvariantRejected || concrete.diagnosticSummary.Provider() != "zcode_invariant" {
+	if !concrete.hasDiagnosticSummary || concrete.diagnosticSummary.InvariantID() != "provider_observation_rejected" || concrete.diagnosticSummary.Provider() != "zcode_invariant" {
 		t.Fatalf("selected summary = %#v", concrete.diagnosticSummary.Input())
 	}
 }
@@ -557,7 +557,7 @@ func TestDiagnosticStoreReservesTerminalTailAndRecordsOrdinaryDrops(t *testing.T
 		Event: domain.DiagnosticInternalInvariantDetected, SessionID: fixture.request.SessionID(), RunID: fixture.request.RunID(),
 		AttemptID: attempt, InvocationID: "i_019f596a-d04a-7a7a-8b3c-123456789abc", Provider: "zcode-main",
 		Cause: domain.DiagnosticCauseObservationInvalid, ProtocolPhase: "provider_observation", ProtocolTerminal: "failed",
-		InvariantID: ports.ProviderObservationInvariantRejected, ProviderSessionFingerprint: "sha256:" + strings.Repeat("a", 64),
+		InvariantID: "provider_observation_rejected", ProviderSessionFingerprint: "sha256:" + strings.Repeat("a", 64),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -586,7 +586,7 @@ func TestDiagnosticStoreReservesTerminalTailAndRecordsOrdinaryDrops(t *testing.T
 	if wire.DroppedEvents != 1 {
 		t.Fatalf("dropped events = %d", wire.DroppedEvents)
 	}
-	if wire.DiagnosticSummary == nil || wire.DiagnosticSummary.InvariantID != ports.ProviderObservationInvariantRejected {
+	if wire.DiagnosticSummary == nil || wire.DiagnosticSummary.InvariantID != "provider_observation_rejected" {
 		t.Fatalf("terminal diagnostic summary = %#v", wire.DiagnosticSummary)
 	}
 }

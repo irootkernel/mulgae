@@ -4,7 +4,6 @@ package providercli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,10 +73,6 @@ func TestLiveNeutralCredentialBoundary(t *testing.T) {
 			observation, err := registry.Observe(ctx, invocation)
 			fixture.assertUnchanged(t)
 			if observation.Invocation().ProviderInstance() != instance {
-				var invariant *ports.ProviderObservationInvariantError
-				if errors.As(err, &invariant) {
-					t.Fatalf("credential failure lost provider identity: attempted=%t invariant_status=%s invariant_cause=%s termination=%s error=%v", receipt.attempted, invariant.Status(), invariant.Cause(), invariant.ProcessObservation().Termination(), invariant)
-				}
 				t.Fatalf("credential failure lost provider identity: attempted=%t error_type=%T", receipt.attempted, err)
 			}
 			result, hasResult := observation.Result()

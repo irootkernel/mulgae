@@ -130,7 +130,6 @@ type SecureWriter struct {
 }
 
 var _ ports.SecureFileWriter = (*SecureWriter)(nil)
-var _ ports.ContentInstaller = (*SecureWriter)(nil)
 
 // NewSecureWriter returns a writer with the fixed Darwin secure-write policy.
 func NewSecureWriter() *SecureWriter {
@@ -177,38 +176,7 @@ func (writer *SecureWriter) writeAuthorizedRunSupport(ctx context.Context, reque
 
 // InstallContent atomically installs a reopenable artifact only when the bytes
 // observed during installation match its declared identity exactly.
-func (writer *SecureWriter) InstallContent(ctx context.Context, request ports.ContentInstallRequest) (ports.SecureWriteReceipt, error) {
-	if ctx == nil || !request.Root().Valid() || !request.Destination().Valid() || request.Channel() == "" || len(request.SourceIDs()) == 0 || request.Artifact() == nil || !request.Identity().Valid() {
-		return ports.SecureWriteReceipt{}, fmt.Errorf("content install: invalid request")
-	}
-	reader, err := request.Artifact().Open(ctx)
-	if err != nil {
-		return ports.SecureWriteReceipt{}, fmt.Errorf("content install: open artifact: %w", err)
-	}
-	maximum := request.Identity().ByteLength()
-	if maximum == 0 {
-		maximum = 1
-	}
-	secureRequest, err := ports.NewSecureWriteRequest(
-		request.Root(), request.Destination(), request.Channel(), reader, maximum,
-		request.SourceIDs(), func(error) {},
-	)
-	if err != nil {
-		return ports.SecureWriteReceipt{}, errors.Join(fmt.Errorf("content install: construct secure request: %w", err), reader.Close())
-	}
-	expected := request.Identity()
-	receipt, _, writeErr := writer.write(ctx, secureRequest, false, &expected)
-	closeErr := reader.Close()
-	if writeErr != nil {
-		return ports.SecureWriteReceipt{}, errors.Join(writeErr, closeErr)
-	}
-	if closeErr != nil {
-		return receipt, fmt.Errorf("content install: close artifact reader: %w", closeErr)
-	}
-	return receipt, nil
-}
-
-func (writer *SecureWriter) write(ctx context.Context, request ports.SecureWriteRequest, scanCredentials bool, expected *ports.ContentIdentity) (ports.SecureWriteReceipt, *ports.DropMetadata, error) {
+func (writer *SecureWriter) write(ctx context.Context, request ports.SecureWriteRequest, scanCredentials bool, _ any) (ports.SecureWriteReceipt, *ports.DropMetadata, error) {
 	if ctx == nil {
 		return ports.SecureWriteReceipt{}, nil, fmt.Errorf("secure write: nil context")
 	}
@@ -328,9 +296,6 @@ func (writer *SecureWriter) write(ctx context.Context, request ports.SecureWrite
 
 	sum := hash.Sum(nil)
 	defer zeroBytes(sum)
-	if expected != nil && (size != expected.ByteLength() || "sha256:"+hex.EncodeToString(sum) != expected.SHA256()) {
-		return reject("content_identity_mismatch", ErrContentIdentityMismatch)
-	}
 	receipt, err := ports.NewSecureWriteReceipt(
 		request.Root(),
 		request.Destination(),

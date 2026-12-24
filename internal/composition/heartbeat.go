@@ -47,7 +47,11 @@ func (service deferredHeartbeatService) ProbeProvider(ctx context.Context, root 
 func (graph *productionRuntimeGraph) probeHeartbeat(ctx context.Context, request appheartbeat.Request) (result appheartbeat.Result, err error) {
 	result = heartbeatBaseResult(graph.clock.Now(), request)
 	family := reviewrun.Family(request.ProviderID)
-	if !family.Valid() || graph.fixtures == nil || graph.qualified == nil || graph.candidates == nil {
+	qualified := graph.heartbeatQualified
+	if qualified == nil {
+		qualified = graph.qualified
+	}
+	if !family.Valid() || graph.fixtures == nil || qualified == nil || graph.candidates == nil {
 		return appheartbeat.Result{}, fmt.Errorf("heartbeat graph unavailable")
 	}
 	seed, err := graph.fixtures.Acquire(ctx, domain.RoleLogic)
@@ -68,7 +72,7 @@ func (graph *productionRuntimeGraph) probeHeartbeat(ctx context.Context, request
 	if err != nil {
 		return result, nil
 	}
-	run, err := graph.qualified.NewQualifiedRun(qualifiedContext, []reviewrun.QualifiedRunCandidate{candidate})
+	run, err := qualified.NewQualifiedRun(qualifiedContext, []reviewrun.QualifiedRunCandidate{candidate})
 	if err != nil {
 		result.Attempted = heartbeatLiveAttempted(err)
 		result.Status, result.ReasonCode = heartbeatFailure(err)

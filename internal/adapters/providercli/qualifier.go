@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -22,7 +21,10 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-const currentProbeTimeout = 3 * time.Minute
+const (
+	currentProbeTimeout        = 3 * time.Minute
+	offlineVersionProbeTimeout = 15 * time.Second
+)
 
 // QualificationNamespace is the retained provider namespace authority. Workspace
 // authority belongs exclusively to the ProbeFixtureLease used for each spawn.
@@ -67,209 +69,16 @@ type CurrentProbeRequest struct {
 	TTL          time.Duration
 }
 
-// CurrentProbeDirectExecutionAuthorityReceipt is descriptor-bound execution
-// authority for the complete current-probe role set. It is minted only after
-// every role has succeeded and its post-execution fixture, transport, and
-// lifecycle evidence has been revalidated.
-type CurrentProbeDirectExecutionAuthorityReceipt struct {
-	authorityID               string
-	runtimeDefinitionIdentity string
-	proofs                    []currentProbeDirectExecutionRoleProof
-	expiresAt                 time.Time
+type OfflineProbeRequest struct {
+	Definition RuntimeDefinition
+	Namespace  QualificationNamespace
+	Invocation SafeProbeInvocation
+	Now        time.Time
 }
 
-func (receipt CurrentProbeDirectExecutionAuthorityReceipt) AuthorityID() string {
-	return receipt.authorityID
-}
-func (receipt CurrentProbeDirectExecutionAuthorityReceipt) ExpiresAt() time.Time {
-	return receipt.expiresAt
-}
-func (receipt CurrentProbeDirectExecutionAuthorityReceipt) Valid() bool {
-	if validateCurrentProbeDirectExecutionProofSnapshots(receipt.proofs) != nil {
-		return false
-	}
-	proofAuthorityID, err := currentProbeDirectExecutionAuthorityID(receipt.proofs, receipt.expiresAt)
-	if err != nil || receipt.authorityID == "" {
-		return false
-	}
-	if receipt.runtimeDefinitionIdentity == "" {
-		return receipt.authorityID == proofAuthorityID
-	}
-	return receipt.authorityID == currentProbeAuthorityID(proofAuthorityID, receipt.runtimeDefinitionIdentity)
-}
-
-// Matches reports whether this receipt is valid for one exact runtime definition,
-// observed version, namespace generation, and unique role set.
-func (receipt CurrentProbeDirectExecutionAuthorityReceipt) Matches(candidate ports.ProviderRuntimeDefinition, observedVersion, namespaceGeneration string, roles []domain.Role) bool {
-	definition, ok := candidate.(RuntimeDefinition)
-	if !ok {
-		return false
-	}
-	runtimeDefinitionIdentity, identityErr := currentProbeRuntimeDefinitionIdentity(definition)
-	if !receipt.Valid() || identityErr != nil || receipt.runtimeDefinitionIdentity != runtimeDefinitionIdentity ||
-		!acceptedObservedVersion(observedVersion) || namespaceGeneration == "" || len(roles) != len(receipt.proofs) {
-		return false
-	}
-	wantRoles := make(map[domain.Role]struct{}, len(roles))
-	for _, role := range roles {
-		if !role.Valid() {
-			return false
-		}
-		if _, exists := wantRoles[role]; exists {
-			return false
-		}
-		wantRoles[role] = struct{}{}
-	}
-	for _, proof := range receipt.proofs {
-		if proof.Family != definition.Family() || proof.ProviderInstance != definition.Instance() || proof.ProviderVersion != definition.Version() ||
-			proof.Executable != definition.Executable() || proof.ExecutableSHA256 != definition.ExecutableSHA256() ||
-			proof.Launcher != definition.Launcher() || proof.LauncherSHA256 != definition.LauncherSHA256() ||
-			proof.ApplicationVersion != definition.ApplicationVersion() || proof.ApplicationMetadata != definition.ApplicationMetadata() || proof.ApplicationMetadataSHA256 != definition.ApplicationMetadataSHA256() ||
-			proof.ZCodeProviderConfig != definition.ZCodeProviderConfig() || proof.ZCodeProviderConfigSHA256 != definition.ZCodeProviderConfigSHA256() ||
-			proof.ProfileID != definition.ProfileID() || proof.ProfileGeneration != definition.ProfileGeneration() ||
-			proof.ObservedVersion != observedVersion || proof.NamespaceGeneration != namespaceGeneration {
-			return false
-		}
-		role := domain.Role(proof.Role)
-		if _, exists := wantRoles[role]; !exists {
-			return false
-		}
-		delete(wantRoles, role)
-	}
-	return len(wantRoles) == 0
-}
-
-func newCurrentProbeDirectExecutionAuthorityReceiptForDefinition(
-	proofs []currentProbeDirectExecutionRoleProof,
-	expiresAt time.Time,
-	definition RuntimeDefinition,
-) (CurrentProbeDirectExecutionAuthorityReceipt, error) {
-	receipt, err := newCurrentProbeDirectExecutionAuthorityReceipt(proofs, expiresAt)
-	if err != nil {
-		return CurrentProbeDirectExecutionAuthorityReceipt{}, err
-	}
-	identity, err := currentProbeRuntimeDefinitionIdentity(definition)
-	if err != nil {
-		return CurrentProbeDirectExecutionAuthorityReceipt{}, err
-	}
-	receipt.runtimeDefinitionIdentity = identity
-	receipt.authorityID = currentProbeAuthorityID(receipt.authorityID, identity)
-	if !receipt.Valid() {
-		return CurrentProbeDirectExecutionAuthorityReceipt{}, fmt.Errorf("runtime-bound direct-execution authority receipt is invalid")
-	}
-	return receipt, nil
-}
-
-func currentProbeDirectExecutionAuthorityReceiptFrom(
-	source ports.ProviderDirectExecutionAuthority,
-) (CurrentProbeDirectExecutionAuthorityReceipt, bool) {
-	if source == nil {
-		return CurrentProbeDirectExecutionAuthorityReceipt{}, false
-	}
-	if receipt, ok := source.(CurrentProbeDirectExecutionAuthorityReceipt); ok {
-		return receipt, true
-	}
-	if receipt, ok := source.(*CurrentProbeDirectExecutionAuthorityReceipt); ok && receipt != nil {
-		return *receipt, true
-	}
-	return CurrentProbeDirectExecutionAuthorityReceipt{}, false
-}
-
-// DeriveEquivalentRouteDirectExecutionAuthority mints a new exact-runtime
-// authority for one sibling definition after proving shareable family-profile
-// equivalence with the live source authority. It never reuses the source
-// authority ID. Destination proofs are rewritten to the destination role set so
-// Matches binds those roles, not the source-proved roles alone.
-func DeriveEquivalentRouteDirectExecutionAuthority(
-	source ports.ProviderDirectExecutionAuthority,
-	sourceDefinition ports.ProviderRuntimeDefinition,
-	destinationDefinition ports.ProviderRuntimeDefinition,
-	observedVersion string,
-	sourceNamespaceGeneration string,
-	destinationNamespaceGeneration string,
-	sourceProvedRoles []domain.Role,
-	destinationRoles []domain.Role,
-) (ports.ProviderDirectExecutionAuthority, error) {
-	sourceReceipt, ok := currentProbeDirectExecutionAuthorityReceiptFrom(source)
-	if !ok || !sourceReceipt.Valid() {
-		return nil, fmt.Errorf("equivalent route authority: source authority unavailable")
-	}
-	sourceRuntime, ok := sourceDefinition.(RuntimeDefinition)
-	if !ok {
-		return nil, fmt.Errorf("equivalent route authority: source runtime unavailable")
-	}
-	destinationRuntime, ok := destinationDefinition.(RuntimeDefinition)
-	if !ok {
-		return nil, fmt.Errorf("equivalent route authority: destination runtime unavailable")
-	}
-	if len(sourceProvedRoles) == 0 || len(destinationRoles) == 0 {
-		return nil, fmt.Errorf("equivalent route authority: source and destination roles are required")
-	}
-	if !sourceReceipt.Matches(sourceRuntime, observedVersion, sourceNamespaceGeneration, sourceProvedRoles) {
-		return nil, fmt.Errorf("equivalent route authority: source authority does not match source runtime")
-	}
-	if !equivalentFamilyRuntimeProfiles(sourceRuntime, destinationRuntime) {
-		return nil, fmt.Errorf("equivalent route authority: family runtime profiles are not shareable")
-	}
-	if destinationNamespaceGeneration == "" {
-		return nil, fmt.Errorf("equivalent route authority: destination namespace generation required")
-	}
-	baseProof := sourceReceipt.proofs[0]
-	rewritten := make([]currentProbeDirectExecutionRoleProof, 0, len(destinationRoles))
-	seen := make(map[domain.Role]struct{}, len(destinationRoles))
-	for _, role := range destinationRoles {
-		if !role.Valid() {
-			return nil, fmt.Errorf("equivalent route authority: invalid destination role")
-		}
-		if _, exists := seen[role]; exists {
-			return nil, fmt.Errorf("equivalent route authority: duplicate destination role")
-		}
-		seen[role] = struct{}{}
-		proof := baseProof
-		proof.ProviderInstance = destinationRuntime.Instance()
-		proof.ProviderVersion = destinationRuntime.Version()
-		proof.ProfileID = destinationRuntime.ProfileID()
-		proof.NamespaceGeneration = destinationNamespaceGeneration
-		proof.Role = string(role)
-		rewritten = append(rewritten, proof)
-	}
-	derived, err := newCurrentProbeDirectExecutionAuthorityReceiptForDefinition(rewritten, sourceReceipt.ExpiresAt(), destinationRuntime)
-	if err != nil {
-		return nil, fmt.Errorf("equivalent route authority: %w", err)
-	}
-	if derived.AuthorityID() == sourceReceipt.AuthorityID() {
-		return nil, fmt.Errorf("equivalent route authority: destination authority must not reuse source authority id")
-	}
-	if !derived.Matches(destinationRuntime, observedVersion, destinationNamespaceGeneration, destinationRoles) {
-		return nil, fmt.Errorf("equivalent route authority: derived authority does not match destination runtime")
-	}
-	if !sameRoleSet(sourceProvedRoles, destinationRoles) &&
-		derived.Matches(destinationRuntime, observedVersion, destinationNamespaceGeneration, sourceProvedRoles) {
-		return nil, fmt.Errorf("equivalent route authority: derived authority still matches source-only roles")
-	}
-	return derived, nil
-}
-
-func sameRoleSet(left, right []domain.Role) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	counts := make(map[domain.Role]int, len(left))
-	for _, role := range left {
-		counts[role]++
-	}
-	for _, role := range right {
-		counts[role]--
-		if counts[role] < 0 {
-			return false
-		}
-	}
-	for _, count := range counts {
-		if count != 0 {
-			return false
-		}
-	}
-	return true
+type OfflineProbeResult struct {
+	VersionArgv []string
+	Version     string
 }
 
 // FamilyQualificationKey identifies profiles eligible to share a current
@@ -281,14 +90,9 @@ func (definition RuntimeDefinition) FamilyQualificationKey() string {
 		environmentValues[index] = variable.Name() + "=" + variable.Value()
 	}
 	sort.Strings(environmentValues)
-	lifecycle, hasLifecycle := definition.PostOutputLifecycle()
 	lifecycleFraming := ""
 	var lifecycleStability, lifecycleTermination int64
-	if hasLifecycle {
-		lifecycleFraming = string(lifecycle.Framing())
-		lifecycleStability = lifecycle.StabilityGrace().Nanoseconds()
-		lifecycleTermination = lifecycle.TerminationGrace().Nanoseconds()
-	}
+	hasLifecycle := false
 	parts := []string{
 		definition.Family(),
 		definition.Executable(),
@@ -325,69 +129,10 @@ func (definition RuntimeDefinition) FamilyQualificationKey() string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func equivalentFamilyRuntimeProfiles(left, right RuntimeDefinition) bool {
-	if left.Family() != right.Family() ||
-		left.Executable() != right.Executable() ||
-		left.ExecutableSHA256() != right.ExecutableSHA256() ||
-		left.Launcher() != right.Launcher() ||
-		left.LauncherSHA256() != right.LauncherSHA256() ||
-		left.ZCodeProviderConfig() != right.ZCodeProviderConfig() ||
-		left.ZCodeProviderConfigSHA256() != right.ZCodeProviderConfigSHA256() ||
-		left.ApplicationVersion() != right.ApplicationVersion() ||
-		left.ApplicationMetadata() != right.ApplicationMetadata() ||
-		left.ApplicationMetadataSHA256() != right.ApplicationMetadataSHA256() ||
-		left.zcodeCompanion != right.zcodeCompanion ||
-		left.ZCodeModel() != right.ZCodeModel() ||
-		left.ZCodeReasoningEffort() != right.ZCodeReasoningEffort() ||
-		left.ProfileGeneration() != right.ProfileGeneration() ||
-		left.RuntimeSafetyPolicyIdentity() != right.RuntimeSafetyPolicyIdentity() ||
-		left.WorkingDirectory() != right.WorkingDirectory() ||
-		left.TransportChannel() != right.TransportChannel() ||
-		left.TransportArgvIndex() != right.TransportArgvIndex() ||
-		left.TransportReference() != right.TransportReference() {
-		return false
-	}
-	if left.grokModel != right.grokModel || left.grokReasoningEffort != right.grokReasoningEffort || left.grokSettingsIdentity != right.grokSettingsIdentity {
-		return false
-	}
-	if !reflect.DeepEqual(left.baseArgv, right.baseArgv) {
-		return false
-	}
-	leftEnv := environmentIdentityValues(left.environment)
-	rightEnv := environmentIdentityValues(right.environment)
-	if leftEnv == nil || rightEnv == nil || !reflect.DeepEqual(leftEnv, rightEnv) {
-		return false
-	}
-	leftLifecycle, leftHas := left.PostOutputLifecycle()
-	rightLifecycle, rightHas := right.PostOutputLifecycle()
-	if leftHas != rightHas {
-		return false
-	}
-	if leftHas && (leftLifecycle.Framing() != rightLifecycle.Framing() ||
-		leftLifecycle.StabilityGrace() != rightLifecycle.StabilityGrace() ||
-		leftLifecycle.TerminationGrace() != rightLifecycle.TerminationGrace()) {
-		return false
-	}
-	return true
-}
-
-func environmentIdentityValues(environment []ports.EnvironmentVariable) []string {
-	values := make([]string, len(environment))
-	for index, variable := range environment {
-		if !variable.Valid() {
-			return nil
-		}
-		values[index] = variable.Name() + "=" + variable.Value()
-	}
-	sort.Strings(values)
-	return values
-}
-
 type CurrentProbeReceipt struct {
-	Kind                     string
-	EvidenceID               string
-	ExpiresAt                time.Time
-	DirectExecutionAuthority *CurrentProbeDirectExecutionAuthorityReceipt
+	Kind       string
+	EvidenceID string
+	ExpiresAt  time.Time
 }
 
 type currentProbeEnvironmentReceiptEvidence struct {
@@ -399,6 +144,217 @@ type CurrentProbeResult struct {
 	VersionArgv []string
 	Version     string
 	Receipts    []CurrentProbeReceipt
+}
+
+func (probe *CurrentProbe) AdmitOffline(ctx context.Context, request OfflineProbeRequest) (OfflineProbeResult, error) {
+	if probe == nil || probe.runner == nil || nilSpawnVerifier(probe.verifier) || ctx == nil || request.Now.IsZero() || request.Namespace == nil || request.Invocation == nil {
+		return OfflineProbeResult{}, probeFailure("authority", domain.FailureInternal, "missing isolated qualification authority", nil)
+	}
+	if err := ctx.Err(); err != nil {
+		return OfflineProbeResult{}, err
+	}
+	definition, namespace := request.Definition, request.Namespace
+	if err := safeProbeDefinition(definition); err != nil {
+		return OfflineProbeResult{}, securityProbeFailure("definition", "unsafe provider definition", err)
+	}
+	if namespace.ProviderInstance() != definition.Instance() || namespace.Generation() == "" || namespace.RuntimeSafetyPolicyIdentity() != definition.RuntimeSafetyPolicyIdentity() {
+		return OfflineProbeResult{}, securityProbeFailure("namespace", "namespace binding drift", nil)
+	}
+	if err := namespace.ValidateForSpawn(); err != nil {
+		return OfflineProbeResult{}, securityProbeFailure("namespace", "namespace validation failed", err)
+	}
+	environment, err := isolatedProcessEnvironment(definition.Family(), definition.environment, namespace.Environment())
+	if err != nil {
+		return OfflineProbeResult{}, securityProbeFailure("environment", "isolated environment rejected", err)
+	}
+	versionArgv, err := request.Invocation.VersionArgv(definition)
+	if err != nil {
+		return OfflineProbeResult{}, securityProbeFailure("invocation", "safe version invocation unavailable", err)
+	}
+	var concrete *namespaceLease
+	if retained, ok := namespace.(interface{ concreteNamespace() *namespaceLease }); ok {
+		concrete = retained.concreteNamespace()
+	}
+	if definition.Family() == FamilyZcode {
+		version := definition.zcodeCompanion.Version
+		if !definition.zcodeCompanion.Valid() || !acceptedObservedVersion(version) {
+			return OfflineProbeResult{}, securityProbeFailure("version", "companion version identity unavailable", nil)
+		}
+		if definition.Version() != "" && version != definition.Version() {
+			return OfflineProbeResult{}, securityProbeFailure("version", "pinned companion version identity drift", nil)
+		}
+		if !VersionAtLeast(version, 0, 2, 0) {
+			return OfflineProbeResult{}, localProbeFailure(domain.FailureProviderUnavailable, "version_incompatible", errors.New("companion version below supported minimum"))
+		}
+		if err := probe.verifier.VerifyProviderSpawn(ctx, definition); err != nil {
+			return OfflineProbeResult{}, securityProbeFailure("spawn", "spawn verification failed", err)
+		}
+		if concrete != nil && concrete.zcodeNativeHome != "" {
+			zcodeProfile, profileErr := zcodeProfileForDefinition(definition)
+			if profileErr != nil {
+				return OfflineProbeResult{}, classifyProbeFailure(ctx, FamilyZcode, profileErr, nil)
+			}
+			nativeHome, homeErr := ports.NewAnchoredRoot(concrete.zcodeNativeHome)
+			if homeErr != nil {
+				return OfflineProbeResult{}, securityProbeFailure("namespace", "ZCode native home rejected", homeErr)
+			}
+			if _, prepErr := zcodeProfile.prepareOfflineReadiness(ctx, concrete, nativeHome); prepErr != nil {
+				if isZCodePreparationTimeout(prepErr) {
+					return OfflineProbeResult{}, localProbeFailure(domain.FailureTimeout, "provider_timeout", prepErr)
+				}
+				return OfflineProbeResult{}, normalizeOfflineProbeRejection(ctx, classifyProbeFailure(ctx, FamilyZcode, prepErr, nil))
+			}
+		}
+		return OfflineProbeResult{VersionArgv: versionArgv, Version: version}, nil
+	}
+
+	timeout := min(boundedProbeTimeout(definition.Timeout()), offlineVersionProbeTimeout)
+	versionObservation, versionErr := probe.runVersionOffline(ctx, definition, namespace, concrete, versionArgv, environment, timeout)
+	if versionErr != nil {
+		return OfflineProbeResult{}, normalizeOfflineProbeRejection(ctx, versionErr)
+	}
+	version, err := plainSemver(definition.Family(), versionObservation)
+	if version != "" && definition.Version() != "" && version != definition.Version() {
+		return OfflineProbeResult{}, securityProbeFailure("version", "pinned provider version identity drift", err)
+	}
+	if err != nil {
+		return OfflineProbeResult{}, normalizeOfflineProbeRejection(ctx, classifyProbeFailure(ctx, definition.Family(), err, versionObservation.Stderr(), versionObservation.Stdout()))
+	}
+	if definition.Family() == FamilyGrok && concrete != nil && concrete.grokRuntimeHome != "" {
+		concrete.seedMu.RLock()
+		_, hasAuth := concrete.seeds[ports.CredentialProjectionGrokAuth]
+		concrete.seedMu.RUnlock()
+		if !hasAuth {
+			return OfflineProbeResult{}, localProbeFailure(domain.FailureAuthentication, "login_required",
+				newProviderOutputFailure(domain.DiagnosticCauseLoginRequired, errors.Join(ports.ErrProviderLoginRequired, errors.New("Grok credential seed unavailable"))))
+		}
+	}
+	return OfflineProbeResult{VersionArgv: versionArgv, Version: version}, nil
+}
+
+func normalizeOfflineProbeRejection(ctx context.Context, err error) error {
+	if err == nil || (ctx != nil && ctx.Err() != nil) {
+		return err
+	}
+	var rejection *ports.ProviderQualificationRejection
+	if errors.As(err, &rejection) && rejection != nil {
+		return err
+	}
+	if class := protectedProbeFailure(err); class.Valid() {
+		return err
+	}
+	var failure *domain.Failure
+	if !errors.As(err, &failure) || failure == nil {
+		return err
+	}
+	switch failure.Class() {
+	case domain.FailureAuthentication:
+		if errors.Is(err, ports.ErrProviderLoginRequired) {
+			return localProbeFailure(domain.FailureAuthentication, "login_required", err)
+		}
+		return localProbeFailure(domain.FailureAuthentication, "authentication_failed", err)
+	case domain.FailureProviderUnavailable, domain.FailureInvalidOutput:
+		return localProbeFailure(domain.FailureProviderUnavailable, "provider_unavailable", err)
+	default:
+		return err
+	}
+}
+
+func (probe *CurrentProbe) runVersionOffline(
+	ctx context.Context,
+	definition RuntimeDefinition,
+	namespace QualificationNamespace,
+	concrete *namespaceLease,
+	argv []string,
+	environment []ports.EnvironmentVariable,
+	timeout time.Duration,
+) (ports.ProcessObservation, error) {
+	var request ports.ProcessRequest
+	var err error
+	if definition.Family() == FamilyGrok && concrete != nil && concrete.grokRuntimeHome != "" {
+		grokAuthority, ok := namespace.(interface {
+			grokOfflineVersionBinding() (ports.LiveReadOnlyBoundary, ports.AnchoredRoot, *os.File, error)
+		})
+		if !ok {
+			return ports.ProcessObservation{}, securityProbeFailure("namespace", "Grok namespace authority unavailable", nil)
+		}
+		boundary, boundNeutral, preopenedDir, bindErr := grokAuthority.grokOfflineVersionBinding()
+		if bindErr != nil {
+			return ports.ProcessObservation{}, securityProbeFailure("process", "Grok qualification boundary rejected", bindErr)
+		}
+		request, err = ports.NewProcessRequest(definition.Executable(), argv, environment, boundNeutral.String(), nil, timeout)
+		if err != nil {
+			_ = preopenedDir.Close()
+			return ports.ProcessObservation{}, securityProbeFailure("process", "bound process request rejected", err)
+		}
+		request, err = ports.NewLiveReadOnlyProcessRequest(request, boundary)
+		if err != nil {
+			_ = preopenedDir.Close()
+			return ports.ProcessObservation{}, securityProbeFailure("process", "qualification boundary rejected", err)
+		}
+		request, err = ports.NewNeutralBoundProcessRequest(request, boundNeutral, preopenedDir)
+		if err != nil {
+			_ = preopenedDir.Close()
+			return ports.ProcessObservation{}, securityProbeFailure("process", "neutral directory rejected", err)
+		}
+	} else {
+		cwdPath := definition.WorkingDirectory()
+		launchDir, openErr := os.Open(cwdPath)
+		if openErr != nil {
+			cwdPath = os.TempDir()
+			if canonical, evalErr := os.Stat(cwdPath); evalErr == nil && canonical.IsDir() {
+				launchDir, openErr = os.Open("/private/tmp")
+				if openErr == nil {
+					cwdPath = "/private/tmp"
+				}
+			}
+		}
+		if openErr != nil {
+			return ports.ProcessObservation{}, securityProbeFailure("process", "working directory unavailable", openErr)
+		}
+		neutralRoot, rootErr := ports.NewAnchoredRoot(cwdPath)
+		if rootErr != nil {
+			_ = launchDir.Close()
+			return ports.ProcessObservation{}, securityProbeFailure("process", "working directory rejected", rootErr)
+		}
+		request, err = ports.NewProcessRequest(definition.Executable(), argv, environment, neutralRoot.String(), nil, timeout)
+		if err != nil {
+			_ = launchDir.Close()
+			return ports.ProcessObservation{}, securityProbeFailure("process", "process request rejected", err)
+		}
+		request, err = ports.NewNeutralBoundProcessRequest(request, neutralRoot, launchDir)
+		if err != nil {
+			_ = launchDir.Close()
+			return ports.ProcessObservation{}, securityProbeFailure("process", "neutral bound request rejected", err)
+		}
+	}
+	if err := probe.verifier.VerifyProviderSpawn(ctx, definition); err != nil {
+		if launchDir, _, _ := request.LaunchDirectory(); launchDir != nil {
+			_ = launchDir.Close()
+		}
+		return ports.ProcessObservation{}, securityProbeFailure("spawn", "spawn verification failed", err)
+	}
+	observation, runErr := probe.runner.Run(ctx, request)
+	if runErr == nil && observation.Valid() {
+		switch observation.Termination() {
+		case ports.ProcessTerminationStartSecurity:
+			runErr = securityProbeFailure("process", "provider version start refused by security policy", nil)
+		case ports.ProcessTerminationStartConfiguration:
+			runErr = probeFailure("process", domain.FailureConfiguration, "provider version start refused by configuration", nil)
+		case ports.ProcessTerminationTimedOut,
+			ports.ProcessTerminationCancelled,
+			ports.ProcessTerminationResidualProcessGroup,
+			ports.ProcessTerminationStartUnavailable,
+			ports.ProcessTerminationStartFailed,
+			ports.ProcessTerminationSignaled:
+			runErr = fmt.Errorf("offline version probe terminated: %s", observation.Termination())
+		}
+	}
+	runErr = classifyQualificationProcessError(ctx, definition.Family(), observation, runErr)
+	if runErr != nil {
+		return observation, runErr
+	}
+	return observation, nil
 }
 
 func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentProbeRequest) (result CurrentProbeResult, retErr error) {
@@ -480,8 +436,7 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 	}
 	var capabilityEvidence []byte
 	var capabilityEnv []ports.EnvironmentVariable
-	var terminalIdentity ports.TerminalRuntimeIdentity
-	capabilityObservation, capabilityEvidence, argv, capabilityEnv, terminalIdentity, capabilityError = probe.runBound(ctx, definition, namespace, roleFixture, argv, environment, timeout, &packet, version)
+	capabilityObservation, capabilityEvidence, _, capabilityEnv, _, capabilityError = probe.runBound(ctx, definition, namespace, roleFixture, argv, environment, timeout, &packet, version)
 	if capabilityError != nil {
 		return CurrentProbeResult{}, capabilityError
 	}
@@ -491,12 +446,8 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 	if evidenceErr := validateProbeTransportAndLifecycle(definition, packet, capabilityObservation); evidenceErr != nil {
 		return CurrentProbeResult{}, securityProbeFailure("capability", "provider transport or lifecycle evidence mismatch", evidenceErr)
 	}
-	// Protocol conversations and managed terminal sessions succeed through
-	// their drivers: bounded teardown classifies as signaled, so the one-shot
-	// Succeeded() frame contract does not apply to them.
-	protocolConversation := definition.Transport().Channel() == ports.ProviderPacketChannelProtocol
 	terminalSession := definition.Transport().Channel() == ports.ProviderPacketChannelTerminal
-	if !protocolConversation && !terminalSession && !capabilityObservation.Succeeded() {
+	if !terminalSession && !capabilityObservation.Succeeded() {
 		processErr := qualificationProcessFailure(definition.Family(), capabilityObservation, fmt.Errorf("capability probe failed"))
 		return CurrentProbeResult{}, classifyProbeFailure(ctx, definition.Family(), processErr, capabilityObservation.Stderr(), capabilityObservation.Stdout())
 	}
@@ -505,10 +456,7 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 		return CurrentProbeResult{}, classifyProbeFailure(ctx, definition.Family(), processErr, capabilityObservation.Stderr(), capabilityObservation.Stdout())
 	}
 	output := capabilityObservation.Stdout()
-	if protocolConversation || terminalSession {
-		// Protocol capability evidence is captured assistant text; terminal
-		// capability evidence is the accepted staged probe.json bytes. Raw
-		// transcripts or post-kill screen captures are never evidence.
+	if terminalSession {
 		output = capabilityEvidence
 	}
 	if evidenceErr := acceptCapabilityResponse(ctx, definition.Family(), output, capabilityObservation.Stderr(), roleFixture); evidenceErr != nil {
@@ -532,26 +480,13 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 		transport.Channel(), transport.PromptFileReference(), transport.SnapshotCWD(),
 		transportIdentity.CompleteSHA256(), transportIdentity.ByteLength(),
 		preStart.CompleteSHA256(), preStart.ByteLength(), postEnd.CompleteSHA256(), postEnd.ByteLength())}
-	proof, proofErr := newCurrentProbeDirectExecutionRoleProofWithEvidence(definition, version, namespace.Generation(), namespace, namespaceEnvironment, capabilityEnv, roleFixture, argv, capabilityObservation, output, terminalIdentity)
-	if proofErr != nil {
-		return CurrentProbeResult{}, securityProbeFailure("direct-execution-authority", "direct role execution proof invalid", proofErr)
-	}
-	directExecutionProofs := []currentProbeDirectExecutionRoleProof{proof}
+	outputSum := sha256.Sum256(output)
+	outputSHA := "sha256:" + hex.EncodeToString(outputSum[:])
 	capabilityFixtures := []ProbeFixtureLease{roleFixture}
-	receipt, receiptErr := newCurrentProbeDirectExecutionAuthorityReceiptForDefinition(directExecutionProofs, expires, definition)
-	if receiptErr != nil {
-		return CurrentProbeResult{}, securityProbeFailure("direct-execution-authority", "direct-execution authority receipt invalid", receiptErr)
-	}
-	receipts, receiptErr := currentProbeValidatedReceipts(definition, capabilityFixtures, version, directExecutionProofs, transportEvidence, capabilityEnv, namespace.Generation(), expires)
+	receipts, receiptErr := currentProbeValidatedReceipts(definition, capabilityFixtures, version, []string{outputSHA}, transportEvidence, capabilityEnv, namespace.Generation(), expires)
 	if receiptErr != nil {
 		return CurrentProbeResult{}, securityProbeFailure("receipt", "qualification receipt evidence unavailable", receiptErr)
 	}
-	receipts = append(receipts, CurrentProbeReceipt{
-		Kind:                     "direct-execution-authority",
-		EvidenceID:               receipt.AuthorityID(),
-		ExpiresAt:                expires,
-		DirectExecutionAuthority: &receipt,
-	})
 
 	return CurrentProbeResult{VersionArgv: versionArgv, Version: version, Receipts: receipts}, nil
 }
@@ -713,15 +648,8 @@ func (probe *CurrentProbe) runBound(ctx context.Context, definition RuntimeDefin
 				if !termRes.ZCodePreparation.valid() || !terminalIdentity.Valid() {
 					return observation, nil, nil, nil, terminalIdentity, securityProbeFailure("namespace", "ZCode preparation evidence missing", nil)
 				}
-				lease.policyMu.Lock()
-				prior := lease.zcodePrepared
-				drift := prior.valid() && (prior != termRes.ZCodePreparation || lease.zcodeTerminal != terminalIdentity)
-				if !drift {
-					lease.zcodePrepared, lease.zcodeTerminal = termRes.ZCodePreparation, terminalIdentity
-				}
-				lease.policyMu.Unlock()
-				if drift {
-					return observation, nil, nil, nil, terminalIdentity, securityProbeFailure("namespace", "ZCode preparation identity drift", nil)
+				if bindErr := lease.bindZCodeTerminalRuntimeIdentity(termRes.ZCodePreparation, terminalIdentity); bindErr != nil {
+					return observation, nil, nil, nil, terminalIdentity, securityProbeFailure("namespace", "ZCode preparation identity drift", bindErr)
 				}
 			}
 			receiptEnv, envErr := ports.TerminalEnvironmentWithPassthroughMarker(termRes.EffectiveEnvironment)
@@ -732,14 +660,7 @@ func (probe *CurrentProbe) runBound(ctx context.Context, definition RuntimeDefin
 		}
 	}
 	if definition.Family() == FamilyGrok && packet == nil {
-		marker, markerErr := ports.NewProviderPacketFromBytes([]byte("qualification-version"))
-		if markerErr != nil {
-			requestErr = markerErr
-		} else if binding, bindingErr := ports.NewProtocolProviderPacketBinding(marker); bindingErr != nil {
-			requestErr = bindingErr
-		} else {
-			request, requestErr = ports.NewProviderProtocolProcessRequest(definition.Executable(), argv, environment, workingDirectory, binding, timeout)
-		}
+		request, requestErr = ports.NewProcessRequest(definition.Executable(), argv, environment, workingDirectory, nil, timeout)
 	} else {
 		return observation, nil, nil, nil, terminalIdentity, securityProbeFailure("process", "missing terminal launch authority", nil)
 	}
@@ -855,7 +776,7 @@ func qualificationInterruptionFailure(observation ports.ProcessObservation, err 
 		var terminalFailure *terminalDriverFailure
 		terminal := errors.As(err, &terminalFailure)
 		launchNotDispatched := terminal && terminalFailure.launchNotDispatched
-		if (terminal || termination == ports.ProcessTerminationTimedOut) && !observation.ProcessGroupAbsent() && !launchNotDispatched {
+		if terminal && !observation.ProcessGroupAbsent() && !launchNotDispatched {
 			return securityProbeFailure("process", "interrupted provider process teardown could not be verified", err)
 		}
 		if termination == ports.ProcessTerminationCancelled {
@@ -930,14 +851,14 @@ func currentProbeValidatedReceipts(
 	definition RuntimeDefinition,
 	fixtures []ProbeFixtureLease,
 	version string,
-	proofs []currentProbeDirectExecutionRoleProof,
+	outputSHAs []string,
 	transportEvidence []string,
 	effectiveEnvironment []ports.EnvironmentVariable,
 	namespaceGeneration string,
 	expires time.Time,
 ) ([]CurrentProbeReceipt, error) {
 	runtimeDefinitionIdentity, err := currentProbeRuntimeDefinitionIdentity(definition)
-	if err != nil || len(fixtures) == 0 || len(proofs) != len(fixtures) || len(transportEvidence) != len(fixtures) ||
+	if err != nil || len(fixtures) == 0 || len(outputSHAs) != len(fixtures) || len(transportEvidence) != len(fixtures) ||
 		len(effectiveEnvironment) == 0 || namespaceGeneration == "" || !acceptedObservedVersion(version) {
 		return nil, fmt.Errorf("incomplete validated qualification evidence")
 	}
@@ -945,9 +866,9 @@ func currentProbeValidatedReceipts(
 	manifests := make([]string, 0, len(fixtures))
 	roles := make([]string, 0, len(fixtures))
 	references := make([]string, 0, len(fixtures))
-	outputs := make([]string, 0, len(proofs))
+	outputs := make([]string, 0, len(outputSHAs))
 	for index, fixture := range fixtures {
-		if validateProbeFixtureLease(fixture) != nil || proofs[index].Role != string(fixture.Role()) {
+		if validateProbeFixtureLease(fixture) != nil || !validSHA256Identity(outputSHAs[index]) {
 			return nil, fmt.Errorf("fixture evidence drift")
 		}
 		snapshot := fixture.WorkspaceSnapshotIdentity()
@@ -955,7 +876,7 @@ func currentProbeValidatedReceipts(
 		manifests = append(manifests, snapshot.ManifestSHA256())
 		roles = append(roles, string(fixture.Role()))
 		references = append(references, "@"+fixture.Reference())
-		outputs = append(outputs, proofs[index].OutputSHA256)
+		outputs = append(outputs, outputSHAs[index])
 	}
 	environmentValues := make([]string, len(effectiveEnvironment))
 	for index, variable := range effectiveEnvironment {
@@ -1022,7 +943,6 @@ func currentProbeRuntimeDefinitionIdentity(definition RuntimeDefinition) (string
 		}
 		environmentValues[index] = variable.Name() + "=" + variable.Value()
 	}
-	lifecycle, hasLifecycle := definition.PostOutputLifecycle()
 	bytes, err := json.Marshal(struct {
 		Family, Instance, Version, Executable, ExecutableSHA256                   string
 		Launcher, LauncherSHA256, ApplicationVersion, ApplicationMetadata         string
@@ -1057,9 +977,9 @@ func currentProbeRuntimeDefinitionIdentity(definition RuntimeDefinition) (string
 		BaseArgv:             definition.baseArgv, Environment: environmentValues,
 		TransportChannel: string(definition.transport.channel), TransportReference: definition.transport.reference,
 		TransportArgvIndex: definition.transport.argvIndex, WorkingDirectory: definition.workingDirectory,
-		TimeoutNanoseconds: definition.timeout.Nanoseconds(), HasPostOutputLifecycle: hasLifecycle,
-		LifecycleFraming: string(lifecycle.Framing()), LifecycleStabilityNanoseconds: lifecycle.StabilityGrace().Nanoseconds(),
-		LifecycleTerminationNanoseconds: lifecycle.TerminationGrace().Nanoseconds(),
+		TimeoutNanoseconds: definition.timeout.Nanoseconds(), HasPostOutputLifecycle: false,
+		LifecycleFraming: "", LifecycleStabilityNanoseconds: 0,
+		LifecycleTerminationNanoseconds: 0,
 		RequiresWorkspaceAuthority:      definition.requiresWorkspaceAuthority,
 		RequiresSpawnVerification:       definition.requiresSpawnVerification,
 		ProductionExplicitTransport:     definition.productionExplicitTransport,
@@ -1069,11 +989,6 @@ func currentProbeRuntimeDefinitionIdentity(definition RuntimeDefinition) (string
 	}
 	sum := sha256.Sum256(bytes)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
-}
-
-func currentProbeAuthorityID(proofAuthorityID, runtimeDefinitionIdentity string) string {
-	sum := sha256.Sum256([]byte("Mulgae-CURRENT-PROBE-DIRECT-EXECUTION-AUTHORITY/4\x00" + proofAuthorityID + "\x00" + runtimeDefinitionIdentity))
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func validateProbeTransportAndLifecycle(definition RuntimeDefinition, packet ports.ProviderPacket, observation ports.ProcessObservation) error {
@@ -1086,93 +1001,8 @@ func validateProbeTransportAndLifecycle(definition RuntimeDefinition, packet por
 	if !ok || !transport.Valid() || transport.Channel() != expectedChannel || transport.PacketIdentity() != packet.Identity() {
 		return probeEvidenceFailure(domain.DiagnosticCauseTransportReceiptMismatch, "missing or mismatched provider packet transport receipt")
 	}
-	lifecyclePolicy, requiresLifecycle := definition.PostOutputLifecycle()
-	if !requiresLifecycle {
-		return nil
-	}
-	lifecycle, ok := observation.LifecycleReceipt()
-	if !ok || !lifecycle.Valid() || !lifecycle.ProcessGroupAbsent() {
-		return probeEvidenceFailure(domain.DiagnosticCauseLifecycleReceiptInvalid, "missing post-output lifecycle receipt")
-	}
-	frame, frameOK := lifecycle.OutputFrame()
-	requests := lifecycle.SignalRequests()
-	if !frameOK {
-		// A terminal JSON frame is optional metadata, not the result transport.
-		// With no frame there is no frame-integrity claim to verify, so capability
-		// acceptance is decided by bound fixture evidence instead. This cannot hide
-		// a forged post-output signal claim: ProcessLifecycleReceipt.Valid rejects
-		// any post-output signal receipt that is not bound to a present frame.
-		return nil
-	}
-	if !frame.Valid() {
-		return probeEvidenceFailure(domain.DiagnosticCauseOutputFrameMissing, "missing valid post-output frame receipt")
-	}
-	if frame.Framing() != lifecyclePolicy.Framing() || lifecyclePolicy.Framing() != ports.ProcessOutputFramingTerminalJSONObject {
-		return probeEvidenceFailure(domain.DiagnosticCauseOutputFrameMismatch, "mismatched post-output frame policy")
-	}
-	if frame.StabilityGrace() != lifecyclePolicy.StabilityGrace() || lifecyclePolicy.TerminationGrace() <= 0 {
-		return probeEvidenceFailure(domain.DiagnosticCauseLifecycleReceiptInvalid, "mismatched post-output lifecycle timing")
-	}
-	if frame.ByteLength() != int64(len(observation.Stdout())) {
-		return probeEvidenceFailure(domain.DiagnosticCauseOutputFrameMismatch, "post-output frame length does not match stdout length")
-	}
-	sum := sha256.New()
-	_, _ = sum.Write([]byte("Mulgae-PROCESS-STDOUT-FRAME/1"))
-	_, _ = sum.Write([]byte{0})
-	_, _ = sum.Write(observation.Stdout())
-	if frame.SHA256() != hex.EncodeToString(sum.Sum(nil)) {
-		return probeEvidenceFailure(domain.DiagnosticCauseOutputFrameMismatch, "trailing or mismatched post-output stdout")
-	}
-	hasPostOutput, hasNonPostOutput := false, false
-	for _, request := range requests {
-		switch request.Reason() {
-		case ports.ProcessGroupSignalRequestPostOutput, ports.ProcessGroupSignalRequestPostOutputEscalation:
-			hasPostOutput = true
-		default:
-			hasNonPostOutput = true
-		}
-	}
-	if hasPostOutput && hasNonPostOutput {
-		return probeEvidenceFailure(domain.DiagnosticCauseSignalReceiptMismatch, "mixed post-output and failure signal receipts")
-	}
-	// Timeout, cancellation, incomplete stdin, and other process failures may
-	// retain a valid frame observed before their internal teardown signal. That
-	// signal is not a post-output success claim; leave its typed process cause to
-	// qualificationProcessFailure instead of relabeling it as a receipt mismatch.
-	if hasNonPostOutput || (!observation.Succeeded() && !hasPostOutput) {
-		return nil
-	}
-	if len(requests) == 0 {
-		final := lifecycle.FinalTermination()
-		exitCode, exited := final.ExitCode()
-		if final.Kind() != ports.ProcessFinalTerminationExited || !exited || exitCode != 0 {
-			return probeEvidenceFailure(domain.DiagnosticCauseLifecycleReceiptInvalid, "invalid natural post-output termination receipt")
-		}
-		return nil
-	}
-	if len(requests) > 2 {
-		return probeEvidenceFailure(domain.DiagnosticCauseSignalReceiptMismatch, "invalid post-output signal receipt count")
-	}
-	validateSignal := func(request ports.ProcessGroupSignalRequestReceipt, reason ports.ProcessGroupSignalRequestReason, number int, name string) error {
-		identity, identityOK := request.PacketIdentity()
-		frameSHA256, frameOK := request.FrameSHA256()
-		if !request.Valid() || request.Reason() != reason || request.Signal().Number() != number || request.Signal().Name() != name ||
-			!identityOK || identity != packet.Identity() || !frameOK || frameSHA256 != frame.SHA256() {
-			return probeEvidenceFailure(domain.DiagnosticCauseSignalReceiptMismatch, "mismatched post-output signal receipt")
-		}
-		return nil
-	}
-	if err := validateSignal(requests[0], ports.ProcessGroupSignalRequestPostOutput, 15, "SIGTERM"); err != nil {
-		return err
-	}
-	if len(requests) == 2 {
-		if err := validateSignal(requests[1], ports.ProcessGroupSignalRequestPostOutputEscalation, 9, "SIGKILL"); err != nil {
-			return err
-		}
-	}
 	return nil
 }
-
 func probeEvidenceFailure(cause domain.RuntimeDiagnosticCause, message string) error {
 	return newProviderOutputFailure(cause, errors.New(message))
 }
@@ -1213,9 +1043,6 @@ func boundProbeProviderRequest(def RuntimeDefinition, packet ports.ProviderPacke
 	}
 	if err != nil {
 		return ports.ProcessRequest{}, err
-	}
-	if lifecycle, ok := def.PostOutputLifecycle(); ok {
-		return ports.NewProviderProcessRequestWithPostOutputLifecycle(def.Executable(), argv, environment, workingDirectory, binding, lifecycle, timeout)
 	}
 	return ports.NewProviderProcessRequest(def.Executable(), argv, environment, workingDirectory, binding, timeout)
 }
@@ -1285,25 +1112,6 @@ func validateCurrentProbeFixtures(base ProbeFixtureLease, roleFixtures []ProbeFi
 	}
 	return fixtures, nil
 }
-func validateCurrentProbeDirectExecutionProofSnapshots(proofs []currentProbeDirectExecutionRoleProof) error {
-	type snapshotIdentity struct {
-		manifest, name, path, policy                         string
-		snapshotDevice, snapshotInode, rootDevice, rootInode uint64
-	}
-	seen := make(map[snapshotIdentity]struct{}, len(proofs))
-	for _, proof := range proofs {
-		identity := snapshotIdentity{
-			manifest: proof.SnapshotManifestSHA256, name: proof.SnapshotName, path: proof.SnapshotPath, policy: proof.SnapshotPolicyIdentity,
-			snapshotDevice: proof.SnapshotDevice, snapshotInode: proof.SnapshotInode, rootDevice: proof.RootDevice, rootInode: proof.RootInode,
-		}
-		if _, exists := seen[identity]; exists {
-			return fmt.Errorf("duplicate direct-execution proof workspace")
-		}
-		seen[identity] = struct{}{}
-	}
-	return nil
-}
-
 func boundedProbeTimeout(timeout time.Duration) time.Duration {
 	if timeout <= 0 || timeout > currentProbeTimeout {
 		return currentProbeTimeout

@@ -13,9 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	filesystemadapter "github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	gittargetadapter "github.com/irootkernel/mulgae/internal/adapters/gittarget"
-	workspaceadapter "github.com/irootkernel/mulgae/internal/adapters/workspace"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -29,7 +27,7 @@ func TestZCodeRegistryRetainsTerminalFailures(t *testing.T) {
 		"account", "keychain", "blocked auth", "blocked auth bound report", "blocked auth empty report",
 		"blocked auth unexpected entry", "blocked auth symlink", "blocked auth hardlink",
 		"account cleanup", "keychain cleanup", "blocked auth cleanup", "model", "residual",
-		"runtime drift", "binding drift", "qualification package drift", "qualification internal and fixture drift", "missing output", "empty output", "missing marker", "wrong marker",
+		"runtime drift", "qualification package drift", "qualification internal and fixture drift", "missing output", "empty output", "missing marker", "wrong marker",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
@@ -197,7 +195,7 @@ done
 						t.Fatal(err)
 					}
 				}
-				materializer, err := workspaceadapter.NewMaterializer(root(f.root), filesystemadapter.NewContentDetector())
+				materializer, err := NewScratchWorkspaceFactory(root(f.root))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -239,33 +237,11 @@ done
 			}
 
 			preparation := zcodeFixtureReceipt(f.root).ZCodeTerminalObservation
-			terminalPolicy, err := RuntimeSafetyPolicyForZCodeTerminal(terminalIdentity, pkg, app, preparation, "", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			proof := currentProbeDirectExecutionTestProof()
-			proof.ProviderInstance, proof.ProfileID, proof.ProfileGeneration = instance, definition.ProfileID(), definition.ProfileGeneration()
-			proof.ProviderVersion, proof.ObservedVersion = definition.Version(), definition.Version()
-			proof.Executable, proof.ExecutableSHA256 = definition.Executable(), definition.ExecutableSHA256()
-			proof.Launcher, proof.LauncherSHA256 = definition.Launcher(), definition.LauncherSHA256()
-			proof.NamespaceGeneration = ns.Generation()
-			proof.ZCodePreparation = &preparation
-			proof.TerminalRuntimeExecutable, proof.TerminalRuntimeExecutableSHA256 = terminalIdentity.Executable(), terminalIdentity.ExecutableSHA256()
-			proof.TerminalRuntimeVersion, proof.TerminalRuntimeGeneration = terminalIdentity.Version(), terminalIdentity.Generation()
-			proof.TerminalRuntimePolicyIdentity = terminalPolicy.Identity()
-			authority, err := newCurrentProbeDirectExecutionAuthorityReceiptForDefinition([]currentProbeDirectExecutionRoleProof{proof}, time.Now().UTC().Add(time.Minute), definition)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if scenario == "binding drift" {
-				mutated := definition
-				mutated.zcodeCompanion.PackageSHA256 = strings.Repeat("f", 64)
-				err = registry.BindProviderQualification(mutated, authority, companion.Version, []domain.Role{domain.RoleLogic})
-				assertZCodeRegistrySecurityFailure(t, err, domain.DiagnosticCauseWorkspaceRevalidationFailed)
-				return
-			}
-			if err := registry.BindProviderQualification(definition, authority, companion.Version, []domain.Role{domain.RoleLogic}); err != nil {
-				t.Fatal(err)
+			if authCase != "account" && authCase != "keychain" {
+				lease := registry.namespaces[instance].(*namespaceLease)
+				if err := lease.bindZCodeTerminalRuntimeIdentity(preparation, terminalIdentity); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if scenario == "runtime drift" {
 				terminal.identity, err = ports.NewTerminalRuntimeIdentity(terminalIdentity.Executable(), terminalIdentity.ExecutableSHA256(), terminalIdentity.Version(), terminalIdentity.Generation()+1)

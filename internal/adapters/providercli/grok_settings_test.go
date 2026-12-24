@@ -29,7 +29,7 @@ func TestGrokSettingsAreBoundToRuntimeAndProbeIdentity(t *testing.T) {
 	if err := configured.validate(); err != nil {
 		t.Fatal(err)
 	}
-	if equivalentFamilyRuntimeProfiles(base, configured) {
+	if base.FamilyQualificationKey() == configured.FamilyQualificationKey() {
 		t.Fatal("configured and provider-default Grok profiles were equivalent")
 	}
 	baseIdentity, err := currentProbeRuntimeDefinitionIdentity(base)

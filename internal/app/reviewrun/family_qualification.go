@@ -98,35 +98,7 @@ func selectFamilyRepresentative(group familyQualificationGroup) int {
 	return 0
 }
 
-func remapCurrentQualificationResult(result CurrentQualificationResult, identity Identity, roles []domain.Role, baseRole domain.Role) (CurrentQualificationResult, error) {
-	if result.familyAuthority != nil {
-		if result.familyDefinition == nil || identity.Instance != result.familyDefinition.Instance() ||
-			identity.NamespaceGeneration != result.familyNamespaceGeneration {
-			return CurrentQualificationResult{}, fmt.Errorf("authority remapping across runtimes is not permitted")
-		}
-	}
-	for _, receipt := range result.Receipts {
-		if receipt.authority != nil && (receipt.Identity.Instance != identity.Instance ||
-			receipt.Identity.NamespaceGeneration != identity.NamespaceGeneration) {
-			return CurrentQualificationResult{}, fmt.Errorf("authority remapping across runtimes is not permitted")
-		}
-	}
-	remapped, err := remapCurrentQualificationResultWithoutAuthority(result, identity, roles, baseRole)
-	if err != nil {
-		return CurrentQualificationResult{}, err
-	}
-	remapped.familyAuthority = result.familyAuthority
-	remapped.familyDefinition = result.familyDefinition
-	remapped.familyNamespaceGeneration = result.familyNamespaceGeneration
-	remapped.familyProvedRoles = append([]domain.Role(nil), result.familyProvedRoles...)
-	return remapped, nil
-}
-
-// remapCurrentQualificationResultWithoutAuthority rewrites readiness receipt
-// identities and supported roles. Authority-bearing receipts are kept only when
-// already bound to the destination instance/namespace; otherwise they are
-// omitted so an adapter-owned derivation can mint destination authority.
-func remapCurrentQualificationResultWithoutAuthority(
+func remapCurrentQualificationResult(
 	result CurrentQualificationResult,
 	identity Identity,
 	roles []domain.Role,
@@ -143,21 +115,6 @@ func remapCurrentQualificationResultWithoutAuthority(
 	observed.Version = result.Version
 	receipts := make([]Receipt, 0, len(result.Receipts))
 	for _, receipt := range result.Receipts {
-		if receipt.authority != nil {
-			if receipt.Identity.Instance != observed.Instance ||
-				receipt.Identity.NamespaceGeneration != observed.NamespaceGeneration ||
-				receipt.authority.identity.Instance != observed.Instance ||
-				receipt.authority.identity.NamespaceGeneration != observed.NamespaceGeneration {
-				continue
-			}
-			proof := *receipt.authority
-			proof.identity = observed
-			remapped := receipt
-			remapped.Identity = observed
-			remapped.authority = &proof
-			receipts = append(receipts, remapped)
-			continue
-		}
 		remapped := receipt
 		remapped.Identity = observed
 		receipts = append(receipts, remapped)

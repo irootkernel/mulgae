@@ -10,9 +10,8 @@ import (
 
 var _ ports.ProviderRuntimeDefinition = RuntimeDefinition{}
 var _ ports.ProviderRuntimeBuilder = RuntimeBuilder{}
-var _ ports.ProviderDirectExecutionAuthority = CurrentProbeDirectExecutionAuthorityReceipt{}
+var _ ports.ProviderOfflineProbe = (*QualificationProbeAdapter)(nil)
 var _ ports.ProviderCurrentProbe = (*QualificationProbeAdapter)(nil)
-var _ ports.ProviderEquivalentRouteAuthorityDeriver = (*QualificationProbeAdapter)(nil)
 var _ ports.ProviderQualificationFixtureFactory = (*QualificationFixtureFactoryAdapter)(nil)
 var _ ports.ProviderQualificationRegistry = (*Registry)(nil)
 var _ ports.ProviderQualificationRegistryFactory = (*QualificationRegistryFactory)(nil)
@@ -109,6 +108,27 @@ func NewQualificationProbeAdapter(probe *CurrentProbe, invocation SafeProbeInvoc
 	return &QualificationProbeAdapter{probe: probe, invocation: invocation}, nil
 }
 
+func (adapter *QualificationProbeAdapter) AdmitProviderOffline(ctx context.Context, request ports.ProviderOfflineProbeRequest) (ports.ProviderOfflineProbeResult, error) {
+	definition, definitionOK := request.Definition.(RuntimeDefinition)
+	namespace := request.Namespace
+	if adapter == nil || adapter.probe == nil || adapter.invocation == nil || !definitionOK || namespace == nil {
+		return ports.ProviderOfflineProbeResult{}, fmt.Errorf("provider qualification probe adapter: invalid offline request boundary")
+	}
+	result, err := adapter.probe.AdmitOffline(ctx, OfflineProbeRequest{
+		Definition: definition,
+		Namespace:  namespace,
+		Invocation: adapter.invocation,
+		Now:        request.Now,
+	})
+	if err != nil {
+		return ports.ProviderOfflineProbeResult{}, err
+	}
+	return ports.ProviderOfflineProbeResult{
+		VersionArgv: append([]string(nil), result.VersionArgv...),
+		Version:     result.Version,
+	}, nil
+}
+
 func (adapter *QualificationProbeAdapter) QualifyProviderCurrent(ctx context.Context, request ports.ProviderCurrentProbeRequest) (ports.ProviderCurrentProbeResult, error) {
 	definition, definitionOK := request.Definition.(RuntimeDefinition)
 	namespace := request.Namespace
@@ -134,35 +154,10 @@ func (adapter *QualificationProbeAdapter) QualifyProviderCurrent(ctx context.Con
 	receipts := make([]ports.ProviderCurrentProbeReceipt, len(result.Receipts))
 	for index, receipt := range result.Receipts {
 		receipts[index] = ports.ProviderCurrentProbeReceipt{Kind: receipt.Kind, EvidenceID: receipt.EvidenceID, ExpiresAt: receipt.ExpiresAt}
-		if receipt.DirectExecutionAuthority != nil {
-			// Store the value concrete type so adapter derivation can assert
-			// CurrentProbeDirectExecutionAuthorityReceipt without pointer mismatch.
-			authority := *receipt.DirectExecutionAuthority
-			receipts[index].DirectExecutionAuthority = authority
-		}
 	}
 	return ports.ProviderCurrentProbeResult{
 		VersionArgv: append([]string(nil), result.VersionArgv...), Version: result.Version, Receipts: receipts,
 	}, nil
-}
-
-func (adapter *QualificationProbeAdapter) DeriveEquivalentRouteDirectExecutionAuthority(
-	source ports.ProviderDirectExecutionAuthority,
-	sourceDefinition ports.ProviderRuntimeDefinition,
-	destinationDefinition ports.ProviderRuntimeDefinition,
-	observedVersion string,
-	sourceNamespaceGeneration string,
-	destinationNamespaceGeneration string,
-	sourceProvedRoles []domain.Role,
-	destinationRoles []domain.Role,
-) (ports.ProviderDirectExecutionAuthority, error) {
-	if adapter == nil {
-		return nil, fmt.Errorf("provider qualification probe adapter: unavailable")
-	}
-	return DeriveEquivalentRouteDirectExecutionAuthority(
-		source, sourceDefinition, destinationDefinition, observedVersion,
-		sourceNamespaceGeneration, destinationNamespaceGeneration, sourceProvedRoles, destinationRoles,
-	)
 }
 
 // QualificationFixtureFactoryAdapter narrows adapter fixture leases to the

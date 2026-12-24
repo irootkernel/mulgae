@@ -295,7 +295,6 @@ type namespaceLease struct {
 	managedParent                 ports.AnchoredRoot
 	zcodePrepared                 ZCodeTerminalObservation
 	zcodeTerminal                 ports.TerminalRuntimeIdentity
-	zcodeQualified                bool
 	instance                      string
 	generation                    string
 	root                          string
@@ -628,6 +627,36 @@ func (lease *namespaceLease) bindGrokTerminalRuntimeIdentity(identity ports.Term
 		lease.grokTerminalIdentity.Version() != identity.Version() {
 		return fmt.Errorf("provider namespace: terminal runtime identity drift")
 	}
+	return nil
+}
+
+func (lease *namespaceLease) bindZCodePreparedObservation(prepared ZCodeTerminalObservation) error {
+	if lease == nil || !prepared.valid() {
+		return fmt.Errorf("provider namespace: invalid ZCode preparation observation")
+	}
+	lease.policyMu.Lock()
+	defer lease.policyMu.Unlock()
+	if lease.zcodePrepared.valid() && lease.zcodePrepared != prepared {
+		return fmt.Errorf("provider namespace: ZCode preparation identity drift")
+	}
+	lease.zcodePrepared = prepared
+	return nil
+}
+
+func (lease *namespaceLease) bindZCodeTerminalRuntimeIdentity(prepared ZCodeTerminalObservation, identity ports.TerminalRuntimeIdentity) error {
+	if lease == nil || !prepared.valid() || !identity.Valid() {
+		return fmt.Errorf("provider namespace: invalid ZCode terminal runtime identity")
+	}
+	lease.policyMu.Lock()
+	defer lease.policyMu.Unlock()
+	if lease.zcodePrepared.valid() && lease.zcodePrepared != prepared {
+		return fmt.Errorf("provider namespace: ZCode preparation identity drift")
+	}
+	if lease.zcodeTerminal.Valid() && lease.zcodeTerminal != identity {
+		return fmt.Errorf("provider namespace: ZCode terminal runtime identity drift")
+	}
+	lease.zcodePrepared = prepared
+	lease.zcodeTerminal = identity
 	return nil
 }
 

@@ -8,11 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -215,129 +212,18 @@ func (g *currentProbeGuard) Close() error                    { g.fixture.closes+
 type currentProbeRunner struct {
 	observations []ports.ProcessObservation
 	requests     []ports.ProcessRequest
-	// protocol, when set, is driven by Converse so protocol-channel tests
-	// exercise the real session driver against a scripted exchange.
-	protocol ports.ProviderSessionExchange
-}
-
-type trackingContentLease struct {
-	identity ports.ContentIdentity
-	body     []byte
-	closes   int
-	closeErr error
-}
-
-func newTrackingContentLease(t *testing.T, body []byte) *trackingContentLease {
-	t.Helper()
-	digest := sha256.Sum256(body)
-	identity, err := ports.NewContentIdentity("sha256:"+hex.EncodeToString(digest[:]), int64(len(body)), "application/octet-stream")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &trackingContentLease{identity: identity, body: append([]byte(nil), body...)}
-}
-
-func (lease *trackingContentLease) Identity() ports.ContentIdentity { return lease.identity }
-func (lease *trackingContentLease) Open(context.Context) (io.ReadCloser, error) {
-	return io.NopCloser(bytes.NewReader(lease.body)), nil
-}
-func (lease *trackingContentLease) Close() error {
-	lease.closes++
-	return lease.closeErr
-}
-
-func observationWithTrackingLease(t *testing.T, observation ports.ProcessObservation) (ports.ProcessObservation, *trackingContentLease) {
-	t.Helper()
-	lease := newTrackingContentLease(t, observation.Stdout())
-	bound, err := ports.NewProcessObservationWithStdoutArtifact(observation, lease, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return bound, lease
 }
 
 func (r *currentProbeRunner) Run(_ context.Context, request ports.ProcessRequest) (ports.ProcessObservation, error) {
 	r.requests = append(r.requests, request)
-	file, _, ok := request.BoundLaunchDirectory()
-	if !ok {
+	file, _, ok := request.LaunchDirectory()
+	if !ok || file == nil {
 		return ports.ProcessObservation{}, fmt.Errorf("unbound")
 	}
 	_ = file.Close()
 	result := r.observations[0]
 	r.observations = r.observations[1:]
 	return result, nil
-}
-
-func (r *currentProbeRunner) Converse(ctx context.Context, request ports.ProcessRequest, driver ports.ProviderSessionDriver) (ports.ProcessObservation, error) {
-	observation, err := r.Run(ctx, request)
-	if err != nil || r.protocol == nil {
-		return observation, err
-	}
-	if driveErr := driver.Drive(ctx, r.protocol); driveErr != nil {
-		return observation, driveErr
-	}
-	return observation, nil
-}
-
-// scriptedProtocolExchange serves recorded server lines and records every
-// client line for one ZCode Protocol conversation.
-type scriptedProtocolExchange struct {
-	lines  chan []byte
-	sentMu sync.Mutex
-	sent   [][]byte
-}
-
-func newScriptedProtocolExchange(serverLines ...string) *scriptedProtocolExchange {
-	exchange := &scriptedProtocolExchange{lines: make(chan []byte, len(serverLines))}
-	for _, line := range serverLines {
-		exchange.lines <- []byte(line)
-	}
-	close(exchange.lines)
-	return exchange
-}
-
-func (exchange *scriptedProtocolExchange) ReceiveLine(ctx context.Context) ([]byte, error) {
-	select {
-	case line, ok := <-exchange.lines:
-		if !ok {
-			return nil, io.EOF
-		}
-		return line, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-func (exchange *scriptedProtocolExchange) SendLine(_ context.Context, line []byte) error {
-	exchange.sentMu.Lock()
-	defer exchange.sentMu.Unlock()
-	exchange.sent = append(exchange.sent, append([]byte(nil), line...))
-	return nil
-}
-
-func (exchange *scriptedProtocolExchange) CloseInput(context.Context) error {
-	return nil
-}
-
-// sentLines returns a caller-owned copy of every recorded client line.
-func (exchange *scriptedProtocolExchange) sentLines(t *testing.T) [][]byte {
-	t.Helper()
-	exchange.sentMu.Lock()
-	defer exchange.sentMu.Unlock()
-	return append([][]byte(nil), exchange.sent...)
-}
-
-// zcodeProtocolScript builds one complete happy-path server script whose
-// assistant message carries the given proof text.
-func zcodeProtocolScript(proof string) *scriptedProtocolExchange {
-	return newScriptedProtocolExchange(
-		`{"id":"server-1","method":"session/requestRuntimePreferences","params":{"sessionId":"sess_script","scope":"runtime-materialization"}}`,
-		`{"id":"mulgae-create","result":{"session":{"sessionId":"sess_script"}}}`,
-		`{"id":"mulgae-send","result":{"accepted":true,"sessionId":"sess_script","stateRevision":1}}`,
-		`{"method":"computer-use/operation-event","params":{"kind":"turn-completed","turnId":"turn_script"}}`,
-		`{"id":"mulgae-messages","result":{"messages":[{"info":{"role":"assistant"},"parts":[{"type":"text","text":`+strconv.Quote(proof)+`}]},{"info":{"role":"user"},"parts":[{"type":"text","text":"prompt"}]}]}}`,
-		`{"id":"mulgae-close","result":{"closed":true}}`,
-	)
 }
 
 func TestCapabilityResponseClassifiesNativeFailureWithoutWeakeningProof(t *testing.T) {
@@ -395,33 +281,6 @@ func currentProbeCapabilityObservation(t *testing.T, fixture *currentProbeFixtur
 	return currentProbeCapabilityObservationWithStderr(t, fixture, output, nil)
 }
 
-func currentProbeCapabilityProtocolObservation(t *testing.T, fixture *currentProbeFixture, output []byte) ports.ProcessObservation {
-	t.Helper()
-	packet, err := ports.NewProviderPacketFromBytes(fixture.Packet())
-	if err != nil {
-		t.Fatal(err)
-	}
-	transport, err := ports.NewProviderPacketTransportReceipt(
-		ports.ProviderPacketChannelProtocol, packet.Identity(), "", "",
-		ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdin, err := ports.NewStdinWriteReceipt(0, 0, testStdinDigest(nil), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation, err := ports.NewStartedProviderProcessObservation(
-		output, nil, ports.ProcessTerminationExited, stdin, transport, currentProbeExitedLifecycle(t),
-		time.Unix(0, 0).UTC(), time.Unix(1, 0).UTC(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return observation
-}
-
 func currentProbeCapabilityObservationWithStderr(t *testing.T, fixture *currentProbeFixture, output, stderr []byte) ports.ProcessObservation {
 	t.Helper()
 	packet, err := ports.NewProviderPacketFromBytes(fixture.Packet())
@@ -457,7 +316,7 @@ type erroringCurrentProbeRunner struct {
 }
 
 func (r *erroringCurrentProbeRunner) Run(_ context.Context, request ports.ProcessRequest) (ports.ProcessObservation, error) {
-	if file, _, ok := request.BoundLaunchDirectory(); ok {
+	if file, _, ok := request.LaunchDirectory(); ok && file != nil {
 		_ = file.Close()
 	}
 	return r.observation, r.err
@@ -551,38 +410,6 @@ func TestCurrentProbeEnvironmentReceiptEvidenceBindsNamespaceGeneration(t *testi
 	if first == second || first == third || second == third {
 		t.Fatal("environment receipt evidence did not bind namespace generation and effective values")
 	}
-}
-
-func currentProbeAuthorityForDefinition(t *testing.T) (RuntimeDefinition, CurrentProbeDirectExecutionAuthorityReceipt) {
-	t.Helper()
-	definition := currentProbeDefinitionWithExecutionIdentity(testProfile(t, FamilyZcode, "zcode_current", "", ""))
-	definition.executableSHA256 = "sha256:" + repeatHex('a')
-	definition.launcherSHA256 = definition.executableSHA256
-	definition.zcodeCompanion = ports.ZCodeCompanionObservation{
-		Executable: definition.Executable(), ExecutableSHA256: definition.ExecutableSHA256(), PackageSHA256: repeatHex('b'),
-		Version: "0.2.0", AppVersion: definition.ApplicationVersion(), AppBundle: "/Applications/ZCode.app", MinimumAppVersion: "3.18.2",
-	}
-	proof := currentProbeDirectExecutionTestProof()
-	proof.Family = definition.Family()
-	proof.ProviderInstance = definition.Instance()
-	proof.ProviderVersion = definition.Version()
-	proof.ObservedVersion = "1.2.3"
-	proof.Executable = definition.Executable()
-	proof.ExecutableSHA256 = definition.ExecutableSHA256()
-	proof.Launcher = definition.Launcher()
-	proof.LauncherSHA256 = definition.LauncherSHA256()
-	proof.ZCodeProviderConfig = definition.ZCodeProviderConfig()
-	proof.ZCodeProviderConfigSHA256 = definition.ZCodeProviderConfigSHA256()
-	proof.ApplicationVersion = definition.ApplicationVersion()
-	proof.ApplicationMetadata = definition.ApplicationMetadata()
-	proof.ApplicationMetadataSHA256 = definition.ApplicationMetadataSHA256()
-	proof.ProfileID = definition.ProfileID()
-	proof.ProfileGeneration = definition.ProfileGeneration()
-	receipt, err := newCurrentProbeDirectExecutionAuthorityReceiptForDefinition([]currentProbeDirectExecutionRoleProof{proof}, time.Now().UTC().Add(time.Minute), definition)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return definition, receipt
 }
 
 func TestPlainSemverAcceptsExactGrokCLIIdentity(t *testing.T) {
@@ -716,7 +543,7 @@ func TestQualificationInterruptionOutranksConcurrentExchangeFailure(t *testing.T
 		{name: "timed out", termination: ports.ProcessTerminationTimedOut, cause: domain.DiagnosticCauseTimedOut},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := qualificationInterruptionFailure(protocolInterruptedObservation(t, test.termination), ports.ErrProviderSessionExchangeClosed)
+			err := qualificationInterruptionFailure(protocolInterruptedObservation(t, test.termination), errors.New("concurrent driver error"))
 			if test.want != nil && !errors.Is(err, test.want) {
 				t.Fatalf("interruption error = %v, want %v", err, test.want)
 			}
@@ -973,4 +800,115 @@ func TestQualificationTimeoutRequiresVerifiedProcessTermination(t *testing.T) {
 			requireProviderDiagnosticCause(t, err, domain.DiagnosticCauseTimedOut)
 		})
 	}
+}
+
+func TestCurrentProbeAdmitOfflineNeutralLaunchTimeoutAndProse(t *testing.T) {
+	def := testProfile(t, FamilyGrok, "grok_current", "", "")
+	def.workingDirectory = "/private/tmp"
+	def.timeout = time.Minute
+	ns := currentProbeNamespace{
+		instance:    "grok_current",
+		environment: currentProbeEnvironment(t),
+	}
+
+	t.Run("neutral launch succeeds", func(t *testing.T) {
+		runner := &currentProbeRunner{
+			observations: []ports.ProcessObservation{
+				testProcessObservation(t, []byte("grok 2.0.25 (abcdef123456)\n"), nil, ports.ProcessTerminationExited, 0),
+			},
+		}
+		probe, err := NewCurrentProbe(runner, &currentProbeVerifier{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := probe.AdmitOffline(t.Context(), OfflineProbeRequest{
+			Definition: def,
+			Namespace:  ns,
+			Invocation: NativeProbeInvocation{},
+			Now:        time.Now().UTC(),
+		})
+		if err != nil || res.Version != "2.0.25" {
+			t.Fatalf("AdmitOffline = %+v, %v", res, err)
+		}
+		if len(runner.requests) != 1 || runner.requests[0].Timeout() != offlineVersionProbeTimeout {
+			t.Fatalf("offline request timeout = %v, want %v", runner.requests, offlineVersionProbeTimeout)
+		}
+	})
+
+	t.Run("verified plain process timeout without lifecycle receipt yields provider_timeout block", func(t *testing.T) {
+		stdin, err := ports.NewStdinWriteReceipt(0, 0, testStdinDigest(nil), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plainTimedOutObs, err := ports.NewProcessObservation(
+			nil, nil, nil, ports.ProcessTerminationTimedOut, stdin,
+			time.Unix(0, 0).UTC(), time.Unix(15, 0).UTC(),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner := &currentProbeRunner{
+			observations: []ports.ProcessObservation{plainTimedOutObs},
+		}
+		probe, err := NewCurrentProbe(runner, &currentProbeVerifier{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = probe.AdmitOffline(t.Context(), OfflineProbeRequest{
+			Definition: def,
+			Namespace:  ns,
+			Invocation: NativeProbeInvocation{},
+			Now:        time.Now().UTC(),
+		})
+		var rejection *ports.ProviderQualificationRejection
+		if !errors.As(err, &rejection) || rejection.Class != domain.FailureTimeout || rejection.Reason != "provider_timeout" {
+			t.Fatalf("AdmitOffline timed out = %#v (%v), want provider_timeout block", rejection, err)
+		}
+		requireProviderDiagnosticCause(t, err, domain.DiagnosticCauseTimedOut)
+	})
+
+	t.Run("exit-1 timeout prose never synthesizes provider_timeout block", func(t *testing.T) {
+		runner := &currentProbeRunner{
+			observations: []ports.ProcessObservation{
+				testProcessObservation(t, nil, []byte("timeout waiting for response\n"), ports.ProcessTerminationExited, 1),
+			},
+		}
+		probe, err := NewCurrentProbe(runner, &currentProbeVerifier{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = probe.AdmitOffline(t.Context(), OfflineProbeRequest{
+			Definition: def,
+			Namespace:  ns,
+			Invocation: NativeProbeInvocation{},
+			Now:        time.Now().UTC(),
+		})
+		var rejection *ports.ProviderQualificationRejection
+		if errors.As(err, &rejection) && rejection.Reason == "provider_timeout" {
+			t.Fatalf("exit-1 timeout prose forged provider_timeout block: %#v", rejection)
+		}
+	})
+
+	t.Run("exit-1 Grok login sentinel preserves ErrProviderLoginRequired", func(t *testing.T) {
+		runner := &currentProbeRunner{
+			observations: []ports.ProcessObservation{
+				testProcessObservation(t, nil, []byte("auth.login_required\n"), ports.ProcessTerminationExited, 1),
+			},
+		}
+		probe, err := NewCurrentProbe(runner, &currentProbeVerifier{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = probe.AdmitOffline(t.Context(), OfflineProbeRequest{
+			Definition: def,
+			Namespace:  ns,
+			Invocation: NativeProbeInvocation{},
+			Now:        time.Now().UTC(),
+		})
+		var rejection *ports.ProviderQualificationRejection
+		if !errors.Is(err, ports.ErrProviderLoginRequired) || !errors.As(err, &rejection) || rejection.Reason != "login_required" {
+			t.Fatalf("AdmitOffline login sentinel = %#v (%v)", rejection, err)
+		}
+		requireProviderDiagnosticCause(t, err, domain.DiagnosticCauseLoginRequired)
+	})
 }

@@ -207,8 +207,8 @@ func TestLiveExecutionGuidePlanAndClosedGrokPermissions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !configuredBoundary.PaneTTY() || configuredBoundary.OwnedPTY() || configuredBoundary.BashGate() != wantBash {
-				t.Fatalf("scope %s review boundary PaneTTY=%t OwnedPTY=%t BashGate=%t, want true/false/%t", scope, configuredBoundary.PaneTTY(), configuredBoundary.OwnedPTY(), configuredBoundary.BashGate(), wantBash)
+			if !configuredBoundary.PaneTTY() || configuredBoundary.BashGate() != wantBash {
+				t.Fatalf("scope %s review boundary PaneTTY=%t BashGate=%t, want true/%t", scope, configuredBoundary.PaneTTY(), configuredBoundary.BashGate(), wantBash)
 			}
 			extractionInv := inv
 			extractionInv.Purpose = terminalPurposeExtraction
@@ -216,8 +216,8 @@ func TestLiveExecutionGuidePlanAndClosedGrokPermissions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !extractionBoundary.PaneTTY() || extractionBoundary.OwnedPTY() || extractionBoundary.BashGate() {
-				t.Fatalf("scope %s extraction boundary PaneTTY=%t OwnedPTY=%t BashGate=%t, want true/false/false", scope, extractionBoundary.PaneTTY(), extractionBoundary.OwnedPTY(), extractionBoundary.BashGate())
+			if !extractionBoundary.PaneTTY() || extractionBoundary.BashGate() {
+				t.Fatalf("scope %s extraction boundary PaneTTY=%t BashGate=%t, want true/false", scope, extractionBoundary.PaneTTY(), extractionBoundary.BashGate())
 			}
 			catalog := builtin.NewCatalog()
 			templates, err := reviewrun.LoadDefaultTemplateSet(ctx, catalog)

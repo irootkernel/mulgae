@@ -6,14 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"slices"
-	"strings"
-	"time"
-
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/strictjson"
+	"slices"
+	"strings"
+	"time"
 )
 
 const (
@@ -41,35 +41,23 @@ const (
 
 func (state ReviewLockState) Valid() bool {
 	switch state {
-	case ReviewLockStateQueued,
-		ReviewLockStateGranted,
-		ReviewLockStateReleased,
-		ReviewLockStateCancelled,
-		ReviewLockStateQueueExpired,
-		ReviewLockStateHoldExpired:
+	case ReviewLockStateQueued, ReviewLockStateGranted, ReviewLockStateReleased, ReviewLockStateCancelled, ReviewLockStateQueueExpired, ReviewLockStateHoldExpired:
 		return true
 	default:
 		return false
 	}
 }
-
 func (state ReviewLockState) IsTerminal() bool {
 	switch state {
-	case ReviewLockStateReleased,
-		ReviewLockStateCancelled,
-		ReviewLockStateQueueExpired,
-		ReviewLockStateHoldExpired:
+	case ReviewLockStateReleased, ReviewLockStateCancelled, ReviewLockStateQueueExpired, ReviewLockStateHoldExpired:
 		return true
 	default:
 		return false
 	}
 }
-
 func (state ReviewLockState) WasGranted() bool {
 	switch state {
-	case ReviewLockStateGranted,
-		ReviewLockStateReleased,
-		ReviewLockStateHoldExpired:
+	case ReviewLockStateGranted, ReviewLockStateReleased, ReviewLockStateHoldExpired:
 		return true
 	default:
 		return false
@@ -91,14 +79,7 @@ const (
 
 func (op ReviewLockOperation) Valid() bool {
 	switch op {
-	case ReviewLockOperationHello,
-		ReviewLockOperationInspectResource,
-		ReviewLockOperationAcquire,
-		ReviewLockOperationWait,
-		ReviewLockOperationRenew,
-		ReviewLockOperationRelease,
-		ReviewLockOperationCancel,
-		ReviewLockOperationList:
+	case ReviewLockOperationHello, ReviewLockOperationInspectResource, ReviewLockOperationAcquire, ReviewLockOperationWait, ReviewLockOperationRenew, ReviewLockOperationRelease, ReviewLockOperationCancel, ReviewLockOperationList:
 		return true
 	default:
 		return false
@@ -118,25 +99,14 @@ const (
 
 func (op ReviewLockReceiptOperation) Valid() bool {
 	switch op {
-	case ReviewLockReceiptOperationAcquire,
-		ReviewLockReceiptOperationClaim,
-		ReviewLockReceiptOperationRenew,
-		ReviewLockReceiptOperationRelease,
-		ReviewLockReceiptOperationCancel,
-		ReviewLockReceiptOperationExpire:
+	case ReviewLockReceiptOperationAcquire, ReviewLockReceiptOperationClaim, ReviewLockReceiptOperationRenew, ReviewLockReceiptOperationRelease, ReviewLockReceiptOperationCancel, ReviewLockReceiptOperationExpire:
 		return true
 	default:
 		return false
 	}
 }
-
-// ValidHaepariIdentifier matches Haepari's frozen identifier grammar:
-// ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$.
 func ValidHaepariIdentifier(value string) bool {
-	if len(value) == 0 || len(value) > 128 {
-		return false
-	}
-	if !isASCIIAlphaNum(value[0]) {
+	if len(value) == 0 || len(value) > 128 || !isASCIIAlphaNum(value[0]) {
 		return false
 	}
 	for i := 1; i < len(value); i++ {
@@ -147,11 +117,9 @@ func ValidHaepariIdentifier(value string) bool {
 	}
 	return true
 }
-
 func isASCIIAlphaNum(ch byte) bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
 }
-
 func ValidHaepariDigest(value string) bool {
 	if len(value) != 64 {
 		return false
@@ -164,13 +132,9 @@ func ValidHaepariDigest(value string) bool {
 	}
 	return true
 }
-
 func ValidMulgaeSHA256Digest(value string) bool {
 	return strings.HasPrefix(value, "sha256:") && ValidHaepariDigest(strings.TrimPrefix(value, "sha256:"))
 }
-
-// ValidHaepariHolder matches Haepari AcquireLock's native holder check:
-// strings.TrimSpace(holder) != "" && len(holder) <= 512.
 func ValidHaepariHolder(value string) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= HaepariMaxHolderBytes
 }
@@ -200,28 +164,17 @@ func (inst ReviewLockInstallation) Validate() error {
 	}
 	return nil
 }
-
-// SupportsAttributionV1 reports whether the installation advertises optional
-// Haepari v0.1.2+ owned lock attribution (attribution/v1).
 func (inst ReviewLockInstallation) SupportsAttributionV1() bool {
 	return slices.Contains(inst.Capabilities, HaepariCapabilityAttributionV1)
 }
 
 type ReviewLockResource struct {
-	InstallationID       string
-	ResourceID           string
-	Kind                 string
-	ConfigurationDigest  string
-	ConfigRevision       int64
-	AvailabilityRevision int64
-	Availability         string
-	Reason               string
-	Capacity             int
-	Occupancy            int
-	AdvisoryGrants       int
-	AdvisoryQueued       int
-	LeaseGeneration      int64
-	IdleSince            *time.Time
+	InstallationID, ResourceID, Kind, ConfigurationDigest string
+	ConfigRevision, AvailabilityRevision                  int64
+	Availability, Reason                                  string
+	Capacity, Occupancy, AdvisoryGrants, AdvisoryQueued   int
+	LeaseGeneration                                       int64
+	IdleSince                                             *time.Time
 }
 
 func (res ReviewLockResource) Validate(expectedInstallationID string) error {
@@ -259,13 +212,10 @@ func (res ReviewLockResource) Validate(expectedInstallationID string) error {
 }
 
 type ReviewLockRequestPayload struct {
-	LockID              string
-	RequestKey          string
-	Holder              string
-	QueueSeconds        *int64
-	CanonicalJSON       []byte
-	PayloadSHA256       string
-	NativePayloadDigest string
+	LockID, RequestKey, Holder         string
+	QueueSeconds                       *int64
+	CanonicalJSON                      []byte
+	PayloadSHA256, NativePayloadDigest string
 }
 
 func NewReviewLockRequestPayload(sessionID domain.SessionID, runID domain.RunID, queueSeconds *int64) (ReviewLockRequestPayload, error) {
@@ -285,33 +235,19 @@ func NewReviewLockRequestPayload(sessionID domain.SessionID, runID domain.RunID,
 		v := *queueSeconds
 		queueCopy = &v
 	}
-	wire := artifactwire.HaepariLockPayloadWire{
-		LockID:       HaepariReviewResourceID,
-		RequestKey:   requestKey,
-		Holder:       holder,
-		QueueSeconds: queueCopy,
-	}
+	wire := artifactwire.HaepariLockPayloadWire{LockID: HaepariReviewResourceID, RequestKey: requestKey, Holder: holder, QueueSeconds: queueCopy}
 	canonical, err := json.Marshal(wire)
 	if err != nil {
 		return ReviewLockRequestPayload{}, fmt.Errorf("review lock payload: marshal canonical JSON: %w", err)
 	}
 	sum := sha256.Sum256(canonical)
 	nativeHex := hex.EncodeToString(sum[:])
-	payload := ReviewLockRequestPayload{
-		LockID:              HaepariReviewResourceID,
-		RequestKey:          requestKey,
-		Holder:              holder,
-		QueueSeconds:        queueCopy,
-		CanonicalJSON:       canonical,
-		PayloadSHA256:       "sha256:" + nativeHex,
-		NativePayloadDigest: nativeHex,
-	}
+	payload := ReviewLockRequestPayload{LockID: HaepariReviewResourceID, RequestKey: requestKey, Holder: holder, QueueSeconds: queueCopy, CanonicalJSON: canonical, PayloadSHA256: "sha256:" + nativeHex, NativePayloadDigest: nativeHex}
 	if err := payload.ValidateForIdentity(sessionID, runID); err != nil {
 		return ReviewLockRequestPayload{}, err
 	}
 	return payload, nil
 }
-
 func (payload ReviewLockRequestPayload) ValidateForIdentity(sessionID domain.SessionID, runID domain.RunID) error {
 	if !validSessionID(sessionID) || !validRunID(runID) {
 		return fmt.Errorf("review lock payload: invalid session or run identity")
@@ -330,12 +266,7 @@ func (payload ReviewLockRequestPayload) ValidateForIdentity(sessionID domain.Ses
 	if payload.QueueSeconds != nil && (*payload.QueueSeconds < 1 || *payload.QueueSeconds > HaepariMaxQueueSeconds) {
 		return fmt.Errorf("review lock payload: invalid queue_seconds %d", *payload.QueueSeconds)
 	}
-	expectedWire := artifactwire.HaepariLockPayloadWire{
-		LockID:       payload.LockID,
-		RequestKey:   payload.RequestKey,
-		Holder:       payload.Holder,
-		QueueSeconds: payload.QueueSeconds,
-	}
+	expectedWire := artifactwire.HaepariLockPayloadWire{LockID: payload.LockID, RequestKey: payload.RequestKey, Holder: payload.Holder, QueueSeconds: payload.QueueSeconds}
 	expectedBytes, err := json.Marshal(expectedWire)
 	if err != nil {
 		return fmt.Errorf("review lock payload: marshal verification JSON: %w", err)
@@ -355,13 +286,12 @@ func (payload ReviewLockRequestPayload) ValidateForIdentity(sessionID domain.Ses
 }
 
 type ReviewLockReceipt struct {
-	Operation  ReviewLockReceiptOperation
-	RequestID  string
-	GrantID    string
-	State      ReviewLockState
-	RecordedAt time.Time
-	Force      bool
-	Reason     string
+	Operation          ReviewLockReceiptOperation
+	RequestID, GrantID string
+	State              ReviewLockState
+	RecordedAt         time.Time
+	Force              bool
+	Reason             string
 }
 
 func (receipt ReviewLockReceipt) Validate() error {
@@ -390,7 +320,6 @@ func (receipt ReviewLockReceipt) Validate() error {
 	} else if receipt.GrantID != "" {
 		return fmt.Errorf("review lock receipt: state %q must not carry grant_id %q", receipt.State, receipt.GrantID)
 	}
-
 	switch receipt.Operation {
 	case ReviewLockReceiptOperationAcquire, ReviewLockReceiptOperationClaim, ReviewLockReceiptOperationRenew:
 		if receipt.State != ReviewLockStateQueued && receipt.State != ReviewLockStateGranted {
@@ -409,26 +338,18 @@ func (receipt ReviewLockReceipt) Validate() error {
 }
 
 type ReviewLockRequest struct {
-	InstallationID   string
-	LockID           string
-	RequestID        string
-	RequestKey       string
-	Holder           string
-	State            ReviewLockState
-	Sequence         int64
-	GrantID          string
-	Generation       int64
-	Slot             int
-	QueuedAt         time.Time
-	QueueDeadline    *time.Time
-	GrantedAt        *time.Time
-	LivenessDeadline *time.Time
-	MaxHoldDeadline  *time.Time
-	LivenessSeconds  int64
-	MaxHoldSeconds   int64
-	EndedAt          *time.Time
-	Reason           string
-	Forced           bool
+	InstallationID, LockID, RequestID, RequestKey, Holder       string
+	State                                                       ReviewLockState
+	Sequence                                                    int64
+	GrantID                                                     string
+	Generation                                                  int64
+	Slot                                                        int
+	QueuedAt                                                    time.Time
+	QueueDeadline, GrantedAt, LivenessDeadline, MaxHoldDeadline *time.Time
+	LivenessSeconds, MaxHoldSeconds                             int64
+	EndedAt                                                     *time.Time
+	Reason                                                      string
+	Forced                                                      bool
 }
 
 func (req ReviewLockRequest) Validate() error {
@@ -462,7 +383,6 @@ func (req ReviewLockRequest) Validate() error {
 	if req.QueueDeadline != nil && req.QueueDeadline.IsZero() {
 		return fmt.Errorf("review lock request: zero queue_deadline")
 	}
-
 	switch req.State {
 	case ReviewLockStateQueued:
 		if req.Slot != -1 {
@@ -501,7 +421,6 @@ func (req ReviewLockRequest) Validate() error {
 	}
 	return nil
 }
-
 func (req ReviewLockRequest) validateGrantMetadata() error {
 	if req.Slot != 0 {
 		return fmt.Errorf("review lock request: state %q requires slot 0, got %d", req.State, req.Slot)
@@ -532,11 +451,6 @@ type ReviewLockReply struct {
 	Current ReviewLockRequest
 }
 
-// Validate checks each component and the native transition relationship between
-// Receipt and Current. On AcquireLock replay, Receipt is the stored original
-// acquire_receipt while Current is the live or terminal request; on terminal
-// Release/Cancel/Wait replay, Receipt is the stored end_receipt whose operation
-// records whichever terminal transition ended the request.
 func (reply ReviewLockReply) Validate(envelopeOp ReviewLockOperation) error {
 	if err := reply.Receipt.Validate(); err != nil {
 		return err
@@ -547,7 +461,6 @@ func (reply ReviewLockReply) Validate(envelopeOp ReviewLockOperation) error {
 	if reply.Receipt.RequestID != reply.Current.RequestID {
 		return fmt.Errorf("review lock reply: receipt request_id %q does not match current %q", reply.Receipt.RequestID, reply.Current.RequestID)
 	}
-
 	switch envelopeOp {
 	case "":
 	case ReviewLockOperationAcquire:
@@ -556,10 +469,7 @@ func (reply ReviewLockReply) Validate(envelopeOp ReviewLockOperation) error {
 		}
 	case ReviewLockOperationWait:
 		switch reply.Receipt.Operation {
-		case ReviewLockReceiptOperationClaim,
-			ReviewLockReceiptOperationRelease,
-			ReviewLockReceiptOperationCancel,
-			ReviewLockReceiptOperationExpire:
+		case ReviewLockReceiptOperationClaim, ReviewLockReceiptOperationRelease, ReviewLockReceiptOperationCancel, ReviewLockReceiptOperationExpire:
 		default:
 			return fmt.Errorf("review lock reply: lock.wait incompatible with receipt operation %q", reply.Receipt.Operation)
 		}
@@ -569,16 +479,13 @@ func (reply ReviewLockReply) Validate(envelopeOp ReviewLockOperation) error {
 		}
 	case ReviewLockOperationRelease, ReviewLockOperationCancel:
 		switch reply.Receipt.Operation {
-		case ReviewLockReceiptOperationRelease,
-			ReviewLockReceiptOperationCancel,
-			ReviewLockReceiptOperationExpire:
+		case ReviewLockReceiptOperationRelease, ReviewLockReceiptOperationCancel, ReviewLockReceiptOperationExpire:
 		default:
 			return fmt.Errorf("review lock reply: %s incompatible with receipt operation %q", envelopeOp, reply.Receipt.Operation)
 		}
 	default:
 		return fmt.Errorf("review lock reply: unsupported envelope operation %q", envelopeOp)
 	}
-
 	if reply.Receipt.Operation == ReviewLockReceiptOperationAcquire {
 		if reply.Receipt.State == ReviewLockStateGranted {
 			if !reply.Current.State.WasGranted() {
@@ -590,7 +497,6 @@ func (reply ReviewLockReply) Validate(envelopeOp ReviewLockOperation) error {
 		}
 		return nil
 	}
-
 	if reply.Receipt.State != reply.Current.State {
 		return fmt.Errorf("review lock reply: receipt state %q does not match current %q for operation %q", reply.Receipt.State, reply.Current.State, reply.Receipt.Operation)
 	}
@@ -636,21 +542,13 @@ func (list ReviewLockList) Validate(expectedInstallationID string) error {
 }
 
 type ReviewLockGrantReference struct {
-	SessionID        domain.SessionID
-	RunID            domain.RunID
-	InstallationID   string
-	ResourceID       string
-	RequestKey       string
-	Holder           string
-	RequestID        string
-	GrantID          string
-	Generation       int64
-	Slot             int
-	GrantedAt        time.Time
-	LivenessDeadline time.Time
-	MaxHoldDeadline  time.Time
-	LivenessSeconds  int64
-	MaxHoldSeconds   int64
+	SessionID                                                          domain.SessionID
+	RunID                                                              domain.RunID
+	InstallationID, ResourceID, RequestKey, Holder, RequestID, GrantID string
+	Generation                                                         int64
+	Slot                                                               int
+	GrantedAt, LivenessDeadline, MaxHoldDeadline                       time.Time
+	LivenessSeconds, MaxHoldSeconds                                    int64
 }
 
 func (ref ReviewLockGrantReference) Validate() error {
@@ -684,13 +582,9 @@ func (ref ReviewLockGrantReference) Validate() error {
 	return nil
 }
 
-// ReviewBorrowedGrantReference is the closed four-field inherited grant
-// reference carried by HAEPARI_LOCK_GRANT and X-Haepari-Lock-Grant.
 type ReviewBorrowedGrantReference struct {
-	InstallationID string
-	LockID         string
-	GrantID        string
-	Generation     int64
+	InstallationID, LockID, GrantID string
+	Generation                      int64
 }
 
 func (ref ReviewBorrowedGrantReference) Validate() error {
@@ -708,11 +602,6 @@ func (ref ReviewBorrowedGrantReference) Validate() error {
 	}
 	return nil
 }
-
-// DecodeReviewBorrowedGrantReference parses a raw HAEPARI_LOCK_GRANT string
-// using Haepari v0.1.0's closed DecodeLockGrant rules: <= 8192 bytes, single
-// JSON object, no duplicate or case-variant keys, no unknown or null fields,
-// valid native identifiers, and positive int64 generation.
 func DecodeReviewBorrowedGrantReference(raw string) (ReviewBorrowedGrantReference, error) {
 	if len(raw) > HaepariMaxParentContextBytes {
 		return ReviewBorrowedGrantReference{}, fmt.Errorf("borrowed lock grant reference: exceeds %d bytes", HaepariMaxParentContextBytes)
@@ -737,30 +626,16 @@ func DecodeReviewBorrowedGrantReference(raw string) (ReviewBorrowedGrantReferenc
 			return ReviewBorrowedGrantReference{}, fmt.Errorf("borrowed lock grant reference: field %q must not be null", key)
 		}
 	}
-	ref := ReviewBorrowedGrantReference{
-		InstallationID: wire.InstallationID,
-		LockID:         wire.LockID,
-		GrantID:        wire.GrantID,
-		Generation:     wire.Generation,
-	}
+	ref := ReviewBorrowedGrantReference{InstallationID: wire.InstallationID, LockID: wire.LockID, GrantID: wire.GrantID, Generation: wire.Generation}
 	if err := ref.Validate(); err != nil {
 		return ReviewBorrowedGrantReference{}, err
 	}
 	return ref, nil
 }
-
 func (payload ReviewLockRequestPayload) isZero() bool {
-	return payload.LockID == "" &&
-		payload.RequestKey == "" &&
-		payload.Holder == "" &&
-		payload.QueueSeconds == nil &&
-		len(payload.CanonicalJSON) == 0 &&
-		payload.PayloadSHA256 == "" &&
-		payload.NativePayloadDigest == ""
+	return payload.LockID == "" && payload.RequestKey == "" && payload.Holder == "" && payload.QueueSeconds == nil && len(payload.CanonicalJSON) == 0 && payload.PayloadSHA256 == "" && payload.NativePayloadDigest == ""
 }
 
-// ReviewLocalDrainState is local completion proof, independent of native expiry.
-// The empty value is historical v1 proof and must remain unknown.
 type ReviewLocalDrainState string
 
 const (
@@ -774,45 +649,28 @@ func (state ReviewLocalDrainState) Valid() bool {
 }
 
 type ReviewLockRecord struct {
-	SchemaVersion   string
-	LocalDrainState ReviewLocalDrainState
-	SessionID       domain.SessionID
-	RunID           domain.RunID
-	InstallationID  string
-	ResourceID      string
-	Payload         ReviewLockRequestPayload
-	BorrowedGrant   *ReviewBorrowedGrantReference
-	SendAttribution bool
-	ContextRefs     domain.ConstrainedContextRefs
-	PersistedAt     time.Time
-	UpdatedAt       time.Time
-	ObservedReceipt *ReviewLockReceipt
-	ObservedRequest *ReviewLockRequest
+	SchemaVersion              string
+	LocalDrainState            ReviewLocalDrainState
+	SessionID                  domain.SessionID
+	RunID                      domain.RunID
+	InstallationID, ResourceID string
+	Payload                    ReviewLockRequestPayload
+	BorrowedGrant              *ReviewBorrowedGrantReference
+	SendAttribution            bool
+	ContextRefs                domain.ConstrainedContextRefs
+	PersistedAt, UpdatedAt     time.Time
+	ObservedReceipt            *ReviewLockReceipt
+	ObservedRequest            *ReviewLockRequest
 }
 
-// HasPairedTerminalObservation reports whether the record holds a terminal
-// observed_receipt paired with a matching terminal observed_request.
 func (record ReviewLockRecord) HasPairedTerminalObservation() bool {
-	return record.ObservedReceipt != nil &&
-		record.ObservedRequest != nil &&
-		record.ObservedRequest.State.IsTerminal() &&
-		record.ObservedReceipt.State.IsTerminal() &&
-		record.ObservedReceipt.State == record.ObservedRequest.State &&
-		record.ObservedReceipt.RequestID == record.ObservedRequest.RequestID &&
-		record.ObservedReceipt.GrantID == record.ObservedRequest.GrantID
+	return record.ObservedReceipt != nil && record.ObservedRequest != nil && record.ObservedRequest.State.IsTerminal() && record.ObservedReceipt.State.IsTerminal() && record.ObservedReceipt.State == record.ObservedRequest.State && record.ObservedReceipt.RequestID == record.ObservedRequest.RequestID && record.ObservedReceipt.GrantID == record.ObservedRequest.GrantID
 }
-
 func (record ReviewLockRecord) Validate() error {
-	if record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV1 &&
-		record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 &&
-		record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV3 &&
-		record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 {
+	if record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV1 && record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV2 && record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV3 && record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 {
 		return fmt.Errorf("review lock record: unexpected schema_version %q", record.SchemaVersion)
 	}
-	if record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV1 && record.LocalDrainState != "" ||
-		(record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV2 ||
-			record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV3 ||
-			record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV4) && !record.LocalDrainState.Valid() {
+	if record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV1 && record.LocalDrainState != "" || (record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV2 || record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV3 || record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV4) && !record.LocalDrainState.Valid() {
 		return fmt.Errorf("review lock record: invalid local drain proof")
 	}
 	if record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV4 {
@@ -869,10 +727,7 @@ func (record ReviewLockRecord) Validate() error {
 		if record.ObservedRequest.State != ReviewLockStateGranted {
 			return fmt.Errorf("review lock record: borrowed record requires granted observed_request")
 		}
-		if record.ObservedRequest.InstallationID != record.InstallationID ||
-			record.ObservedRequest.LockID != record.ResourceID ||
-			record.ObservedRequest.GrantID != record.BorrowedGrant.GrantID ||
-			record.ObservedRequest.Generation != record.BorrowedGrant.Generation {
+		if record.ObservedRequest.InstallationID != record.InstallationID || record.ObservedRequest.LockID != record.ResourceID || record.ObservedRequest.GrantID != record.BorrowedGrant.GrantID || record.ObservedRequest.Generation != record.BorrowedGrant.Generation {
 			return fmt.Errorf("review lock record: borrowed observed_request does not match borrowed_grant")
 		}
 		if record.ObservedRequest.LivenessDeadline.After(*record.ObservedRequest.MaxHoldDeadline) {
@@ -890,10 +745,7 @@ func (record ReviewLockRecord) Validate() error {
 		return fmt.Errorf("review lock record: observed_receipt and observed_request must be present together")
 	}
 	if record.ObservedReceipt != nil {
-		reply := ReviewLockReply{
-			Receipt: *record.ObservedReceipt,
-			Current: *record.ObservedRequest,
-		}
+		reply := ReviewLockReply{Receipt: *record.ObservedReceipt, Current: *record.ObservedRequest}
 		if err := reply.Validate(""); err != nil {
 			return fmt.Errorf("review lock record: invalid observation: %w", err)
 		}
@@ -912,35 +764,15 @@ func (record ReviewLockRecord) Validate() error {
 	}
 	return nil
 }
-
 func (record ReviewLockRecord) GrantReference() (ReviewLockGrantReference, bool) {
-	if record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV3 || record.BorrowedGrant != nil {
-		return ReviewLockGrantReference{}, false
-	}
-	if record.ObservedRequest == nil || record.ObservedRequest.State != ReviewLockStateGranted {
+	if record.SchemaVersion == artifactwire.HaepariLockIntentSchemaV3 || record.BorrowedGrant != nil || (record.ObservedRequest == nil || record.ObservedRequest.State != ReviewLockStateGranted) {
 		return ReviewLockGrantReference{}, false
 	}
 	req := record.ObservedRequest
 	if req.GrantedAt == nil || req.LivenessDeadline == nil || req.MaxHoldDeadline == nil {
 		return ReviewLockGrantReference{}, false
 	}
-	ref := ReviewLockGrantReference{
-		SessionID:        record.SessionID,
-		RunID:            record.RunID,
-		InstallationID:   record.InstallationID,
-		ResourceID:       record.ResourceID,
-		RequestKey:       record.Payload.RequestKey,
-		Holder:           record.Payload.Holder,
-		RequestID:        req.RequestID,
-		GrantID:          req.GrantID,
-		Generation:       req.Generation,
-		Slot:             req.Slot,
-		GrantedAt:        *req.GrantedAt,
-		LivenessDeadline: *req.LivenessDeadline,
-		MaxHoldDeadline:  *req.MaxHoldDeadline,
-		LivenessSeconds:  req.LivenessSeconds,
-		MaxHoldSeconds:   req.MaxHoldSeconds,
-	}
+	ref := ReviewLockGrantReference{SessionID: record.SessionID, RunID: record.RunID, InstallationID: record.InstallationID, ResourceID: record.ResourceID, RequestKey: record.Payload.RequestKey, Holder: record.Payload.Holder, RequestID: req.RequestID, GrantID: req.GrantID, Generation: req.Generation, Slot: req.Slot, GrantedAt: *req.GrantedAt, LivenessDeadline: *req.LivenessDeadline, MaxHoldDeadline: *req.MaxHoldDeadline, LivenessSeconds: req.LivenessSeconds, MaxHoldSeconds: req.MaxHoldSeconds}
 	if err := ref.Validate(); err != nil {
 		return ReviewLockGrantReference{}, false
 	}
@@ -995,10 +827,8 @@ type ReviewCoordinationRetryHint string
 
 const (
 	ReviewCoordinationRetryNever         ReviewCoordinationRetryHint = "never"
-	ReviewCoordinationRetryNone          ReviewCoordinationRetryHint = "none"
 	ReviewCoordinationRetrySameKey       ReviewCoordinationRetryHint = "retry_same_key"
 	ReviewCoordinationRetryReconcile     ReviewCoordinationRetryHint = "reconcile"
-	ReviewCoordinationRetryAfterBackoff  ReviewCoordinationRetryHint = "after_backoff"
 	ReviewCoordinationRetryWhenAvailable ReviewCoordinationRetryHint = "when_available"
 	ReviewCoordinationRetryInspectFirst  ReviewCoordinationRetryHint = "inspect_first"
 )
@@ -1035,7 +865,6 @@ func (err *ReviewCoordinationError) Error() string {
 	}
 	return base
 }
-
 func (err *ReviewCoordinationError) Unwrap() error {
 	if err == nil {
 		return nil
@@ -1049,7 +878,6 @@ type ReviewCoordinationIntentStore interface {
 	UpdateObservation(ctx context.Context, root AnchoredRoot, sessionID domain.SessionID, runID domain.RunID, reply ReviewLockReply, updatedAt time.Time) (ReviewLockRecord, error)
 	UpdateLocalDrain(ctx context.Context, root AnchoredRoot, sessionID domain.SessionID, runID domain.RunID, state ReviewLocalDrainState, updatedAt time.Time) (ReviewLockRecord, error)
 }
-
 type ReviewLockTransport interface {
 	Hello(ctx context.Context) (ReviewLockInstallation, error)
 	InspectResource(ctx context.Context, resourceID string) (ReviewLockResource, error)
@@ -1058,5 +886,124 @@ type ReviewLockTransport interface {
 	Renew(ctx context.Context, grantID string) (ReviewLockReply, error)
 	Release(ctx context.Context, grantID string) (ReviewLockReply, error)
 	Cancel(ctx context.Context, requestID string) (ReviewLockReply, error)
-	ListLocks(ctx context.Context, lockID string, cursor string, limit int) (ReviewLockList, error)
+	ListLocks(ctx context.Context, lockID, cursor string, limit int) (ReviewLockList, error)
+}
+type RunAnchors struct {
+	Scope, BaseOID, HeadOID *string
+	HeadState               string
+}
+
+const (
+	HeadStateResolved      = "resolved"
+	HeadStateUnborn        = "unborn"
+	HeadStateNotApplicable = "not_applicable"
+	HeadStateUnknown       = "unknown"
+)
+
+func UnknownRunAnchors() RunAnchors {
+	return RunAnchors{HeadState: HeadStateUnknown}
+}
+func ProjectRunAnchors(target LiveSourceTarget) RunAnchors {
+	scope := target.Selector().Scope()
+	if !scope.Valid() {
+		return UnknownRunAnchors()
+	}
+	name := string(scope)
+	anchors := RunAnchors{Scope: &name, HeadState: HeadStateResolved}
+	oid := func(id GitObjectID) *string {
+		value := id.String()
+		return &value
+	}
+	switch scope {
+	case domain.LiveSourceWorkspace:
+		anchors.HeadState = HeadStateNotApplicable
+	case domain.LiveSourceStage:
+		if target.EmptyBase() || !target.Base().Valid() {
+			anchors.HeadState = HeadStateUnborn
+		} else {
+			anchors.HeadOID = oid(target.Base())
+		}
+	case domain.LiveSourceHead:
+		anchors.HeadOID = oid(target.Head())
+	case domain.LiveSourceCommit, domain.LiveSourceDiff:
+		anchors.HeadOID = oid(target.Head())
+		if !target.EmptyBase() && target.Base().Valid() {
+			anchors.BaseOID = oid(target.Base())
+		}
+	}
+	return anchors
+}
+func (anchors RunAnchors) Valid() bool {
+	for _, oid := range []*string{anchors.BaseOID, anchors.HeadOID} {
+		if oid != nil {
+			if _, err := ParseGitObjectID(*oid); err != nil {
+				return false
+			}
+		}
+	}
+	if anchors.HeadState == HeadStateUnknown {
+		return anchors.Scope == nil && anchors.BaseOID == nil && anchors.HeadOID == nil
+	}
+	if anchors.Scope == nil {
+		return false
+	}
+	head := anchors.HeadOID != nil
+	switch domain.LiveSourceScope(*anchors.Scope) {
+	case domain.LiveSourceWorkspace:
+		return anchors.HeadState == HeadStateNotApplicable && !head && anchors.BaseOID == nil
+	case domain.LiveSourceStage:
+		return anchors.BaseOID == nil && (anchors.HeadState == HeadStateResolved && head || anchors.HeadState == HeadStateUnborn && !head)
+	case domain.LiveSourceHead:
+		return anchors.HeadState == HeadStateResolved && head && anchors.BaseOID == nil
+	case domain.LiveSourceCommit, domain.LiveSourceDiff:
+		return anchors.HeadState == HeadStateResolved && head
+	}
+	return false
+}
+func (anchors RunAnchors) Equal(other RunAnchors) bool {
+	same := func(left, right *string) bool {
+		return left == nil && right == nil || left != nil && right != nil && *left == *right
+	}
+	return anchors.HeadState == other.HeadState && same(anchors.Scope, other.Scope) && same(anchors.BaseOID, other.BaseOID) && same(anchors.HeadOID, other.HeadOID)
+}
+
+type RuntimeDiagnosticAdmission struct {
+	ContextRefs domain.ConstrainedContextRefs
+	ParentRunID *domain.RunID
+	Anchors     RunAnchors
+}
+
+func UnknownRunAdmission() RuntimeDiagnosticAdmission {
+	return RuntimeDiagnosticAdmission{Anchors: UnknownRunAnchors()}
+}
+func (admission RuntimeDiagnosticAdmission) Validate() error {
+	if admission.ContextRefs.Len() > domain.ContextRefRecordLimit {
+		return errors.New("runtime diagnostic admission: too many context refs")
+	}
+	for index := 0; index < admission.ContextRefs.Len(); index++ {
+		if !admission.ContextRefs.At(index).Valid() {
+			return errors.New("runtime diagnostic admission: invalid context ref")
+		}
+	}
+	if admission.ParentRunID != nil {
+		if _, err := domain.ParseRunID(admission.ParentRunID.String()); err != nil {
+			return errors.New("runtime diagnostic admission: invalid parent run ID")
+		}
+	}
+	if !admission.Anchors.Valid() {
+		return errors.New("runtime diagnostic admission: invalid target anchors")
+	}
+	return nil
+}
+func (admission RuntimeDiagnosticAdmission) Equal(other RuntimeDiagnosticAdmission) bool {
+	if (admission.ParentRunID == nil) != (other.ParentRunID == nil) || admission.ParentRunID != nil && *admission.ParentRunID != *other.ParentRunID {
+		return false
+	}
+	return admission.ContextRefs.Equal(other.ContextRefs) && admission.Anchors.Equal(other.Anchors)
+}
+func (admission RuntimeDiagnosticAdmission) normalized() RuntimeDiagnosticAdmission {
+	if admission.Anchors.HeadState == "" && admission.Anchors.Scope == nil && admission.Anchors.BaseOID == nil && admission.Anchors.HeadOID == nil {
+		admission.Anchors = UnknownRunAnchors()
+	}
+	return admission
 }

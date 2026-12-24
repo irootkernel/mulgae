@@ -429,8 +429,8 @@ func TestTerminalProviderNonOSCMultiHomeProfileSuccessAndExtensibility(t *testin
 		}
 		capturedPromptPrefixOK = bytes.HasPrefix(promptRaw, packetBytes)
 		boundary, guarded := req.Process().LiveReadOnlyBoundary()
-		if !guarded || !boundary.PaneTTY() || boundary.OwnedPTY() || boundary.BashGate() {
-			t.Fatalf("unexpected non-OSC boundary guarded=%t paneTTY=%t ownedPTY=%t bash=%t", guarded, boundary.PaneTTY(), boundary.OwnedPTY(), boundary.BashGate())
+		if !guarded || !boundary.PaneTTY() || boundary.BashGate() {
+			t.Fatalf("unexpected non-OSC boundary guarded=%t paneTTY=%t bash=%t", guarded, boundary.PaneTTY(), boundary.BashGate())
 		}
 		inputParent := filepath.Join(fx.namespaceRoot, "scratch", terminalPromptParentDirName)
 		capturedInputInRO = anchoredContains(boundary.ReadOnlyRoots(), inputParent)

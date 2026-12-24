@@ -17,7 +17,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	adapterruntime "github.com/irootkernel/mulgae/internal/adapters/runtime"
-	"github.com/irootkernel/mulgae/internal/adapters/workspace"
 	"github.com/irootkernel/mulgae/internal/app/publication"
 	"github.com/irootkernel/mulgae/internal/app/validation"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -71,23 +70,14 @@ func (terminal *registryTerminalTrace) Close(context.Context) error {
 	return nil
 }
 
-type registryProbeFixtures struct {
-	factory  *providercli.ProbeFixtureLeaseFactory
-	terminal *registryTerminalTrace
-}
-
-func (fixtures registryProbeFixtures) Acquire(ctx context.Context, role domain.Role) (ports.ProviderQualificationFixtureLease, error) {
-	fixture, err := fixtures.factory.Acquire(ctx, role)
-	if err != nil {
-		return nil, err
-	}
-	fixtures.terminal.fixture = fixture
-	return fixture, nil
-}
-
 type tracedRegistryProbe struct {
 	*providercli.QualificationProbeAdapter
 	calls []string
+}
+
+func (probe *tracedRegistryProbe) AdmitProviderOffline(ctx context.Context, request ports.ProviderOfflineProbeRequest) (ports.ProviderOfflineProbeResult, error) {
+	probe.calls = append(probe.calls, request.Definition.Instance())
+	return probe.QualificationProbeAdapter.AdmitProviderOffline(ctx, request)
 }
 
 func (probe *tracedRegistryProbe) QualifyProviderCurrent(ctx context.Context, request ports.ProviderCurrentProbeRequest) (ports.ProviderCurrentProbeResult, error) {
@@ -98,30 +88,12 @@ func (probe *tracedRegistryProbe) QualifyProviderCurrent(ctx context.Context, re
 type registryVersionRunner struct{ authorityProbeRunner }
 
 func (r registryVersionRunner) Run(ctx context.Context, request ports.ProcessRequest) (ports.ProcessObservation, error) {
-	// Each group gets an independent version observation from the fixture.
 	return r.authorityProbeRunner.Run(ctx, request)
-}
-
-type registryAuthorityBinding struct {
-	definition ports.ProviderRuntimeDefinition
-	authority  ports.ProviderDirectExecutionAuthority
-	version    string
-	roles      []domain.Role
 }
 
 type tracedQualificationRegistry struct {
 	*providercli.Registry
-	bindings         []registryAuthorityBinding
 	generation, root string
-}
-
-// Record only authority accepted by the real registry binder.
-func (registry *tracedQualificationRegistry) BindProviderQualification(definition ports.ProviderRuntimeDefinition, authority ports.ProviderDirectExecutionAuthority, version string, roles []domain.Role) error {
-	if err := registry.Registry.BindProviderQualification(definition, authority, version, roles); err != nil {
-		return err
-	}
-	registry.bindings = append(registry.bindings, registryAuthorityBinding{definition, authority, version, append([]domain.Role(nil), roles...)})
-	return nil
 }
 
 type tracedQualificationRegistries struct {
@@ -219,18 +191,8 @@ func newRegistryBoundaryFixture(t *testing.T, family Family) registryBoundaryFix
 	if err != nil {
 		t.Fatal(err)
 	}
-	detector := filesystem.NewContentDetector()
-	fixtureRoot := registryFixtureRoot(t, registryFixtureDirectory(t))
-	materializer, err := workspace.NewMaterializer(fixtureRoot, detector)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtures, err := providercli.NewProbeFixtureLeaseFactory(materializer, providercli.SecureProbeNonceGenerator{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	tracedProbe := &tracedRegistryProbe{QualificationProbeAdapter: probePort}
-	qualifier, err := NewProviderCurrentQualifier(tracedProbe, registryProbeFixtures{fixtures, terminal})
+	qualifier, err := NewProviderOfflineQualifier(tracedProbe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,44 +267,24 @@ func TestIntegrationQualifiedFamilySharesRealSiblingAuthorities(t *testing.T) {
 				t.Fatalf("qualify real sibling routes: %v", err)
 			}
 			routes := run.Routes()
-			if len(routes) != 2 || len(fixture.terminal.probes) != 1 || len(run.QualificationFailures()) != 0 ||
+			if len(routes) != 2 || len(fixture.terminal.probes) != 0 || len(run.QualificationFailures()) != 0 ||
 				!reflect.DeepEqual(fixture.probe.calls, []string{string(family) + "-logic"}) {
-				t.Fatalf("one family probe must admit two routes: routes=%d probe calls=%v capability panes=%d failures=%v",
+				t.Fatalf("one offline family probe must admit two routes with zero probe.json panes: routes=%d probe calls=%v capability panes=%d failures=%v",
 					len(routes), fixture.probe.calls, len(fixture.terminal.probes), run.QualificationFailures())
 			}
-			var bindings [2]registryAuthorityBinding
 			var generations, roots [2]string
 			for index, role := range roles {
 				instance := string(family) + "-" + string(role)
 				registry := fixture.registries[instance]
 				generations[index], roots[index] = registryNamespace(t, registry, instance)
-				if len(registry.bindings) != 1 {
-					t.Fatalf("%s did not bind its own authority exactly once: %d", instance, len(registry.bindings))
-				}
-				bindings[index] = registry.bindings[0]
-				exact := bindings[index]
-				_, concrete := exact.authority.(providercli.CurrentProbeDirectExecutionAuthorityReceipt)
-				if !concrete || !exact.authority.Valid() || exact.definition.Instance() != instance ||
-					!reflect.DeepEqual(exact.roles, []domain.Role{role}) ||
-					routes[index].Route().ProviderInstance() != instance ||
+				if routes[index].Route().ProviderInstance() != instance ||
 					routes[index].Qualification().Identity().NamespaceGeneration != generations[index] ||
-					!reflect.DeepEqual(routes[index].SupportedRoles(), exact.roles) {
+					!reflect.DeepEqual(routes[index].SupportedRoles(), []domain.Role{role}) {
 					t.Fatalf("route %s did not retain its real bound qualification", instance)
 				}
 			}
-			if generations[0] == generations[1] || roots[0] == roots[1] || bindings[0].authority.AuthorityID() == bindings[1].authority.AuthorityID() {
-				t.Fatal("sibling routes share namespace or direct-execution authority")
-			}
-			for i, own := range bindings {
-				j := 1 - i
-				sibling := bindings[j]
-				if !own.authority.Matches(own.definition, own.version, generations[i], own.roles) ||
-					own.authority.Matches(sibling.definition, own.version, generations[i], own.roles) ||
-					own.authority.Matches(own.definition, own.version, generations[j], own.roles) ||
-					own.authority.Matches(own.definition, own.version, generations[i], sibling.roles) ||
-					own.authority.Matches(sibling.definition, sibling.version, generations[j], sibling.roles) {
-					t.Fatalf("%s authority accepted a sibling binding or rejected its own", own.definition.Instance())
-				}
+			if generations[0] == generations[1] || roots[0] == roots[1] {
+				t.Fatal("sibling routes share namespace")
 			}
 			drainCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -415,10 +357,9 @@ func TestIntegrationLiveServiceRetriesRetainedRegistryLabel(t *testing.T) {
 			if _, err := fixture.factory.NewQualifiedRun(ctx, peerCandidates); err != nil {
 				t.Fatalf("qualify peer registry: %v", err)
 			}
-			if len(fixture.terminal.probes) != 1 {
-				t.Fatalf("expected one peer pane, got %d", len(fixture.terminal.probes))
+			if len(fixture.terminal.probes) != 0 {
+				t.Fatalf("expected zero peer probe.json panes during offline admission, got %d", len(fixture.terminal.probes))
 			}
-			peerLabel := fixture.terminal.probes[0]
 			peerInstance := peerCandidates[0].Definition.Instance()
 			peerGeneration, peerRoot := registryNamespace(t, fixture.registries[peerInstance], peerInstance)
 
@@ -480,9 +421,9 @@ func TestIntegrationLiveServiceRetriesRetainedRegistryLabel(t *testing.T) {
 			}
 			_, completed, _ := diagnostics.finalizeRequests[0].Status().RolePathCounts()
 			terminal := fixture.terminal
-			if completed != 1 || len(terminal.probes) != 2 || len(terminal.reviews) != 1 || terminal.reviews[0] != terminal.probes[1] ||
-				terminal.failLabel == peerLabel || terminal.closes != 0 || !reflect.DeepEqual(terminal.drains, [][2]string{terminal.failLabel, terminal.failLabel}) {
-				t.Fatalf("expected a completed role and two automatic attempts on the exact review label: completed=%d probes=%v reviews=%v drains=%v",
+			if completed != 1 || len(terminal.probes) != 0 || len(terminal.reviews) != 1 ||
+				terminal.closes != 0 || !reflect.DeepEqual(terminal.drains, [][2]string{terminal.failLabel, terminal.failLabel}) {
+				t.Fatalf("expected a completed role with zero probe.json turns and two automatic drain attempts on the exact review label: completed=%d probes=%v reviews=%v drains=%v",
 					completed, terminal.probes, terminal.reviews, terminal.drains)
 			}
 			cleanup, retained := LiveCleanupFromError(runErr)
@@ -493,9 +434,6 @@ func TestIntegrationLiveServiceRetriesRetainedRegistryLabel(t *testing.T) {
 			}
 			target := candidates[0].Definition.Instance()
 			targetRegistry := fixture.registries[target]
-			if len(targetRegistry.bindings) != 1 {
-				t.Fatal("target registry did not bind exactly once")
-			}
 			// The registry is closed to new calls after the failed drain. The
 			// successful qualification probe recorded its actual namespace root.
 			if _, err := os.Stat(targetRegistry.root); err != nil {
@@ -512,7 +450,7 @@ func TestIntegrationLiveServiceRetriesRetainedRegistryLabel(t *testing.T) {
 				t.Fatalf("returned owner did not retain an exact terminal receipt: %v", err)
 			}
 			if !reflect.DeepEqual(terminal.drains, [][2]string{terminal.failLabel, terminal.failLabel, terminal.failLabel}) ||
-				terminal.closes != 0 || len(terminal.probes) != 2 || len(terminal.reviews) != 1 || publisher.calls != 0 || !source.closed ||
+				terminal.closes != 0 || len(terminal.probes) != 0 || len(terminal.reviews) != 1 || publisher.calls != 0 || !source.closed ||
 				store.record.LocalDrainState != ports.ReviewLocalDrainVerified || transport.releases != 1 {
 				t.Fatalf("retry disturbed the peer, replayed work or left the source/grant open: drains=%v", terminal.drains)
 			}

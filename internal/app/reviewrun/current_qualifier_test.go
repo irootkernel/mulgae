@@ -6,11 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,21 +37,17 @@ func TestCurrentQualifierCanonicalRolesRejectDuplicateAndMissingBase(t *testing.
 	}
 }
 
-func TestCurrentProbeAppReceiptsRejectsUnboundGenericAuthority(t *testing.T) {
+func TestCurrentProbeAppReceiptsRejectsObsoleteReceiptKinds(t *testing.T) {
 	for _, family := range []Family{FamilyZCode, FamilyGrok} {
 		t.Run(string(family), func(t *testing.T) {
 			identity := Identity{Family: family, Version: "2.0.0"}
 			expires := time.Now().Add(time.Minute)
-			kinds := []string{"workspace", "manifest", "namespace", "environment", "transport", "native-reference", "version", "capability", "base-role", "assignment", "direct-execution-authority"}
+			kinds := []string{"workspace", "manifest", "namespace", "environment", "transport", "native-reference", "version", "capability", "base-role", "assignment", "security-policy"}
 			providerReceipts := make([]ports.ProviderCurrentProbeReceipt, 0, len(kinds))
 			for _, kind := range kinds {
 				providerReceipts = append(providerReceipts, ports.ProviderCurrentProbeReceipt{Kind: kind, ExpiresAt: expires})
 			}
-			if _, err := currentProbeAppReceipts(providerReceipts, identity, providercli.RuntimeDefinition{}, "", nil); err == nil {
-				t.Fatal("nil direct-execution authority accepted")
-			}
-			providerReceipts[len(providerReceipts)-1].Kind = "security-policy"
-			if _, err := currentProbeAppReceipts(providerReceipts, identity, providercli.RuntimeDefinition{}, "", nil); err == nil {
+			if _, err := currentProbeAppReceipts(providerReceipts, identity); err == nil {
 				t.Fatal("obsolete security-policy payload accepted")
 			}
 		})
@@ -211,11 +205,7 @@ func (probe *currentQualifierProbe) QualifyProviderCurrent(_ context.Context, re
 	receipts := make([]ports.ProviderCurrentProbeReceipt, 0, len(currentProbeReceiptKinds)+1)
 	for _, kind := range currentProbeReceiptKinds {
 		if kind != probe.dropKind {
-			receipt := ports.ProviderCurrentProbeReceipt{Kind: kind, ExpiresAt: request.Now.Add(time.Minute)}
-			if kind == "direct-execution-authority" && probe.authority {
-				receipt.DirectExecutionAuthority = fakeFamilyAuthority{id: "sha256:current-probe-authority", expires: receipt.ExpiresAt}
-			}
-			receipts = append(receipts, receipt)
+			receipts = append(receipts, ports.ProviderCurrentProbeReceipt{Kind: kind, ExpiresAt: request.Now.Add(time.Minute)})
 		}
 	}
 	if probe.duplicateKind != "" {
@@ -569,21 +559,18 @@ func (fixtures *currentQualifierFixtures) Acquire(_ context.Context, role domain
 
 var currentProbeReceiptKinds = []string{
 	"workspace", "manifest", "namespace", "environment", "transport", "native-reference",
-	"version", "capability", "base-role", "assignment", "direct-execution-authority",
+	"version", "capability", "base-role", "assignment",
 }
 
 func portCurrentProbeReceipts(receipts []providercli.CurrentProbeReceipt) []ports.ProviderCurrentProbeReceipt {
 	translated := make([]ports.ProviderCurrentProbeReceipt, len(receipts))
 	for index, receipt := range receipts {
 		translated[index] = ports.ProviderCurrentProbeReceipt{Kind: receipt.Kind, EvidenceID: receipt.EvidenceID, ExpiresAt: receipt.ExpiresAt}
-		if receipt.DirectExecutionAuthority != nil {
-			translated[index].DirectExecutionAuthority = receipt.DirectExecutionAuthority
-		}
 	}
 	return translated
 }
 
-func TestProviderCurrentQualifierUsesRequestRolesWithoutAuthorityBleed(t *testing.T) {
+func TestProviderCurrentQualifierUsesRequestRoles(t *testing.T) {
 	probe := &currentQualifierProbe{}
 	fixtures := &currentQualifierFixtures{}
 	qualifier, err := NewProviderCurrentQualifier(probe, fixtures)
@@ -591,12 +578,12 @@ func TestProviderCurrentQualifierUsesRequestRolesWithoutAuthorityBleed(t *testin
 		t.Fatal(err)
 	}
 	first := testCurrentQualificationRequest(t, []domain.Role{domain.RoleTesting, domain.RoleLogic}, domain.RoleLogic)
-	if _, err := qualifier.QualifyCurrent(context.Background(), first); err == nil {
-		t.Fatal("untyped fake direct-execution authority accepted")
+	if _, err := qualifier.QualifyCurrent(context.Background(), first); err != nil {
+		t.Fatalf("first qualification failed: %v", err)
 	}
 	second := testCurrentQualificationRequest(t, []domain.Role{domain.RoleSecurity}, domain.RoleSecurity)
-	if _, err := qualifier.QualifyCurrent(context.Background(), second); err == nil {
-		t.Fatal("untyped fake direct-execution authority accepted")
+	if _, err := qualifier.QualifyCurrent(context.Background(), second); err != nil {
+		t.Fatalf("second qualification failed: %v", err)
 	}
 	if len(probe.requests) != 2 {
 		t.Fatalf("probe calls = %d", len(probe.requests))
@@ -784,64 +771,6 @@ func (r *authorityProbeRunner) Run(_ context.Context, request ports.ProcessReque
 		r.t.Fatal(err)
 	}
 	return authorityProbeObservation(r.t, output, binding.Channel(), binding.PacketIdentity(), binding.PromptFileReference(), binding.SnapshotCWD(), binding.Packet().Bytes(), &lifecycle), nil
-}
-
-// Converse carries protocol-channel routes through the same canned
-// observations while the real session driver runs against a scripted
-// exchange whose assistant message carries the controlled proof.
-func (r *authorityProbeRunner) Converse(ctx context.Context, request ports.ProcessRequest, driver ports.ProviderSessionDriver) (ports.ProcessObservation, error) {
-	if r.family == FamilyGrok {
-		r.t.Fatal("unexpected legacy protocol Converse call for Grok (must execute via TerminalSessionRunner)")
-	}
-	observation, err := r.Run(ctx, request)
-	if err != nil {
-		return observation, err
-	}
-	if r.family != FamilyZCode {
-		return observation, nil
-	}
-	proof := `{"root":"nonce","link":"linked","role":"logic"}`
-	script := []string{
-		`{"id":"server-1","method":"session/requestRuntimePreferences","params":{"sessionId":"sess_script","scope":"runtime-materialization"}}`,
-		`{"id":"mulgae-create","result":{"session":{"sessionId":"sess_script"}}}`,
-		`{"id":"mulgae-send","result":{"accepted":true,"sessionId":"sess_script","stateRevision":1}}`,
-		`{"method":"computer-use/operation-event","params":{"kind":"turn-completed","turnId":"turn_script"}}`,
-		`{"id":"mulgae-messages","result":{"messages":[{"info":{"role":"assistant"},"parts":[{"type":"text","text":` + strconv.Quote(proof) + `}]}]}}`,
-		`{"id":"mulgae-close","result":{"closed":true}}`,
-	}
-	exchange := &authorityProbeProtocolExchange{lines: make(chan string, len(script))}
-	for _, line := range script {
-		exchange.lines <- line
-	}
-	close(exchange.lines)
-	if driveErr := driver.Drive(ctx, exchange); driveErr != nil {
-		r.t.Fatalf("zcode protocol conversation failed: %v", driveErr)
-	}
-	return observation, nil
-}
-
-type authorityProbeProtocolExchange struct {
-	lines chan string
-}
-
-func (exchange *authorityProbeProtocolExchange) ReceiveLine(ctx context.Context) ([]byte, error) {
-	select {
-	case line, ok := <-exchange.lines:
-		if !ok {
-			return nil, io.EOF
-		}
-		return []byte(line), nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-func (exchange *authorityProbeProtocolExchange) SendLine(_ context.Context, _ []byte) error {
-	return nil
-}
-
-func (exchange *authorityProbeProtocolExchange) CloseInput(context.Context) error {
-	return nil
 }
 
 func authorityProbeObservation(t *testing.T, output []byte, channel ports.ProviderPacketChannel, packet ports.ProviderPacketIdentity, reference, cwd string, stdinBytes []byte, lifecycle *ports.ProcessLifecycleReceipt) ports.ProcessObservation {
@@ -1090,30 +1019,7 @@ func currentProbeAuthorityInputForInstance(t *testing.T, family Family, instance
 		t.Fatalf("current probe failed: %q", causes)
 	}
 	portReceipts := portCurrentProbeReceipts(result.Receipts)
-	receiptGen := namespace.Generation()
-	if receiptGen != "generation-1" {
-		for index := range portReceipts {
-			if portReceipts[index].DirectExecutionAuthority == nil {
-				continue
-			}
-			derived, deriveErr := providercli.DeriveEquivalentRouteDirectExecutionAuthority(
-				portReceipts[index].DirectExecutionAuthority,
-				definition,
-				definition,
-				probeVersion,
-				receiptGen,
-				"generation-1",
-				[]domain.Role{domain.RoleLogic},
-				[]domain.Role{domain.RoleLogic},
-			)
-			if deriveErr != nil {
-				t.Fatalf("derive Grok test authority: %v", deriveErr)
-			}
-			portReceipts[index].DirectExecutionAuthority = derived
-			portReceipts[index].EvidenceID = derived.AuthorityID()
-		}
-		receiptGen = "generation-1"
-	}
+	receiptGen := "generation-1"
 	identity := Identity{
 		Family: family, Instance: definition.Instance(), ProfileGeneration: definition.ProfileGeneration(), AdapterProfile: definition.ProfileID(),
 		Version: probeVersion, Executable: definition.Executable(), ExecutableSHA256: definition.ExecutableSHA256(),
@@ -1121,7 +1027,7 @@ func currentProbeAuthorityInputForInstance(t *testing.T, family Family, instance
 		ApplicationVersion: definition.ApplicationVersion(), ApplicationMetadata: definition.ApplicationMetadata(), ApplicationMetadataSHA256: definition.ApplicationMetadataSHA256(),
 		NamespaceLease: definition.Instance() + ":" + receiptGen, NamespaceGeneration: receiptGen, ExecutionTargetIdentity: "manifest-1",
 	}
-	receipts, err := currentProbeAppReceipts(portReceipts, identity, definition, receiptGen, []domain.Role{domain.RoleLogic})
+	receipts, err := currentProbeAppReceipts(portReceipts, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1215,48 +1121,57 @@ func authorityProbeEnvironment(t *testing.T, family Family) []ports.EnvironmentV
 	return environment
 }
 
-type forbiddenRouteDeriver struct{ t *testing.T }
-
-func (deriver forbiddenRouteDeriver) DeriveEquivalentRouteDirectExecutionAuthority(
-	ports.ProviderDirectExecutionAuthority, ports.ProviderRuntimeDefinition, ports.ProviderRuntimeDefinition,
-	string, string, string, []domain.Role, []domain.Role,
-) (ports.ProviderDirectExecutionAuthority, error) {
-	deriver.t.Fatal("unshareable runtime reached adapter deriver")
-	return nil, nil
+type stubOfflineProbe struct {
+	calls int
+	err   error
+	ver   string
 }
 
-func TestDeriveEquivalentFamilyRouteRejectsUnshareableKeys(t *testing.T) {
-	for _, tc := range []struct {
-		name                      string
-		family                    Family
-		sourceKey, destinationKey string
-	}{
-		{"empty keys", FamilyZCode, "", ""},
-		{"distinct keys", FamilyZCode, "one", "two"},
-		{"equal keys across families", FamilyGrok, "same", "same"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			source := withFamilyQualificationKey(authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic), tc.sourceKey)
-			destination := withFamilyQualificationKey(authorityCandidateForFamilyRole(t, tc.family, domain.RoleSecurity), tc.destinationKey)
-			if tc.sourceKey == "" {
-				if _, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{source}); err == nil {
-					t.Fatal("empty runtime key entered a qualification group")
-				}
+func (p *stubOfflineProbe) AdmitProviderOffline(_ context.Context, req ports.ProviderOfflineProbeRequest) (ports.ProviderOfflineProbeResult, error) {
+	p.calls++
+	if p.err != nil {
+		return ports.ProviderOfflineProbeResult{}, p.err
+	}
+	argv := []string{req.Definition.Executable(), "--version"}
+	if req.Definition.Family() == string(FamilyZCode) {
+		if zc, ok := req.Definition.(ports.ProviderZCodeCompanionDefinition); ok && zc.ZCodeCompanion().Valid() {
+			argv = append(argv, "--json")
+			if zc.ZCodeCompanion().BundleOverride != "" {
+				argv = append(argv, "--app-bundle", zc.ZCodeCompanion().BundleOverride)
 			}
-			now := time.Now().UTC()
-			qualifier := ProviderCurrentQualifier{deriver: forbiddenRouteDeriver{t}}
-			_, err := qualifier.DeriveEquivalentFamilyRoute(t.Context(), FamilyRouteDerivationRequest{
-				Source: CurrentQualificationResult{
-					Version: "0.2.0", familyAuthority: fakeFamilyAuthority{id: "fixture", expires: now.Add(time.Minute)},
-					familyProvedRoles: []domain.Role{domain.RoleLogic, domain.RoleSecurity},
-				},
-				SourceDefinition: source.Definition, Destination: destination,
-				DestinationNamespace: qualifierNamespace{instance: destination.Definition.Instance(), generation: "sibling"},
-				Now:                  now,
-			})
-			if err == nil || !strings.Contains(err.Error(), "outside the shareable family profile") {
-				t.Fatalf("unshareable route failed at wrong boundary: %v", err)
-			}
-		})
+		}
+	}
+	return ports.ProviderOfflineProbeResult{VersionArgv: argv, Version: p.ver}, nil
+}
+
+func TestProviderOfflineQualifierAdmitsWithoutLiveFixturesAndMapsLoginRequired(t *testing.T) {
+	req := testCurrentQualificationRequest(t, []domain.Role{domain.RoleSecurity, domain.RoleLogic}, domain.RoleLogic)
+	probe := &stubOfflineProbe{ver: "0.2.0"}
+	qualifier, err := NewProviderOfflineQualifier(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := qualifier.QualifyCurrent(t.Context(), req)
+	if err != nil || probe.calls != 1 || res.Version != "0.2.0" || len(res.Receipts) != len(ReceiptKinds()) || len(res.RoleReceipts) != 2 {
+		t.Fatalf("offline qualifier = %+v, err=%v, calls=%d", res, err, probe.calls)
+	}
+
+	authErr, _ := domain.NewFailure("capability", domain.FailureAuthentication, "login required", ports.ErrProviderLoginRequired)
+	loginProbe := &stubOfflineProbe{err: authErr}
+	loginQualifier, err := NewProviderOfflineQualifier(loginProbe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = loginQualifier.QualifyCurrent(t.Context(), req)
+	providers, ok := ProviderLoginRequiredProvidersFromError(err)
+	if !ok || !reflect.DeepEqual(providers, []string{req.Definition.Instance()}) {
+		t.Fatalf("offline login-required mapping = %v (ok=%t), err=%v", providers, ok, err)
+	}
+}
+
+func TestGroupCandidatesRejectsEmptyFamilyQualificationKey(t *testing.T) {
+	source := withFamilyQualificationKey(authorityCandidateForFamilyRole(t, FamilyZCode, domain.RoleLogic), "")
+	if _, err := groupCandidatesByFamilyRuntimeProfile([]QualifiedRunCandidate{source}); err == nil {
+		t.Fatal("empty runtime key entered a qualification group")
 	}
 }

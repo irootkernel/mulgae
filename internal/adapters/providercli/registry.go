@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -79,10 +78,6 @@ func (t RuntimeTransport) validate() error {
 		if t.argvIndex < 0 || !validPromptFileReference(t.reference) {
 			return fmt.Errorf("prompt-file transport requires an argv index and valid reference")
 		}
-	case ports.ProviderPacketChannelProtocol:
-		if t.argvIndex != -1 || t.reference != "" {
-			return fmt.Errorf("protocol transport must not have an argv index or reference")
-		}
 	case ports.ProviderPacketChannelTerminal:
 		if t.argvIndex != -1 || t.reference != "" {
 			return fmt.Errorf("terminal transport must not have an argv index or reference")
@@ -113,8 +108,6 @@ type RuntimeDefinition struct {
 	environment                                             []ports.EnvironmentVariable
 	workingDirectory                                        string
 	timeout                                                 time.Duration
-	postOutputLifecycle                                     ports.BoundedPostOutputLifecycle
-	hasPostOutputLifecycle                                  bool
 	requiresWorkspaceAuthority                              bool
 	requiresSpawnVerification                               bool
 	productionExplicitTransport                             bool
@@ -281,12 +274,6 @@ func (d RuntimeDefinition) ZCodeCompanion() ports.ZCodeCompanionObservation {
 }
 
 func (d RuntimeDefinition) Timeout() time.Duration { return d.timeout }
-func (d RuntimeDefinition) PostOutputLifecycle() (ports.BoundedPostOutputLifecycle, bool) {
-	if !d.hasPostOutputLifecycle {
-		return ports.BoundedPostOutputLifecycle{}, false
-	}
-	return d.postOutputLifecycle, true
-}
 func (d RuntimeDefinition) TransportChannel() ports.ProviderPacketChannel {
 	return d.transport.Channel()
 }
@@ -348,9 +335,6 @@ func (d RuntimeDefinition) validate() error {
 			hasZCodeProviderConfigEnvironment(d.environment) || hasEnvironmentVariable(d.environment, "ELECTRON_RUN_AS_NODE") {
 			return fmt.Errorf("retired ZCode launch environment")
 		}
-	}
-	if d.hasPostOutputLifecycle || d.postOutputLifecycle.Valid() {
-		return fmt.Errorf("post-output lifecycle is unsupported")
 	}
 	if d.family != FamilyZcode && (d.zcodeModel != "" || d.zcodeReasoningEffort != "") {
 		return fmt.Errorf("ZCode settings are bound to another family")
@@ -420,10 +404,6 @@ type definition RuntimeDefinition
 
 func (d definition) validate() error {
 	return RuntimeDefinition(d).validate()
-}
-
-func (d definition) postOutputPolicy() (ports.BoundedPostOutputLifecycle, bool) {
-	return RuntimeDefinition(d).PostOutputLifecycle()
 }
 
 // SpawnVerifier revalidates current executable and launcher descriptor identities
@@ -585,6 +565,65 @@ func (namespace retainedQualificationNamespace) grokQualificationBinding(source 
 	return boundary, neutral, nativeHome, lease.root, launchDir, nil
 }
 
+func (namespace retainedQualificationNamespace) grokOfflineVersionBinding() (ports.LiveReadOnlyBoundary, ports.AnchoredRoot, *os.File, error) {
+	lease, ok := namespace.lease.(*namespaceLease)
+	if !ok || lease == nil {
+		return ports.LiveReadOnlyBoundary{}, ports.AnchoredRoot{}, nil, fmt.Errorf("grok qualification: missing namespace")
+	}
+	homePath := lease.grokRuntimeHome
+	if !validCanonicalAbsolute(homePath) {
+		return ports.LiveReadOnlyBoundary{}, ports.AnchoredRoot{}, nil, fmt.Errorf("grok qualification: missing runtime home")
+	}
+	nativeHome, err := ports.NewAnchoredRoot(homePath)
+	if err != nil {
+		return ports.LiveReadOnlyBoundary{}, ports.AnchoredRoot{}, nil, err
+	}
+	launchDir, neutral, err := openNeutralQualificationDirectory(homePath)
+	if err != nil {
+		return ports.LiveReadOnlyBoundary{}, ports.AnchoredRoot{}, nil, err
+	}
+	fail := func(cause error) (ports.LiveReadOnlyBoundary, ports.AnchoredRoot, *os.File, error) {
+		_ = launchDir.Close()
+		return ports.LiveReadOnlyBoundary{}, ports.AnchoredRoot{}, nil, cause
+	}
+	writable, err := ports.NewAnchoredRoot(lease.root)
+	if err != nil {
+		return fail(err)
+	}
+	if err := rejectContainedLaunch(neutral.String(), writable.String()); err != nil {
+		return fail(fmt.Errorf("grok qualification: %w", err))
+	}
+	if err := rejectRuntimeHomeExposure(homePath, lease.grokConfiguredRoots...); err != nil {
+		return fail(fmt.Errorf("grok qualification: %w", err))
+	}
+	extras := []string{filepath.Join(homePath, ".gemini")}
+	for _, relative := range []string{".codex", ".grok", ".zcode", ".cursor", filepath.Join(".config", "cursor")} {
+		extras = append(extras, filepath.Join(homePath, relative))
+	}
+	extras = append(extras, lease.grokConfiguredRoots...)
+	synthetic, err := ports.NewAnchoredRoot(filepath.Join(lease.root, "auth"))
+	if err != nil {
+		return fail(err)
+	}
+	credentials, err := boundaryCredentials(nil, synthetic.String(), extras)
+	if err != nil {
+		return fail(err)
+	}
+	boundary, err := ports.NewLiveReadOnlyBoundary([]ports.AnchoredRoot{neutral}, credentials, writable)
+	if err != nil {
+		return fail(err)
+	}
+	cpRoots, cpLiterals, err := defaultControlPlanePathsForHome(nativeHome)
+	if err != nil {
+		return fail(err)
+	}
+	boundary, err = ports.NewLiveReadOnlyBoundaryWithControlPlane(boundary, cpRoots, cpLiterals)
+	if err != nil {
+		return fail(err)
+	}
+	return boundary, neutral, launchDir, nil
+}
+
 func (namespace retainedQualificationNamespace) bindGrokTerminalRuntimeIdentity(identity ports.TerminalRuntimeIdentity) error {
 	lease, ok := namespace.lease.(*namespaceLease)
 	if !ok || lease == nil {
@@ -596,61 +635,6 @@ func (namespace retainedQualificationNamespace) bindGrokTerminalRuntimeIdentity(
 func (namespace retainedQualificationNamespace) concreteNamespace() *namespaceLease {
 	lease, _ := namespace.lease.(*namespaceLease)
 	return lease
-}
-
-func (r *Registry) BindProviderQualification(candidate ports.ProviderRuntimeDefinition, authority ports.ProviderDirectExecutionAuthority, version string, roles []domain.Role) error {
-	definition, ok := candidate.(RuntimeDefinition)
-	if !ok {
-		return securityProbeFailure("namespace", "foreign qualification definition", nil)
-	}
-	if definition.Family() != FamilyZcode {
-		return nil
-	}
-	r.stateMu.Lock()
-	defer r.stateMu.Unlock()
-	lease, ok := r.namespaces[definition.Instance()].(*namespaceLease)
-	receipt, trusted := currentProbeDirectExecutionAuthorityReceiptFrom(authority)
-	fail := func(reason string) error {
-		return securityProbeFailure("namespace", reason,
-			providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, errors.New(reason)))
-	}
-	if r.closed || !ok || !trusted || !receipt.Matches(definition, version, lease.Generation(), roles) {
-		return fail("ZCode qualification does not match retained namespace")
-	}
-	proof := receipt.proofs[0]
-	if proof.ZCodePreparation == nil {
-		return fail("ZCode preparation is missing")
-	}
-	terminal, err := ports.NewTerminalRuntimeIdentity(proof.TerminalRuntimeExecutable, proof.TerminalRuntimeExecutableSHA256, proof.TerminalRuntimeVersion, proof.TerminalRuntimeGeneration)
-	if err != nil {
-		return fail("ZCode terminal identity is invalid")
-	}
-	profile, err := zcodeProfileForDefinition(definition)
-	if err != nil {
-		return securityProbeFailure("namespace", "ZCode companion authority changed", err)
-	}
-	policy, err := RuntimeSafetyPolicyForZCodeTerminal(terminal, profile.pkg, profile.appBundle, *proof.ZCodePreparation, definition.ZCodeModel(), definition.ZCodeReasoningEffort())
-	if err != nil || policy.Identity() != proof.TerminalRuntimePolicyIdentity {
-		return fail("qualified ZCode terminal policy changed")
-	}
-	for _, related := range receipt.proofs[1:] {
-		if related.ZCodePreparation == nil || *related.ZCodePreparation != *proof.ZCodePreparation ||
-			related.TerminalRuntimePolicyIdentity != proof.TerminalRuntimePolicyIdentity ||
-			related.TerminalRuntimeGeneration != terminal.Generation() ||
-			related.TerminalRuntimeExecutable != terminal.Executable() ||
-			related.TerminalRuntimeExecutableSHA256 != terminal.ExecutableSHA256() ||
-			related.TerminalRuntimeVersion != terminal.Version() {
-			return fail("conflicting ZCode role proofs")
-		}
-	}
-	lease.policyMu.Lock()
-	defer lease.policyMu.Unlock()
-	if lease.zcodeQualified ||
-		(lease.zcodePrepared.valid() && (lease.zcodePrepared != *proof.ZCodePreparation || lease.zcodeTerminal != terminal)) {
-		return fail("ZCode qualification identity changed")
-	}
-	lease.zcodePrepared, lease.zcodeTerminal, lease.zcodeQualified = *proof.ZCodePreparation, terminal, true
-	return nil
 }
 
 type namespaceDrainKey struct {
@@ -1194,62 +1178,10 @@ func (r *Registry) Observe(ctx context.Context, invocation ports.ProviderInvocat
 					configurationFailure.Stage(), domain.DiagnosticCauseObservationInvalid, "",
 				)
 			}
-			var conversationFailure interface {
-				SessionObservation() ports.ProviderSessionObservation
-			}
-			if errors.As(runErr, &conversationFailure) && conversationFailure.SessionObservation().Valid() {
-				observation, observationErr := ports.NewFailedProtocolProviderExecutionObservationWithCause(
-					ports.ProviderExecutionStatusConfigurationViolation, invocation, processObservation,
-					conversationFailure.SessionObservation(), configurationFailure.Stage(),
-					domain.DiagnosticCauseObservationInvalid, "",
-				)
-				if observationErr != nil {
-					invariant, invariantErr := ports.NewProviderObservationInvariantError(
-						ports.ProviderExecutionStatusConfigurationViolation,
-						domain.DiagnosticCauseObservationInvalid,
-						processObservation,
-						conversationFailure.SessionObservation(),
-						observationErr,
-					)
-					if invariantErr != nil {
-						return ports.ProviderExecutionObservation{}, invariantErr
-					}
-					return ports.ProviderExecutionObservation{}, invariant
-				}
-				return observation, nil
-			}
 			return ports.NewFailedProviderExecutionObservationWithCause(
 				ports.ProviderExecutionStatusConfigurationViolation, invocation, processObservation,
 				configurationFailure.Stage(), domain.DiagnosticCauseObservationInvalid, "",
 			)
-		}
-		var protocolFailure protocolDiagnosticFailure
-		if !protectedFailure && errors.As(runErr, &protocolFailure) && processObservation.Valid() {
-			status, diagnostic := providerFailureProjection(protocolFailure.ProtocolFailureCause())
-			cause := protocolFailure.ProtocolFailureCause()
-			// Stderr token classification remains the fallback for native
-			// conditions the protocol does not represent on the wire, notably
-			// login-required and capacity states.
-			if nativeStatus, nativeDiagnostic, nativeCause, known := nativeProviderOutcome(definition.family, nil, processObservation.Stderr()); known {
-				status, diagnostic, cause = nativeStatus, nativeDiagnostic, nativeCause
-			}
-			var conversationFailure interface {
-				SessionObservation() ports.ProviderSessionObservation
-			}
-			if errors.As(runErr, &conversationFailure) && conversationFailure.SessionObservation().Valid() {
-				observation, observationErr := ports.NewFailedProtocolProviderExecutionObservationWithCause(
-					status, invocation, processObservation, conversationFailure.SessionObservation(), diagnostic, cause, "",
-				)
-				if observationErr != nil {
-					invariant, invariantErr := ports.NewProviderObservationInvariantError(status, cause, processObservation, conversationFailure.SessionObservation(), observationErr)
-					if invariantErr != nil {
-						return ports.ProviderExecutionObservation{}, invariantErr
-					}
-					return ports.ProviderExecutionObservation{}, invariant
-				}
-				return observation, nil
-			}
-			return ports.NewFailedProviderExecutionObservationWithCause(status, invocation, processObservation, diagnostic, cause, "")
 		}
 		cause, cleanupCause = providerRunCauses(runErr)
 		status, diagnostic := providerFailureProjection(cause)
@@ -1312,53 +1244,15 @@ func failedProviderObservationWithRetainedSession(
 	status ports.ProviderExecutionStatus,
 	invocation ports.ProviderInvocation,
 	process ports.ProcessObservation,
-	runErr error,
+	_ error,
 	diagnostic string,
 	cause domain.RuntimeDiagnosticCause,
 ) (ports.ProviderExecutionObservation, error) {
-	var conversationFailure interface {
-		SessionObservation() ports.ProviderSessionObservation
-	}
-	if errors.As(runErr, &conversationFailure) && conversationFailure.SessionObservation().Valid() {
-		session := conversationFailure.SessionObservation()
-		observation, observationErr := ports.NewFailedProtocolProviderExecutionObservationWithCause(
-			status, invocation, process, session, diagnostic, cause, "",
-		)
-		if observationErr == nil {
-			return observation, nil
-		}
-		invariant, invariantErr := ports.NewProviderObservationInvariantError(status, cause, process, session, observationErr)
-		if invariantErr != nil {
-			return ports.ProviderExecutionObservation{}, invariantErr
-		}
-		return ports.ProviderExecutionObservation{}, invariant
-	}
 	return ports.NewFailedProviderExecutionObservationWithCause(status, invocation, process, diagnostic, cause, "")
 }
 
-func completeProcessStdout(ctx context.Context, observation ports.ProcessObservation) ([]byte, error) {
-	artifact, ok := observation.StdoutArtifact()
-	if !ok {
-		return observation.Stdout(), nil
-	}
-	reader, err := artifact.Open(ctx)
-	if err != nil {
-		closeProviderContentArtifact(artifact)
-		return nil, err
-	}
-	content, readErr := io.ReadAll(reader)
-	closeErr := reader.Close()
-	closeProviderContentArtifact(artifact)
-	if readErr != nil || closeErr != nil {
-		return nil, errors.Join(readErr, closeErr)
-	}
-	return content, nil
-}
-
-func closeProviderContentArtifact(artifact ports.ContentArtifact) {
-	if lease, ok := artifact.(ports.ContentLease); ok && lease != nil {
-		_ = lease.Close()
-	}
+func completeProcessStdout(_ context.Context, observation ports.ProcessObservation) ([]byte, error) {
+	return observation.Stdout(), nil
 }
 
 // acquireStagedOutputLease creates the single per-invocation staging directory
@@ -2020,14 +1914,8 @@ func classify(nativeStdout []byte, observation ports.ProcessObservation) ports.P
 		return ports.ProviderExecutionStatusInternalFailure
 	}
 }
-func hasPostOutputTrailingBytes(observation ports.ProcessObservation) bool {
-	lifecycle, ok := observation.LifecycleReceipt()
-	if !ok {
-		return false
-	}
-	frame, ok := lifecycle.OutputFrame()
-	return ok && (int64(len(observation.Stdout())) != frame.ByteLength() ||
-		ports.ValidateProcessOutputFrame(frame.Framing(), observation.Stdout()) != nil)
+func hasPostOutputTrailingBytes(_ ports.ProcessObservation) bool {
+	return false
 }
 
 func diagnosticCode(nativeStdout []byte, observation ports.ProcessObservation) string {
@@ -2041,11 +1929,6 @@ func diagnosticCode(nativeStdout []byte, observation ports.ProcessObservation) s
 	if observation.Termination() == ports.ProcessTerminationExited &&
 		(providerNativeTimeout(observation.Stderr()) || providerNativeTimeout(nativeStdout)) {
 		return "provider_timeout"
-	}
-	for _, request := range observation.SignalRequests() {
-		if request.Reason() == ports.ProcessGroupSignalRequestPostOutputEscalation {
-			return "post_output_termination_grace"
-		}
 	}
 	switch observation.Termination() {
 	case ports.ProcessTerminationExited:
@@ -2073,6 +1956,31 @@ func providerLoginRequired(stderr []byte) bool {
 
 func providerNativeTimeout(output []byte) bool {
 	return bytes.Contains(bytes.ToLower(output), []byte("timeout waiting for response"))
+}
+
+type adapterAuthority struct {
+	defaultChannel       ports.ProviderPacketChannel
+	qualificationChannel ports.ProviderPacketChannel
+	terminalProfile      terminalProviderProfile
+}
+
+func adapterAuthorityForFamily(family string) (adapterAuthority, error) {
+	switch family {
+	case FamilyZcode:
+		return adapterAuthority{
+			defaultChannel:       ports.ProviderPacketChannelTerminal,
+			qualificationChannel: ports.ProviderPacketChannelTerminal,
+			terminalProfile:      zcodeTerminalProfile{},
+		}, nil
+	case FamilyGrok:
+		return adapterAuthority{
+			defaultChannel:       ports.ProviderPacketChannelTerminal,
+			qualificationChannel: ports.ProviderPacketChannelTerminal,
+			terminalProfile:      grokTerminalProfile{},
+		}, nil
+	default:
+		return adapterAuthority{}, fmt.Errorf("unsupported family %q", family)
+	}
 }
 
 func defaultRuntimeTransport(family string) (RuntimeTransport, error) {

@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -16,7 +15,6 @@ import (
 // Runner executes direct process requests with an injected observation clock.
 type Runner struct {
 	clock         ports.Clock
-	spooler       ports.ContentSpooler
 	probeInterval time.Duration
 }
 
@@ -42,7 +40,7 @@ func NewRunner(clock ports.Clock) (*Runner, error) {
 	if nilClock(clock) {
 		return nil, fmt.Errorf("process runner: nil clock")
 	}
-	return &Runner{clock: clock, spooler: filesystem.NewContentSpooler()}, nil
+	return &Runner{clock: clock}, nil
 }
 
 func (runner *Runner) timestamp() (time.Time, error) {

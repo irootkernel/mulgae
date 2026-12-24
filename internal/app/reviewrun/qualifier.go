@@ -22,23 +22,6 @@ type CurrentQualifier interface {
 	QualifyCurrent(context.Context, CurrentQualificationRequest) (CurrentQualificationResult, error)
 }
 
-// FamilyRouteDeriver derives exact sibling-route admission from one live family
-// qualification without copying the representative authority identity.
-type FamilyRouteDeriver interface {
-	DeriveEquivalentFamilyRoute(context.Context, FamilyRouteDerivationRequest) (CurrentQualificationResult, error)
-}
-
-// FamilyRouteDerivationRequest binds one live family result to a sibling route.
-type FamilyRouteDerivationRequest struct {
-	Source               CurrentQualificationResult
-	SourceDefinition     ports.ProviderRuntimeDefinition
-	SourceNamespaceGen   string
-	Destination          QualifiedRunCandidate
-	DestinationIdentity  Identity
-	DestinationNamespace ports.ProviderQualificationNamespace
-	Now                  time.Time
-}
-
 // CurrentQualifierFunc adapts a function for injection in tests and composition.
 type CurrentQualifierFunc func(context.Context, CurrentQualificationRequest) (CurrentQualificationResult, error)
 
@@ -72,11 +55,6 @@ type CurrentQualificationResult struct {
 	RoleReceipts      []CurrentRoleReceipt
 	BaseRole          domain.Role
 	Observations      []ProviderQualificationObservation
-
-	familyAuthority           ports.ProviderDirectExecutionAuthority
-	familyDefinition          ports.ProviderRuntimeDefinition
-	familyNamespaceGeneration string
-	familyProvedRoles         []domain.Role
 }
 
 // CurrentRoleReceipt is explicit current evidence for one role.
@@ -453,7 +431,6 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 			admission.observations = append(admission.observations, observation)
 		}
 	}
-	deriver, hasDeriver := factory.qualifier.(FamilyRouteDeriver)
 	for _, candidate := range group.candidates {
 		definition := candidate.Definition
 		if _, retained := admission.admitted[definition.Instance()]; !retained {
@@ -461,24 +438,7 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 		}
 		namespaceGeneration := admission.generations[definition.Instance()]
 		identity := qualificationIdentity(candidate, definition, namespaceGeneration)
-		var result CurrentQualificationResult
-		var routeErr error
-		if definition.Instance() == repDefinition.Instance() &&
-			namespaceGeneration == admission.generations[repDefinition.Instance()] {
-			result, routeErr = remapCurrentQualificationResult(familyResult, identity, candidate.SupportedRoles, candidate.BaseRole)
-		} else if hasDeriver {
-			namespace, ok := admission.admitted[definition.Instance()].QualificationNamespace(definition.Instance())
-			if !ok {
-				return admission, fmt.Errorf("review run: destination namespace unavailable for %q", definition.Instance())
-			}
-			result, routeErr = deriver.DeriveEquivalentFamilyRoute(ctx, FamilyRouteDerivationRequest{
-				Source: familyResult, SourceDefinition: repDefinition,
-				SourceNamespaceGen: admission.generations[repDefinition.Instance()],
-				Destination:        candidate, DestinationIdentity: identity, DestinationNamespace: namespace, Now: now,
-			})
-		} else {
-			routeErr = fmt.Errorf("family route derivation unavailable for sibling instance %q", definition.Instance())
-		}
+		result, routeErr := remapCurrentQualificationResult(familyResult, identity, candidate.SupportedRoles, candidate.BaseRole)
 		if routeErr != nil {
 			return admission, fmt.Errorf("review run: derive family qualification for %q: %w", definition.Instance(), routeErr)
 		}
@@ -507,12 +467,6 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 				return admission, causeErr
 			}
 			return admission, providerQualificationBoundaryError(definition, cause, "qualification_invalid")
-		}
-		if binder, ok := admission.admitted[definition.Instance()].(ports.ProviderQualificationBinder); ok {
-			if bindErr := binder.BindProviderQualification(definition, result.familyAuthority, result.Version, supportedRoles); bindErr != nil {
-				// Let the run-level cleanup retain authority if a drain cannot be proved.
-				return admission, providerQualificationBoundaryError(definition, bindErr, qualificationReasonCode(bindErr, "qualification_failed"))
-			}
 		}
 		route, err := ports.NewProviderRoute(definition.Instance())
 		if err != nil {

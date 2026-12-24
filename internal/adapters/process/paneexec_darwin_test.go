@@ -522,85 +522,6 @@ func TestPaneExecChild(t *testing.T) {
 		fmt.Fprintln(os.Stdout, "PANE_INSPECT_OK")
 		os.Exit(0)
 
-	case "composed-pty":
-		// Args: foreignSlavePath
-		if len(args) != 3 {
-			os.Exit(2)
-		}
-		foreignSlave := args[2]
-		// Own PANE_TTY raw-mode termios round-trip, /dev/tty, and direct own slave path open must all work.
-		termios, err := unix.IoctlGetTermios(0, unix.TIOCGETA)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "composed TIOCGETA err=%v\n", err)
-			os.Exit(41)
-		}
-		raw := *termios
-		raw.Lflag &^= unix.ECHO | unix.ICANON
-		if err := unix.IoctlSetTermios(0, unix.TIOCSETA, &raw); err != nil {
-			fmt.Fprintf(os.Stderr, "composed TIOCSETA raw err=%v\n", err)
-			os.Exit(42)
-		}
-		if err := unix.IoctlSetTermios(0, unix.TIOCSETA, termios); err != nil {
-			fmt.Fprintf(os.Stderr, "composed TIOCSETA restore err=%v\n", err)
-			os.Exit(43)
-		}
-		ownPath, err := descriptorPath(0)
-		if err != nil || !paneTTYSlaveRegexp.MatchString(ownPath) {
-			fmt.Fprintf(os.Stderr, "composed own slave path=%q err=%v\n", ownPath, err)
-			os.Exit(44)
-		}
-		ownFD, err := unix.Open(ownPath, unix.O_RDWR|unix.O_NOCTTY, 0)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "composed open own slave %q err=%v\n", ownPath, err)
-			os.Exit(45)
-		}
-		if _, err := unix.IoctlGetTermios(ownFD, unix.TIOCGETA); err != nil {
-			_ = unix.Close(ownFD)
-			fmt.Fprintf(os.Stderr, "composed own slave TIOCGETA err=%v\n", err)
-			os.Exit(46)
-		}
-		if _, err := unix.IoctlGetWinsize(ownFD, unix.TIOCGWINSZ); err != nil {
-			_ = unix.Close(ownFD)
-			fmt.Fprintf(os.Stderr, "composed own slave TIOCGWINSZ err=%v\n", err)
-			os.Exit(47)
-		}
-		if _, err := unix.Write(ownFD, []byte("COMPOSED_OWN_SLAVE_OK\n")); err != nil {
-			_ = unix.Close(ownFD)
-			fmt.Fprintf(os.Stderr, "composed own slave write err=%v\n", err)
-			os.Exit(48)
-		}
-		_ = unix.Close(ownFD)
-
-		ttyFD, err := unix.Open("/dev/tty", unix.O_RDWR, 0)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "composed /dev/tty err=%v\n", err)
-			os.Exit(49)
-		}
-		_ = unix.Close(ttyFD)
-		// Nested /dev/ptmx allocation must work when OwnedPTY is composed.
-		m, s, _, err := openSyntheticPTY()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "composed nested pty err=%v\n", err)
-			os.Exit(50)
-		}
-		_ = unix.Close(s)
-		_ = unix.Close(m)
-		// Foreign slave and TIOCSTI must STILL fail EPERM.
-		if fd, err := unix.Open(foreignSlave, unix.O_RDONLY|unix.O_NOCTTY|unix.O_NONBLOCK, 0); err != unix.EPERM {
-			if err == nil {
-				_ = unix.Close(fd)
-			}
-			fmt.Fprintf(os.Stderr, "composed foreign slave err=%v\n", err)
-			os.Exit(51)
-		}
-		var ch byte = 'x'
-		if _, _, errno := unix.Syscall(unix.SYS_IOCTL, 0, uintptr(unix.TIOCSTI), uintptr(unsafe.Pointer(&ch))); errno != unix.EPERM {
-			fmt.Fprintf(os.Stderr, "composed TIOCSTI errno=%v\n", errno)
-			os.Exit(52)
-		}
-		fmt.Fprintln(os.Stdout, "PANE_COMPOSED_OK")
-		os.Exit(0)
-
 	case "managed-namespace":
 		if len(args) != 5 {
 			os.Exit(2)
@@ -837,91 +758,6 @@ func TestProcessRunnerRunRejectsTerminalRequestBeforeSpawn(t *testing.T) {
 	assertMarkerAbsent(t, marker, "Runner.Run(terminal)")
 }
 
-// TestLiveBoundaryAGYOwnedPTYProfileByteIdentical pins the exact SBPL profile
-// output for AGY's OwnedPTY boundary so TASK-084 additions never perturb
-// existing AGY Seatbelt clauses by even one byte.
-func TestLiveBoundaryAGYOwnedPTYProfileByteIdentical(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := filepath.Join(base, "source")
-	neutral := filepath.Join(base, "neutral")
-	creds := filepath.Join(base, "credentials")
-	writable := filepath.Join(base, "writable")
-	for _, dir := range []string{source, neutral, creds, writable} {
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	packet, err := ports.NewProviderPacketFromBytes([]byte("agy fixture"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	binding, err := ports.NewProtocolProviderPacketBinding(packet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, err := ports.NewProviderProtocolProcessRequest("/bin/sh", []string{"/bin/sh", "-c", "exit 0"}, nil, neutral, binding, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	boundary, err := ports.NewLiveReadOnlyBoundary(
-		[]ports.AnchoredRoot{mustRoot(t, source), mustRoot(t, neutral)},
-		[]ports.AnchoredRoot{mustRoot(t, creds)},
-		mustRoot(t, writable),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	boundary, err = ports.NewLiveReadOnlyBoundaryWithOwnedPTY(boundary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, err = ports.NewLiveReadOnlyProcessRequest(req, boundary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	execPath, argv, err := liveBoundaryArgv(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if execPath != seatbeltExecutable || len(argv) < 3 || argv[1] != "-p" {
-		t.Fatalf("unexpected argv = %q", argv)
-	}
-	gotProfile := argv[2]
-
-	// Build exact pre-TASK-084 OwnedPTY SBPL profile byte-for-byte.
-	var want strings.Builder
-	want.WriteString("(version 1)\n(allow default)\n")
-	want.WriteString("(deny file-write* file-link (require-all (require-not (subpath " + strconv.Quote(writable) + ")) (require-not (literal \"/dev/null\")) (require-not (literal \"/dev/ptmx\")) (require-not (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))))\n")
-	want.WriteString("(allow pseudo-tty)\n")
-	want.WriteString("(deny file-read* file-write* (literal \"/dev/tty\"))\n")
-	want.WriteString("(deny file-read* file-write* file-ioctl (require-all (regex #\"^/dev/ttys[0-9]+$\") (require-not (extension \"com.apple.sandbox.pty\"))))\n")
-	seen := map[string]bool{}
-	for _, group := range []struct {
-		paths []string
-		ops   string
-	}{
-		{[]string{source, neutral}, "file-write* file-link"},
-		{[]string{creds}, "file-read* file-write* file-link"},
-	} {
-		for _, p := range group.paths {
-			want.WriteString("(deny " + group.ops + " (subpath " + strconv.Quote(p) + "))\n")
-			want.WriteString("(deny network-outbound (remote unix-socket (subpath " + strconv.Quote(p) + ")))\n")
-			for parent := p; parent != "/"; parent = filepath.Dir(parent) {
-				if !seen[parent] {
-					want.WriteString("(deny file-write-unlink (literal " + strconv.Quote(parent) + "))\n")
-					seen[parent] = true
-				}
-			}
-		}
-	}
-	if gotProfile != want.String() {
-		t.Fatalf("AGY OwnedPTY SBPL profile drifted!\ngot:\n%s\nwant:\n%s", gotProfile, want.String())
-	}
-}
-
 func TestPaneExecTrampolineFDSetEnvScrubbingAndControllingTTY(t *testing.T) {
 	f := newPaneTestFixture(t)
 	binary := canonicalTestExecutable(t)
@@ -1034,30 +870,6 @@ func TestPaneExecTrampolineFDSetEnvScrubbingAndControllingTTY(t *testing.T) {
 		}
 		canary.assertParentPreserved(t)
 	})
-}
-
-func TestPaneExecTrampolineComposedPaneTTYWithOwnedPTY(t *testing.T) {
-	f := newPaneTestFixture(t)
-	binary := canonicalTestExecutable(t)
-	foreignMaster, foreignSlave, foreignPath := openBlockingSyntheticPTY(t)
-	defer func() {
-		_ = unix.Close(foreignMaster)
-		_ = unix.Close(foreignSlave)
-	}()
-
-	spec := f.buildLaunch(
-		t,
-		binary,
-		[]string{"-test.run=^TestPaneExecChild$", "--", "paneexec", "composed-pty", foreignPath},
-		nil,
-		func(b ports.LiveReadOnlyBoundary) (ports.LiveReadOnlyBoundary, error) {
-			return ports.NewLiveReadOnlyBoundaryWithOwnedPTY(b)
-		},
-	)
-	out, err, _ := runSpecOnSyntheticPTY(t, spec.Argv(), []string{"HC_TERMINAL_ID=pane-composed-1"}, nil)
-	if err != nil || !bytes.Contains(out, []byte("COMPOSED_OWN_SLAVE_OK")) || !bytes.Contains(out, []byte("PANE_COMPOSED_OK")) {
-		t.Fatalf("composed PaneTTY+OwnedPTY failed: err=%v output=%q", err, string(out))
-	}
 }
 
 func TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID(t *testing.T) {

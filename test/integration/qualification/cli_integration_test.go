@@ -200,6 +200,26 @@ func TestIntegrationZCodeQualificationAndHeartbeatLoginProjection(t *testing.T) 
 	for _, mode := range []string{"blocked", "account", "keychain"} {
 		t.Run(mode, func(t *testing.T) {
 			project, environment, log := binaryfixture.NewZCodeLoginFixture(t, source, binary, "probe-login-"+mode, "logic", binaryfixture.FakeZCodeReportTemplate)
+			if mode == "blocked" {
+				// Offline review admission makes zero synthetic probe.json turns;
+				// live synthetic probe authentication belongs exclusively to heartbeat.
+				review := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 0, "review", "--workspace", "--roles", "logic")
+				if review["result"].(map[string]any)["review_artifact_uri"] == nil {
+					t.Fatalf("offline review admission failed to publish without probe turn: %#v", review)
+				}
+				if gotAll, gotReviews := len(binaryfixture.ReadFakeZCodeObservations(t, log)), len(binaryfixture.FakeZCodeReviewObservations(t, log)); gotAll != 1 || gotReviews != 1 {
+					t.Fatalf("review invoked synthetic qualification probe: total=%d reviews=%d", gotAll, gotReviews)
+				}
+				hb := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, "heartbeat", "--provider", "zcode", "--authorize-live-request")["result"].(map[string]any)["heartbeat"].(map[string]any)
+				if hb["schema_version"] != "mulgae-provider-heartbeat-result.v6" || hb["status"] != "authentication_failure" ||
+					hb["reason_code"] != "authentication_required" || hb["attempted"] != true {
+					t.Fatalf("heartbeat login = %#v", hb)
+				}
+				if gotAll, gotReviews := len(binaryfixture.ReadFakeZCodeObservations(t, log)), len(binaryfixture.FakeZCodeReviewObservations(t, log)); gotAll != 2 || gotReviews != 1 {
+					t.Fatalf("expected heartbeat to run one live synthetic probe, got total=%d reviews=%d", gotAll, gotReviews)
+				}
+				return
+			}
 			cli := func(args ...string) map[string]any {
 				t.Helper()
 				return binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, args...)
@@ -233,12 +253,7 @@ func TestIntegrationZCodeQualificationAndHeartbeatLoginProjection(t *testing.T) 
 				hb["reason_code"] != "authentication_required" || hb["attempted"] != true {
 				t.Fatalf("heartbeat login = %#v", hb)
 			}
-			if mode == "blocked" {
-				observations := binaryfixture.ReadFakeZCodeObservations(t, log)
-				if len(observations) != 3 || len(binaryfixture.FakeZCodeReviewObservations(t, log)) != 0 {
-					t.Fatalf("expected one failed probe per request, got %d observations", len(observations))
-				}
-			} else if _, err := os.Stat(log + ".panes"); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(log + ".panes"); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("failed host probes started a pane: %v", err)
 			}
 		})

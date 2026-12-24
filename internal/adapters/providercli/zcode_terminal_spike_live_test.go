@@ -23,11 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/adapters/herdr"
 	"github.com/irootkernel/mulgae/internal/adapters/process"
 	"github.com/irootkernel/mulgae/internal/adapters/runtime"
-	"github.com/irootkernel/mulgae/internal/adapters/workspace"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"golang.org/x/sys/unix"
@@ -281,7 +279,7 @@ func TestLiveZCodeHerdrSpike(t *testing.T) {
 			}
 		})
 		t.Run("qualification", func(t *testing.T) {
-			materializer, err := workspace.NewMaterializer(zcodeSpikeRoot(t, spike.base), filesystem.NewContentDetector())
+			materializer, err := NewScratchWorkspaceFactory(zcodeSpikeRoot(t), filesystem.NewContentDetector())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -267,9 +267,6 @@ func TestQualifiedRunMatchesSequentialOracle(t *testing.T) {
 		qualify: func(_ context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
 			return syntheticFamilyQualificationResult(t, request, now), nil
 		},
-		derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-			return syntheticDerivedFamilyRoute(t, request, now), nil
-		},
 	}
 	factory, err := NewQualifiedRunFactory(qualifier, guardRegistryFactoryFor(t, candidates...), qualifierClock{now: now})
 	if err != nil {
@@ -389,9 +386,6 @@ func buildK1AdmissionParts(t *testing.T) *k1AdmissionParts {
 	qualifier := &familyDerivingQualifier{
 		qualify: func(_ context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
 			return syntheticFamilyQualificationResult(t, request, matrixNow), nil
-		},
-		derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-			return syntheticDerivedFamilyRoute(t, request, matrixNow), nil
 		},
 	}
 	registries := make(map[string]*qualifierRegistry, len(candidates))
@@ -781,9 +775,6 @@ func TestBatchFailedDrainRetainsOwnership(t *testing.T) {
 			}
 			return CurrentQualificationResult{}, fmt.Errorf("unexpected instance %q", request.Definition.Instance())
 		},
-		derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-			return syntheticDerivedFamilyRoute(t, request, now), nil
-		},
 	}
 	factory := newFailingDrainFactory(t, qualifier, now, zcode, grok)
 	run, runErr := factory.NewQualifiedRun(context.Background(), []QualifiedRunCandidate{zcode, grok})
@@ -868,44 +859,6 @@ func TestQualifiedRunRecoversQualifyCurrentPanicAndDrains(t *testing.T) {
 	}
 }
 
-// TestQualifiedRunRecoversSiblingDerivationPanicAndDrains is failing-first on
-// the base: the panic happens after both sibling namespaces were acquired, so
-// the recovery must drain both.
-func TestQualifiedRunRecoversSiblingDerivationPanicAndDrains(t *testing.T) {
-	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	logic := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleLogic)
-	security := authorityCandidateForFamilyRole(t, FamilyGrok, domain.RoleSecurity)
-	qualifier := &familyDerivingQualifier{
-		qualify: func(_ context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
-			return syntheticFamilyQualificationResult(t, request, now), nil
-		},
-		derive: func(context.Context, FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-			panic("guard panic: sibling derivation")
-		},
-	}
-	factory, err := NewQualifiedRunFactory(qualifier, guardRegistryFactoryFor(t, logic, security), qualifierClock{now: now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, runErr := factory.NewQualifiedRun(context.Background(), []QualifiedRunCandidate{logic, security})
-	if runErr == nil || run != nil {
-		t.Fatalf("panicking derivation returned run=%v err=%v", run, runErr)
-	}
-	var failure *domain.Failure
-	if !errors.As(runErr, &failure) || failure.Class() != domain.FailureInternal {
-		t.Fatalf("panic classification = %#v, want internal failure", failure)
-	}
-	if strings.Contains(runErr.Error(), "panic") {
-		t.Fatalf("panic payload leaked into the failure: %v", runErr)
-	}
-	registries := factoryGuardRegistries(factory, logic, security)
-	for _, instance := range []string{"grok-logic", "grok-security"} {
-		if closes := registries[instance].closed; closes != 1 {
-			t.Fatalf("%s closes = %d, want exactly one drain", instance, closes)
-		}
-	}
-}
-
 // TestQualifiedRunPanicRetainsRegistryWhenDrainFails is failing-first on the
 // base: after the recovered panic, a failing factory drain retains the
 // panicked group's registry without exposing a receipt.
@@ -970,22 +923,12 @@ func TestConcurrentBatchesPreserveInstanceAndProfileAuthority(t *testing.T) {
 	}
 	var mu sync.Mutex
 	qualifyCalls := make(map[string]int)
-	deriveCalls := make(map[string]int)
 	qualifier := &familyDerivingQualifier{
 		qualify: func(_ context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
 			mu.Lock()
 			qualifyCalls[request.Definition.Instance()]++
 			mu.Unlock()
 			return syntheticFamilyQualificationResult(t, request, now), nil
-		},
-		derive: func(_ context.Context, request FamilyRouteDerivationRequest) (CurrentQualificationResult, error) {
-			if request.SourceDefinition.FamilyQualificationKey() != request.Destination.Definition.FamilyQualificationKey() {
-				t.Error("derivation invoked across unequal family profiles")
-			}
-			mu.Lock()
-			deriveCalls[request.Destination.Definition.Instance()]++
-			mu.Unlock()
-			return syntheticDerivedFamilyRoute(t, request, now), nil
 		},
 	}
 	factory, err := NewQualifiedRunFactory(qualifier, guardRegistryFactoryFor(t, candidates...), qualifierClock{now: now})
@@ -1004,15 +947,7 @@ func TestConcurrentBatchesPreserveInstanceAndProfileAuthority(t *testing.T) {
 			t.Fatalf("QualifyCurrent calls for %s = %d, want 1", instance, calls)
 		}
 	}
-	for _, instance := range []string{"zcode-documentation", "grok-documentation"} {
-		if calls := deriveCalls[instance]; calls != 0 {
-			t.Fatalf("distinct-profile candidate %s derived from another profile: %d calls", instance, calls)
-		}
-	}
 	for _, instance := range []string{"zcode-security", "grok-security"} {
-		if calls := deriveCalls[instance]; calls != 1 {
-			t.Fatalf("DeriveEquivalentFamilyRoute calls for %s = %d, want 1", instance, calls)
-		}
 		if calls := qualifyCalls[instance]; calls != 0 {
 			t.Fatalf("same-profile sibling %s was probed directly: %d calls", instance, calls)
 		}

@@ -60,12 +60,11 @@ func TestRuntimeBuilderProductionLaunchShape(t *testing.T) {
 				spec.GrokModel, spec.GrokReasoningEffort = "grok-4.5", "low"
 			}
 			definition := testBuildRuntime(t, spec)
-			_, lifecycle := definition.PostOutputLifecycle()
 			if !reflect.DeepEqual(definition.BaseArgv(), []string{spec.Executable}) ||
 				definition.TransportChannel() != ports.ProviderPacketChannelTerminal ||
 				definition.TransportArgvIndex() != -1 || definition.TransportReference() != "" ||
 				definition.WorkingDirectory() != "/private/var/empty" || len(definition.Environment()) != 0 ||
-				lifecycle || definition.Timeout() != spec.Timeout ||
+				definition.Timeout() != spec.Timeout ||
 				definition.ZCodeModel() != spec.ZCodeModel || definition.ZCodeReasoningEffort() != spec.ZCodeReasoningEffort ||
 				definition.GrokModel() != spec.GrokModel || definition.GrokReasoningEffort() != spec.GrokReasoningEffort ||
 				!definition.requiresWorkspaceAuthority || !definition.requiresSpawnVerification || !definition.productionExplicitTransport {
@@ -224,21 +223,7 @@ func qualifiedRuntimeFixture(t *testing.T, f terminalTestFixture, spec ports.Pro
 	if err != nil || invocations != 1 {
 		t.Fatalf("qualify %s: %v, terminal calls=%d", spec.Instance, err, invocations)
 	}
-	if err := registry.BindProviderQualification(definition, runtimeFixtureAuthority(t, result), result.Version, roles[:1]); err != nil {
-		t.Fatal(err)
-	}
 	return registry, definition, result
-}
-
-func runtimeFixtureAuthority(t *testing.T, result CurrentProbeResult) CurrentProbeDirectExecutionAuthorityReceipt {
-	t.Helper()
-	for _, receipt := range result.Receipts {
-		if receipt.DirectExecutionAuthority != nil {
-			return *receipt.DirectExecutionAuthority
-		}
-	}
-	t.Fatal("current probe did not mint authority")
-	return CurrentProbeDirectExecutionAuthorityReceipt{}
 }
 
 func testRuntimeRoot(t *testing.T, path string) ports.AnchoredRoot {
@@ -437,27 +422,13 @@ func TestRuntimeFamilyQualificationSharing(t *testing.T) {
 			}
 			terminal := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t)}
 			roles := []domain.Role{domain.RoleLogic, domain.RoleSecurity}
-			registry, source, result := qualifiedRuntimeFixture(t, f, spec, terminal, roles...)
+			_, source, _ := qualifiedRuntimeFixture(t, f, spec, terminal, roles...)
 			destinationSpec := spec
 			destinationSpec.Instance, destinationSpec.ProfileID, destinationSpec.Timeout = family+"-security", family+"-security", 2*time.Minute
 			destination := testBuildRuntime(t, destinationSpec)
 			key := source.FamilyQualificationKey()
-			ns, _ := registry.QualificationNamespace(spec.Instance)
-			authority := runtimeFixtureAuthority(t, result)
-			destinationRoles := []domain.Role{domain.RoleSecurity}
-			calls := len(terminal.requests)
-			derive := func(to RuntimeDefinition) (ports.ProviderDirectExecutionAuthority, error) {
-				return DeriveEquivalentRouteDirectExecutionAuthority(authority, source, to, result.Version, ns.Generation(), "sibling-generation", roles[:1], destinationRoles)
-			}
-			derived, err := derive(destination)
-			if key == "" || key != destination.FamilyQualificationKey() || err != nil ||
-				derived.AuthorityID() == authority.AuthorityID() ||
-				!derived.Matches(destination, result.Version, "sibling-generation", destinationRoles) ||
-				derived.Matches(destination, result.Version, ns.Generation(), destinationRoles) ||
-				derived.Matches(source, result.Version, "sibling-generation", destinationRoles) ||
-				derived.Matches(destination, result.Version, "sibling-generation", []domain.Role{domain.RoleLogic}) ||
-				len(terminal.requests) != calls {
-				t.Fatalf("equivalent sibling did not derive independent authority from one family probe: %v", err)
+			if key == "" || key != destination.FamilyQualificationKey() {
+				t.Fatalf("equivalent sibling did not share family qualification key: %q vs %q", key, destination.FamilyQualificationKey())
 			}
 			mutations := map[string]func(*ports.ProviderRuntimeSpec){}
 			if family == FamilyZcode {
@@ -475,9 +446,6 @@ func TestRuntimeFamilyQualificationSharing(t *testing.T) {
 					definition := testBuildRuntime(t, changed)
 					if definition.FamilyQualificationKey() == key {
 						t.Fatal("changed definition shares qualification key")
-					}
-					if _, err := derive(definition); err == nil {
-						t.Fatal("adapter derived authority across distinct profiles")
 					}
 				})
 			}
@@ -510,14 +478,6 @@ func TestFamilyRuntimeProfileKeyRejectsCapabilityRelevantMutations(t *testing.T)
 		"application-metadata":        func(d *RuntimeDefinition) { d.applicationMetadata = "/private/other/Info.plist" },
 		"application-metadata-sha256": func(d *RuntimeDefinition) { d.applicationMetadataSHA256 = "sha256:" + strings.Repeat("e", 64) },
 		"safety-policy":               func(d *RuntimeDefinition) { d.runtimeSafetyPolicyIdentity = "other-policy" },
-		"lifecycle": func(d *RuntimeDefinition) {
-			lifecycle, err := ports.NewBoundedPostOutputLifecycle(ports.ProcessOutputFramingTerminalJSONObject, time.Second, 2*time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			d.postOutputLifecycle = lifecycle
-			d.hasPostOutputLifecycle = true
-		},
 		"environment": func(d *RuntimeDefinition) {
 			d.environment = append(append([]ports.EnvironmentVariable(nil), d.environment...), mustEnvironment(t, "MULGAE_TEST", "1"))
 		},

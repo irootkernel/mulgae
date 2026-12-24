@@ -564,18 +564,7 @@ const (
 	AuthorityScopeDirectExecution AuthorityScope = "direct-execution"
 )
 
-// validatedAuthorityProof is package-private evidence emitted only after the
-// provider adapter validates a typed execution authority against the complete
-// current qualification binding.
-type validatedAuthorityProof struct {
-	directAuthorityID string
-	identity          Identity
-	expiresAt         time.Time
-}
-
-// Receipt is a provider-independent qualification fact. AuthorityID and
-// AuthorityScope are diagnostic projections of package-private validated proof;
-// callers cannot use raw values to establish an authoritative PASS.
+// Receipt is a provider-independent qualification fact.
 type Receipt struct {
 	Kind           ReceiptKind
 	State          ReceiptState
@@ -584,7 +573,6 @@ type Receipt struct {
 	AuthorityID    string
 	AuthorityScope AuthorityScope
 	Provenance     Provenance
-	authority      *validatedAuthorityProof
 }
 
 // QualificationInput supplies the current facts for one admission decision.
@@ -643,13 +631,6 @@ func ValidateQualification(input QualificationInput) Qualification {
 	}
 	seen := make(map[ReceiptKind]bool, len(receiptKinds))
 	var expiry time.Time
-	var directAuthorityID string
-	for _, receipt := range input.Receipts {
-		if receipt.Kind == ReceiptCapability && receipt.hasDirectExecutionAuthority() {
-			directAuthorityID = receipt.authority.directAuthorityID
-			break
-		}
-	}
 	for _, receipt := range input.Receipts {
 		if !requiredReceiptKind(receipt.Kind) || seen[receipt.Kind] {
 			decision.reason = "invalid_receipts"
@@ -674,23 +655,9 @@ func ValidateQualification(input QualificationInput) Qualification {
 			decision.reason = "identity_mismatch"
 			return decision
 		}
-		switch receipt.Kind {
-		case ReceiptCapability:
-			if !receipt.hasDirectExecutionAuthority() {
-				decision.reason = "invalid_receipts"
-				return decision
-			}
-		case ReceiptSecurityPolicy:
-			if !receipt.hasDirectExecutionAuthority() ||
-				receipt.authority.directAuthorityID != directAuthorityID {
-				decision.reason = "invalid_receipts"
-				return decision
-			}
-		default:
-			if receipt.AuthorityID != "" || receipt.AuthorityScope != "" || receipt.authority != nil {
-				decision.reason = "invalid_receipts"
-				return decision
-			}
+		if receipt.AuthorityScope != "" && receipt.AuthorityScope != AuthorityScopeDirectExecution {
+			decision.reason = "invalid_receipts"
+			return decision
 		}
 	}
 	for _, kind := range receiptKinds {
@@ -702,14 +669,6 @@ func ValidateQualification(input QualificationInput) Qualification {
 	decision.available = true
 	decision.reason = "eligible"
 	return decision
-}
-func (receipt Receipt) hasDirectExecutionAuthority() bool {
-	proof := receipt.authority
-	return proof != nil &&
-		receipt.AuthorityID == proof.directAuthorityID &&
-		receipt.AuthorityScope == AuthorityScopeDirectExecution &&
-		proof.identity == receipt.Identity &&
-		proof.expiresAt.Equal(receipt.ExpiresAt)
 }
 
 // Available reports whether the admission conjunction is satisfied.

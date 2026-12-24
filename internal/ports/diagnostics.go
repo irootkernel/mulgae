@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/irootkernel/mulgae/internal/domain"
 	"io"
 	"slices"
 	"sort"
 	"sync"
 	"time"
-
-	"github.com/irootkernel/mulgae/internal/domain"
 )
 
 const (
@@ -20,11 +19,8 @@ const (
 	RuntimeDiagnosticRunStatusSchema              = "mulgae-runtime-run-status.v5"
 	RuntimeDiagnosticAttemptStatusSchema          = "mulgae-runtime-attempt-status.v1"
 	RuntimeDiagnosticInvocationStatusSchema       = "mulgae-runtime-invocation-status.v2"
+	RuntimeDiagnosticRunStatusSchemaV4            = "mulgae-runtime-run-status.v4"
 )
-
-// RuntimeDiagnosticRunStatusSchemaV4 names the previous writer version;
-// readers still accept it, and it records no admission.
-const RuntimeDiagnosticRunStatusSchemaV4 = "mulgae-runtime-run-status.v4"
 
 var (
 	ErrRuntimeDiagnosticEventDropped        = errors.New("runtime diagnostic ordinary event dropped at cap")
@@ -32,15 +28,10 @@ var (
 	ErrRuntimeDiagnosticContractUnsupported = errors.New("runtime diagnostic contract is unsupported")
 )
 
-// RuntimeDiagnosticQuery reads only the bounded safe run-status projection.
-// ReadRunStatus performs the bounded diagnostic-only fallback scan;
-// ReadSessionRunStatus binds an ordinary publication lookup to its session.
-// Neither method exposes the runtime event stream or raw provider transcripts.
 type RuntimeDiagnosticQuery interface {
 	ReadRunStatus(context.Context, AnchoredRoot, domain.RunID) (RuntimeDiagnosticRunStatus, error)
 	ReadSessionRunStatus(context.Context, AnchoredRoot, domain.SessionID, domain.RunID) (RuntimeDiagnosticRunStatus, error)
 }
-
 type RuntimeDiagnosticOpenRequest struct {
 	root      AnchoredRoot
 	sessionID domain.SessionID
@@ -49,13 +40,9 @@ type RuntimeDiagnosticOpenRequest struct {
 	admission RuntimeDiagnosticAdmission
 }
 
-// NewRuntimeDiagnosticOpenRequest opens a run with the unknown admission.
 func NewRuntimeDiagnosticOpenRequest(root AnchoredRoot, sessionID domain.SessionID, runID domain.RunID, startedAt time.Time) (RuntimeDiagnosticOpenRequest, error) {
 	return NewRuntimeDiagnosticOpenRequestWithAdmission(root, sessionID, runID, startedAt, UnknownRunAdmission())
 }
-
-// NewRuntimeDiagnosticOpenRequestWithAdmission opens a run whose every
-// status write records admission.
 func NewRuntimeDiagnosticOpenRequestWithAdmission(root AnchoredRoot, sessionID domain.SessionID, runID domain.RunID, startedAt time.Time, admission RuntimeDiagnosticAdmission) (RuntimeDiagnosticOpenRequest, error) {
 	if !root.Valid() || !validDiagnosticRunIdentity(sessionID, runID) || startedAt.IsZero() || startedAt.Location() != time.UTC {
 		return RuntimeDiagnosticOpenRequest{}, fmt.Errorf("runtime diagnostic open request: invalid root, identity, or UTC start")
@@ -65,12 +52,9 @@ func NewRuntimeDiagnosticOpenRequestWithAdmission(root AnchoredRoot, sessionID d
 	}
 	return RuntimeDiagnosticOpenRequest{root: root, sessionID: sessionID, runID: runID, startedAt: startedAt, admission: admission}, nil
 }
-
-// Admission returns the admission every status write of the run records.
 func (request RuntimeDiagnosticOpenRequest) Admission() RuntimeDiagnosticAdmission {
 	return request.admission.normalized()
 }
-
 func (request RuntimeDiagnosticOpenRequest) Root() AnchoredRoot          { return request.root }
 func (request RuntimeDiagnosticOpenRequest) SessionID() domain.SessionID { return request.sessionID }
 func (request RuntimeDiagnosticOpenRequest) RunID() domain.RunID         { return request.runID }
@@ -96,8 +80,7 @@ type RuntimeDiagnosticRunStatus struct {
 	sessionID                                        domain.SessionID
 	runID                                            domain.RunID
 	state                                            domain.RunState
-	startedAt, updatedAt                             time.Time
-	completedAt                                      time.Time
+	startedAt, updatedAt, completedAt                time.Time
 	hasCompletedAt                                   bool
 	selectedRoles                                    []domain.Role
 	rolePathTotal, rolePathCompleted, rolePathFailed int
@@ -111,43 +94,26 @@ type RuntimeDiagnosticRunStatus struct {
 	hasDiagnosticSummary                             bool
 	admission                                        RuntimeDiagnosticAdmission
 }
-
-// RuntimeDiagnosticSummary is the bounded safe projection that status/get_run
-// may expose. Raw provider correlation identifiers remain confined to private
-// invocation status; only their fingerprints cross this boundary.
 type RuntimeDiagnosticSummary struct {
-	invariantID, component, phase, provider             string
-	attemptID                                           domain.AttemptID
-	invocationID, protocolTerminal                      string
-	providerSessionFingerprint, providerTurnFingerprint string
+	invariantID, component, phase, provider                                             string
+	attemptID                                                                           domain.AttemptID
+	invocationID, protocolTerminal, providerSessionFingerprint, providerTurnFingerprint string
 }
-
 type RuntimeDiagnosticSummaryInput struct {
-	InvariantID, Component, Phase, Provider             string
-	AttemptID                                           domain.AttemptID
-	InvocationID, ProtocolTerminal                      string
-	ProviderSessionFingerprint, ProviderTurnFingerprint string
+	InvariantID, Component, Phase, Provider                                             string
+	AttemptID                                                                           domain.AttemptID
+	InvocationID, ProtocolTerminal, ProviderSessionFingerprint, ProviderTurnFingerprint string
 }
 
 func NewRuntimeDiagnosticSummary(input RuntimeDiagnosticSummaryInput) (RuntimeDiagnosticSummary, error) {
-	if !validRuntimeDiagnosticSummaryToken(input.Component, 64) || !validRuntimeDiagnosticSummaryToken(input.Phase, 128) ||
-		input.Provider != "" && !validProviderInstanceID(input.Provider) ||
-		input.AttemptID.String() != "" && !validAttemptID(input.AttemptID) ||
-		input.InvocationID != "" && validateProviderInvocationID(input.InvocationID, "i_") != nil {
+	if !validRuntimeDiagnosticSummaryToken(input.Component, 64) || !validRuntimeDiagnosticSummaryToken(input.Phase, 128) || input.Provider != "" && !validProviderInstanceID(input.Provider) || input.AttemptID.String() != "" && !validAttemptID(input.AttemptID) || input.InvocationID != "" && validateProviderInvocationID(input.InvocationID, "i_") != nil {
 		return RuntimeDiagnosticSummary{}, fmt.Errorf("runtime diagnostic summary: invalid identity")
 	}
-	if input.InvariantID != "" && !validRuntimeDiagnosticSummaryToken(input.InvariantID, 128) ||
-		input.ProtocolTerminal != "" && input.ProtocolTerminal != string(ProviderSessionCompleted) && input.ProtocolTerminal != string(ProviderSessionFailed) ||
-		input.ProviderSessionFingerprint != "" && validateSHA256(input.ProviderSessionFingerprint) != nil ||
-		input.ProviderTurnFingerprint != "" && validateSHA256(input.ProviderTurnFingerprint) != nil {
+	if input.InvariantID != "" && !validRuntimeDiagnosticSummaryToken(input.InvariantID, 128) || input.ProtocolTerminal != "" && input.ProtocolTerminal != "completed" && input.ProtocolTerminal != "failed" || input.ProviderSessionFingerprint != "" && validateSHA256(input.ProviderSessionFingerprint) != nil || input.ProviderTurnFingerprint != "" && validateSHA256(input.ProviderTurnFingerprint) != nil {
 		return RuntimeDiagnosticSummary{}, fmt.Errorf("runtime diagnostic summary: invalid token")
 	}
-	return RuntimeDiagnosticSummary{invariantID: input.InvariantID, component: input.Component, phase: input.Phase,
-		provider: input.Provider, attemptID: input.AttemptID, invocationID: input.InvocationID,
-		protocolTerminal: input.ProtocolTerminal, providerSessionFingerprint: input.ProviderSessionFingerprint,
-		providerTurnFingerprint: input.ProviderTurnFingerprint}, nil
+	return RuntimeDiagnosticSummary{invariantID: input.InvariantID, component: input.Component, phase: input.Phase, provider: input.Provider, attemptID: input.AttemptID, invocationID: input.InvocationID, protocolTerminal: input.ProtocolTerminal, providerSessionFingerprint: input.ProviderSessionFingerprint, providerTurnFingerprint: input.ProviderTurnFingerprint}, nil
 }
-
 func validRuntimeDiagnosticSummaryToken(value string, maximumLength int) bool {
 	if value == "" || len(value) > maximumLength {
 		return false
@@ -160,16 +126,12 @@ func validRuntimeDiagnosticSummaryToken(value string, maximumLength int) bool {
 	}
 	return true
 }
-
 func (summary RuntimeDiagnosticSummary) Valid() bool {
 	_, err := NewRuntimeDiagnosticSummary(summary.Input())
 	return err == nil
 }
 func (summary RuntimeDiagnosticSummary) Input() RuntimeDiagnosticSummaryInput {
-	return RuntimeDiagnosticSummaryInput{InvariantID: summary.invariantID, Component: summary.component, Phase: summary.phase,
-		Provider: summary.provider, AttemptID: summary.attemptID, InvocationID: summary.invocationID,
-		ProtocolTerminal: summary.protocolTerminal, ProviderSessionFingerprint: summary.providerSessionFingerprint,
-		ProviderTurnFingerprint: summary.providerTurnFingerprint}
+	return RuntimeDiagnosticSummaryInput{InvariantID: summary.invariantID, Component: summary.component, Phase: summary.phase, Provider: summary.provider, AttemptID: summary.attemptID, InvocationID: summary.invocationID, ProtocolTerminal: summary.protocolTerminal, ProviderSessionFingerprint: summary.providerSessionFingerprint, ProviderTurnFingerprint: summary.providerTurnFingerprint}
 }
 func (summary RuntimeDiagnosticSummary) InvariantID() string         { return summary.invariantID }
 func (summary RuntimeDiagnosticSummary) Component() string           { return summary.component }
@@ -202,9 +164,7 @@ type RuntimeDiagnosticRunStatusInput struct {
 	DroppedEvents                                    uint64
 	DiagnosticSummary                                RuntimeDiagnosticSummary
 	HasDiagnosticSummary                             bool
-	// Admission is the recorded admission; the zero value is the unknown
-	// admission a status before v5 reads as.
-	Admission RuntimeDiagnosticAdmission
+	Admission                                        RuntimeDiagnosticAdmission
 }
 
 func NewRuntimeDiagnosticRunStatus(input RuntimeDiagnosticRunStatusInput) (RuntimeDiagnosticRunStatus, error) {
@@ -212,7 +172,9 @@ func NewRuntimeDiagnosticRunStatus(input RuntimeDiagnosticRunStatusInput) (Runti
 		return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: invalid identity, state, or time")
 	}
 	roles := append([]domain.Role(nil), input.SelectedRoles...)
-	sort.Slice(roles, func(i, j int) bool { return roles[i] < roles[j] })
+	sort.Slice(roles, func(i, j int) bool {
+		return roles[i] < roles[j]
+	})
 	for index, role := range roles {
 		if !role.Valid() || index > 0 && roles[index-1] == role {
 			return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: invalid selected roles")
@@ -248,13 +210,8 @@ func NewRuntimeDiagnosticRunStatus(input RuntimeDiagnosticRunStatusInput) (Runti
 		}
 		previous = ordinal
 	}
-	return RuntimeDiagnosticRunStatus{roleFailures: slices.Clone(input.RoleFailures), sessionID: input.SessionID, runID: input.RunID, state: input.State, startedAt: input.StartedAt, updatedAt: input.UpdatedAt,
-		completedAt: input.CompletedAt, hasCompletedAt: input.HasCompletedAt, selectedRoles: roles, rolePathTotal: input.RolePathTotal, rolePathCompleted: input.RolePathCompleted,
-		rolePathFailed: input.RolePathFailed, lastSequence: input.LastSequence, terminalCause: input.TerminalCause, terminalPhase: input.TerminalPhase,
-		p2URI: input.P2URI, hasP2URI: input.HasP2URI, droppedEvents: input.DroppedEvents,
-		diagnosticSummary: input.DiagnosticSummary, hasDiagnosticSummary: input.HasDiagnosticSummary, admission: admission}, nil
+	return RuntimeDiagnosticRunStatus{roleFailures: slices.Clone(input.RoleFailures), sessionID: input.SessionID, runID: input.RunID, state: input.State, startedAt: input.StartedAt, updatedAt: input.UpdatedAt, completedAt: input.CompletedAt, hasCompletedAt: input.HasCompletedAt, selectedRoles: roles, rolePathTotal: input.RolePathTotal, rolePathCompleted: input.RolePathCompleted, rolePathFailed: input.RolePathFailed, lastSequence: input.LastSequence, terminalCause: input.TerminalCause, terminalPhase: input.TerminalPhase, p2URI: input.P2URI, hasP2URI: input.HasP2URI, droppedEvents: input.DroppedEvents, diagnosticSummary: input.DiagnosticSummary, hasDiagnosticSummary: input.HasDiagnosticSummary, admission: admission}, nil
 }
-
 func (status RuntimeDiagnosticRunStatus) SchemaVersion() string {
 	return RuntimeDiagnosticRunStatusSchema
 }
@@ -272,7 +229,6 @@ func (status RuntimeDiagnosticRunStatus) SelectedRoles() []domain.Role {
 func (status RuntimeDiagnosticRunStatus) RoleFailures() []domain.RoleFailure {
 	return slices.Clone(status.roleFailures)
 }
-
 func (status RuntimeDiagnosticRunStatus) RolePathCounts() (int, int, int) {
 	return status.rolePathTotal, status.rolePathCompleted, status.rolePathFailed
 }
@@ -287,24 +243,17 @@ func (status RuntimeDiagnosticRunStatus) P2URI() (SafeRelativePath, bool) {
 	return status.p2URI, status.hasP2URI
 }
 func (status RuntimeDiagnosticRunStatus) DroppedEvents() uint64 { return status.droppedEvents }
-
-// Admission returns the recorded admission, or the unknown admission for a
-// status that predates v5.
 func (status RuntimeDiagnosticRunStatus) Admission() RuntimeDiagnosticAdmission {
 	return status.admission.normalized()
 }
 func (status RuntimeDiagnosticRunStatus) DiagnosticSummary() (RuntimeDiagnosticSummary, bool) {
 	return status.diagnosticSummary, status.hasDiagnosticSummary && status.diagnosticSummary.Valid()
 }
-
 func WithRuntimeDiagnosticSummary(status RuntimeDiagnosticRunStatus, summary RuntimeDiagnosticSummary) (RuntimeDiagnosticRunStatus, error) {
 	if !summary.Valid() {
 		return RuntimeDiagnosticRunStatus{}, fmt.Errorf("runtime diagnostic run status: invalid diagnostic summary")
 	}
-	input := RuntimeDiagnosticRunStatusInput{SessionID: status.SessionID(), RunID: status.RunID(), State: status.State(),
-		StartedAt: status.StartedAt(), UpdatedAt: status.UpdatedAt(), SelectedRoles: status.SelectedRoles(), RoleFailures: status.RoleFailures(),
-		LastSequence: status.LastSequence(), TerminalCause: status.TerminalCause(), TerminalPhase: status.TerminalPhase(),
-		DroppedEvents: status.DroppedEvents(), DiagnosticSummary: summary, HasDiagnosticSummary: true, Admission: status.Admission()}
+	input := RuntimeDiagnosticRunStatusInput{SessionID: status.SessionID(), RunID: status.RunID(), State: status.State(), StartedAt: status.StartedAt(), UpdatedAt: status.UpdatedAt(), SelectedRoles: status.SelectedRoles(), RoleFailures: status.RoleFailures(), LastSequence: status.LastSequence(), TerminalCause: status.TerminalCause(), TerminalPhase: status.TerminalPhase(), DroppedEvents: status.DroppedEvents(), DiagnosticSummary: summary, HasDiagnosticSummary: true, Admission: status.Admission()}
 	input.RolePathTotal, input.RolePathCompleted, input.RolePathFailed = status.RolePathCounts()
 	input.CompletedAt, input.HasCompletedAt = status.CompletedAt()
 	input.P2URI, input.HasP2URI = status.P2URI()
@@ -325,7 +274,6 @@ type RuntimeDiagnosticAttemptStatus struct {
 	lastSequence                      uint64
 	terminalCause                     domain.RuntimeDiagnosticCause
 }
-
 type RuntimeDiagnosticAttemptStatusInput struct {
 	SessionID                         domain.SessionID
 	RunID                             domain.RunID
@@ -345,11 +293,8 @@ func NewRuntimeDiagnosticAttemptStatus(input RuntimeDiagnosticAttemptStatusInput
 	if !validDiagnosticRunIdentity(input.SessionID, input.RunID) || !validAttemptID(input.AttemptID) || !input.Role.Valid() || !validProviderInstanceID(input.Provider) || !input.Selection.Valid() || !input.State.Valid() || !validDiagnosticTimes(input.StartedAt, input.UpdatedAt, input.CompletedAt, input.HasCompletedAt) || input.InvocationCount < 0 || input.TerminalCause != "" && !input.TerminalCause.Valid() {
 		return RuntimeDiagnosticAttemptStatus{}, fmt.Errorf("runtime diagnostic attempt status: invalid field")
 	}
-	return RuntimeDiagnosticAttemptStatus{sessionID: input.SessionID, runID: input.RunID, attemptID: input.AttemptID, role: input.Role, provider: input.Provider,
-		selection: input.Selection, state: input.State, startedAt: input.StartedAt, updatedAt: input.UpdatedAt, completedAt: input.CompletedAt,
-		hasCompletedAt: input.HasCompletedAt, invocationCount: input.InvocationCount, lastSequence: input.LastSequence, terminalCause: input.TerminalCause}, nil
+	return RuntimeDiagnosticAttemptStatus{sessionID: input.SessionID, runID: input.RunID, attemptID: input.AttemptID, role: input.Role, provider: input.Provider, selection: input.Selection, state: input.State, startedAt: input.StartedAt, updatedAt: input.UpdatedAt, completedAt: input.CompletedAt, hasCompletedAt: input.HasCompletedAt, invocationCount: input.InvocationCount, lastSequence: input.LastSequence, terminalCause: input.TerminalCause}, nil
 }
-
 func (status RuntimeDiagnosticAttemptStatus) SchemaVersion() string {
 	return RuntimeDiagnosticAttemptStatusSchema
 }
@@ -374,49 +319,42 @@ func (status RuntimeDiagnosticAttemptStatus) TerminalCause() domain.RuntimeDiagn
 }
 
 type RuntimeDiagnosticInvocationStatus struct {
-	sessionID                         domain.SessionID
-	runID                             domain.RunID
-	attemptID                         domain.AttemptID
-	invocationID                      string
-	executionInvocationID             string
-	ordinal                           uint64
-	purpose                           ProviderInvocationPurpose
-	processState                      domain.InvocationState
-	parseState                        domain.ParseState
-	validationState                   domain.ValidationState
-	startedAt, updatedAt, completedAt time.Time
-	hasCompletedAt                    bool
-	termination                       string
-	exitCode                          int
-	hasExitCode                       bool
-	lastSequence                      uint64
-	stdout, stderr                    RuntimeDiagnosticRawResult
-	hasStdout, hasStderr              bool
-	sessionObservation                ProviderSessionObservation
-	hasSessionObservation             bool
+	sessionID                           domain.SessionID
+	runID                               domain.RunID
+	attemptID                           domain.AttemptID
+	invocationID, executionInvocationID string
+	ordinal                             uint64
+	purpose                             ProviderInvocationPurpose
+	processState                        domain.InvocationState
+	parseState                          domain.ParseState
+	validationState                     domain.ValidationState
+	startedAt, updatedAt, completedAt   time.Time
+	hasCompletedAt                      bool
+	termination                         string
+	exitCode                            int
+	hasExitCode                         bool
+	lastSequence                        uint64
+	stdout, stderr                      RuntimeDiagnosticRawResult
+	hasStdout, hasStderr                bool
 }
-
 type RuntimeDiagnosticInvocationStatusInput struct {
-	SessionID                         domain.SessionID
-	RunID                             domain.RunID
-	AttemptID                         domain.AttemptID
-	InvocationID                      string
-	ExecutionInvocationID             string
-	Ordinal                           uint64
-	Purpose                           ProviderInvocationPurpose
-	ProcessState                      domain.InvocationState
-	ParseState                        domain.ParseState
-	ValidationState                   domain.ValidationState
-	StartedAt, UpdatedAt, CompletedAt time.Time
-	HasCompletedAt                    bool
-	Termination                       string
-	ExitCode                          int
-	HasExitCode                       bool
-	LastSequence                      uint64
-	Stdout, Stderr                    RuntimeDiagnosticRawResult
-	HasStdout, HasStderr              bool
-	SessionObservation                ProviderSessionObservation
-	HasSessionObservation             bool
+	SessionID                           domain.SessionID
+	RunID                               domain.RunID
+	AttemptID                           domain.AttemptID
+	InvocationID, ExecutionInvocationID string
+	Ordinal                             uint64
+	Purpose                             ProviderInvocationPurpose
+	ProcessState                        domain.InvocationState
+	ParseState                          domain.ParseState
+	ValidationState                     domain.ValidationState
+	StartedAt, UpdatedAt, CompletedAt   time.Time
+	HasCompletedAt                      bool
+	Termination                         string
+	ExitCode                            int
+	HasExitCode                         bool
+	LastSequence                        uint64
+	Stdout, Stderr                      RuntimeDiagnosticRawResult
+	HasStdout, HasStderr                bool
 }
 
 func NewRuntimeDiagnosticInvocationStatus(input RuntimeDiagnosticInvocationStatusInput) (RuntimeDiagnosticInvocationStatus, error) {
@@ -429,18 +367,8 @@ func NewRuntimeDiagnosticInvocationStatus(input RuntimeDiagnosticInvocationStatu
 	if input.HasStdout != input.Stdout.ValidFor(domain.DiagnosticStdout) || input.HasStderr != input.Stderr.ValidFor(domain.DiagnosticStderr) {
 		return RuntimeDiagnosticInvocationStatus{}, fmt.Errorf("runtime diagnostic invocation status: inconsistent stream result")
 	}
-	if input.HasSessionObservation != input.SessionObservation.Valid() {
-		return RuntimeDiagnosticInvocationStatus{}, fmt.Errorf("runtime diagnostic invocation status: inconsistent protocol observation")
-	}
-	return RuntimeDiagnosticInvocationStatus{sessionID: input.SessionID, runID: input.RunID, attemptID: input.AttemptID, invocationID: input.InvocationID,
-		executionInvocationID: input.ExecutionInvocationID,
-		ordinal:               input.Ordinal, purpose: input.Purpose, processState: input.ProcessState, parseState: input.ParseState, validationState: input.ValidationState,
-		startedAt: input.StartedAt, updatedAt: input.UpdatedAt, completedAt: input.CompletedAt, hasCompletedAt: input.HasCompletedAt,
-		termination: input.Termination, exitCode: input.ExitCode, hasExitCode: input.HasExitCode, lastSequence: input.LastSequence,
-		stdout: input.Stdout, stderr: input.Stderr, hasStdout: input.HasStdout, hasStderr: input.HasStderr,
-		sessionObservation: input.SessionObservation, hasSessionObservation: input.HasSessionObservation}, nil
+	return RuntimeDiagnosticInvocationStatus{sessionID: input.SessionID, runID: input.RunID, attemptID: input.AttemptID, invocationID: input.InvocationID, executionInvocationID: input.ExecutionInvocationID, ordinal: input.Ordinal, purpose: input.Purpose, processState: input.ProcessState, parseState: input.ParseState, validationState: input.ValidationState, startedAt: input.StartedAt, updatedAt: input.UpdatedAt, completedAt: input.CompletedAt, hasCompletedAt: input.HasCompletedAt, termination: input.Termination, exitCode: input.ExitCode, hasExitCode: input.HasExitCode, lastSequence: input.LastSequence, stdout: input.Stdout, stderr: input.Stderr, hasStdout: input.HasStdout, hasStderr: input.HasStderr}, nil
 }
-
 func (status RuntimeDiagnosticInvocationStatus) SchemaVersion() string {
 	return RuntimeDiagnosticInvocationStatusSchema
 }
@@ -474,9 +402,6 @@ func (status RuntimeDiagnosticInvocationStatus) Stdout() (RuntimeDiagnosticRawRe
 func (status RuntimeDiagnosticInvocationStatus) Stderr() (RuntimeDiagnosticRawResult, bool) {
 	return status.stderr, status.hasStderr
 }
-func (status RuntimeDiagnosticInvocationStatus) SessionObservation() (ProviderSessionObservation, bool) {
-	return status.sessionObservation, status.hasSessionObservation && status.sessionObservation.Valid()
-}
 
 type RuntimeDiagnosticRawRequest struct {
 	qualificationPhase string
@@ -491,31 +416,27 @@ type RuntimeDiagnosticRawRequest struct {
 	abort              func(error)
 }
 
-// NewQualificationDiagnosticRawRequest separates probe evidence from review
-// attempt output while retaining the same secure raw-stream persistence policy.
 func NewQualificationDiagnosticRawRequest(attemptID domain.AttemptID, invocationID, phase string, stream domain.RuntimeDiagnosticStream, source io.Reader, length int64) (RuntimeDiagnosticRawRequest, error) {
 	if phase != "request" && phase != "version" && phase != "capability" {
 		return RuntimeDiagnosticRawRequest{}, fmt.Errorf("qualification diagnostic: invalid phase")
 	}
-	request, err := NewRuntimeDiagnosticRawRequest(attemptID, invocationID, 1, ProviderInvocationInitial, stream, source, length, []string{"qualification:" + phase}, func(error) {})
+	request, err := NewRuntimeDiagnosticRawRequest(attemptID, invocationID, 1, ProviderInvocationInitial, stream, source, length, []string{"qualification:" + phase}, func(error) {
+	})
 	if err != nil {
 		return RuntimeDiagnosticRawRequest{}, err
 	}
 	request.qualificationPhase = phase
 	return request, nil
 }
-
 func (request RuntimeDiagnosticRawRequest) QualificationPhase() string {
 	return request.qualificationPhase
 }
-
 func NewRuntimeDiagnosticRawRequest(attemptID domain.AttemptID, invocationID string, ordinal uint64, purpose ProviderInvocationPurpose, stream domain.RuntimeDiagnosticStream, source io.Reader, maxBytes int64, sourceIDs []string, abort func(error)) (RuntimeDiagnosticRawRequest, error) {
 	if !validAttemptID(attemptID) || validateProviderInvocationID(invocationID, "i_") != nil || ordinal == 0 || !purpose.Valid() || !stream.Valid() || isNilReader(source) || maxBytes <= 0 || validateSourceIDs(sourceIDs) != nil || abort == nil {
 		return RuntimeDiagnosticRawRequest{}, fmt.Errorf("runtime diagnostic raw request: invalid field")
 	}
 	return RuntimeDiagnosticRawRequest{attemptID: attemptID, invocationID: invocationID, ordinal: ordinal, purpose: purpose, stream: stream, source: source, maxBytes: maxBytes, sourceIDs: cloneStrings(sourceIDs), abort: abort}, nil
 }
-
 func (request RuntimeDiagnosticRawRequest) AttemptID() domain.AttemptID { return request.attemptID }
 func (request RuntimeDiagnosticRawRequest) InvocationID() string        { return request.invocationID }
 func (request RuntimeDiagnosticRawRequest) Ordinal() uint64             { return request.ordinal }
@@ -643,10 +564,7 @@ const (
 
 func (reason RuntimeDiagnosticPersistenceReason) Valid() bool {
 	switch reason {
-	case DiagnosticPersistenceInvalidInput, DiagnosticPersistenceClosed, DiagnosticPersistenceIdentityMismatch,
-		DiagnosticPersistenceClockFailure, DiagnosticPersistenceEncodingFailure, DiagnosticPersistenceCapacityExhausted,
-		DiagnosticPersistenceNamespaceChanged, DiagnosticPersistenceWriteFailure, DiagnosticPersistenceSyncFailure,
-		DiagnosticPersistenceVerificationFailed, DiagnosticPersistenceRecoveryFailed, DiagnosticPersistenceResultInvalid:
+	case DiagnosticPersistenceInvalidInput, DiagnosticPersistenceClosed, DiagnosticPersistenceIdentityMismatch, DiagnosticPersistenceClockFailure, DiagnosticPersistenceEncodingFailure, DiagnosticPersistenceCapacityExhausted, DiagnosticPersistenceNamespaceChanged, DiagnosticPersistenceWriteFailure, DiagnosticPersistenceSyncFailure, DiagnosticPersistenceVerificationFailed, DiagnosticPersistenceRecoveryFailed, DiagnosticPersistenceResultInvalid:
 		return true
 	default:
 		return false
@@ -665,7 +583,6 @@ func NewRuntimeDiagnosticPersistenceError(operation RuntimeDiagnosticPersistence
 	}
 	return &RuntimeDiagnosticPersistenceError{operation: operation, reason: reason, err: err}
 }
-
 func (err *RuntimeDiagnosticPersistenceError) Error() string {
 	if err == nil {
 		return "runtime diagnostic persistence failure"
@@ -716,37 +633,35 @@ type RuntimeDiagnosticSink interface {
 	Finalize(context.Context, RuntimeDiagnosticFinalizeRequest) (RuntimeDiagnosticFinalizeResult, error)
 	URI() (SafeRelativePath, bool)
 }
-
 type RuntimeDiagnosticSinkFactory interface {
 	Open(context.Context, RuntimeDiagnosticOpenRequest) (RuntimeDiagnosticSink, error)
 }
-
 type inMemoryRuntimeDiagnosticSink struct {
-	mu          sync.Mutex
-	request     RuntimeDiagnosticOpenRequest
-	now         func() time.Time
-	sequence    uint64
-	lastElapsed uint64
-	events      []domain.RuntimeDiagnosticEvent
-	raw         map[string][]byte
-	finalized   bool
-	installed   bool
+	mu                    sync.Mutex
+	request               RuntimeDiagnosticOpenRequest
+	now                   func() time.Time
+	sequence, lastElapsed uint64
+	events                []domain.RuntimeDiagnosticEvent
+	raw                   map[string][]byte
+	finalized, installed  bool
 }
 
 func NewInMemoryRuntimeDiagnosticSink(request RuntimeDiagnosticOpenRequest) (RuntimeDiagnosticSink, error) {
 	if !request.root.Valid() {
 		return nil, fmt.Errorf("in-memory runtime diagnostic sink: invalid request")
 	}
-	return &inMemoryRuntimeDiagnosticSink{request: request, now: func() time.Time { return time.Now().UTC() }, raw: make(map[string][]byte), installed: true}, nil
+	return &inMemoryRuntimeDiagnosticSink{request: request, now: func() time.Time {
+		return time.Now().UTC()
+	}, raw: make(map[string][]byte), installed: true}, nil
 }
-
 func NewNoopRuntimeDiagnosticSink(request RuntimeDiagnosticOpenRequest) (RuntimeDiagnosticSink, error) {
 	if !request.root.Valid() {
 		return nil, fmt.Errorf("noop runtime diagnostic sink: invalid request")
 	}
-	return &inMemoryRuntimeDiagnosticSink{request: request, now: func() time.Time { return time.Now().UTC() }, raw: make(map[string][]byte)}, nil
+	return &inMemoryRuntimeDiagnosticSink{request: request, now: func() time.Time {
+		return time.Now().UTC()
+	}, raw: make(map[string][]byte)}, nil
 }
-
 func (sink *inMemoryRuntimeDiagnosticSink) Emit(ctx context.Context, draft domain.RuntimeDiagnosticEventDraft) (domain.RuntimeDiagnosticEvent, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.RuntimeDiagnosticEvent{}, err
@@ -758,7 +673,6 @@ func (sink *inMemoryRuntimeDiagnosticSink) Emit(ctx context.Context, draft domai
 	}
 	return sink.appendEventLocked(draft)
 }
-
 func (sink *inMemoryRuntimeDiagnosticSink) appendEventLocked(draft domain.RuntimeDiagnosticEventDraft) (domain.RuntimeDiagnosticEvent, error) {
 	input := draft.Input()
 	if input.SessionID != sink.request.sessionID || input.RunID != sink.request.runID {
@@ -783,7 +697,6 @@ func (sink *inMemoryRuntimeDiagnosticSink) appendEventLocked(draft domain.Runtim
 	sink.events = append(sink.events, event)
 	return event, nil
 }
-
 func (sink *inMemoryRuntimeDiagnosticSink) PersistRaw(ctx context.Context, request RuntimeDiagnosticRawRequest) (RuntimeDiagnosticRawResult, error) {
 	if err := ctx.Err(); err != nil {
 		return RuntimeDiagnosticRawResult{}, err
@@ -864,20 +777,14 @@ func (sink *inMemoryRuntimeDiagnosticSink) Finalize(ctx context.Context, request
 		level = domain.RuntimeDiagnosticError
 		terminalEvent = domain.DiagnosticRunStopped
 	}
-	terminal, err := domain.NewRuntimeDiagnosticEventDraft(domain.RuntimeDiagnosticEventInput{
-		Level: level, Component: "runtime", Operation: "finalize", Event: terminalEvent,
-		SessionID: sink.request.SessionID(), RunID: sink.request.RunID(), Cause: request.Cause(), State: string(request.State()),
-	})
+	terminal, err := domain.NewRuntimeDiagnosticEventDraft(domain.RuntimeDiagnosticEventInput{Level: level, Component: "runtime", Operation: "finalize", Event: terminalEvent, SessionID: sink.request.SessionID(), RunID: sink.request.RunID(), Cause: request.Cause(), State: string(request.State())})
 	if err != nil {
 		return RuntimeDiagnosticFinalizeResult{}, err
 	}
 	if _, err := sink.appendEventLocked(terminal); err != nil {
 		return RuntimeDiagnosticFinalizeResult{}, err
 	}
-	closed, err := domain.NewRuntimeDiagnosticEventDraft(domain.RuntimeDiagnosticEventInput{
-		Level: domain.RuntimeDiagnosticInfo, Component: "runtime", Operation: "finalize", Event: domain.DiagnosticRuntimeClosed,
-		SessionID: sink.request.SessionID(), RunID: sink.request.RunID(), State: string(request.State()),
-	})
+	closed, err := domain.NewRuntimeDiagnosticEventDraft(domain.RuntimeDiagnosticEventInput{Level: domain.RuntimeDiagnosticInfo, Component: "runtime", Operation: "finalize", Event: domain.DiagnosticRuntimeClosed, SessionID: sink.request.SessionID(), RunID: sink.request.RunID(), State: string(request.State())})
 	if err != nil {
 		return RuntimeDiagnosticFinalizeResult{}, err
 	}
@@ -897,13 +804,12 @@ func (sink *inMemoryRuntimeDiagnosticSink) URI() (SafeRelativePath, bool) {
 	return sink.request.RunPath(), sink.installed
 }
 
-type runtimeDiagnosticStaticFactory struct{ noop bool }
+type runtimeDiagnosticStaticFactory struct {
+	noop bool
+}
 
 func NewInMemoryRuntimeDiagnosticSinkFactory() RuntimeDiagnosticSinkFactory {
 	return runtimeDiagnosticStaticFactory{}
-}
-func NewNoopRuntimeDiagnosticSinkFactory() RuntimeDiagnosticSinkFactory {
-	return runtimeDiagnosticStaticFactory{noop: true}
 }
 func (factory runtimeDiagnosticStaticFactory) Open(_ context.Context, request RuntimeDiagnosticOpenRequest) (RuntimeDiagnosticSink, error) {
 	if factory.noop {
@@ -911,7 +817,6 @@ func (factory runtimeDiagnosticStaticFactory) Open(_ context.Context, request Ru
 	}
 	return NewInMemoryRuntimeDiagnosticSink(request)
 }
-
 func validDiagnosticRunIdentity(sessionID domain.SessionID, runID domain.RunID) bool {
 	_, sessionErr := domain.ParseSessionID(sessionID.String())
 	_, runErr := domain.ParseRunID(runID.String())

@@ -243,7 +243,6 @@ type spikeRunOptions struct {
 	Model               string
 	ReasoningEffort     string
 	ExtraArgs           []string
-	WithOwnedPTY        bool
 	WithBashGate        bool
 	InstallRequirements bool
 	OutputFilename      string // e.g. "role-report.md" or "extraction.json"
@@ -458,12 +457,6 @@ func prepareGrokSpikePane(
 	boundary, err = ports.NewLiveReadOnlyBoundaryWithPaneTTY(boundary, nativeHome)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if opts.WithOwnedPTY {
-		boundary, err = ports.NewLiveReadOnlyBoundaryWithOwnedPTY(boundary)
-		if err != nil {
-			t.Fatal(err)
-		}
 	}
 	if opts.WithBashGate {
 		boundary, err = ports.NewLiveReadOnlyBoundaryWithBashGate(boundary)
@@ -879,7 +872,6 @@ func TestLiveGrokTerminalSpike(t *testing.T) {
 			AlwaysApprove:  workingAlwaysApprove,
 			AddDirs:        workingAddDirs,
 			WithBashGate:   true,
-			WithOwnedPTY:   false,
 		})
 		logSpikeResult(t, "04Bii_git_index_commit_Bash_B1_PaneTTY_only", res4Bii)
 		bashFoundHead := strings.Contains(string(res4Bii.OutputBytes), "HEAD_COMMIT_TOKEN_111")
@@ -1059,7 +1051,6 @@ func TestLiveGrokTerminalSpike(t *testing.T) {
 			PermissionMode: workingPermMode,
 			AlwaysApprove:  workingAlwaysApprove,
 			AddDirs:        workingAddDirs,
-			WithOwnedPTY:   false,
 		})
 		logSpikeResult(t, "07A_shellfree_PaneTTY_only", res7A)
 		if res7A.Err != nil || !res7A.OutputExists || !strings.Contains(string(res7A.OutputBytes), "ALL_SHELLFREE_TOOLS_OK") || !res7A.Observation.ProcessObservation().ProcessGroupAbsent() {
@@ -1079,7 +1070,6 @@ func TestLiveGrokTerminalSpike(t *testing.T) {
 			AlwaysApprove:  workingAlwaysApprove,
 			AddDirs:        workingAddDirs,
 			WithBashGate:   true,
-			WithOwnedPTY:   false,
 		})
 		logSpikeResult(t, "07B_Bash_PaneTTY_only", res7BOnly)
 		bashPaneTTYOK := res7BOnly.Err == nil && res7BOnly.OutputExists && strings.Contains(string(res7BOnly.OutputBytes), "BASH_PTMX_PROBE_OK") && res7BOnly.Observation.ProcessObservation().ProcessGroupAbsent()
