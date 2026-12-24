@@ -22,7 +22,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
-	"github.com/irootkernel/mulgae/internal/testsupport/historical"
+	"github.com/irootkernel/mulgae/internal/testsupport/livefixture"
 )
 
 const (
@@ -408,27 +408,19 @@ func TestReadCostMeasurement(t *testing.T) {
 // source-free run's difference is the cost of one hop.
 func measureLineagePopulation(t *testing.T, binary string) {
 	t.Helper()
-	corpus, err := historical.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := canonicalTestTempDir(t)
 	artifacts := filepath.Join(root, ".mulgae")
 	if err := os.Mkdir(artifacts, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	materialized := false
-	for _, c := range corpus.Cases {
-		if c.ID == "composite-legacy-v1" {
-			if err := c.Materialize(artifacts); err != nil {
-				t.Fatal(err)
-			}
-			materialized = true
-		}
-	}
-	if !materialized {
-		t.Fatal("corpus case composite-legacy-v1 is absent")
-	}
+	parent := livefixture.MustMaterializeOrdinary(t, artifacts, livefixture.WithEpoch(1))
+	livefixture.MustMaterializeOrdinary(
+		t,
+		artifacts,
+		livefixture.WithIDs("s_019f596a-cf80-7c67-b265-f37053d51cd0", "r_019f596a-cfe4-7c9c-b82e-7149158243bb", "019f596a-d174-7321-b920-c2d312c82cc3"),
+		livefixture.WithParentRunID(parent.RunID),
+		livefixture.WithEpoch(2),
+	)
 	page := decodeRuns(t, runMulgaeBinaryWithEnv(t, binary, canonicalTestTempDir(t), runsPathOnly, "runs", "list", "--project-root", root, "--limit", "100", "--output", "json"))
 	var lineage, plain []string
 	for _, row := range page.Result.Runs {

@@ -53,9 +53,6 @@ func Decode(data []byte) (Config, error) {
 	if reason := scanCredentials(root); reason != "" {
 		return zero, reject(reason)
 	}
-	if containsRetiredProviderSemantics(root) {
-		return zero, reject(ReasonProviderRetired)
-	}
 	if !knownProviderIdentities(root) {
 		return zero, reject(ReasonProviderIdentityInvalid)
 	}
@@ -96,41 +93,6 @@ func knownProviderIdentities(root *yaml.Node) bool {
 		}
 	}
 	return true
-}
-
-func isRetiredProviderFamily(name string) bool {
-	switch name {
-	case "kimi", "cursor", "codex", "agy":
-		return true
-	default:
-		return false
-	}
-}
-
-// containsRetiredProviderSemantics rejects retired provider families (Kimi,
-// Cursor, Codex, and AGY) in both provider blocks and role assignments before
-// strict field decoding so legacy configurations always report
-// config_provider_retired.
-func containsRetiredProviderSemantics(root *yaml.Node) bool {
-	providers := mappingValue(root, "providers")
-	if providers != nil && providers.Kind == yaml.MappingNode {
-		for index := 0; index < len(providers.Content); index += 2 {
-			if isRetiredProviderFamily(providers.Content[index].Value) {
-				return true
-			}
-		}
-	}
-	roles := mappingValue(root, "roles")
-	if roles == nil || roles.Kind != yaml.MappingNode {
-		return false
-	}
-	for index := 0; index < len(roles.Content); index += 2 {
-		provider := mappingValue(roles.Content[index+1], "primary_provider")
-		if provider != nil && isRetiredProviderFamily(provider.Value) {
-			return true
-		}
-	}
-	return false
 }
 
 func mappingValue(root *yaml.Node, key string) *yaml.Node {

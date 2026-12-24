@@ -31,7 +31,7 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	t.Parallel()
 	source := binaryfixture.RepositoryRoot(t)
 	binary := binaryfixture.SharedBinary(t)
-	project, environment, log := binaryfixture.NewQualificationIsolationFixture(t, source, binary, "probe-login-blocked", "", "", "logic")
+	project, environment, log := binaryfixture.NewQualificationIsolationFixture(t, source, binary, "probe-login-account", "", "", "logic")
 	sharedPath := filepath.Join(project, ".mulgae", "config.yaml")
 	localPath := filepath.Join(project, ".mulgae", "local.yaml")
 	shared, err := os.ReadFile(sharedPath)
@@ -98,6 +98,9 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	readLog := func() string {
 		t.Helper()
 		raw, err := os.ReadFile(log + ".panes")
+		if errors.Is(err, os.ErrNotExist) {
+			return ""
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,13 +210,13 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 	})
 	t.Run("rate-limited pending roles", func(t *testing.T) {
 		rateLog := filepath.Join(binaryfixture.CanonicalTestTempDir(t), "rate-limited-provider.jsonl")
-		binaryfixture.BuildFakeZCodeWithReport(t, source, companion, core, rateLog, "probe-rate_limit", "", binaryfixture.FakeZCodeReportTemplate)
+		binaryfixture.BuildFakeZCodeWithReport(t, source, companion, core, rateLog, "exec-rate_limit", "", binaryfixture.FakeZCodeReportTemplate)
 		cli := binaryfixture.LoginFixtureCLI(t, binary, project, environment, 4, "review", "--resume-run", runID)
 		view := cli["result"].(map[string]any)
 		cliRun, _ := view["run_id"].(string)
 		if _, err := domain.ParseRunID(cliRun); err != nil || cliRun == runID || view["run_manifest_uri"] != nil ||
-			!binaryfixture.HasFixtureReason(cli, "provider_qualification_failed") || strings.Count(binaryfixture.ReadReasonMessages(cli), "=rate_limit") != 2 {
-			t.Fatalf("rate-limited CLI resume lost diagnostic identity or qualification attribution: %#v", cli)
+			!binaryfixture.HasFixtureReason(cli, "provider_rate_limited") {
+			t.Fatalf("rate-limited CLI resume lost diagnostic identity or execution attribution: %#v", cli)
 		}
 		args := map[string]any{"resume_run_id": runID}
 		assertRateLimit := func(tool string, arguments map[string]any, invocation any) string {
@@ -225,7 +228,7 @@ func TestIntegrationSelectiveRecoveryCheckpoint(t *testing.T) {
 			failure := response["error"].(map[string]any)
 			child, _ := failure["run_id"].(string)
 			if _, err := domain.ParseRunID(child); err != nil || child == runID || child == cliRun ||
-				failure["class"] != "readiness" || failure["code"] != "provider_rate_limited" ||
+				failure["class"] != "readiness" || failure["code"] != "review_unavailable" ||
 				failure["stage"] != "execution" || failure["retryable"] != false || failure["invocation_id"] != invocation {
 				t.Fatalf("rate-limited %s lost terminal attribution: %#v", tool, failure)
 			}

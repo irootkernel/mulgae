@@ -280,7 +280,7 @@ follow-up work in the Aquarium repository.
 
 Status: Completed
 
-Canonical Outcomes: [product boundaries](../specs/goals.md), [architecture](../architecture/README.md), [public contracts](../specs/contracts.md), [security requirements](../specs/security.md), and the accepted [app-server transport decision](../architecture-decision-records/zcode-app-server-transport.md)
+Canonical Outcomes: [product boundaries](../specs/goals.md), [architecture](../architecture/README.md), [public contracts](../specs/contracts.md), [security requirements](../specs/security.md), and the retired ZCode app-server transport ADR
 
 Goal: replace the ZCode family's one-shot print-mode CLI invocation with the
 ZCode app-server stdio wire protocol while keeping the staged-file report
@@ -693,7 +693,7 @@ Depends on: completed EPIC-009. No EPIC-008 dependency.
 
 Canonical Outcomes: [provider contracts](../specs/contracts.md),
 [security boundaries](../specs/security.md),
-[Cursor ACP transport](../architecture-decision-records/cursor-acp-transport.md),
+retired Cursor ACP transport ADR,
 [final provider portfolio](../architecture-decision-records/final-provider-portfolio.md),
 and [verification guidance](../implementation-tips/README.md).
 
@@ -816,7 +816,7 @@ Workers are `opencode / GLM 5.3 / max`; the Judge is
 Canonical Outcomes:
 
 - [Provider contracts](../specs/contracts.md) and [security boundaries](../specs/security.md).
-- [Architecture](../architecture/README.md) and [AGY stream-JSON transport](../architecture-decision-records/agy-stream-json-transport.md).
+- [Architecture](../architecture/README.md) and the retired AGY stream-JSON transport ADR.
 - [Final provider portfolio](../architecture-decision-records/final-provider-portfolio.md) and [verification guidance](../implementation-tips/README.md).
 
 Goal: re-admit AGY (`FamilyAgy`, `"agy"`) over its bidirectional `stream-json`
@@ -969,7 +969,7 @@ Canonical Outcomes:
 - [Live reviewer execution](../architecture/README.md#live-reviewer-execution): shared correlation, diagnostic and read-plan mechanics with family-specific authority, permission, cancellation, EOF and exit rules (`a4d14e2`).
 - [Composite support ownership](../architecture/README.md#composite-support-ownership): retired execution/writer removal with historical readers, v2 archive reconstruction, capture encoding, recovery and live multi-file P2 retained; large role-report reads preserve exact bytes and integrity (`cc4a47d`).
 - [Ownership guards](../architecture/README.md#ownership-guards), [internal file responsibilities](../architecture/README.md#internal-file-responsibilities) and [ownership checks](../implementation-tips/README.md#ownership-checks): targeted dependency/request-route controls and three same-package pure moves (`8197922`).
-- [AGY native policy compatibility](../architecture-decision-records/agy-stream-json-transport.md): minimum-version admission and safe settings normalization without version allowlists, with exact native command and credential restrictions (`39b7b26`).
+- AGY native policy compatibility (retired AGY stream-JSON transport ADR): minimum-version admission and safe settings normalization without version allowlists, with exact native command and credential restrictions (`39b7b26`).
 - [Grok native policy integrity](../specs/security.md#provider-isolation): enforced requirements retained across native bookkeeping, post-drain policy audits and same-provider extraction controls (`8d7fa2c`).
 - [Deferred feedback](../deferred-feedback/README.md#deferred-feedback): DF-007, DF-012, DF-013, DF-014, DF-022, DF-024 and DF-025 have delivered resolutions. DF-026, DF-027 and DF-028 remain open; DF-029 remains with its existing owner.
 - [Verification guidance](../implementation-tips/README.md#verification-for-the-adopted-review-epics): retained compatibility controls, native serialized execution and compile-only tagged checks. Grok, Cursor, AGY and Codex live campaigns remain deferred to the `v0.1.26` five-provider release gate.
@@ -1263,8 +1263,8 @@ Canonical Outcomes: [architecture](../architecture/README.md),
 [live workspace and Git review](../specs/live-workspace-and-git-review.md),
 [review completeness and iteration](../specs/review-completeness-and-iteration.md),
 [implementation guidance](../implementation-tips/README.md),
-[ZCode transport ADR](../architecture-decision-records/zcode-app-server-transport.md),
-[AGY stream-json transport ADR](../architecture-decision-records/agy-stream-json-transport.md),
+retired ZCode app-server transport ADR,
+retired AGY stream-json transport ADR,
 embedded prompt assets under `internal/builtin/assets/prompts/`, and
 [CHANGELOG](../../CHANGELOG.md) (temporary execution dossier retired after
 Master acceptance on 2026-11-23).

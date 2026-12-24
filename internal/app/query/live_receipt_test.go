@@ -3,7 +3,6 @@ package query
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -90,116 +89,9 @@ func TestLiveReceiptExampleHasCanonicalSelectionIdentity(t *testing.T) {
 	}
 }
 
-func TestHistoricalReadRejectsLiveEvidenceAndImageSelectors(t *testing.T) {
-	service, store, run, binding := inspectionFixture(t, 1)
-	final, err := decodeFinalDTO(store.snapshot.Final().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest, err := decodeManifestDTO(store.snapshot.Manifest().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	final.Findings[0].Evidence[0].Source.SourceExcerptSHA256 = final.Findings[0].Evidence[0].Current.CurrentExcerptSHA256
-	bindContentFixture(t, store, run, final, manifest, map[string][]byte{"excerpts/F001_1.md": []byte(final.Findings[0].Evidence[0].Current.Quote)})
-	review, err := service.ReadCommitted(context.Background(), run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.ReadEvidence(context.Background(), run, binding, "F001", review.TargetSHA256(), 0, ContentContinuation{}); err != nil {
-		t.Fatalf("captured fixture must remain readable: %v", err)
-	}
-	if _, err := service.ReadSourceEvidence(context.Background(), run, binding, "F001", review.TargetSHA256(), 0, ContentContinuation{}); !errors.Is(err, ErrCursorMismatch) {
-		t.Fatalf("live reader accepted captured evidence: %v", err)
-	}
-	if _, err := service.ReadSourceImageArtifact(context.Background(), run, review.FinalSHA256(), review.TargetSHA256(), "worktree", "diagram.png"); !errors.Is(err, ErrPublicationReceiptMismatch) {
-		t.Fatalf("live image reader accepted captured authority: %v", err)
-	}
-}
-
-func TestHistoricalCommittedReviewRejectsLiveAuthority(t *testing.T) {
-	for name, mutate := range map[string]func(*finalDTO, *manifestDTO){
-		"source metadata":   func(f *finalDTO, _ *manifestDTO) { f.Target.LiveSource = &evidence.LiveSourceMetadata{} },
-		"source provenance": func(f *finalDTO, _ *manifestDTO) { f.Provenance.LiveProduction = &liveProductionProvenanceDTO{} },
-		"source identity":   func(_ *finalDTO, m *manifestDTO) { m.Target.SourceIdentitySHA256 = "sha256:" + strings.Repeat("a", 64) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			run, snapshot, observation := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-			final, err := decodeFinalDTO(snapshot.Final().Bytes())
-			if err != nil {
-				t.Fatal(err)
-			}
-			manifest, err := decodeManifestDTO(snapshot.Manifest().Bytes())
-			if err != nil {
-				t.Fatal(err)
-			}
-			decision, err := domain.ClassifyPublication(observation.ClassifierInput())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := buildCommittedReview(run, decision, snapshot, final, manifest); err != nil {
-				t.Fatalf("historical fixture: %v", err)
-			}
-			mutate(&final, &manifest)
-			if _, err := buildCommittedReview(run, decision, snapshot, final, manifest); err == nil {
-				t.Fatal("historical result admitted live authority")
-			}
-		})
-	}
-}
-
-func TestHistoricalRuntimeReadRejectsRehashedLiveSupport(t *testing.T) {
-	for _, suffix := range []string{"source/source.json", "evidence/images/sha256-" + strings.Repeat("a", 64) + ".png"} {
-		t.Run(suffix, func(t *testing.T) {
-			run, snapshot, _, artifacts, paths, _ := queryRuntimeFixture(t)
-			var index runtimeSupportIndexDTO
-			if err := json.Unmarshal(artifacts[paths["support"]].Bytes(), &index); err != nil {
-				t.Fatal(err)
-			}
-			path := mustQueryPath(t, run.SessionID().String()+"/"+run.RunID().String()+"/"+suffix)
-			live := mustQueryArtifact(t, path, []byte("adversarial live support"))
-			index.Artifacts = append(index.Artifacts, artifactIdentityDTO{Path: path.String(), SHA256: live.SHA256()})
-			indexBytes, _ := json.Marshal(index)
-			support := mustQueryArtifact(t, artifacts[paths["support"]].Path(), indexBytes)
-			artifacts[paths["support"]], artifacts[path.String()] = support, live
-			manifest, err := decodeManifestDTO(snapshot.Manifest().Bytes())
-			if err != nil {
-				t.Fatal(err)
-			}
-			manifest.CompositeIdentity.SupportIndex.SHA256 = support.SHA256()
-			manifestBytes, _ := json.Marshal(manifest)
-			boundManifest := mustQueryArtifact(t, snapshot.Manifest().Path(), manifestBytes)
-			boundSnapshot, err := ports.NewCommittedPublicationSnapshot(snapshot.Final(), boundManifest, snapshot.LineageEdge(), snapshot.Epoch())
-			if err != nil {
-				t.Fatal(err)
-			}
-			observation := queryP2Observation(t, run, boundSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-			service := mustQueryService(t, &queryStore{snapshot: boundSnapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-			final, err := decodeFinalDTO(boundSnapshot.Final().Bytes())
-			if err != nil {
-				t.Fatal(err)
-			}
-			decision, err := domain.ClassifyPublication(observation.ClassifierInput())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := buildCommittedReview(run, decision, boundSnapshot, final, manifest); err != nil {
-				t.Fatalf("coherent historical envelope: %v", err)
-			}
-			_, err = service.ReadRuntimeTarget(context.Background(), run)
-			var failure *domain.Failure
-			if !errors.As(err, &failure) || failure.Class() != domain.FailureArtifact {
-				t.Fatalf("historical runtime admitted live support: %v", err)
-			}
-		})
-	}
-}
-
 func TestLiveQueryRejectsReboundOperandsAndProvenance(t *testing.T) {
-	data, err := os.ReadFile("../../builtin/assets/examples/review-artifact.v3.valid.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, noChangeSnapshot, _, _ := queryNoChangeCommittedFixture(t)
+	data := noChangeSnapshot.Final().Bytes()
 	provider := queryProductionFinalDTO().Provenance.Production.Providers[0]
 	if !validProductionProvider(provider) {
 		t.Fatal("provider fixture is not independently valid")
@@ -260,7 +152,7 @@ func TestLiveQueryRejectsVisualWithoutRetainedRaster(t *testing.T) {
 	item.Current.SourceIdentitySHA256, item.Source.SourceIdentitySHA256 = identity.SHA256(), identity.SHA256()
 	item.Current.Side = "worktree"
 	item.Current.CurrentExcerptSHA256, item.Source.SourceExcerptSHA256 = digest, digest
-	final.SchemaVersion = "mulgae-review-artifact.v3"
+	final.SchemaVersion = "mulgae-review-artifact.v6"
 	final.Target.ContentSHA256, final.Target.ManifestPath = "", "source/source.json"
 	final.Target.BaseOID, final.Target.HeadOID = nil, nil
 	final.Target.LiveSource = &evidence.LiveSourceMetadata{Identity: identity.Bytes(), SourceIdentitySHA256: identity.SHA256(), Changes: []evidence.LiveSourceChange{{Kind: "included", After: path.String()}}, Consistency: "caller_maintained", ReplayAvailability: "unsupported", BinaryEvidence: []evidence.LiveBinaryObservation{}}
@@ -391,7 +283,7 @@ func TestLiveStoredFindingsRejectScopeInconsistentSides(t *testing.T) {
 // whole-support traversal plus the digest-bound excerpt read, with a single
 // final P2 re-observation.
 func TestLiveRenderExcerptDoesNotRepeatWholeSupportPass(t *testing.T) {
-	service, store, run, _ := liveAgyCommittedFixture(t)
+	service, store, run, _ := liveCommittedFixture(t, 1, 1)
 	if _, err := service.RenderExcerpt(context.Background(), run, "F001", ""); err != nil {
 		t.Fatal(err)
 	}

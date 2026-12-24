@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -262,21 +261,15 @@ func newG008RealE2EFixture(t *testing.T) *g008RealE2EFixture {
 	base, _ := ports.ParseGitObjectID("1111111111111111111111111111111111111111")
 	head, _ := ports.ParseGitObjectID("2222222222222222222222222222222222222222")
 	tree, _ := ports.ParseGitObjectID("3333333333333333333333333333333333333333")
-	captured, err := ports.NewCapturedGitTarget("g008-fixture", base, head, tree, nil, []byte("diff --git a/a.go b/a.go\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	target, err := domain.NewTargetIdentity(domain.TargetIdentityInput{Kind: domain.TargetGit, SHA256: strings.TrimPrefix(captured.SHA256(), "sha256:"), RepositoryID: captured.RepositoryID(), BaseObjectID: captured.BaseObjectID().String(), HeadObjectID: captured.HeadObjectID().String(), HeadTreeObjectID: captured.HeadTreeID().String()})
+	baseDiffSum := sha256.Sum256([]byte("diff --git a/a.go b/a.go\n"))
+	target, err := domain.NewTargetIdentity(domain.TargetIdentityInput{Kind: domain.TargetGit, SHA256: hex.EncodeToString(baseDiffSum[:]), RepositoryID: "g008-fixture", BaseObjectID: base.String(), HeadObjectID: head.String(), HeadTreeObjectID: tree.String()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	deltaHead, _ := ports.ParseGitObjectID("4444444444444444444444444444444444444444")
 	deltaTree, _ := ports.ParseGitObjectID("5555555555555555555555555555555555555555")
-	deltaCaptured, err := ports.NewCapturedGitTarget("g008-fixture", head, deltaHead, deltaTree, nil, []byte("diff --git a/report.go b/report.go\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	deltaTarget, err := domain.NewTargetIdentity(domain.TargetIdentityInput{Kind: domain.TargetGit, SHA256: strings.TrimPrefix(deltaCaptured.SHA256(), "sha256:"), RepositoryID: deltaCaptured.RepositoryID(), BaseObjectID: head.String(), HeadObjectID: deltaHead.String(), HeadTreeObjectID: deltaTree.String(), GitMode: domain.GitTargetDirty})
+	deltaDiffSum := sha256.Sum256([]byte("diff --git a/report.go b/report.go\n"))
+	deltaTarget, err := domain.NewTargetIdentity(domain.TargetIdentityInput{Kind: domain.TargetGit, SHA256: hex.EncodeToString(deltaDiffSum[:]), RepositoryID: "g008-fixture", BaseObjectID: head.String(), HeadObjectID: deltaHead.String(), HeadTreeObjectID: deltaTree.String(), GitMode: domain.GitTargetDirty})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +299,7 @@ func newG008RealE2EFixture(t *testing.T) *g008RealE2EFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompts := &g008RealE2EPromptSource{compiler: compiler, cache: make(map[string]review.RuntimePrompt), targets: map[string][]byte{target.SHA256(): captured.Bytes(), patchTarget.SHA256(): patchBytes, deltaTarget.SHA256(): deltaCaptured.Bytes()}}
+	prompts := &g008RealE2EPromptSource{compiler: compiler, cache: make(map[string]review.RuntimePrompt), targets: map[string][]byte{target.SHA256(): []byte("diff --git a/a.go b/a.go\n"), patchTarget.SHA256(): patchBytes, deltaTarget.SHA256(): []byte("diff --git a/report.go b/report.go\n")}}
 	provider := &g008RealE2EProvider{}
 	runtime, err := review.NewObservedProviderInvocationRuntime(provider, prompts, reviewValidator, verifier)
 	if err != nil {

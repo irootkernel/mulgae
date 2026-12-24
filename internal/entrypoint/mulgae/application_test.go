@@ -35,14 +35,13 @@ import (
 	appexport "github.com/irootkernel/mulgae/internal/app/export"
 	appheartbeat "github.com/irootkernel/mulgae/internal/app/heartbeat"
 	appinit "github.com/irootkernel/mulgae/internal/app/init"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	appschema "github.com/irootkernel/mulgae/internal/app/schema"
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
-	"github.com/irootkernel/mulgae/internal/testsupport/historical"
+	"github.com/irootkernel/mulgae/internal/testsupport/livefixture"
 	"github.com/irootkernel/mulgae/internal/testsupport/preflightfixture"
 	"github.com/irootkernel/mulgae/internal/testsupport/zcodefixture"
 )
@@ -1545,32 +1544,32 @@ func TestApplicationDoctorClassifiesProviderIdentityAndRoleMappingConfigurationF
 			mutate: func(contents []byte) []byte {
 				return bytes.Replace(contents, []byte("providers:\n"), []byte("providers:\n  kimi:\n    executable: /bin/kimi\n"), 1)
 			},
-			reason:         "config_provider_retired",
-			providerStatus: "unverifiable",
+			reason:         "config_provider_identity_invalid",
+			providerStatus: "failed",
 		},
 		{
 			name: "retired kimi role provider",
 			mutate: func(contents []byte) []byte {
 				return bytes.Replace(contents, []byte(`primary_provider: "grok"`), []byte(`primary_provider: "kimi"`), 1)
 			},
-			reason:         "config_provider_retired",
-			providerStatus: "unverifiable",
+			reason:         "config_role_mapping_invalid",
+			providerStatus: "failed",
 		},
 		{
 			name: "retired cursor provider",
 			mutate: func(contents []byte) []byte {
 				return bytes.Replace(contents, []byte("providers:\n"), []byte("providers:\n  cursor:\n    executable: /bin/cursor\n"), 1)
 			},
-			reason:         "config_provider_retired",
-			providerStatus: "unverifiable",
+			reason:         "config_provider_identity_invalid",
+			providerStatus: "failed",
 		},
 		{
 			name: "retired cursor role provider",
 			mutate: func(contents []byte) []byte {
 				return bytes.Replace(contents, []byte(`primary_provider: "grok"`), []byte(`primary_provider: "cursor"`), 1)
 			},
-			reason:         "config_provider_retired",
-			providerStatus: "unverifiable",
+			reason:         "config_role_mapping_invalid",
+			providerStatus: "failed",
 		},
 	}
 	for _, test := range tests {
@@ -1797,7 +1796,7 @@ func TestApplicationDoctorRejectsRetiredCursorConfig(t *testing.T) {
 	if err := json.Unmarshal(diagnosed.Stdout(), &doctorEnvelope); err != nil {
 		t.Fatal(err)
 	}
-	if doctorEnvelope.Result.Doctor == nil || doctorEnvelope.Result.Doctor.Config.Status != "invalid" || !reflect.DeepEqual(doctorEnvelope.Result.Doctor.Config.ReasonCodes, []string{"config_provider_retired"}) {
+	if doctorEnvelope.Result.Doctor == nil || doctorEnvelope.Result.Doctor.Config.Status != "invalid" || !reflect.DeepEqual(doctorEnvelope.Result.Doctor.Config.ReasonCodes, []string{"config_provider_identity_invalid"}) {
 		t.Fatalf("retired cursor doctor = %#v", doctorEnvelope.Result.Doctor)
 	}
 }
@@ -3412,13 +3411,13 @@ func mustRuntimeDiagnosticSummary(t *testing.T) ports.RuntimeDiagnosticSummary {
 
 func TestApplicationStatusSerializesAvailableFailedRunRecovery(t *testing.T) {
 	kind, runID, manifest := "failed_run_recovery", testRunID, "sha256:"+strings.Repeat("a", 64)
-	want := recovery.Status{
+	want := domain.FailedRunRecovery{
 		Available:      true,
 		SourceKind:     &kind,
 		RunID:          &runID,
 		ManifestSHA256: &manifest,
 		AcceptedRoles:  []domain.Role{domain.RoleLogic},
-		RetryAttempts: []recovery.RetryAttempt{{
+		RetryAttempts: []domain.FailedRunRecoveryRetryAttempt{{
 			Role: domain.RoleDocumentation, AttemptID: "a_019f596a-cf80-7c67-b265-f37053d51ccf",
 		}},
 	}
@@ -3457,7 +3456,7 @@ func TestApplicationStatusSerializesAvailableFailedRunRecovery(t *testing.T) {
 	assertFoundationEnvelope(t, fixture, result, app.ExitCodeSuccess)
 	var envelope struct {
 		Result struct {
-			FailedRunRecovery recovery.Status          `json:"failed_run_recovery"`
+			FailedRunRecovery domain.FailedRunRecovery `json:"failed_run_recovery"`
 			DiagnosticSummary *diagnosticSummaryResult `json:"diagnostic_summary"`
 		} `json:"result"`
 	}
@@ -3502,7 +3501,7 @@ func TestApplicationG006StatusDoesNotDiscloseNonP2Paths(t *testing.T) {
 	}{
 		{
 			name: "P0 staged",
-			status: RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+			status: RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 				RunID: testRunID, PublicationState: domain.PublicationStaged,
 				RecoveryAction: domain.RecoveryActionInstallStagedFinal,
 			},
@@ -3510,7 +3509,7 @@ func TestApplicationG006StatusDoesNotDiscloseNonP2Paths(t *testing.T) {
 		},
 		{
 			name: "P1 installed",
-			status: RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+			status: RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 				RunID: testRunID, PublicationState: domain.PublicationInstalled,
 				RecoveryAction: domain.RecoveryActionCommitCompositeEpoch,
 			},
@@ -3518,7 +3517,7 @@ func TestApplicationG006StatusDoesNotDiscloseNonP2Paths(t *testing.T) {
 		},
 		{
 			name: "corrupt",
-			status: RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+			status: RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 				RunID: testRunID, PublicationState: domain.PublicationCorrupt,
 				RecoveryAction: domain.RecoveryActionEmitImmutableCorruptionDiagnostic,
 			},
@@ -3565,21 +3564,21 @@ func TestStatusResultDataRejectsIncoherentPublicationPairs(t *testing.T) {
 	}{
 		{
 			name: "not published with none",
-			status: RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+			status: RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 				RunID: testRunID, PublicationState: domain.PublicationNotPublished,
 				RecoveryAction: domain.RecoveryActionNone,
 			},
 		},
 		{
 			name: "staged with resume",
-			status: RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+			status: RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 				RunID: testRunID, PublicationState: domain.PublicationStaged,
 				RecoveryAction: domain.RecoveryActionResumeCollection,
 			},
 		},
 		{
 			name: "installed with none",
-			status: RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+			status: RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 				RunID: testRunID, PublicationState: domain.PublicationInstalled,
 				RecoveryAction: domain.RecoveryActionNone,
 			},
@@ -4121,7 +4120,7 @@ func TestG006CommandSchemaRejectsAuthorityAndBase64Lies(t *testing.T) {
 		root,
 	)
 	assertFoundationEnvelope(t, fixture, committedStatus, app.ExitCodeSuccess)
-	query.status = RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+	query.status = RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 		RunID:            testRunID,
 		PublicationState: domain.PublicationStaged,
 		RecoveryAction:   domain.RecoveryActionInstallStagedFinal,
@@ -4568,38 +4567,28 @@ func TestIntegrationProductionMulgaeCompositionFailsClosedAtLiveBoundaries(t *te
 }
 func TestIntegrationProductionRedactedExportAcceptsCommittedNoFindingsAndRejectsUnboundSource(t *testing.T) {
 	fixture := newG008RealE2EFixture(t)
-	corpus, err := historical.Load()
+	info := livefixture.MustMaterializeOrdinary(t, fixture.root.String(), livefixture.WithNoChange())
+	var root g008RealE2ERootResult
+	var err error
+	root.SessionID, err = domain.ParseSessionID(info.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var root g008RealE2ERootResult
-	for _, c := range corpus.Cases {
-		if c.ID != "no-change" {
-			continue
-		}
-		if err := c.Materialize(fixture.root.String()); err != nil {
-			t.Fatal(err)
-		}
-		root.SessionID, err = domain.ParseSessionID(c.SessionID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		root.RunID, err = domain.ParseRunID(c.RunID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		root.ReviewID, err = domain.ParseReviewID(c.ReviewID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		run, err := fixture.queries.ResolveRun(context.Background(), fixture.root, root.RunID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		committed, err := fixture.queries.ReadCommitted(context.Background(), run)
-		if err != nil || committed.ContentVerdict() != domain.ContentNoFindings || len(committed.Findings()) != 0 {
-			t.Fatalf("fixed no-findings positive control: %v", err)
-		}
+	root.RunID, err = domain.ParseRunID(info.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.ReviewID, err = domain.ParseReviewID(info.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := fixture.queries.ResolveRun(context.Background(), fixture.root, root.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := fixture.queries.ReadCommitted(context.Background(), run)
+	if err != nil || committed.ContentVerdict() != domain.ContentNoFindings || len(committed.Findings()) != 0 {
+		t.Fatalf("fixed no-findings positive control: %v", err)
 	}
 	if root.RunID.String() == "" {
 		t.Fatal("fixed no-change export source absent")
@@ -4635,7 +4624,7 @@ func TestIntegrationProductionRedactedExportAcceptsCommittedNoFindingsAndRejects
 	if err != nil {
 		t.Fatalf("read no-findings export manifest: %v", err)
 	}
-	exportManifestSchema := mustFoundationAssetID(t, "https://mulgae.local/schemas/mulgae-export-manifest.v1.schema.json")
+	exportManifestSchema := mustFoundationAssetID(t, "https://mulgae.local/schemas/mulgae-export-manifest.v2.schema.json")
 	if err := fixture.validator.Validate(context.Background(), exportManifestSchema, manifestBytes); err != nil {
 		t.Fatalf("no-findings export manifest is not schema-valid: %v", err)
 	}
@@ -4657,7 +4646,7 @@ func TestIntegrationProductionRedactedExportAcceptsCommittedNoFindingsAndRejects
 	}
 	if manifest.SourceIdentity.FindingID != "" ||
 		manifest.SourceIdentity.SourceExcerptSHA256 != "" ||
-		manifest.CurrentIdentity.TargetSHA256 == "" ||
+		manifest.CurrentIdentity.SourceIdentitySHA256 == "" ||
 		manifest.CurrentIdentity.CurrentExcerptSHA256 != "" ||
 		manifest.CurrentIdentity.Path != "" ||
 		manifest.CurrentIdentity.Side != "" ||
@@ -4665,22 +4654,12 @@ func TestIntegrationProductionRedactedExportAcceptsCommittedNoFindingsAndRejects
 		manifest.CurrentIdentity.LineEnd != 0 ||
 		manifest.CurrentIdentity.Verification != "" ||
 		manifestFields.SourceIdentity["finding_id"] != nil ||
-		manifestFields.SourceIdentity["source_excerpt_sha256"] != nil ||
-		len(manifestFields.CurrentIdentity) != 1 ||
-		manifestFields.CurrentIdentity["target_sha256"] == nil {
+		manifestFields.SourceIdentity["source_excerpt_sha256"] != nil {
 		t.Fatalf("no-findings manifest identities = %#v/%#v", manifest.SourceIdentity, manifest.CurrentIdentity)
 	}
-	run, err := fixture.queries.ResolveRun(context.Background(), fixture.root, root.RunID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	committed, err := fixture.queries.ReadCommitted(context.Background(), run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if manifest.SourceIdentity.SourceTargetSHA256 != committed.TargetSHA256() ||
-		manifest.CurrentIdentity.TargetSHA256 != committed.TargetSHA256() {
-		t.Fatalf("no-findings manifest target identities = %#v/%#v", manifest.SourceIdentity, manifest.CurrentIdentity)
+	if manifest.SourceIdentity.SourceIdentitySHA256 != committed.SourceIdentitySHA256() ||
+		manifest.CurrentIdentity.SourceIdentitySHA256 != committed.SourceIdentitySHA256() {
+		t.Fatalf("no-findings manifest source identities = %#v/%#v", manifest.SourceIdentity, manifest.CurrentIdentity)
 	}
 	projection, err := (p2ExportProjectionReader{committed: committed}).ReadCommittedProjection(context.Background(), appexport.ExportSource{
 		SessionID: root.SessionID.String(), RunID: root.RunID.String(), ReviewID: root.ReviewID.String(),
@@ -4688,7 +4667,7 @@ func TestIntegrationProductionRedactedExportAcceptsCommittedNoFindingsAndRejects
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(projection.Findings) != 0 || len(projection.Evidence) != 0 || projection.SourceIdentity.SourceTargetSHA256 != committed.TargetSHA256() || projection.CurrentIdentity.TargetSHA256 != committed.TargetSHA256() {
+	if len(projection.Findings) != 0 || len(projection.Evidence) != 0 || projection.SourceIdentity.SourceIdentitySHA256 != committed.SourceIdentitySHA256() || projection.CurrentIdentity.SourceIdentitySHA256 != committed.SourceIdentitySHA256() {
 		t.Fatalf("no-findings projection = %#v", projection)
 	}
 	_, err = (p2ExportProjectionReader{committed: committed}).ReadCommittedProjection(context.Background(), appexport.ExportSource{
@@ -4701,7 +4680,7 @@ func TestIntegrationProductionRedactedExportAcceptsCommittedNoFindingsAndRejects
 
 func newG006QueryFake() *g006QueryFake {
 	return &g006QueryFake{
-		status: RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("published_review"),
+		status: RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("published_review"),
 			SessionID: g006SessionID, RunID: testRunID, RunState: domain.RunCompleted, HasRunState: true,
 			PublicationState: domain.PublicationCommitted,
 			RecoveryAction:   domain.RecoveryActionReconstructCompletedStatus,

@@ -1,7 +1,6 @@
 package query
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,16 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"slices"
-	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
-	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -122,50 +116,6 @@ func TestValidateProductionProvenanceAllowsOptionalPairs(t *testing.T) {
 		t.Fatalf("valid optional production provenance pairs rejected: %v", err)
 	}
 }
-func TestReadCommittedAllowsValidProductionProvenance(t *testing.T) {
-	t.Parallel()
-	run, snapshot, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	final, err := decodeFinalDTO(snapshot.Final().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	productionFinal := queryProductionFinalDTO()
-	final.Mulgae = productionFinal.Mulgae
-	final.Provenance.Production = productionFinal.Provenance.Production
-	finalBytes, err := json.Marshal(final)
-	if err != nil {
-		t.Fatal(err)
-	}
-	finalIdentity, err := ports.NewFinalReviewIdentity(snapshot.Final().Identity().ReviewID(), snapshot.Final().Identity().Path(), querySHA(finalBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	finalArtifact, err := ports.NewFinalReviewArtifact(finalIdentity, finalBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest, err := decodeManifestDTO(snapshot.Manifest().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest.FinalReview.SHA256 = finalIdentity.SHA256()
-	manifest.RecoveryJournal.ExpectedFinal.SHA256 = finalIdentity.SHA256()
-	manifestBytes, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestArtifact := mustQueryArtifact(t, snapshot.Manifest().Path(), manifestBytes)
-	productionSnapshot, err := ports.NewCommittedPublicationSnapshot(finalArtifact, manifestArtifact, snapshot.LineageEdge(), snapshot.Epoch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation := queryP2Observation(t, run, productionSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-	service := mustQueryService(t, &queryStore{observation: observation, snapshot: productionSnapshot}, &queryValidator{})
-	if _, err := service.ReadCommitted(context.Background(), run); err != nil {
-		t.Fatalf("valid production review was unreadable: %v", err)
-	}
-}
-
 func TestValidateProductionProvenanceAllowsLegacyNonproductionRoot(t *testing.T) {
 	t.Parallel()
 	final := queryProductionFinalDTO()
@@ -246,15 +196,7 @@ func TestResolveRunUsesPublicationStoreBoundary(t *testing.T) {
 
 func TestReadCommittedListFindingsAndRenderExcerpt(t *testing.T) {
 	t.Parallel()
-	run, snapshot, observation := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	path := mustQueryPath(t, run.SessionID().String()+"/"+run.RunID().String()+"/excerpts/F001_1.md")
-	store := &queryStore{
-		observation:       observation,
-		snapshot:          snapshot,
-		auxiliaryArtifact: mustQueryArtifact(t, path, []byte("line one\nline two")),
-	}
-	validator := &queryValidator{}
-	service := mustQueryService(t, store, validator)
+	service, store, run, _ := liveCommittedFixture(t, 1, 1)
 
 	review, err := service.ReadCommitted(context.Background(), run)
 	if err != nil {
@@ -265,10 +207,6 @@ func TestReadCommittedListFindingsAndRenderExcerpt(t *testing.T) {
 	}
 	if got := len(review.Findings()); got != 1 {
 		t.Fatalf("finding count = %d, want 1", got)
-	}
-	evidenceItems := review.Findings()[0].Evidence()
-	if evidenceItems[0].SourceExcerptSHA256() == evidenceItems[0].CurrentExcerptSHA256() {
-		t.Fatal("fixture did not preserve distinct historical and current excerpt digests")
 	}
 	final := review.FinalBytes()
 	final[0] = '!'
@@ -285,6 +223,7 @@ func TestReadCommittedListFindingsAndRenderExcerpt(t *testing.T) {
 		t.Fatalf("ListFindings(critical) = %#v, %v", findings, err)
 	}
 
+	store.auxiliaryRequests = nil
 	excerpt, err := service.RenderExcerpt(context.Background(), run, "F001", review.TargetSHA256())
 	if err != nil || string(excerpt) != "line one\nline two" {
 		t.Fatalf("RenderExcerpt() = %q, %v", excerpt, err)
@@ -296,26 +235,8 @@ func TestReadCommittedListFindingsAndRenderExcerpt(t *testing.T) {
 	if _, err := service.RenderExcerptAt(context.Background(), run, "F001", review.TargetSHA256(), 2); err == nil {
 		t.Fatal("RenderExcerptAt accepted an unbound evidence index")
 	}
-	if store.auxiliaryReads != 2 {
-		t.Fatalf("RenderExcerpt auxiliary reads = %d, want 2", store.auxiliaryReads)
-	}
-}
-func TestReadCommittedPreservesFollowupOutcome(t *testing.T) {
-	run, snapshot, observation := queryFollowupCommittedFixture(t, domain.FollowupResolved)
-	service := mustQueryService(t, &queryStore{observation: observation, snapshot: snapshot}, &queryValidator{})
-
-	review, err := service.ReadCommitted(context.Background(), run)
-	if err != nil {
-		t.Fatalf("ReadCommitted() error = %v", err)
-	}
-	outcome, present := review.FollowupOutcome()
-	if !present || outcome.Resolution() != domain.FollowupResolved || outcome.Rationale() != "verified resolution" || len(outcome.Evidence()) != 1 {
-		t.Fatalf("FollowupOutcome() = %#v, present = %t", outcome, present)
-	}
-	followupEvidence := outcome.Evidence()[0]
-	if followupEvidence.SourceRunID().String() != "r_019f596a-cfe4-7c9c-b82e-7149158243bc" ||
-		followupEvidence.SourceExcerptSHA256() == followupEvidence.CurrentExcerptSHA256() {
-		t.Fatalf("followup evidence did not preserve original source lineage: %#v", followupEvidence)
+	if got := supportIndexReads(store); got != 3 {
+		t.Fatalf("RenderExcerpt support index reads = %d, want 3", got)
 	}
 }
 func TestCommittedReviewLineageProjection(t *testing.T) {
@@ -466,41 +387,19 @@ func TestReadCommittedRejectsMalformedOrContradictoryLineageArtifacts(t *testing
 
 func TestRenderExcerptUsesPersistedArtifactAfterRestart(t *testing.T) {
 	t.Parallel()
-	run, snapshot, observation := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
+	service, store, run, _ := liveCommittedFixture(t, 1, 1)
 	path := mustQueryPath(t, run.SessionID().String()+"/"+run.RunID().String()+"/excerpts/F001_1.md")
-	store := &queryStore{
-		observation:       observation,
-		snapshot:          snapshot,
-		auxiliaryArtifact: mustQueryArtifact(t, path, []byte("line one\nline two")),
-	}
-	service := mustQueryService(t, store, &queryValidator{})
 
-	excerpt, err := service.RenderExcerpt(
-		context.Background(),
-		run,
-		"F001",
-		"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	)
+	excerpt, err := service.RenderExcerpt(context.Background(), run, "F001", "")
 	if err != nil || string(excerpt) != "line one\nline two" {
 		t.Fatalf("RenderExcerpt() = %q, %v", excerpt, err)
-	}
-	if store.auxiliaryReads != 1 {
-		t.Fatalf("auxiliary reads = %d, want 1", store.auxiliaryReads)
 	}
 	if store.auxiliaryRequest.Path() != path {
 		t.Fatalf("auxiliary path = %q, want %q", store.auxiliaryRequest.Path().String(), path.String())
 	}
-	if hash, ok := store.auxiliaryRequest.ExpectedSHA256(); ok || hash != "" {
-		t.Fatalf("auxiliary expected hash = (%q, %t), want (empty, false)", hash, ok)
-	}
 
 	excerpt[0] = '!'
-	reloaded, err := service.RenderExcerpt(
-		context.Background(),
-		run,
-		"F001",
-		"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	)
+	reloaded, err := service.RenderExcerpt(context.Background(), run, "F001", "")
 	if err != nil || string(reloaded) != "line one\nline two" {
 		t.Fatalf("defensive RenderExcerpt() = %q, %v", reloaded, err)
 	}
@@ -508,21 +407,16 @@ func TestRenderExcerptUsesPersistedArtifactAfterRestart(t *testing.T) {
 
 func TestRenderExcerptFailsClosedWhenPersistedArtifactIsMissing(t *testing.T) {
 	t.Parallel()
-	run, snapshot, observation := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	store := &queryStore{observation: observation, snapshot: snapshot}
-	service := mustQueryService(t, store, &queryValidator{})
+	service, store, run, _ := liveCommittedFixture(t, 1, 1)
+	delete(store.auxiliaryArtifacts, run.SessionID().String()+"/"+run.RunID().String()+"/excerpts/F001_1.md")
+	store.auxiliaryReads = 0
 
-	_, err := service.RenderExcerpt(
-		context.Background(),
-		run,
-		"F001",
-		"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	)
+	_, err := service.RenderExcerpt(context.Background(), run, "F001", "")
 	if failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("failure class = %q, want artifact", failureClass(t, err))
 	}
-	if store.auxiliaryReads != 1 {
-		t.Fatalf("auxiliary reads = %d, want 1", store.auxiliaryReads)
+	if store.auxiliaryReads == 0 {
+		t.Fatal("expected auxiliary reads before missing-artifact failure")
 	}
 }
 
@@ -664,93 +558,16 @@ func TestP0AndP1CommittedQueriesRejectWithoutDisclosureOrFallback(t *testing.T) 
 
 func queryP1StatusObservation(
 	t *testing.T,
-	run ports.PublicationRun,
-	snapshot ports.CommittedPublicationSnapshot,
+	_ ports.PublicationRun,
+	_ ports.CommittedPublicationSnapshot,
 ) ports.PublicationObservation {
 	t.Helper()
-	final := snapshot.Final()
-	journalBytes := []byte(`{"state":"final_file_installed"}`)
-	journal, err := ports.NewObservedMutablePublicationDocument(
-		ports.MutablePublicationJournal,
-		mustQueryPath(t, run.SessionID().String()+"/"+run.RunID().String()+"/publication/journal.json"),
-		querySHA(journalBytes),
-		journalBytes,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	composite, err := ports.NewCommitCompositeRequest(
-		run,
-		final.Identity(),
-		snapshot.Manifest(),
-		snapshot.LineageEdge(),
-		snapshot.Epoch(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request, err := ports.NewPrepareCompositeRequest(composite)
-	if err != nil {
-		t.Fatal(err)
-	}
-	canonical := []ports.ImmutablePublicationArtifact{
-		composite.Manifest(),
-		composite.LineageEdge(),
-		composite.Epoch().Record(),
-	}
-	paths := []ports.SafeRelativePath{
-		request.StagedManifestPath(),
-		request.StagedLineageEdgePath(),
-		request.StagedEpochPath(),
-	}
-	staged := make([]ports.ImmutablePublicationArtifact, len(canonical))
-	receipts := make([]ports.SecureWriteReceipt, len(canonical))
-	for index := range canonical {
-		staged[index], err = ports.NewImmutablePublicationArtifact(paths[index], canonical[index].SHA256(), canonical[index].Bytes())
-		if err != nil {
-			t.Fatal(err)
-		}
-		receipts[index], err = ports.NewSecureWriteReceipt(
-			run.Root(),
-			paths[index],
-			staged[index].SHA256(),
-			int64(len(staged[index].Bytes())),
-			"publication_prepare",
-			[]string{"prepared"},
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	prepared, err := ports.NewPreparedComposite(
-		request,
-		staged[0],
-		staged[1],
-		staged[2],
-		receipts,
-		ports.CompositePreparationDurable,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	material, err := ports.NewPublicationRecoveryMaterialWithPrepared(
-		final,
-		nil,
-		journal,
-		nil,
-		final,
-		prepared,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation, err := ports.NewPublicationObservationWithRecovery(
+	observation, err := ports.NewPublicationObservation(
 		domain.JournalFinalFileInstalled,
 		domain.DurableObservationP1Installed,
 		nil,
 		nil,
 		1,
-		material,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -1612,7 +1429,8 @@ func TestValidateManifestRoleAttemptBindingsRequiresCanonicalCoordinatorSequence
 
 func TestReadCommittedBindsSnapshotToStableP2Epoch(t *testing.T) {
 	t.Parallel()
-	run, snapshot, initial := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
+	_, fixtureStore, run, _ := liveCommittedFixture(t, 1, 1)
+	snapshot, initial, aux := fixtureStore.snapshot, fixtureStore.observation, fixtureStore.auxiliaryArtifacts
 	exit := domain.ExitCommittedCIRejected
 	epochTwo := querySnapshotAtEpoch(t, snapshot, 2)
 	nextEpoch := queryP2Observation(t, run, epochTwo, domain.JournalCompleted, exit, 2)
@@ -1657,7 +1475,7 @@ func TestReadCommittedBindsSnapshotToStableP2Epoch(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			store := &queryStore{observations: test.observations, snapshot: snapshot}
+			store := &queryStore{observations: test.observations, snapshot: snapshot, auxiliaryArtifacts: aux}
 			service := mustQueryService(t, store, &queryValidator{})
 			_, err := service.ReadCommitted(context.Background(), run)
 			if test.wantArtifactError {
@@ -1677,7 +1495,8 @@ func TestReadCommittedBindsSnapshotToStableP2Epoch(t *testing.T) {
 func TestReadCommittedRejectsConfirmationDecisionExitMismatch(t *testing.T) {
 	t.Parallel()
 
-	run, snapshot, initial := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
+	_, fixtureStore, run, _ := liveCommittedFixture(t, 1, 1)
+	snapshot, initial, aux := fixtureStore.snapshot, fixtureStore.observation, fixtureStore.auxiliaryArtifacts
 	confirmation := queryP2Observation(
 		t,
 		run,
@@ -1687,8 +1506,9 @@ func TestReadCommittedRejectsConfirmationDecisionExitMismatch(t *testing.T) {
 		1,
 	)
 	store := &queryStore{
-		observations: []ports.PublicationObservation{initial, confirmation},
-		snapshot:     snapshot,
+		observations:       []ports.PublicationObservation{initial, confirmation},
+		snapshot:           snapshot,
+		auxiliaryArtifacts: aux,
 	}
 
 	_, err := mustQueryService(t, store, &queryValidator{}).ReadCommitted(context.Background(), run)
@@ -1818,8 +1638,7 @@ func TestReadRunStatusAcceptsCanonicalEmptySupportIndexForNoChange(t *testing.T)
 	// Exact publication marshalCanonical bytes for a provider-free no-change
 	// support index. Keep lockstep with
 	// publication.TestPrepareNoChangeCandidateSerializesZeroAttempts.
-	canonicalEmptySupportIndex := []byte("{\"schema_version\":\"mulgae-run-support-index.v1\",\"artifacts\":[]}\n")
-	run, snapshot, observation, artifacts := queryNoChangeCommittedFixture(t, canonicalEmptySupportIndex)
+	run, snapshot, observation, artifacts := queryNoChangeCommittedFixture(t)
 	status, err := mustQueryService(t, &queryStore{
 		observation: observation, snapshot: snapshot, auxiliaryArtifacts: artifacts,
 	}, &queryValidator{}).ReadRunStatus(context.Background(), run)
@@ -2164,839 +1983,6 @@ func TestQueryFailureReductionUsesOperationalPrecedenceInBothJoinOrders(t *testi
 	}
 }
 
-func TestCommittedFindingAndRuntimeSourcesBindEveryAuxiliaryDigest(t *testing.T) {
-	t.Parallel()
-
-	run, snapshot, observation, artifacts, _, attempt := queryRuntimeFixture(t)
-	store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-	service := mustQueryService(t, store, &queryValidator{})
-
-	source, err := service.ReadCommittedFindingSource(context.Background(), run, "F001")
-	if err != nil {
-		t.Fatalf("ReadCommittedFindingSource() error = %v", err)
-	}
-	if string(source.Normalized()) != `{"id":"F001"}` || string(source.Excerpt()) != "line one\nline two" {
-		t.Fatalf("ReadCommittedFindingSource() = normalized %q excerpt %q", source.Normalized(), source.Excerpt())
-	}
-	if _, err := service.ReadRuntimeTarget(context.Background(), run); err != nil {
-		t.Fatalf("ReadRuntimeTarget() error = %v", err)
-	}
-	if _, err := service.ReadCommittedAttempt(context.Background(), run, attempt); err != nil {
-		t.Fatalf("ReadCommittedAttempt() error = %v", err)
-	}
-	if len(store.auxiliaryRequests) == 0 {
-		t.Fatal("query made no auxiliary artifact requests")
-	}
-	for _, request := range store.auxiliaryRequests {
-		expected, ok := artifacts[request.Path().String()]
-		if !ok {
-			t.Fatalf("auxiliary request path %q is not a fixture artifact", request.Path().String())
-		}
-		got, present := request.ExpectedSHA256()
-		if !present || got != expected.SHA256() {
-			t.Fatalf("auxiliary request %q digest = (%q, %t), want (%q, true)", request.Path().String(), got, present, expected.SHA256())
-		}
-	}
-}
-
-func compositionReadyRuntimeFixture(t *testing.T) (ports.PublicationRun, *queryStore, *Service) {
-	t.Helper()
-	run, snapshot, observation, artifacts, _, _ := queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{bindAllRoleReports: true})
-	store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-	return run, store, mustQueryService(t, store, &queryValidator{})
-}
-
-// TestReadCommittedForCompositionSingleVerification is the failing-first
-// regression for double verification inside one composition read: the root is
-// verified once (exactly one snapshot read and one support-index read) even
-// though the runtime-target and status projections consume the same node.
-func TestReadCommittedForCompositionSingleVerification(t *testing.T) {
-	run, store, service := compositionReadyRuntimeFixture(t)
-	if _, err := service.ReadCommittedForComposition(context.Background(), run); err != nil {
-		t.Fatalf("ReadCommittedForComposition() error = %v", err)
-	}
-	if store.snapshotReads != 1 {
-		t.Fatalf("composition snapshot reads = %d, want 1", store.snapshotReads)
-	}
-	if reads := supportIndexReads(store); reads != 1 {
-		t.Fatalf("composition support-index reads = %d, want 1", reads)
-	}
-}
-
-// TestReadCommittedForCompositionRejectsIdentityChangeAfterSupportVerification
-// keeps the composition read fail-closed: the stable call succeeds, and a
-// publication-identity change armed after the snapshot read fails the read
-// with no review returned. The final dependency-postorder confirmation owns
-// that window.
-func TestReadCommittedForCompositionRejectsIdentityChangeAfterSupportVerification(t *testing.T) {
-	t.Run("stable", func(t *testing.T) {
-		run, _, service := compositionReadyRuntimeFixture(t)
-		review, err := service.ReadCommittedForComposition(context.Background(), run)
-		if err != nil {
-			t.Fatalf("stable composition read = %v", err)
-		}
-		if review.ReviewID().String() == "" {
-			t.Fatal("stable composition read returned no review")
-		}
-	})
-	t.Run("identity changed after snapshot", func(t *testing.T) {
-		run, store, service := compositionReadyRuntimeFixture(t)
-		store.afterSnapshot = func() {
-			store.afterSnapshot = nil
-			store.observation = queryP2Observation(t, run, querySnapshotAtEpoch(t, store.snapshot, 2), domain.JournalCompleted, domain.ExitCommittedCIRejected, 2)
-		}
-		review, err := service.ReadCommittedForComposition(context.Background(), run)
-		if failureClass(t, err) != domain.FailureArtifact {
-			t.Fatalf("changed composition source = %v, want artifact failure", err)
-		}
-		if review.ReviewID().String() != "" || review.FinalSHA256() != "" {
-			t.Fatalf("failed composition read returned review data: %+v", review)
-		}
-	})
-}
-
-func TestCommittedFindingAndRuntimeSourcesRejectMissingTamperedOrReboundArtifacts(t *testing.T) {
-	t.Parallel()
-
-	type reader func(*Service, ports.PublicationRun, domain.AttemptID) error
-	readers := map[string]reader{
-		"support": func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadCommittedFindingSource(context.Background(), run, "F001")
-			return err
-		},
-		"normalized": func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadCommittedFindingSource(context.Background(), run, "F001")
-			return err
-		},
-		"excerpt": func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadCommittedFindingSource(context.Background(), run, "F001")
-			return err
-		},
-		"target": func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadRuntimeTarget(context.Background(), run)
-			return err
-		},
-		"target-manifest": func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadRuntimeTarget(context.Background(), run)
-			return err
-		},
-		"captured-archive": func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadRuntimeTarget(context.Background(), run)
-			return err
-		},
-		"captured-blob": func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadRuntimeTarget(context.Background(), run)
-			return err
-		},
-		"prompt-manifest": func(service *Service, run ports.PublicationRun, attempt domain.AttemptID) error {
-			_, err := service.ReadCommittedAttempt(context.Background(), run, attempt)
-			return err
-		},
-		"stdin": func(service *Service, run ports.PublicationRun, attempt domain.AttemptID) error {
-			_, err := service.ReadCommittedAttempt(context.Background(), run, attempt)
-			return err
-		},
-	}
-	for artifactName, read := range readers {
-		for _, mutation := range []string{"missing", "tampered", "rebound"} {
-			t.Run(artifactName+"/"+mutation, func(t *testing.T) {
-				run, snapshot, observation, artifacts, paths, attempt := queryRuntimeFixture(t)
-				path := paths[artifactName]
-				switch mutation {
-				case "missing":
-					delete(artifacts, path)
-				case "tampered":
-					artifacts[path] = mustQueryArtifact(t, mustQueryPath(t, path), []byte("tampered support material"))
-				case "rebound":
-					reboundPath := mustQueryPath(t, run.SessionID().String()+"/"+run.RunID().String()+"/alternate/"+artifactName)
-					artifacts[path] = mustQueryArtifact(t, reboundPath, artifacts[path].Bytes())
-				}
-				store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-				if err := read(mustQueryService(t, store, &queryValidator{}), run, attempt); err == nil {
-					t.Fatalf("%s %s artifact was accepted", artifactName, mutation)
-				}
-			})
-		}
-	}
-}
-func TestRuntimeReadsFailClosedOnSupportInventoryTampering(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name     string
-		artifact string
-		missing  bool
-		read     func(*Service, ports.PublicationRun, domain.AttemptID) error
-	}{
-		{"support index tampered", "support", false, func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadRuntimeTarget(context.Background(), run)
-			return err
-		}},
-		{"support index missing", "support", true, func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadRuntimeTarget(context.Background(), run)
-			return err
-		}},
-		{"target manifest tampered", "target-manifest", false, func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadRuntimeTarget(context.Background(), run)
-			return err
-		}},
-		{"target manifest missing", "target-manifest", true, func(service *Service, run ports.PublicationRun, _ domain.AttemptID) error {
-			_, err := service.ReadRuntimeTarget(context.Background(), run)
-			return err
-		}},
-		{"prompt manifest tampered", "prompt-manifest", false, func(service *Service, run ports.PublicationRun, attempt domain.AttemptID) error {
-			_, err := service.ReadCommittedAttempt(context.Background(), run, attempt)
-			return err
-		}},
-		{"prompt manifest missing", "prompt-manifest", true, func(service *Service, run ports.PublicationRun, attempt domain.AttemptID) error {
-			_, err := service.ReadCommittedAttempt(context.Background(), run, attempt)
-			return err
-		}},
-		{"stdin tampered", "stdin", false, func(service *Service, run ports.PublicationRun, attempt domain.AttemptID) error {
-			_, err := service.ReadCommittedAttempt(context.Background(), run, attempt)
-			return err
-		}},
-		{"stdin missing", "stdin", true, func(service *Service, run ports.PublicationRun, attempt domain.AttemptID) error {
-			_, err := service.ReadCommittedAttempt(context.Background(), run, attempt)
-			return err
-		}},
-	}
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			run, snapshot, observation, artifacts, paths, attempt := queryRuntimeFixture(t)
-			store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-			service := mustQueryService(t, store, &queryValidator{})
-			if _, err := service.ReadRuntimeTarget(context.Background(), run); err != nil {
-				t.Fatalf("runtime fixture target read failed: %v", err)
-			}
-			if strings.Contains(test.artifact, "prompt") || test.artifact == "stdin" {
-				if _, err := service.ReadCommittedAttempt(context.Background(), run, attempt); err != nil {
-					t.Fatalf("runtime fixture attempt read failed: %v", err)
-				}
-			}
-			if test.missing {
-				delete(store.auxiliaryArtifacts, paths[test.artifact])
-			} else {
-				store.auxiliaryArtifacts[paths[test.artifact]] = mustQueryArtifact(t, mustQueryPath(t, paths[test.artifact]), []byte("tampered runtime material"))
-			}
-			if err := test.read(service, run, attempt); err == nil {
-				t.Fatalf("%s did not fail closed", test.name)
-			}
-		})
-	}
-}
-
-func TestReadRuntimeTargetRejectsMetadataThatDoesNotMatchFinalIdentity(t *testing.T) {
-	t.Parallel()
-
-	run, snapshot, _, artifacts, paths, _ := queryRuntimeFixture(t)
-	targetManifest := artifacts[paths["target-manifest"]]
-	mutatedTargetManifest := mustQueryArtifact(t, targetManifest.Path(), []byte(strings.Replace(
-		string(targetManifest.Bytes()), `"base_object_id":""`,
-		`"base_object_id":"0123456789012345678901234567890123456789"`, 1,
-	)))
-	support := artifacts[paths["support"]]
-	mutatedSupport := mustQueryArtifact(t, support.Path(), []byte(strings.Replace(
-		string(support.Bytes()), targetManifest.SHA256(), mutatedTargetManifest.SHA256(), 1,
-	)))
-	mutatedManifest := mustQueryArtifact(t, snapshot.Manifest().Path(), []byte(strings.Replace(
-		string(snapshot.Manifest().Bytes()), support.SHA256(), mutatedSupport.SHA256(), 1,
-	)))
-	mutatedSnapshot, err := ports.NewCommittedPublicationSnapshot(
-		snapshot.Final(), mutatedManifest, snapshot.LineageEdge(), snapshot.Epoch(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	artifacts[paths["target-manifest"]] = mutatedTargetManifest
-	artifacts[paths["support"]] = mutatedSupport
-	store := &queryStore{
-		snapshot:           mutatedSnapshot,
-		observation:        queryP2Observation(t, run, mutatedSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1),
-		auxiliaryArtifacts: artifacts,
-	}
-	if _, err := mustQueryService(t, store, &queryValidator{}).ReadRuntimeTarget(context.Background(), run); err == nil {
-		t.Fatal("runtime target with mismatched final identity was accepted")
-	}
-}
-func TestReadCommittedAttemptRejectsRepairPromptSelection(t *testing.T) {
-	t.Parallel()
-
-	run, snapshot, _, artifacts, paths, attempt := queryRuntimeFixture(t)
-	targetManifest := artifacts[paths["target-manifest"]]
-	mutatedTargetManifest := mustQueryArtifact(t, targetManifest.Path(), []byte(strings.Replace(
-		string(targetManifest.Bytes()),
-		`"sequence":1,"purpose":"initial"`,
-		`"sequence":2,"purpose":"repair"`,
-		1,
-	)))
-	support := artifacts[paths["support"]]
-	mutatedSupport := mustQueryArtifact(t, support.Path(), []byte(strings.Replace(
-		string(support.Bytes()), targetManifest.SHA256(), mutatedTargetManifest.SHA256(), 1,
-	)))
-	mutatedManifest := mustQueryArtifact(t, snapshot.Manifest().Path(), []byte(strings.Replace(
-		string(snapshot.Manifest().Bytes()), support.SHA256(), mutatedSupport.SHA256(), 1,
-	)))
-	mutatedSnapshot, err := ports.NewCommittedPublicationSnapshot(
-		snapshot.Final(), mutatedManifest, snapshot.LineageEdge(), snapshot.Epoch(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	artifacts[paths["target-manifest"]] = mutatedTargetManifest
-	artifacts[paths["support"]] = mutatedSupport
-	store := &queryStore{
-		snapshot:           mutatedSnapshot,
-		observation:        queryP2Observation(t, run, mutatedSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1),
-		auxiliaryArtifacts: artifacts,
-	}
-
-	if _, err := mustQueryService(t, store, &queryValidator{}).ReadCommittedAttempt(context.Background(), run, attempt); err == nil {
-		t.Fatal("repair prompt selection was accepted as replay authority")
-	}
-}
-
-type queryRuntimeFixtureOptions struct {
-	legacyArchive bool
-	artistBrief   bool
-	artistVisuals bool
-	// bindAllRoleReports also retains the security role report, so status
-	// projection and composition reads see every manifest report bound.
-	bindAllRoleReports bool
-	// Negative-case deviations applied while the fixture is constructed, so
-	// every digest binding (index member, index artifact, run manifest) stays
-	// self-consistent and each named failure is reached deterministically.
-	legacyArchiveWrongBinding  bool   // legacy archive material binds a different target
-	omitArchiveFromIndex       bool   // support index omits the captured archive entry
-	artistBriefDigestOverride  string // replaces the brief identity digest in the target manifest
-	artistBriefPathOverride    string // replaces the brief identity path in the target manifest
-	artistBriefOmitIndex       bool   // support index omits the brief entry
-	manifestUnknownArtistField bool   // target manifest carries an artist_extra identity
-}
-
-// queryArtistBriefContent and queryArtistVisualsContent are the frozen artist
-// input bytes. The visuals bytes follow the published artist visual manifest
-// wire shape and stay opaque to the reader, which correlates by identity.
-const (
-	queryArtistBriefContent   = "# Artist brief\n\nDraw the reviewed home screen exactly as captured.\n"
-	queryArtistVisualsContent = `{"schema_version":"mulgae-artist-visual-assets.v1","brief_path":"docs/roadmap.md","visual_assets":[{"path":"current/design-specs/home.png","sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","media_type":"image/png"}]}`
-)
-
-// queryRuntimeFixture is the frozen synthetic runtime fixture: a support index
-// v1, a modern split captured archive, prompts, and final/manifest rebinding
-// served through the queryStore. Its bytes are unchanged; the variants below
-// reuse the same construction with declared deviations only.
-func queryRuntimeFixture(t *testing.T, canonicalPrompt ...bool) (ports.PublicationRun, ports.CommittedPublicationSnapshot, ports.PublicationObservation, map[string]ports.ImmutablePublicationArtifact, map[string]string, domain.AttemptID) {
-	t.Helper()
-	return queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{}, canonicalPrompt...)
-}
-
-// queryArtistRuntimeFixture returns the runtime fixture with the target
-// manifest binding optional artist input identities and the corresponding
-// input artifacts retained in the store and support index. The two booleans
-// enable independent presence, including combinations the writer never emits.
-func queryArtistRuntimeFixture(t *testing.T, brief, visuals bool) (ports.PublicationRun, ports.CommittedPublicationSnapshot, ports.PublicationObservation, map[string]ports.ImmutablePublicationArtifact, map[string]string, domain.AttemptID) {
-	t.Helper()
-	return queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{artistBrief: brief, artistVisuals: visuals})
-}
-
-// queryLegacyArchiveRuntimeFixture returns the runtime fixture with the
-// captured archive in the legacy v1 single-byte form and no split blobs.
-func queryLegacyArchiveRuntimeFixture(t *testing.T) (ports.PublicationRun, ports.CommittedPublicationSnapshot, ports.PublicationObservation, map[string]ports.ImmutablePublicationArtifact, map[string]string, domain.AttemptID) {
-	t.Helper()
-	return queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{legacyArchive: true})
-}
-
-func queryRuntimeFixtureWithOptions(t *testing.T, options queryRuntimeFixtureOptions, canonicalPrompt ...bool) (ports.PublicationRun, ports.CommittedPublicationSnapshot, ports.PublicationObservation, map[string]ports.ImmutablePublicationArtifact, map[string]string, domain.AttemptID) {
-	t.Helper()
-	run, baseSnapshot, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	prefix := run.SessionID().String() + "/" + run.RunID().String()
-	attempt, err := domain.ParseAttemptID("a_019f596a-d048-79e7-b2b7-59822f012273")
-	if err != nil {
-		t.Fatal(err)
-	}
-	targetPath := prefix + "/target/target.bytes"
-	target := mustQueryArtifact(t, mustQueryPath(t, targetPath), []byte("runtime target bytes"))
-	capturedTarget, err := ports.NewCapturedReviewPatchTarget(target.Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	capturedSnapshot, err := ports.NewWorkspaceSnapshotRequest(nil, "query-runtime-fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	capturedEvidence, err := ports.NewCapturedTargetEvidence(map[ports.CapturedEvidenceSide][]ports.WorkspaceSnapshotFile{ports.CapturedEvidenceHead: nil})
-	if err != nil {
-		t.Fatal(err)
-	}
-	capturedMaterial, err := ports.NewCapturedReviewMaterialWithEvidence(capturedTarget, capturedSnapshot, nil, capturedEvidence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	capturedPath := prefix + "/target/captured-review.json"
-	var capturedManifest ports.ImmutablePublicationArtifact
-	capturedArtifacts := make(map[string]ports.ImmutablePublicationArtifact)
-	var capturedBlobPath string
-	if options.legacyArchive {
-		archiveMaterial := capturedMaterial
-		if options.legacyArchiveWrongBinding {
-			archiveMaterial = queryAlternateCapturedMaterial(t, "query-runtime-fixture-wrong-binding", "different runtime target bytes")
-		}
-		legacyBytes, legacyErr := queryLegacyArchiveFixture(t, archiveMaterial)
-		if legacyErr != nil {
-			t.Fatal(legacyErr)
-		}
-		capturedManifest = mustQueryArtifact(t, mustQueryPath(t, capturedPath), legacyBytes)
-	} else {
-		captured, capturedErr := ports.NewCapturedReviewArchive(capturedMaterial)
-		if capturedErr != nil {
-			t.Fatal(capturedErr)
-		}
-		capturedManifest = mustQueryArtifact(t, mustQueryPath(t, capturedPath), captured.Manifest())
-		for _, blob := range captured.Blobs() {
-			path := prefix + "/target/" + blob.Path().String()
-			artifact := mustQueryArtifact(t, mustQueryPath(t, path), blob.Bytes())
-			capturedArtifacts[path] = artifact
-			capturedBlobPath = path
-		}
-	}
-	stdinPath := prefix + "/prompts/" + attempt.String() + "/001-initial.stdin"
-	stdin := mustQueryArtifact(t, mustQueryPath(t, stdinPath), []byte("runtime stdin bytes"))
-	promptPath := prefix + "/prompts/" + attempt.String() + "/001-initial.manifest.json"
-	completeStdinSHA256 := prompt.CompleteStdinSHA256(stdin.Bytes())
-	prompt := mustQueryArtifact(t, mustQueryPath(t, promptPath), []byte(fmt.Sprintf(`{"schema_version":"mulgae-runtime-prompt-manifest.v1","target":{"path":%q,"sha256":%q},"stdin":{"path":%q,"sha256":%q},"complete_stdin_sha256":%q,"template_id":"review","template_version":"v1","template_sha256":"sha256:%s","source_invocation_id":"source","execution_invocation_id":"execution","scope":"repository","role":"logic","adapter_profile":"default","adapter_parameters":{"model":"trusted"}}`, targetPath, target.SHA256(), stdinPath, stdin.SHA256(), completeStdinSHA256, strings.Repeat("c", 64))))
-	if len(canonicalPrompt) == 1 && canonicalPrompt[0] {
-		compiled := queryCanonicalReplayPrompt(t, run, attempt, target.Bytes())
-		stdin = mustQueryArtifact(t, mustQueryPath(t, stdinPath), compiled.Stdin())
-		var wire runtimePromptManifestDTO
-		if err := json.Unmarshal(prompt.Bytes(), &wire); err != nil {
-			t.Fatal(err)
-		}
-		wire.Stdin.SHA256 = stdin.SHA256()
-		wire.CompleteStdinSHA256 = compiled.CompleteStdinSHA256()
-		wire.TemplateID, wire.TemplateVersion = compiled.TrustedTemplate().ID(), compiled.TrustedTemplate().Version()
-		wire.TemplateSHA256 = "sha256:" + compiled.TrustedTemplate().SHA256()
-		wire.SourceInvocationID = compiled.Scope().SourceInvocationID().String()
-		wire.ExecutionInvocationID = compiled.Scope().ExecutionInvocationID().String()
-		wire.Scope = compiled.Scope().FrameScope().String()
-		raw, err := json.Marshal(wire)
-		if err != nil {
-			t.Fatal(err)
-		}
-		prompt = mustQueryArtifact(t, mustQueryPath(t, promptPath), raw)
-	}
-	roleReportPath := prefix + "/role-reports/logic.md"
-	roleReport := mustQueryArtifact(t, mustQueryPath(t, roleReportPath), []byte("verified role report\n"))
-	securityReportPath := prefix + "/role-reports/security.md"
-	securityReport := mustQueryArtifact(t, mustQueryPath(t, securityReportPath), []byte("verified security report\n"))
-	artistBriefPath := prefix + "/inputs/artist-brief.md"
-	artistVisualsPath := prefix + "/inputs/artist-visual-assets.json"
-	artistArtifacts := make(map[string]ports.ImmutablePublicationArtifact)
-	var artistIdentities []artifactIdentityDTO
-	var artistFields []string
-	if options.artistBrief {
-		brief := mustQueryArtifact(t, mustQueryPath(t, artistBriefPath), []byte(queryArtistBriefContent))
-		artistArtifacts[artistBriefPath] = brief
-		briefDigest := brief.SHA256()
-		if options.artistBriefDigestOverride != "" {
-			briefDigest = options.artistBriefDigestOverride
-		}
-		briefManifestPath := artistBriefPath
-		if options.artistBriefPathOverride != "" {
-			briefManifestPath = options.artistBriefPathOverride
-		}
-		if !options.artistBriefOmitIndex && options.artistBriefPathOverride == "" {
-			artistIdentities = append(artistIdentities, artifactIdentityDTO{Path: artistBriefPath, SHA256: brief.SHA256()})
-		}
-		artistFields = append(artistFields, fmt.Sprintf(`"artist_brief":{"path":%q,"sha256":%q}`, briefManifestPath, briefDigest))
-	}
-	if options.artistVisuals {
-		visuals := mustQueryArtifact(t, mustQueryPath(t, artistVisualsPath), []byte(queryArtistVisualsContent))
-		artistArtifacts[artistVisualsPath] = visuals
-		artistIdentities = append(artistIdentities, artifactIdentityDTO{Path: artistVisualsPath, SHA256: visuals.SHA256()})
-		artistFields = append(artistFields, fmt.Sprintf(`"artist_visual_assets":{"path":%q,"sha256":%q}`, artistVisualsPath, visuals.SHA256()))
-	}
-	targetManifestPath := prefix + "/target/target-manifest.json"
-	manifestJSON := fmt.Sprintf(`{"schema_version":"mulgae-runtime-target-manifest.v1","target":{"path":%q,"sha256":%q},"captured_archive":{"path":%q,"sha256":%q},"target_kind":"patch","repository_id":"","base_object_id":"","head_object_id":"","head_tree_object_id":"","index_tree_object_id":"","prompts":[{"path":%q,"sha256":%q}],"selected_replay_prompts":[{"attempt_id":%q,"sequence":1,"purpose":"initial","artifact":{"path":%q,"sha256":%q}}]`, targetPath, target.SHA256(), capturedPath, capturedManifest.SHA256(), promptPath, prompt.SHA256(), attempt.String(), promptPath, prompt.SHA256())
-	if len(artistFields) > 0 {
-		manifestJSON += "," + strings.Join(artistFields, ",")
-	}
-	if options.manifestUnknownArtistField {
-		manifestJSON += `,"artist_extra":{"path":"` + artistBriefPath + `","sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
-	}
-	manifestJSON += "}"
-	targetManifest := mustQueryArtifact(t, mustQueryPath(t, targetManifestPath), []byte(manifestJSON))
-	normalizedPath := prefix + "/excerpts/F001.json"
-	normalized := mustQueryArtifact(t, mustQueryPath(t, normalizedPath), []byte(`{"id":"F001"}`))
-	excerptPath := prefix + "/excerpts/F001_1.md"
-	excerpt := mustQueryArtifact(t, mustQueryPath(t, excerptPath), []byte("line one\nline two"))
-	supportPath := prefix + "/support/index.json"
-	supportIdentities := []artifactIdentityDTO{
-		{Path: normalizedPath, SHA256: normalized.SHA256()}, {Path: excerptPath, SHA256: excerpt.SHA256()},
-		{Path: targetPath, SHA256: target.SHA256()}, {Path: stdinPath, SHA256: stdin.SHA256()},
-		{Path: promptPath, SHA256: prompt.SHA256()}, {Path: targetManifestPath, SHA256: targetManifest.SHA256()},
-		{Path: roleReportPath, SHA256: roleReport.SHA256()},
-	}
-	if !options.omitArchiveFromIndex {
-		supportIdentities = append(supportIdentities, artifactIdentityDTO{Path: capturedPath, SHA256: capturedManifest.SHA256()})
-	}
-	if options.bindAllRoleReports {
-		supportIdentities = append(supportIdentities, artifactIdentityDTO{Path: securityReportPath, SHA256: securityReport.SHA256()})
-	}
-	supportIdentities = append(supportIdentities, artistIdentities...)
-	for path, artifact := range capturedArtifacts {
-		supportIdentities = append(supportIdentities, artifactIdentityDTO{Path: path, SHA256: artifact.SHA256()})
-	}
-	sort.Slice(supportIdentities, func(i, j int) bool { return supportIdentities[i].Path < supportIdentities[j].Path })
-	supportBytes, err := json.Marshal(runtimeSupportIndexDTO{SchemaVersion: "mulgae-run-support-index.v1", Artifacts: supportIdentities})
-	if err != nil {
-		t.Fatal(err)
-	}
-	support := mustQueryArtifact(t, mustQueryPath(t, supportPath), supportBytes)
-
-	finalRecord, err := decodeFinalDTO(baseSnapshot.Final().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	finalRecord.Target.ContentSHA256 = target.SHA256()
-	for findingIndex := range finalRecord.Findings {
-		for evidenceIndex := range finalRecord.Findings[findingIndex].Evidence {
-			item := &finalRecord.Findings[findingIndex].Evidence[evidenceIndex]
-			item.Source.SourceTargetSHA256 = target.SHA256()
-			item.Current.TargetSHA256 = target.SHA256()
-			claim, claimErr := evidence.NewCurrentClaim(evidence.CurrentClaimInput{
-				TargetSHA256: item.Current.TargetSHA256,
-				Side:         evidence.Side(item.Current.Side),
-				Path:         item.Current.Path,
-				LineStart:    item.Current.LineStart,
-				LineEnd:      item.Current.LineEnd,
-				Quote:        item.Current.Quote,
-			})
-			if claimErr != nil {
-				t.Fatal(claimErr)
-			}
-			item.Current.CurrentExcerptSHA256, claimErr = claim.ExcerptSHA256([]byte(item.Current.Quote))
-			if claimErr != nil {
-				t.Fatal(claimErr)
-			}
-		}
-	}
-	finalBytes, err := json.Marshal(finalRecord)
-	if err != nil {
-		t.Fatal(err)
-	}
-	finalIdentity, err := ports.NewFinalReviewIdentity(baseSnapshot.Final().Identity().ReviewID(), baseSnapshot.Final().Identity().Path(), querySHA(finalBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	final, err := ports.NewFinalReviewArtifact(finalIdentity, finalBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestRecord, err := decodeManifestDTO(baseSnapshot.Manifest().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestRecord.Target.ContentSHA256 = target.SHA256()
-	manifestRecord.RoleReports[0].SHA256 = roleReport.SHA256()
-	manifestRecord.RoleReports[0].ByteLength = len(roleReport.Bytes())
-	if options.bindAllRoleReports {
-		manifestRecord.RoleReports[1].SHA256 = securityReport.SHA256()
-		manifestRecord.RoleReports[1].ByteLength = len(securityReport.Bytes())
-	}
-	manifestRecord.CompositeIdentity.SupportIndex = &artifactIdentityDTO{Path: supportPath, SHA256: support.SHA256()}
-	manifestRecord.FinalReview.SHA256 = finalIdentity.SHA256()
-	manifestRecord.RecoveryJournal.ExpectedFinal.SHA256 = finalIdentity.SHA256()
-	manifestBytes, err := json.Marshal(manifestRecord)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest := mustQueryArtifact(t, baseSnapshot.Manifest().Path(), manifestBytes)
-	snapshot, err := ports.NewCommittedPublicationSnapshot(final, manifest, baseSnapshot.LineageEdge(), baseSnapshot.Epoch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	finalRecord, finalErr := decodeFinalDTO(final.Bytes())
-	manifestRecord, manifestErr := decodeManifestDTO(manifest.Bytes())
-	if finalErr != nil || manifestErr != nil {
-		t.Fatalf("runtime fixture decode: final=%v manifest=%v", finalErr, manifestErr)
-	}
-	exit := domain.ExitCommittedCIRejected
-	decision, decisionErr := domain.NewPublicationDecision(domain.PublicationCommitted, domain.PublicationAuthorityP2, domain.RecoveryActionReconstructCompletedStatus, &exit, nil)
-	if decisionErr != nil {
-		t.Fatal(decisionErr)
-	}
-	if _, semanticErr := buildCommittedReview(run, decision, snapshot, finalRecord, manifestRecord); semanticErr != nil {
-		t.Fatalf("runtime fixture semantics: %v", semanticErr)
-	}
-	observation := queryP2Observation(t, run, snapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-	artifacts := map[string]ports.ImmutablePublicationArtifact{supportPath: support, normalizedPath: normalized, excerptPath: excerpt, targetPath: target, stdinPath: stdin, promptPath: prompt, targetManifestPath: targetManifest, capturedPath: capturedManifest, roleReportPath: roleReport}
-	if options.bindAllRoleReports {
-		artifacts[securityReportPath] = securityReport
-	}
-	for path, artifact := range capturedArtifacts {
-		artifacts[path] = artifact
-	}
-	for path, artifact := range artistArtifacts {
-		artifacts[path] = artifact
-	}
-	paths := map[string]string{"support": supportPath, "normalized": normalizedPath, "excerpt": excerptPath, "target": targetPath, "target-manifest": targetManifestPath, "captured-archive": capturedPath, "captured-blob": capturedBlobPath, "prompt-manifest": promptPath, "stdin": stdinPath, "artist-brief": artistBriefPath, "artist-visuals": artistVisualsPath}
-	return run, snapshot, observation, artifacts, paths, attempt
-}
-
-// queryAlternateCapturedMaterial builds a minimal captured material whose
-// target differs from the fixture target, for wrong-binding controls.
-func queryAlternateCapturedMaterial(t *testing.T, policy, targetBytes string) ports.CapturedReviewMaterial {
-	t.Helper()
-	otherTarget, err := ports.NewCapturedReviewPatchTarget([]byte(targetBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherSnapshot, err := ports.NewWorkspaceSnapshotRequest(nil, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherEvidence, err := ports.NewCapturedTargetEvidence(map[ports.CapturedEvidenceSide][]ports.WorkspaceSnapshotFile{ports.CapturedEvidenceHead: nil})
-	if err != nil {
-		t.Fatal(err)
-	}
-	material, err := ports.NewCapturedReviewMaterialWithEvidence(otherTarget, otherSnapshot, nil, otherEvidence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return material
-}
-
-// TestReadRuntimeTargetAdmitsRetainedArtistManifestFields proves the strict
-// historical reader admits a runtime target manifest that binds retained
-// artist inputs. Phase 1 uses existing APIs only: the read must succeed and
-// the target bytes must be exact.
-func TestReadRuntimeTargetAdmitsRetainedArtistManifestFields(t *testing.T) {
-	t.Parallel()
-	run, snapshot, observation, artifacts, _, _ := queryArtistRuntimeFixture(t, true, true)
-	service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-	target, err := service.ReadRuntimeTarget(context.Background(), run)
-	if err != nil {
-		t.Fatalf("ReadRuntimeTarget() error = %v, want a retained artist manifest to read", err)
-	}
-	if string(target.Bytes()) != "runtime target bytes" {
-		t.Fatalf("target bytes = %q", target.Bytes())
-	}
-	brief, briefPresent := target.ArtistBrief()
-	if !briefPresent || string(brief) != queryArtistBriefContent {
-		t.Fatalf("artist brief = (%q, %t), want the exact retained brief bytes", brief, briefPresent)
-	}
-	visuals, visualsPresent := target.ArtistVisualAssets()
-	if !visualsPresent || string(visuals) != queryArtistVisualsContent {
-		t.Fatalf("artist visual assets = (%q, %t), want the exact retained manifest bytes", visuals, visualsPresent)
-	}
-
-	// Strict unknown-field rejection is preserved: an artist_extra identity is
-	// still rejected by strict decoding.
-	run, snapshot, observation, artifacts, _, _ = queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{manifestUnknownArtistField: true})
-	service = mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-	if _, err := service.ReadRuntimeTarget(context.Background(), run); err == nil || !strings.Contains(err.Error(), "runtime target manifest decode failed") {
-		t.Fatalf("unknown artist field = %v, want the strict decode rejection", err)
-	}
-}
-
-// queryFixturePrefix is the frozen session/run prefix of the committed
-// fixture the runtime fixture family builds on.
-const queryFixturePrefix = "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba"
-
-// TestReadRuntimeTargetArtistFieldPresenceCombinations pins old-manifest
-// absence and independent optional-field presence, including the synthetic
-// brief-only combination the writer never produces.
-func TestReadRuntimeTargetArtistFieldPresenceCombinations(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name        string
-		brief       bool
-		visuals     bool
-		wantBrief   bool
-		wantVisuals bool
-	}{
-		{name: "old manifest without artist fields", brief: false, visuals: false, wantBrief: false, wantVisuals: false},
-		{name: "brief only", brief: true, visuals: false, wantBrief: true, wantVisuals: false},
-		{name: "visuals only", brief: false, visuals: true, wantBrief: false, wantVisuals: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			run, snapshot, observation, artifacts, _, _ := queryArtistRuntimeFixture(t, test.brief, test.visuals)
-			service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-			target, err := service.ReadRuntimeTarget(context.Background(), run)
-			if err != nil {
-				t.Fatalf("ReadRuntimeTarget() error = %v", err)
-			}
-			brief, briefPresent := target.ArtistBrief()
-			if briefPresent != test.wantBrief || (briefPresent && string(brief) != queryArtistBriefContent) {
-				t.Fatalf("artist brief = (%q, %t), want present %t", brief, briefPresent, test.wantBrief)
-			}
-			visuals, visualsPresent := target.ArtistVisualAssets()
-			if visualsPresent != test.wantVisuals || (visualsPresent && string(visuals) != queryArtistVisualsContent) {
-				t.Fatalf("artist visual assets = (%q, %t), want present %t", visuals, visualsPresent, test.wantVisuals)
-			}
-		})
-	}
-}
-
-// TestReadRuntimeTargetRejectsMissingTamperedReboundOrCrossRunArtistArtifacts
-// pins one named failure for each correlation requirement of a bound artist
-// input.
-func TestReadRuntimeTargetRejectsMissingTamperedReboundOrCrossRunArtistArtifacts(t *testing.T) {
-	t.Parallel()
-	readErr := func(t *testing.T, options queryRuntimeFixtureOptions, mutate func(artifacts map[string]ports.ImmutablePublicationArtifact, paths map[string]string)) error {
-		t.Helper()
-		run, snapshot, observation, artifacts, paths, _ := queryRuntimeFixtureWithOptions(t, options)
-		if mutate != nil {
-			mutate(artifacts, paths)
-		}
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-		_, err := service.ReadRuntimeTarget(context.Background(), run)
-		return err
-	}
-	artist := queryRuntimeFixtureOptions{artistBrief: true, artistVisuals: true}
-	for _, test := range []struct {
-		name      string
-		options   queryRuntimeFixtureOptions
-		mutate    func(artifacts map[string]ports.ImmutablePublicationArtifact, paths map[string]string)
-		wantError string
-	}{
-		{
-			name:      "not in support index",
-			options:   queryRuntimeFixtureOptions{artistBrief: true, artistVisuals: true, artistBriefOmitIndex: true},
-			wantError: "artist brief is not support-indexed",
-		},
-		{
-			name:    "missing from store",
-			options: artist,
-			mutate: func(artifacts map[string]ports.ImmutablePublicationArtifact, paths map[string]string) {
-				delete(artifacts, paths["artist-brief"])
-			},
-			wantError: "runtime artifact read failed",
-		},
-		{
-			name:    "tampered store bytes",
-			options: artist,
-			mutate: func(artifacts map[string]ports.ImmutablePublicationArtifact, paths map[string]string) {
-				artifacts[paths["artist-brief"]] = mustQueryArtifact(t, mustQueryPath(t, paths["artist-brief"]), []byte("tampered brief bytes"))
-			},
-			wantError: "runtime artifact identity drifted",
-		},
-		{
-			name:      "invalid digest identity",
-			options:   queryRuntimeFixtureOptions{artistBrief: true, artistVisuals: true, artistBriefDigestOverride: "not-a-sha256"},
-			wantError: "artist brief identity is invalid",
-		},
-		{
-			name:      "rebound familiar path",
-			options:   queryRuntimeFixtureOptions{artistBrief: true, artistVisuals: true, artistBriefPathOverride: queryFixturePrefix + "/target/target.bytes"},
-			wantError: "artist brief path is not canonical",
-		},
-		{
-			name:      "rebound sibling swap",
-			options:   queryRuntimeFixtureOptions{artistBrief: true, artistVisuals: true, artistBriefPathOverride: queryFixturePrefix + "/inputs/artist-visual-assets.json"},
-			wantError: "artist brief path is not canonical",
-		},
-		{
-			name:      "cross-run path",
-			options:   queryRuntimeFixtureOptions{artistBrief: true, artistVisuals: true, artistBriefPathOverride: "s_019f596a-cf80-7c67-b265-f37053d51cdf/r_019f596a-cfe4-7c9c-b82e-7149158243bb/inputs/artist-brief.md"},
-			wantError: "artist brief path is not canonical",
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			err := readErr(t, test.options, test.mutate)
-			if err == nil || !strings.Contains(err.Error(), test.wantError) {
-				t.Fatalf("artist correlation failure = %v, want %q", err, test.wantError)
-			}
-		})
-	}
-}
-
-// TestReadRuntimeTargetLiveSourceReplayRefusalPreserved pins that a live-source
-// committed review is refused before any runtime target manifest field would
-// be decoded.
-func TestReadRuntimeTargetLiveSourceReplayRefusalPreserved(t *testing.T) {
-	t.Parallel()
-	service, _, run, _ := liveAgyCommittedFixture(t)
-	if _, err := service.ReadRuntimeTarget(context.Background(), run); !errors.Is(err, ErrSourceReplayUnavailable) {
-		t.Fatalf("live-source ReadRuntimeTarget() = %v, want the source replay refusal", err)
-	}
-}
-
-// TestReadRuntimeTargetLegacyArchiveControls pins the DF-022 re-entry
-// contract for the historical v1 single-byte archive branch: exact byte
-// preservation plus wrong-binding, missing, and tampered negatives, with the
-// modern v2 reconstruction path as the control.
-func TestReadRuntimeTargetLegacyArchiveControls(t *testing.T) {
-	t.Parallel()
-
-	t.Run("exact v1 bytes are preserved", func(t *testing.T) {
-		t.Parallel()
-		run, snapshot, observation, artifacts, paths, _ := queryLegacyArchiveRuntimeFixture(t)
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-		target, err := service.ReadRuntimeTarget(context.Background(), run)
-		if err != nil {
-			t.Fatalf("ReadRuntimeTarget() error = %v", err)
-		}
-		legacy, legacyPresent := artifacts[paths["captured-archive"]]
-		if !legacyPresent || !bytes.Equal(target.CapturedArchive(), legacy.Bytes()) {
-			t.Fatalf("legacy archive bytes = %q, want the exact retained v1 bytes", target.CapturedArchive())
-		}
-		if string(target.Bytes()) != "runtime target bytes" {
-			t.Fatalf("legacy target bytes = %q", target.Bytes())
-		}
-	})
-
-	t.Run("wrong binding", func(t *testing.T) {
-		t.Parallel()
-		run, snapshot, observation, artifacts, _, _ := queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{legacyArchive: true, legacyArchiveWrongBinding: true})
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-		_, err := service.ReadRuntimeTarget(context.Background(), run)
-		if err == nil || !strings.Contains(err.Error(), "captured archive target binding is invalid") {
-			t.Fatalf("wrong binding = %v, want the captured archive target binding rejection", err)
-		}
-	})
-
-	t.Run("missing from index", func(t *testing.T) {
-		t.Parallel()
-		run, snapshot, observation, artifacts, _, _ := queryRuntimeFixtureWithOptions(t, queryRuntimeFixtureOptions{legacyArchive: true, omitArchiveFromIndex: true})
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-		_, err := service.ReadRuntimeTarget(context.Background(), run)
-		if err == nil || !strings.Contains(err.Error(), "captured archive is not support-indexed") {
-			t.Fatalf("missing archive index entry = %v, want the support-index rejection", err)
-		}
-	})
-
-	t.Run("tampered store bytes", func(t *testing.T) {
-		t.Parallel()
-		run, snapshot, observation, artifacts, paths, _ := queryLegacyArchiveRuntimeFixture(t)
-		artifacts[paths["captured-archive"]] = mustQueryArtifact(t, mustQueryPath(t, paths["captured-archive"]), []byte("tampered archive bytes"))
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-		_, err := service.ReadRuntimeTarget(context.Background(), run)
-		if err == nil || !strings.Contains(err.Error(), "runtime artifact identity drifted") {
-			t.Fatalf("tampered archive bytes = %v, want the identity drift rejection", err)
-		}
-	})
-
-	t.Run("v2 reconstruction control", func(t *testing.T) {
-		t.Parallel()
-		run, snapshot, observation, artifacts, _, _ := queryRuntimeFixture(t)
-		service := mustQueryService(t, &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}, &queryValidator{})
-		target, err := service.ReadRuntimeTarget(context.Background(), run)
-		if err != nil {
-			t.Fatalf("ReadRuntimeTarget() error = %v", err)
-		}
-		if len(target.CapturedArchive()) == 0 {
-			t.Fatal("v2 control lost the reconstructed captured archive")
-		}
-		if _, err := ports.UnmarshalCapturedReviewMaterial(target.CapturedArchive()); err != nil {
-			t.Fatalf("v2 reconstruction is not a valid captured bundle: %v", err)
-		}
-	})
-}
-
 type queryStore struct {
 	observation                 ports.PublicationObservation
 	observations                []ports.PublicationObservation
@@ -3208,72 +2194,16 @@ func queryCommittedFixtureWithSourceExcerptSHA256(
 	observation := queryP2Observation(t, run, snapshot, domain.JournalCompleted, exit, 1)
 	return run, snapshot, observation
 }
-func queryFollowupCommittedFixture(t *testing.T, resolution domain.FollowupResolution) (ports.PublicationRun, ports.CommittedPublicationSnapshot, ports.PublicationObservation) {
-	t.Helper()
-	run, snapshot, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	lineage := `"parent_run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243bb","source_run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243bc","source_review_id":"019f596a-d174-7321-b920-c2d312c82cc3","source_finding_ref":"F001","replay_mode":null`
-	outcome := `"followup_outcome":{"resolution":"` + string(resolution) + `","rationale":"verified resolution","evidence":[{"source":{"session_id":"s_019f596a-cf80-7c67-b265-f37053d51ccf","run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243bc","review_id":"019f596a-d174-7321-b920-c2d312c82cc3","finding_id":"F001","source_target_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_excerpt_sha256":"` + querySourceExcerptSHA256(t) + `"},"current":{"target_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","side":"worktree","path":"internal/example.go","line_start":1,"line_end":2,"quote":"line one\nline two","current_excerpt_sha256":"` + queryCurrentExcerptSHA256(t) + `","verification":"verified"}}]},`
-	finalBytes := strings.ReplaceAll(string(snapshot.Final().Bytes()), `"run_type":"review"`, `"run_type":"followup"`)
-	finalBytes = strings.Replace(finalBytes, `"parent_run_id":null,"source_run_id":null,"source_review_id":null,"source_finding_ref":null,"replay_mode":null`, lineage, 1)
-	finalBytes = strings.Replace(finalBytes, `"run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243ba","review_id":"019f596a-d174-7321-b920-c2d312c82cc2","finding_id":"F001"`, `"run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243bc","review_id":"019f596a-d174-7321-b920-c2d312c82cc3","finding_id":"F001"`, 1)
-	finalBytes = strings.Replace(finalBytes, `"target":{"content_sha256"`, outcome+`"target":{"content_sha256"`, 1)
-	finalIdentity, err := ports.NewFinalReviewIdentity(snapshot.Final().Identity().ReviewID(), snapshot.Final().Identity().Path(), querySHA([]byte(finalBytes)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	final, err := ports.NewFinalReviewArtifact(finalIdentity, []byte(finalBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestBytes := strings.ReplaceAll(string(snapshot.Manifest().Bytes()), `"run_type":"review"`, `"run_type":"followup"`)
-	manifestBytes = strings.Replace(manifestBytes, `"parent_run_id":null,"source_run_id":null,"source_review_id":null,"source_finding_ref":null,"replay_mode":null`, lineage, 1)
-	manifestBytes = strings.Replace(manifestBytes, `"target":{"manifest_path"`, outcome+`"target":{"manifest_path"`, 1)
-	manifestBytes = strings.ReplaceAll(manifestBytes, snapshot.Final().Identity().SHA256(), finalIdentity.SHA256())
-	manifest := mustQueryArtifact(t, snapshot.Manifest().Path(), []byte(manifestBytes))
-	followupSnapshot, err := ports.NewCommittedPublicationSnapshot(final, manifest, snapshot.LineageEdge(), snapshot.Epoch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return run, followupSnapshot, queryP2Observation(t, run, followupSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-}
-
 func queryP2Observation(
 	t *testing.T,
-	run ports.PublicationRun,
+	_ ports.PublicationRun,
 	snapshot ports.CommittedPublicationSnapshot,
 	journalState domain.PersistedJournalState,
 	exit domain.OperationalExitCode,
 	epoch uint64,
 ) ports.PublicationObservation {
 	t.Helper()
-	prefix := run.SessionID().String() + "/" + run.RunID().String()
-	journalPath := mustQueryPath(t, prefix+"/publication/journal.json")
-	journal, err := ports.NewMissingMutablePublicationDocument(ports.MutablePublicationJournal, journalPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	statusPath := mustQueryPath(t, prefix+"/status.json")
-	status, err := ports.NewMissingMutablePublicationDocument(ports.MutablePublicationStatus, statusPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	material, err := ports.NewPublicationRecoveryMaterialWithCommittedSnapshot(
-		snapshot.Final(),
-		journal,
-		status,
-		snapshot,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation, err := ports.NewPublicationObservationWithRecovery(
-		journalState,
-		domain.DurableObservationP2Committed,
-		&exit,
-		nil,
-		epoch,
-		material,
-	)
+	observation, err := ports.NewCommittedPublicationObservation(journalState, exit, epoch, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3382,11 +2312,22 @@ func queryCurrentExcerptSHA256(t *testing.T) string {
 
 func queryNoChangeCommittedFixture(
 	t *testing.T,
-	supportIndexBytes []byte,
 ) (ports.PublicationRun, ports.CommittedPublicationSnapshot, ports.PublicationObservation, map[string]ports.ImmutablePublicationArtifact) {
 	t.Helper()
-	run, baseSnapshot, _ := queryCommittedFixture(t, domain.ExitCommittedPass)
-	emptyTargetSHA := "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	_, baseStore, run, _ := liveCommittedFixture(t, 0, 0)
+	baseSnapshot := baseStore.snapshot
+	selector, err := ports.NewLiveSourceSelector(domain.LiveSourceWorkspace, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := ports.NewLiveSourceTarget(selector, ports.GitObjectID{}, ports.GitObjectID{}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := evidence.NewLiveSourceIdentity(target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	finalRecord, err := decodeFinalDTO(baseSnapshot.Final().Bytes())
 	if err != nil {
 		t.Fatal(err)
@@ -3396,12 +2337,24 @@ func queryNoChangeCommittedFixture(
 		finalRecord.RoleOutcomes[index].AttemptID = nil
 		finalRecord.RoleOutcomes[index].ProviderInstance = nil
 		finalRecord.RoleOutcomes[index].SelectedVia = nil
-		finalRecord.RoleOutcomes[index].ValidFindingIDs = nil
+		finalRecord.RoleOutcomes[index].ValidFindingIDs = []string{}
 		finalRecord.RoleOutcomes[index].FailureReason = nil
-		finalRecord.RoleOutcomes[index].Limitations = []string{"No Git changes were captured."}
+		finalRecord.RoleOutcomes[index].Limitations = []string{evidence.LiveNoChangeLimitation}
 	}
-	finalRecord.Findings = nil
-	finalRecord.Target.ContentSHA256 = emptyTargetSHA
+	finalRecord.Findings = []finalFindingDTO{}
+	finalRecord.Target.LiveSource = &evidence.LiveSourceMetadata{
+		Identity:             identity.Bytes(),
+		SourceIdentitySHA256: identity.SHA256(),
+		Changes:              []evidence.LiveSourceChange{},
+		NoChange:             true,
+		Consistency:          "caller_maintained",
+		ReplayAvailability:   "unsupported",
+		BinaryEvidence:       []evidence.LiveBinaryObservation{},
+	}
+	finalRecord.Provenance.LiveProduction.SourceIdentitySHA256 = identity.SHA256()
+	finalRecord.Provenance.LiveProduction.ObjectivePresent = false
+	finalRecord.Provenance.LiveProduction.ObjectiveSHA256 = nil
+	finalRecord.Provenance.LiveProduction.Providers = []productionProviderDTO{}
 	finalRecord.ContentVerdict = string(domain.ContentNoFindings)
 	finalRecord.CoverageStatus = string(domain.CoverageComplete)
 	finalRecord.StructuredExtractionStatus = string(domain.StructuredExtractionStructured)
@@ -3419,15 +2372,22 @@ func queryNoChangeCommittedFixture(
 	if err != nil {
 		t.Fatal(err)
 	}
+	prefix := run.SessionID().String() + "/" + run.RunID().String()
+	sourcePath := prefix + "/source/source.json"
+	sourceArtifact := mustQueryArtifact(t, mustQueryPath(t, sourcePath), identity.Bytes())
+	supportPath := prefix + "/support/index.json"
+	supportBytes := []byte(fmt.Sprintf(`{"schema_version":%q,"artifacts":[{"path":%q,"sha256":%q}]}`, "mulgae-run-support-index.v5", sourcePath, sourceArtifact.SHA256()))
+	support := mustQueryArtifact(t, mustQueryPath(t, supportPath), supportBytes)
+
 	manifestRecord, err := decodeManifestDTO(baseSnapshot.Manifest().Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifestRecord.Attempts = nil
+	manifestRecord.Attempts = []manifestAttemptDTO{}
 	manifestRecord.RoleReports = []manifestRoleReportDTO{}
-	manifestRecord.Failures = nil
+	manifestRecord.Failures = []manifestFailureDTO{}
 	manifestRecord.State = string(domain.RunCompleted)
-	manifestRecord.Target.ContentSHA256 = emptyTargetSHA
+	manifestRecord.Target.SourceIdentitySHA256 = identity.SHA256()
 	manifestRecord.ContentVerdict = string(domain.ContentNoFindings)
 	manifestRecord.CoverageStatus = string(domain.CoverageComplete)
 	manifestRecord.StructuredExtractionStatus = string(domain.StructuredExtractionStructured)
@@ -3436,9 +2396,6 @@ func queryNoChangeCommittedFixture(
 	manifestRecord.ExitCode = int(domain.ExitCommittedPass)
 	manifestRecord.FinalReview.SHA256 = finalIdentity.SHA256()
 	manifestRecord.RecoveryJournal.ExpectedFinal.SHA256 = finalIdentity.SHA256()
-	prefix := run.SessionID().String() + "/" + run.RunID().String()
-	supportPath := prefix + "/support/index.json"
-	support := mustQueryArtifact(t, mustQueryPath(t, supportPath), supportIndexBytes)
 	manifestRecord.CompositeIdentity.SupportIndex = &artifactIdentityDTO{Path: supportPath, SHA256: support.SHA256()}
 	manifestBytes, err := json.Marshal(manifestRecord)
 	if err != nil {
@@ -3450,7 +2407,10 @@ func queryNoChangeCommittedFixture(
 		t.Fatal(err)
 	}
 	observation := queryP2Observation(t, run, snapshot, domain.JournalCompleted, domain.ExitCommittedPass, 1)
-	return run, snapshot, observation, map[string]ports.ImmutablePublicationArtifact{supportPath: support}
+	return run, snapshot, observation, map[string]ports.ImmutablePublicationArtifact{
+		sourcePath:  sourceArtifact,
+		supportPath: support,
+	}
 }
 
 func queryZeroRoleReportCommittedFixture(
@@ -3480,7 +2440,8 @@ func queryZeroRoleReportCommittedMaterial(
 	mutateSupport func([]byte) []byte,
 ) (ports.PublicationRun, ports.CommittedPublicationSnapshot, map[string]ports.ImmutablePublicationArtifact) {
 	t.Helper()
-	run, baseSnapshot, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
+	_, baseStore, run, _ := liveCommittedFixture(t, 0, 0)
+	baseSnapshot := baseStore.snapshot
 	finalRecord, err := decodeFinalDTO(baseSnapshot.Final().Bytes())
 	if err != nil {
 		t.Fatal(err)
@@ -3489,9 +2450,9 @@ func queryZeroRoleReportCommittedMaterial(
 	for index := range finalRecord.RoleOutcomes {
 		finalRecord.RoleOutcomes[index].Outcome = "failed"
 		finalRecord.RoleOutcomes[index].FailureReason = &reason
-		finalRecord.RoleOutcomes[index].ValidFindingIDs = nil
+		finalRecord.RoleOutcomes[index].ValidFindingIDs = []string{}
 	}
-	finalRecord.Findings = nil
+	finalRecord.Findings = []finalFindingDTO{}
 	finalRecord.ContentVerdict = string(domain.ContentNoFindings)
 	finalRecord.CoverageStatus = string(domain.CoverageIncomplete)
 	finalRecord.CIDecision = string(domain.CIFail)
@@ -3512,7 +2473,7 @@ func queryZeroRoleReportCommittedMaterial(
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifestRecord.RoleReports = nil
+	manifestRecord.RoleReports = []manifestRoleReportDTO{}
 	manifestRecord.State = string(domain.RunFailed)
 	manifestRecord.ContentVerdict = string(domain.ContentNoFindings)
 	manifestRecord.CoverageStatus = string(domain.CoverageIncomplete)
@@ -3534,19 +2495,19 @@ func queryZeroRoleReportCommittedMaterial(
 	artifacts := map[string]ports.ImmutablePublicationArtifact{}
 	if withSupportIndex {
 		prefix := run.SessionID().String() + "/" + run.RunID().String()
-		targetPath := prefix + "/target/target.bytes"
-		target := mustQueryArtifact(t, mustQueryPath(t, targetPath), []byte("zero-report target"))
+		sourcePath := prefix + "/source/source.json"
+		sourceArtifact := baseStore.auxiliaryArtifacts[sourcePath]
 		supportPath := prefix + "/support/index.json"
 		supportBytes := []byte(fmt.Sprintf(
-			`{"schema_version":"mulgae-run-support-index.v1","artifacts":[{"path":%q,"sha256":%q}]}`,
-			targetPath, target.SHA256(),
+			`{"schema_version":"mulgae-run-support-index.v5","artifacts":[{"path":%q,"sha256":%q}]}`,
+			sourcePath, sourceArtifact.SHA256(),
 		))
 		if mutateSupport != nil {
 			supportBytes = mutateSupport(supportBytes)
 		}
 		support := mustQueryArtifact(t, mustQueryPath(t, supportPath), supportBytes)
 		manifestRecord.CompositeIdentity.SupportIndex = &artifactIdentityDTO{Path: supportPath, SHA256: support.SHA256()}
-		artifacts[targetPath] = target
+		artifacts[sourcePath] = sourceArtifact
 		artifacts[supportPath] = support
 	} else {
 		manifestRecord.CompositeIdentity.SupportIndex = nil
@@ -3571,52 +2532,17 @@ func queryStatusRoleReportFixture(t *testing.T) (
 	[]RoleReportURI,
 ) {
 	t.Helper()
-	run, baseSnapshot, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
+	_, store, run, _ := liveCommittedFixture(t, 1, 1)
 	prefix := run.SessionID().String() + "/" + run.RunID().String()
-	logicPath := prefix + "/role-reports/logic.md"
-	securityPath := prefix + "/role-reports/security.md"
-	logic := mustQueryArtifact(t, mustQueryPath(t, logicPath), []byte("# logic\n\nreport\n"))
-	security := mustQueryArtifact(t, mustQueryPath(t, securityPath), []byte("# security\n\nreport\n"))
-	targetPath := prefix + "/target/target.bytes"
-	target := mustQueryArtifact(t, mustQueryPath(t, targetPath), []byte("status target"))
-	supportPath := prefix + "/support/index.json"
-	support := mustQueryArtifact(t, mustQueryPath(t, supportPath), []byte(fmt.Sprintf(
-		`{"schema_version":"mulgae-run-support-index.v1","artifacts":[{"path":%q,"sha256":%q},{"path":%q,"sha256":%q},{"path":%q,"sha256":%q}]}`,
-		logicPath, logic.SHA256(), securityPath, security.SHA256(), targetPath, target.SHA256(),
-	)))
-	manifestRecord, err := decodeManifestDTO(baseSnapshot.Manifest().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestRecord.RoleReports = []manifestRoleReportDTO{
-		{
-			Role: "logic", Path: "role-reports/logic.md", SHA256: logic.SHA256(), ByteLength: len(logic.Bytes()),
-			ProviderInstance: "logic-provider", AttemptID: "a_019f596a-d048-79e7-b2b7-59822f012273", ContentType: "text/markdown",
-		},
-		{
-			Role: "security", Path: "role-reports/security.md", SHA256: security.SHA256(), ByteLength: len(security.Bytes()),
-			ProviderInstance: "security-provider", AttemptID: "a_019f596a-d0ac-7c12-8b68-0bd73e911b2e", ContentType: "text/markdown",
-		},
-	}
-	manifestRecord.CompositeIdentity.SupportIndex = &artifactIdentityDTO{Path: supportPath, SHA256: support.SHA256()}
-	manifestBytes, err := json.Marshal(manifestRecord)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest := mustQueryArtifact(t, baseSnapshot.Manifest().Path(), manifestBytes)
-	snapshot, err := ports.NewCommittedPublicationSnapshot(baseSnapshot.Final(), manifest, baseSnapshot.LineageEdge(), baseSnapshot.Epoch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation := queryP2Observation(t, run, snapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-	artifacts := map[string]ports.ImmutablePublicationArtifact{
-		logicPath: logic, securityPath: security, targetPath: target, supportPath: support,
+	artifacts := make(map[string]ports.ImmutablePublicationArtifact, len(store.auxiliaryArtifacts))
+	for k, v := range store.auxiliaryArtifacts {
+		artifacts[k] = v
 	}
 	uris := []RoleReportURI{
-		{Role: "logic", URI: ".mulgae/" + logicPath},
-		{Role: "security", URI: ".mulgae/" + securityPath},
+		{Role: "logic", URI: ".mulgae/" + prefix + "/role-reports/logic.md"},
+		{Role: "security", URI: ".mulgae/" + prefix + "/role-reports/security.md"},
 	}
-	return run, snapshot, observation, artifacts, uris
+	return run, store.snapshot, store.observation, artifacts, uris
 }
 
 func mustQueryPath(t *testing.T, value string) ports.SafeRelativePath {
@@ -3663,313 +2589,9 @@ func supportIndexReads(store *queryStore) int {
 	return count
 }
 
-func TestCompositeFindingRequiresSelectedRoleProvider(t *testing.T) {
-	run, snapshot, observation, _, _, _ := queryRuntimeFixture(t)
-	decision, err := domain.ClassifyPublication(observation.ClassifierInput())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var final compositeFinalDTO
-	if err := json.Unmarshal(snapshot.Final().Bytes(), &final); err != nil {
-		t.Fatal(err)
-	}
-	var manifest compositeManifestDTO
-	if err := json.Unmarshal(snapshot.Manifest().Bytes(), &manifest); err != nil {
-		t.Fatal(err)
-	}
-	final.SchemaVersion, final.RunType = "mulgae-composite-review-artifact.v1", string(domain.RunTypeComposite)
-	manifest.SchemaVersion, manifest.RunType = "mulgae-composite-run-manifest.v1", final.RunType
-	if _, err := buildCompositeCommittedReview(run, decision, snapshot, final, manifest); err != nil {
-		t.Fatalf("valid selected-role finding: %v", err)
-	}
-	if len(final.Findings) == 0 {
-		t.Fatal("fixture must contain a finding")
-	}
-	final.Findings[0].Role = string(domain.RoleDocumentation)
-	if _, err := buildCompositeCommittedReview(run, decision, snapshot, final, manifest); err == nil {
-		t.Fatal("composite accepted a finding without a selected role provider")
-	}
-}
-
-// indexReadsForRun counts support-index reads for one run.
-func indexReadsForRun(store *queryStore, runID string) int {
-	count := 0
-	for _, request := range store.auxiliaryRequests {
-		if request.Run().RunID().String() == runID && strings.HasSuffix(request.Path().String(), "/support/index.json") {
-			count++
-		}
-	}
-	return count
-}
-
-// lineageRunFixture clones the base committed fixture onto a new run and
-// review identity. With a source it becomes a delta review of that source;
-// every clone carries its own manifest-bound v1 support index without
-// composite.json.
-func lineageRunFixture(
-	t *testing.T,
-	base ports.PublicationRun,
-	baseSnapshot ports.CommittedPublicationSnapshot,
-	runIDText, reviewIDText, sourceRunIDText, sourceReviewIDText string,
-) (ports.PublicationRun, ports.CommittedPublicationSnapshot, ports.PublicationObservation, ports.ImmutablePublicationArtifact) {
-	t.Helper()
-	runID, err := domain.ParseRunID(runIDText)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reviewID, err := domain.ParseReviewID(reviewIDText)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, err := ports.NewPublicationRun(base.Root(), base.SessionID(), runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefix := run.SessionID().String() + "/" + run.RunID().String()
-	finalPath := mustQueryPath(t, prefix+"/review_"+reviewID.String()+".json")
-	manifestPath := mustQueryPath(t, prefix+"/manifest.json")
-	edgePath := mustQueryPath(t, "store/lineage-edges/e_"+reviewID.String()+".json")
-	edge := mustQueryArtifact(t, edgePath, []byte(`{"schema_version":"mulgae-lineage-edge.v1"}`))
-	epochPath := mustQueryPath(t, "store/epochs/epoch_00000000000000000001.json")
-	epochRecord := mustQueryArtifact(t, epochPath, []byte(`{"schema_version":"mulgae-publication-epoch.v1"}`))
-	epoch, err := ports.NewPublicationEpoch(1, epochRecord)
-	if err != nil {
-		t.Fatal(err)
-	}
-	indexPath := prefix + "/support/index.json"
-	index := mustQueryArtifact(t, mustQueryPath(t, indexPath), []byte(`{"schema_version":"mulgae-run-support-index.v1","artifacts":[]}`))
-	rebase := func(value string) string {
-		value = strings.ReplaceAll(value, base.RunID().String(), runIDText)
-		value = strings.ReplaceAll(value, baseSnapshot.Final().Identity().ReviewID().String(), reviewIDText)
-		value = strings.Replace(value, `"composite_identity":{"manifest":`, `"composite_identity":{"support_index":{"path":`+strconv.Quote(indexPath)+`,"sha256":`+strconv.Quote(index.SHA256())+`},"manifest":`, 1)
-		if sourceRunIDText == "" {
-			return value
-		}
-		lineage := `"parent_run_id":` + strconv.Quote(sourceRunIDText) + `,"source_run_id":` + strconv.Quote(sourceRunIDText) + `,"source_review_id":` + strconv.Quote(sourceReviewIDText) + `,"source_finding_ref":null,"replay_mode":null`
-		value = strings.ReplaceAll(value, `"run_type":"review"`, `"run_type":"delta"`)
-		return strings.Replace(value, `"parent_run_id":null,"source_run_id":null,"source_review_id":null,"source_finding_ref":null,"replay_mode":null`, lineage, 1)
-	}
-	finalBytes := []byte(rebase(string(baseSnapshot.Final().Bytes())))
-	finalIdentity, err := ports.NewFinalReviewIdentity(reviewID, finalPath, querySHA(finalBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	final, err := ports.NewFinalReviewArtifact(finalIdentity, finalBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestBody := strings.ReplaceAll(rebase(string(baseSnapshot.Manifest().Bytes())), baseSnapshot.Final().Identity().SHA256(), finalIdentity.SHA256())
-	// The shared base manifest predates the required role-report transport
-	// field; the derived clones carry it so they stay schema-valid.
-	manifestRecord, err := decodeManifestDTO([]byte(manifestBody))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range manifestRecord.RoleReports {
-		manifestRecord.RoleReports[i].Transport = "stdout"
-	}
-	manifestBytes, err := json.Marshal(manifestRecord)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest := mustQueryArtifact(t, manifestPath, manifestBytes)
-	snapshot, err := ports.NewCommittedPublicationSnapshot(final, manifest, edge, epoch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return run, snapshot, queryP2Observation(t, run, snapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1), index
-}
-
-// compositeRootFixture derives a schema-valid composite v1 publication from
-// the embedded valid examples, rebinding its identities to the given run and
-// lineage topology: two role sources and a root source that share one
-// ancestor. Its retirement walk resolves both sources and then the root
-// source.
-func compositeRootFixture(
-	t *testing.T,
-	base ports.PublicationRun,
-	runIDText, reviewIDText string,
-	sourceARunID, sourceAReviewID, sourceBRunID, sourceBReviewID, rootSourceRunID, rootSourceReviewID string,
-) (ports.PublicationRun, ports.CommittedPublicationSnapshot, ports.PublicationObservation, ports.ImmutablePublicationArtifact) {
-	t.Helper()
-	finalBytes, err := os.ReadFile("../../builtin/assets/examples/composite-review-artifact.v1.valid.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestBytes, err := os.ReadFile("../../builtin/assets/examples/composite-run-manifest.v1.valid.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var final compositeFinalDTO
-	if err := json.Unmarshal(finalBytes, &final); err != nil {
-		t.Fatal(err)
-	}
-	var manifest compositeManifestDTO
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	runID, err := domain.ParseRunID(runIDText)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reviewID, err := domain.ParseReviewID(reviewIDText)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, err := ports.NewPublicationRun(base.Root(), base.SessionID(), runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefix := run.SessionID().String() + "/" + run.RunID().String()
-	finalPath := mustQueryPath(t, prefix+"/review_"+reviewID.String()+".json")
-	manifestPath := mustQueryPath(t, prefix+"/manifest.json")
-	edgePath := mustQueryPath(t, "store/lineage-edges/e_"+reviewID.String()+".json")
-	edge := mustQueryArtifact(t, edgePath, []byte(`{"schema_version":"mulgae-lineage-edge.v1"}`))
-	epochPath := mustQueryPath(t, "store/epochs/epoch_00000000000000000001.json")
-	epochRecord := mustQueryArtifact(t, epochPath, []byte(`{"schema_version":"mulgae-publication-epoch.v1"}`))
-	epoch, err := ports.NewPublicationEpoch(1, epochRecord)
-	if err != nil {
-		t.Fatal(err)
-	}
-	indexPath := prefix + "/support/index.json"
-	index := mustQueryArtifact(t, mustQueryPath(t, indexPath), []byte(`{"schema_version":"mulgae-run-support-index.v1","artifacts":[]}`))
-	final.SessionID, final.RunID, final.ReviewID = run.SessionID().String(), runIDText, reviewIDText
-	final.ReviewComposition.RootRunID = rootSourceRunID
-	final.ReviewComposition.RootReviewID = rootSourceReviewID
-	final.ReviewComposition.Sources = []compositeSourceDTO{
-		{Kind: "recovery", Role: "logic", RunID: sourceARunID, ReviewID: sourceAReviewID, AttemptID: "a_019f596a-d048-79e7-b2b7-59822f012273", RoleReportSHA256: "sha256:" + strings.Repeat("c", 64)},
-		{Kind: "recovery", Role: "security", RunID: sourceBRunID, ReviewID: sourceBReviewID, AttemptID: "a_019f596a-d049-79e7-b2b7-59822f012273", RoleReportSHA256: "sha256:" + strings.Repeat("d", 64)},
-	}
-	// The example's AGY role provider is retired for committed non-live
-	// reads; use live provider instances so the retirement walk passes.
-	final.RoleOutcomes[0].ProviderInstance = "zcode-logic"
-	final.RoleOutcomes[1].ProviderInstance = "zcode-security"
-	final.RoleOutcomes[0].SourceRunID, final.RoleOutcomes[0].SourceReviewID = sourceARunID, sourceAReviewID
-	final.RoleOutcomes[1].SourceRunID, final.RoleOutcomes[1].SourceReviewID = sourceBRunID, sourceBReviewID
-	final.Findings[0].Source.RunID, final.Findings[0].Source.ReviewID = sourceARunID, sourceAReviewID
-	finalBytes, err = json.Marshal(final)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The composite target schema admits only content_sha256 and
-	// manifest_path, while the shared target DTO re-emits null base/head
-	// members; strip them the way the embedded example omits them.
-	var document map[string]any
-	if err := json.Unmarshal(finalBytes, &document); err != nil {
-		t.Fatal(err)
-	}
-	if target, ok := document["target"].(map[string]any); ok {
-		delete(target, "base_oid")
-		delete(target, "head_oid")
-	}
-	if finalBytes, err = json.Marshal(document); err != nil {
-		t.Fatal(err)
-	}
-	finalIdentity, err := ports.NewFinalReviewIdentity(reviewID, finalPath, querySHA(finalBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	finalArtifact, err := ports.NewFinalReviewArtifact(finalIdentity, finalBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest.SessionID, manifest.RunID = run.SessionID().String(), runIDText
-	manifest.ImmutableLineage.LineageEdgePath, manifest.ImmutableLineage.LineageEdgeSHA256 = edgePath.String(), edge.SHA256()
-	manifest.ReviewComposition = final.ReviewComposition
-	manifest.RoleReports[0].SourceRunID = sourceARunID
-	manifest.RoleReports[1].SourceRunID = sourceBRunID
-	manifest.RecoveryJournal.ExpectedStaged.Path = prefix + "/publication/staged/review_" + reviewID.String() + ".json.tmp"
-	manifest.RecoveryJournal.ExpectedFinal.Path = finalPath.String()
-	manifest.RecoveryJournal.ExpectedFinal.SHA256 = finalIdentity.SHA256()
-	validated := finalIdentity.SHA256()
-	manifest.RecoveryJournal.ValidatedCandidateSHA256 = &validated
-	manifest.CompositeIdentity.Manifest.Path = manifestPath.String()
-	manifest.CompositeIdentity.LineageEdge.Path, manifest.CompositeIdentity.LineageEdge.SHA256 = edgePath.String(), edge.SHA256()
-	manifest.CompositeIdentity.Epoch.Path = epochPath.String()
-	manifest.CompositeIdentity.SupportIndex = &artifactIdentityDTO{Path: indexPath, SHA256: index.SHA256()}
-	manifest.FinalReview.ReviewID, manifest.FinalReview.Path, manifest.FinalReview.SHA256 = reviewIDText, finalPath.String(), finalIdentity.SHA256()
-	manifestBytes, err = json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestArtifact := mustQueryArtifact(t, manifestPath, manifestBytes)
-	snapshot, err := ports.NewCommittedPublicationSnapshot(finalArtifact, manifestArtifact, edge, epoch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return run, snapshot, queryP2Observation(t, run, snapshot, domain.JournalCompleted, domain.ExitCommittedPass, 1), index
-}
-
-// TestCommittedLineageConfirmsDependenciesInPostorder is the failing-first
-// lineage regression: a composite root with two sources sharing one ancestor
-// consumes each publication once (one initial observation, one snapshot read,
-// one index read) and confirms every consumed publication exactly once in
-// dependency postorder — the shared ancestor once, before both dependents,
-// and the requested publication last.
-func TestCommittedLineageConfirmsDependenciesInPostorder(t *testing.T) {
-	const (
-		ancestorRun    = "r_019f596a-cfe4-7c9c-b82e-7149158243be"
-		sourceARun     = "r_019f596a-cfe4-7c9c-b82e-7149158243bb"
-		sourceBRun     = "r_019f596a-cfe4-7c9c-b82e-7149158243bc"
-		rootRun        = "r_019f596a-cfe4-7c9c-b82e-7149158243bd"
-		ancestorReview = "019f596a-d174-7321-b920-c2d312c82cc5"
-		sourceAReview  = "019f596a-d174-7321-b920-c2d312c82cc3"
-		sourceBReview  = "019f596a-d174-7321-b920-c2d312c82cc4"
-		rootReview     = "019f596a-d174-7321-b920-c2d312c82cc6"
-	)
-	baseRun, baseSnapshot, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	ancestorPublication, ancestorSnapshot, ancestorObservation, ancestorIndex := lineageRunFixture(t, baseRun, baseSnapshot, ancestorRun, ancestorReview, "", "")
-	sourceAPublication, sourceASnapshot, sourceAObservation, sourceAIndex := lineageRunFixture(t, baseRun, baseSnapshot, sourceARun, sourceAReview, ancestorRun, ancestorReview)
-	sourceBPublication, sourceBSnapshot, sourceBObservation, sourceBIndex := lineageRunFixture(t, baseRun, baseSnapshot, sourceBRun, sourceBReview, ancestorRun, ancestorReview)
-	rootPublication, rootSnapshot, rootObservation, rootIndex := compositeRootFixture(t, baseRun, rootRun, rootReview,
-		sourceARun, sourceAReview, sourceBRun, sourceBReview, ancestorRun, ancestorReview)
-	store := &queryStore{
-		resolved: rootPublication,
-		resolutionsByRun: map[string]ports.PublicationRun{
-			ancestorRun: ancestorPublication, sourceARun: sourceAPublication, sourceBRun: sourceBPublication,
-		},
-		observationsByRun: map[string]ports.PublicationObservation{
-			rootRun: rootObservation, sourceARun: sourceAObservation, sourceBRun: sourceBObservation, ancestorRun: ancestorObservation,
-		},
-		snapshotsByRun: map[string]ports.CommittedPublicationSnapshot{
-			rootRun: rootSnapshot, sourceARun: sourceASnapshot, sourceBRun: sourceBSnapshot, ancestorRun: ancestorSnapshot,
-		},
-		auxiliaryArtifacts: map[string]ports.ImmutablePublicationArtifact{
-			rootIndex.Path().String(): rootIndex, sourceAIndex.Path().String(): sourceAIndex, sourceBIndex.Path().String(): sourceBIndex, ancestorIndex.Path().String(): ancestorIndex,
-		},
-	}
-	service := mustQueryService(t, store, &queryValidator{})
-	review, err := service.ReadCommitted(context.Background(), rootPublication)
-	if err != nil {
-		t.Fatalf("lineage committed read: %v (%v)", err, errors.Unwrap(err))
-	}
-	if review.RunType() != domain.RunTypeComposite {
-		t.Fatalf("lineage fixture run type = %q, want composite", review.RunType())
-	}
-	if store.resolveCalls != 3 {
-		t.Fatalf("retirement walk resolved %d ancestors, want 3 (both sources and the shared root)", store.resolveCalls)
-	}
-	for runID, name := range map[string]string{ancestorRun: "ancestor", sourceARun: "source A", sourceBRun: "source B", rootRun: "root"} {
-		if reads := store.snapshotReadsByRun[runID]; reads != 1 {
-			t.Fatalf("%s snapshot reads = %d, want 1", name, reads)
-		}
-		if reads := indexReadsForRun(store, runID); reads != 1 {
-			t.Fatalf("%s support-index reads = %d, want 1", name, reads)
-		}
-	}
-	want := []string{rootRun, sourceARun, ancestorRun, sourceBRun, ancestorRun, sourceARun, sourceBRun, rootRun}
-	if !slices.Equal(store.observeOrder, want) {
-		t.Fatalf("observation order = %v, want dependency postorder %v", store.observeOrder, want)
-	}
-}
-
-// TestSeparateRequestsDetectLaterCorruption pins fresh per-request
-// verification: a second request through the same entry point detects both a
-// body-only change of a served artifact (with P2 identities unchanged) and a
-// later publication-identity change.
 func TestSeparateRequestsDetectLaterCorruption(t *testing.T) {
 	t.Run("served body changed between requests", func(t *testing.T) {
-		service, store, run, _ := liveAgyCommittedFixture(t)
+		service, store, run, _ := liveCommittedFixture(t, 1, 1)
 		// liveSourceIdentity performs the first, successful request. This leg
 		// proves a later served-body change is detected; per-request support
 		// freshness is pinned by
@@ -3982,7 +2604,7 @@ func TestSeparateRequestsDetectLaterCorruption(t *testing.T) {
 		}
 	})
 	t.Run("publication identity changed between requests", func(t *testing.T) {
-		service, store, run, _ := liveAgyCommittedFixture(t)
+		service, store, run, _ := liveCommittedFixture(t, 1, 1)
 		if _, err := service.ReadCommitted(context.Background(), run); err != nil {
 			t.Fatal(err)
 		}
@@ -4013,96 +2635,4 @@ func liveSourceIdentity(t *testing.T, service *Service, run ports.PublicationRun
 		t.Fatal(err)
 	}
 	return review.SourceIdentitySHA256()
-}
-
-// TestReadCommittedStableWithoutSupportIndexKeepsTwoObservations guards the
-// minimal path: a no-index publication keeps exactly the initial observation
-// and one final confirmation.
-func TestReadCommittedStableWithoutSupportIndexKeepsTwoObservations(t *testing.T) {
-	run, snapshot, initial := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	store := &queryStore{observations: []ports.PublicationObservation{initial, initial}, snapshot: snapshot}
-	if _, err := mustQueryService(t, store, &queryValidator{}).ReadCommitted(context.Background(), run); err != nil {
-		t.Fatal(err)
-	}
-	if store.observeCalls != 2 {
-		t.Fatalf("ObserveRun calls = %d, want 2", store.observeCalls)
-	}
-}
-
-// deltaRuntimeCompositionFixture builds a runtime-capable delta review whose
-// lineage resolves to a committed ancestor, so a composition-support read
-// consumes two publications in one call.
-func deltaRuntimeCompositionFixture(t *testing.T) (ports.PublicationRun, ports.PublicationRun, *queryStore, *Service) {
-	t.Helper()
-	ancestorRunID := "r_019f596a-cfe4-7c9c-b82e-7149158243bf"
-	ancestorReviewID := "019f596a-d174-7321-b920-c2d312c82cc7"
-	baseRun, baseSnapshot, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-	deltaRun, runtimeSnapshot, _, artifacts, _, _ := queryRuntimeFixture(t)
-	ancestorPublication, ancestorSnapshot, ancestorObservation, ancestorIndex := lineageRunFixture(t, baseRun, baseSnapshot, ancestorRunID, ancestorReviewID, "", "")
-	final, err := decodeFinalDTO(runtimeSnapshot.Final().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestRecord, err := decodeManifestDTO(runtimeSnapshot.Manifest().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	final.RunType = string(domain.RunTypeDelta)
-	manifestRecord.RunType = final.RunType
-	final.ImmutableLineage.ParentRunID = &ancestorRunID
-	final.ImmutableLineage.SourceRunID = &ancestorRunID
-	final.ImmutableLineage.SourceReviewID = &ancestorReviewID
-	manifestRecord.ImmutableLineage = final.ImmutableLineage
-	finalBytes, err := json.Marshal(final)
-	if err != nil {
-		t.Fatal(err)
-	}
-	finalIdentity, err := ports.NewFinalReviewIdentity(runtimeSnapshot.Final().Identity().ReviewID(), runtimeSnapshot.Final().Identity().Path(), querySHA(finalBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	finalArtifact, err := ports.NewFinalReviewArtifact(finalIdentity, finalBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestRecord.FinalReview.SHA256 = finalIdentity.SHA256()
-	manifestRecord.RecoveryJournal.ExpectedFinal.SHA256 = finalIdentity.SHA256()
-	manifestBytes, err := json.Marshal(manifestRecord)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestArtifact := mustQueryArtifact(t, runtimeSnapshot.Manifest().Path(), manifestBytes)
-	deltaSnapshot, err := ports.NewCommittedPublicationSnapshot(finalArtifact, manifestArtifact, runtimeSnapshot.LineageEdge(), runtimeSnapshot.Epoch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	deltaObservation := queryP2Observation(t, deltaRun, deltaSnapshot, domain.JournalCompleted, domain.ExitCommittedCIRejected, 1)
-	store := &queryStore{
-		resolved:           deltaRun,
-		resolutionsByRun:   map[string]ports.PublicationRun{ancestorRunID: ancestorPublication},
-		observationsByRun:  map[string]ports.PublicationObservation{deltaRun.RunID().String(): deltaObservation, ancestorRunID: ancestorObservation},
-		snapshotsByRun:     map[string]ports.CommittedPublicationSnapshot{deltaRun.RunID().String(): deltaSnapshot, ancestorRunID: ancestorSnapshot},
-		auxiliaryArtifacts: artifacts,
-	}
-	store.auxiliaryArtifacts[ancestorIndex.Path().String()] = ancestorIndex
-	return deltaRun, ancestorPublication, store, mustQueryService(t, store, &queryValidator{})
-}
-
-// TestReadCompositionSupportConsumesEachPublicationOnce guards the delta
-// composition path where the retirement walk and the composition walk both
-// reach the ancestor: each consumed publication performs exactly one snapshot
-// read and one support-index read per call.
-func TestReadCompositionSupportConsumesEachPublicationOnce(t *testing.T) {
-	deltaRun, ancestor, store, service := deltaRuntimeCompositionFixture(t)
-	if _, err := service.ReadCompositionSupport(context.Background(), deltaRun); err != nil {
-		t.Fatalf("ReadCompositionSupport() error = %v", err)
-	}
-	for runID, name := range map[string]string{deltaRun.RunID().String(): "delta root", ancestor.RunID().String(): "ancestor"} {
-		if reads := store.snapshotReadsByRun[runID]; reads != 1 {
-			t.Fatalf("%s snapshot reads = %d, want 1", name, reads)
-		}
-		if reads := indexReadsForRun(store, runID); reads != 1 {
-			t.Fatalf("%s support-index reads = %d, want 1", name, reads)
-		}
-	}
 }

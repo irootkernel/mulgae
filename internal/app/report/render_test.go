@@ -23,40 +23,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-func TestDecodeReportFinalAcceptsRerunSourceAttempt(t *testing.T) {
-	_, review := reportCommittedFixture(t)
-	for _, test := range []struct {
-		name      string
-		field     string
-		value     any
-		wantError bool
-	}{
-		{name: "legacy"},
-		{name: "source attempt", field: "source_attempt_id", value: "a_019f596a-d048-79e7-b2b7-59822f012273"},
-		{name: "null source attempt", field: "source_attempt_id"},
-		{name: "unknown field", field: "unexpected_attempt_id", value: "unexpected", wantError: true},
-		{name: "wrong type", field: "source_attempt_id", value: 42, wantError: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var final map[string]any
-			if err := json.Unmarshal(review.FinalBytes(), &final); err != nil {
-				t.Fatal(err)
-			}
-			if test.field != "" {
-				final["immutable_lineage"].(map[string]any)[test.field] = test.value
-			}
-			raw, err := json.Marshal(final)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = decodeReportFinal(raw)
-			if (err != nil) != test.wantError {
-				t.Fatalf("decodeReportFinal() = %v, want error %v", err, test.wantError)
-			}
-		})
-	}
-}
-
 func TestRenderIsDeterministicAndCoversCommittedReview(t *testing.T) {
 	run, review := reportCommittedFixture(t)
 	reader := &reportReader{review: review, excerpt: []byte("line one\nline two")}
@@ -91,7 +57,7 @@ func TestRenderIsDeterministicAndCoversCommittedReview(t *testing.T) {
 		"s_019f596a-cf80-7c67-b265-f37053d51ccf",
 		"r_019f596a-cfe4-7c9c-b82e-7149158243ba",
 		"019f596a-d174-7321-b920-c2d312c82cc2",
-		"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		review.SourceIdentitySHA256(),
 		"request_changes",
 		"incomplete",
 		"structured",
@@ -106,7 +72,7 @@ func TestRenderIsDeterministicAndCoversCommittedReview(t *testing.T) {
 		"logic evidence was restricted to changed files",
 		"optional role did not complete",
 		"repaired_valid",
-		"passed_with_warnings",
+		"passed",
 		"request_changes_threshold, required_role_incomplete",
 		"F001",
 		"high",
@@ -150,76 +116,6 @@ func TestRenderIsDeterministicAndCoversCommittedReview(t *testing.T) {
 		first.LineageEdgePath() != review.LineageEdgePath() || first.LineageEdgeSHA256() != review.LineageEdgeSHA256() ||
 		first.Epoch() != review.Epoch() || first.EpochPath() != review.EpochPath() || first.TargetSHA256() != review.TargetSHA256() {
 		t.Fatal("Report source identities do not match the committed review")
-	}
-}
-
-func TestRenderMarkdownIncludesRecoverySourceProvenance(t *testing.T) {
-	run, review := reportCommittedFixtureWithFinal(t, nil)
-
-	const (
-		sourceRunID      = "r_019f596a-cfe4-7c9c-b82e-7149158243bb"
-		sourceAttemptID  = "a_019f596a-cfe4-7c9c-b82e-7149158243bc"
-		recoveryManifest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-	)
-	recoveryFinal := string(review.FinalBytes())
-	recoveryFinal = replaceReportFixtureString(t, recoveryFinal,
-		`"schema_version":"mulgae-review-artifact.v1"`,
-		`"schema_version":"mulgae-review-artifact.v2"`,
-	)
-	recoveryFinal = replaceReportFixtureString(t, recoveryFinal,
-		`"run_type":"review"`,
-		`"run_type":"rerun"`,
-	)
-	legacyLineage := fmt.Sprintf(
-		`"immutable_lineage":{"parent_run_id":null,"source_run_id":null,"source_review_id":null,"source_finding_ref":null,"replay_mode":null,"lineage_edge_path":%q,"lineage_edge_sha256":%q}`,
-		review.LineageEdgePath().String(), review.LineageEdgeSHA256(),
-	)
-	recoveryLineage := fmt.Sprintf(
-		`"immutable_lineage":{"parent_run_id":%q,"source_run_id":%q,"source_review_id":null,"source_finding_ref":null,"replay_mode":"exact","lineage_edge_path":%q,"lineage_edge_sha256":%q,"source_kind":"failed_run_recovery","source_recovery_manifest_sha256":%q,"source_attempt_id":%q}`,
-		sourceRunID, sourceRunID, review.LineageEdgePath().String(), review.LineageEdgeSHA256(), recoveryManifest, sourceAttemptID,
-	)
-	recoveryFinal = replaceReportFixtureString(t, recoveryFinal, legacyLineage, recoveryLineage)
-	final, err := decodeReportFinal([]byte(recoveryFinal))
-	if err != nil {
-		t.Fatalf("decodeReportFinal() recovery fixture error = %v", err)
-	}
-
-	reader := &reportReader{review: review, excerpt: []byte("line one\nline two")}
-	rendered, err := renderMarkdown(context.Background(), reader, run, review, final)
-	if err != nil {
-		t.Fatalf("renderMarkdown() recovery fixture error = %v", err)
-	}
-	output := string(rendered)
-	for _, expected := range []string{
-		"- **Source run ID:** `" + sourceRunID + "`",
-		"- **Source review ID:** `none`",
-		"- **Source kind:** `failed_run_recovery`",
-		"- **Source recovery manifest SHA-256:** `" + recoveryManifest + "`",
-	} {
-		if !strings.Contains(output, expected) {
-			t.Errorf("recovery report does not contain %q:\n%s", expected, output)
-		}
-	}
-
-	legacy, err := decodeReportFinal(review.FinalBytes())
-	if err != nil {
-		t.Fatalf("decodeReportFinal() legacy fixture error = %v", err)
-	}
-	legacyRendered, err := renderMarkdown(context.Background(), reader, run, review, legacy)
-	if err != nil {
-		t.Fatalf("renderMarkdown() legacy fixture error = %v", err)
-	}
-	legacyOutput := string(legacyRendered)
-	if !strings.Contains(legacyOutput, "- **Source run ID:** `none`") {
-		t.Fatalf("legacy report lost the existing absent source run field:\n%s", legacyOutput)
-	}
-	for _, absent := range []string{
-		"- **Source kind:**",
-		"- **Source recovery manifest SHA-256:**",
-	} {
-		if strings.Contains(legacyOutput, absent) {
-			t.Errorf("legacy report added optional recovery field %q:\n%s", absent, legacyOutput)
-		}
 	}
 }
 
@@ -293,33 +189,6 @@ func TestCanonicalReportEvidenceItemsSupportsBoundedDeterministicEvidence(t *tes
 		t.Fatalf("canonicalReportEvidenceItems() did not retain distinct excerpt identities: %#v", ordered)
 	}
 }
-func TestRenderIncludesCommittedFollowupOutcome(t *testing.T) {
-	outcome := `"followup_outcome":{"resolution":"partially_resolved","rationale":"some remediation is verified","evidence":[{"source":{"session_id":"s_019f596a-cf80-7c67-b265-f37053d51ccf","run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243bc","review_id":"019f596a-d174-7321-b920-c2d312c82cc3","finding_id":"F001","source_target_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_excerpt_sha256":%q},"current":{"target_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","side":"worktree","path":"internal/example.go","line_start":1,"line_end":2,"quote":"line one\nline two","current_excerpt_sha256":%q,"verification":"verified"}}]},`
-	mutate := func(value string) string {
-		value = strings.ReplaceAll(value, `"run_type":"review"`, `"run_type":"followup"`)
-		value = strings.Replace(value,
-			`"parent_run_id":null,"source_run_id":null,"source_review_id":null,"source_finding_ref":null,"replay_mode":null`,
-			`"parent_run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243bb","source_run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243bc","source_review_id":"019f596a-d174-7321-b920-c2d312c82cc3","source_finding_ref":"F001","replay_mode":null`,
-			1,
-		)
-		value = strings.Replace(value,
-			`"run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243ba","review_id":"019f596a-d174-7321-b920-c2d312c82cc2","finding_id":"F001"`,
-			`"run_id":"r_019f596a-cfe4-7c9c-b82e-7149158243bc","review_id":"019f596a-d174-7321-b920-c2d312c82cc3","finding_id":"F001"`,
-			1,
-		)
-		return strings.Replace(value, `"target":{`, fmt.Sprintf(outcome, reportSHA([]byte("historical source excerpt")), reportCurrentExcerptDigest(t, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "worktree", "internal/example.go", 1, 2, []byte("line one\nline two")))+`"target":{`, 1)
-	}
-	run, review, _, _ := reportCommittedFixtureWithMutations(t, mutate, mutate)
-	rendered, err := mustReportService(t, &reportReader{review: review, excerpt: []byte("line one\nline two")}).Render(context.Background(), run)
-	if err != nil {
-		t.Fatalf("Render() error = %v: %v", err, errors.Unwrap(err))
-	}
-	if !strings.Contains(string(rendered.Bytes()), "# Follow-up outcome\n\n- **Resolution:** `partially_resolved`\n") ||
-		!strings.Contains(string(rendered.Bytes()), "some remediation is verified") {
-		t.Fatalf("rendered followup outcome = %q", rendered.Bytes())
-	}
-}
-
 func TestRenderReadinessFailureRecordsStateWithoutExcerptBytes(t *testing.T) {
 	run, review := reportCommittedFixture(t)
 	reader := &reportReader{
@@ -497,40 +366,6 @@ func TestRenderPropagatesCommittedReadFailureWithoutExcerpt(t *testing.T) {
 		t.Fatalf("reader calls = read %d, excerpt %d; want one injected committed read and no excerpt", reader.readCalls, reader.excerptCalls)
 	}
 }
-func TestDecodeReportFinalRequiresStructuredExtractionStatusAxis(t *testing.T) {
-	t.Parallel()
-	_, review := reportCommittedFixture(t)
-	final, err := decodeReportFinal(review.FinalBytes())
-	if err != nil {
-		t.Fatalf("decodeReportFinal() error = %v", err)
-	}
-	if final.StructuredExtractionStatus != string(domain.StructuredExtractionStructured) ||
-		review.StructuredExtractionStatus() != domain.StructuredExtractionStructured {
-		t.Fatalf("structured_extraction_status = final %q view %q, want structured",
-			final.StructuredExtractionStatus, review.StructuredExtractionStatus())
-	}
-	if err := final.consistentWith(review); err != nil {
-		t.Fatalf("consistentWith() error = %v", err)
-	}
-	final.StructuredExtractionStatus = string(domain.StructuredExtractionMixed)
-	if err := final.consistentWith(review); err == nil {
-		t.Fatal("consistentWith() accepted structured_extraction_status mismatch")
-	}
-	omitted, err := decodeReportFinal([]byte(replaceReportFixtureString(t, string(review.FinalBytes()),
-		`"structured_extraction_status":"structured",`,
-		``,
-	)))
-	if err != nil {
-		t.Fatalf("decodeReportFinal() error = %v", err)
-	}
-	if omitted.StructuredExtractionStatus != "" {
-		t.Fatalf("omitted SES decoded as %q", omitted.StructuredExtractionStatus)
-	}
-	if err := omitted.consistentWith(review); err == nil {
-		t.Fatal("consistentWith() accepted omitted structured_extraction_status")
-	}
-}
-
 func TestRenderMarkdownRejectsFinalViewMismatchesBeforeExcerptAccess(t *testing.T) {
 	t.Parallel()
 
@@ -558,15 +393,15 @@ func TestRenderMarkdownRejectsFinalViewMismatchesBeforeExcerptAccess(t *testing.
 			},
 		},
 		{
-			name: "evidence identity",
+			name: "finding title",
 			mutate: func(value *reportFinalDTO) {
-				value.Findings[0].Evidence[0].Source.SourceExcerptSHA256 = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+				value.Findings[0].Title = "tampered"
 			},
 		},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			mismatched, err := decodeReportFinal(review.FinalBytes())
+			mismatched, err := reportFinalFromCommitted(review)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -583,126 +418,6 @@ func TestRenderMarkdownRejectsFinalViewMismatchesBeforeExcerptAccess(t *testing.
 
 func reportString(value string) *string {
 	return &value
-}
-func TestRenderValidatesProductionProvenance(t *testing.T) {
-	validProduction := reportProductionProvenanceJSON()
-	run, review := reportCommittedFixtureWithFinal(t, func(final string) string {
-		return replaceReportFixtureString(t, final,
-			`"manifest_path":"manifest.json"}`,
-			`"manifest_path":"manifest.json","production":`+validProduction+`}`,
-		)
-	})
-	reader := &reportReader{review: review, excerpt: []byte("line one\nline two")}
-	rendered, err := mustReportService(t, reader).Render(context.Background(), run)
-	if err != nil {
-		t.Fatalf("Render() with valid production provenance error = %v", err)
-	}
-	if strings.Contains(string(rendered.Bytes()), "/private/bin/provider") {
-		t.Fatal("rendered report exposed production executable path")
-	}
-
-	cases := []struct {
-		name        string
-		replacement string
-		decodeFails bool
-	}{
-		{name: "build metadata mismatch", replacement: strings.Replace(validProduction, `"build_commit":"abc123"`, `"build_commit":"other"`, 1)},
-		{name: "objective pairing mismatch", replacement: strings.Replace(validProduction, `"objective_present":true`, `"objective_present":false`, 1)},
-		{name: "invalid executable digest", replacement: strings.Replace(validProduction, `"executable_sha256":"sha256:`, `"executable_sha256":"sha512:`, 1)},
-		{name: "launcher pair mismatch", replacement: strings.Replace(validProduction,
-			`"launcher":"","launcher_sha256":""`, `"launcher":"/private/bin/launcher","launcher_sha256":""`, 1)},
-		{name: "invalid provider instance", replacement: strings.Replace(validProduction, `"instance":"alpha-1"`, `"instance":"Alpha-1"`, 1)},
-		{name: "unordered providers", replacement: strings.Replace(validProduction,
-			`}]}`, `},`+reportProductionProviderJSON("alpha", "alpha-0")+`]}`, 1)},
-		{name: "unordered receipts", replacement: strings.Replace(validProduction,
-			`"qualification_receipt_ids":["qualification:a`, `"qualification_receipt_ids":["qualification:c`, 1)},
-		{name: "invalid receipt grammar", replacement: strings.Replace(validProduction,
-			`"workspace_terminal_receipt":"workspace:`, `"workspace_terminal_receipt":"Workspace:`, 1)},
-		{name: "unknown production field", replacement: strings.Replace(validProduction, `{"build_product"`, `{"unknown":true,"build_product"`, 1), decodeFails: true},
-	}
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			_, review := reportCommittedFixture(t)
-			raw := replaceReportFixtureString(t, string(review.FinalBytes()),
-				`"manifest_path":"manifest.json"}`,
-				`"manifest_path":"manifest.json","production":`+test.replacement+`}`,
-			)
-			final, err := decodeReportFinal([]byte(raw))
-			if test.decodeFails {
-				if err == nil {
-					t.Fatal("decodeReportFinal() accepted malformed production provenance")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("decodeReportFinal() error = %v", err)
-			}
-			if err := final.consistentWith(review); err == nil {
-				t.Fatal("consistentWith() accepted invalid production provenance")
-			}
-		})
-	}
-}
-
-func TestRenderAllowsAbsentProductionProvenanceForNonProductionReview(t *testing.T) {
-	run, review := reportCommittedFixture(t)
-	_, err := mustReportService(t, &reportReader{review: review, excerpt: []byte("line one\nline two")}).Render(context.Background(), run)
-	if err != nil {
-		t.Fatalf("Render() without production provenance error = %v", err)
-	}
-}
-func TestValidateReportProductionProvenanceRejectsChildAndNoChangeRoots(t *testing.T) {
-	_, review := reportCommittedFixture(t)
-	raw := replaceReportFixtureString(t, string(review.FinalBytes()),
-		`"manifest_path":"manifest.json"}`,
-		`"manifest_path":"manifest.json","production":`+reportProductionProvenanceJSON()+`}`,
-	)
-	final, err := decodeReportFinal([]byte(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct {
-		name   string
-		mutate func(*reportFinalDTO)
-	}{
-		{name: "child", mutate: func(value *reportFinalDTO) { value.RunType = "followup" }},
-		{name: "no change", mutate: func(value *reportFinalDTO) {
-			value.Target.ContentSHA256 = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			candidate := final
-			test.mutate(&candidate)
-			if err := validateReportProductionProvenance(candidate); err == nil {
-				t.Fatal("validateReportProductionProvenance() accepted prohibited production provenance")
-			}
-		})
-	}
-}
-
-func reportProductionProvenanceJSON() string {
-	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const receiptA = "qualification:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const receiptB = "qualification:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	const transport = "transport:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-	const namespace = "namespace:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-	const workspace = "workspace:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-	return `{"build_product":"mulgae","build_version":"0.1.0","build_commit":"abc123","objective_sha256":"` + digest +
-		`","objective_present":true,"snapshot_manifest_sha256":"` + digest +
-		`","workspace_terminal_receipt":"` + workspace +
-		`","providers":[{"family":"alpha","instance":"alpha-1","version":"1.0.0","executable":"/private/bin/provider","executable_sha256":"` + digest +
-		`","launcher":"","launcher_sha256":"","profile_generation":"generation-1","adapter_profile":"profile-1","qualification_receipt_ids":["` + receiptA + `","` + receiptB +
-		`"],"packet_transport_receipt_ids":["` + transport + `"],"namespace_terminal_receipt":"` + namespace + `"}]}`
-}
-func reportProductionProviderJSON(family, instance string) string {
-	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const receipt = "qualification:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-	const transport = "transport:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-	const namespace = "namespace:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-	return `{"family":"` + family + `","instance":"` + instance +
-		`","version":"1.0.0","executable":"/private/bin/provider","executable_sha256":"` + digest +
-		`","launcher":"","launcher_sha256":"","profile_generation":"generation-1","adapter_profile":"profile-1","qualification_receipt_ids":["` + receipt +
-		`"],"packet_transport_receipt_ids":["` + transport + `"],"namespace_terminal_receipt":"` + namespace + `"}`
 }
 func TestRenderRejectsInvalidProvenanceReferences(t *testing.T) {
 	testCases := []struct {
@@ -753,21 +468,6 @@ func TestRenderRejectsExcerptThatDoesNotMatchCurrentIdentity(t *testing.T) {
 		t.Fatalf("RenderExcerpt calls = %d, want one read", reader.excerptCalls)
 	}
 }
-func TestRenderMarkdownRejectsWrongCurrentExcerptDigest(t *testing.T) {
-	run, review := reportCommittedFixture(t)
-	final, err := decodeReportFinal(review.FinalBytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	final.Findings[0].Evidence[0].Current.CurrentExcerptSHA256 = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-
-	reader := &reportReader{excerpt: []byte("line one\nline two")}
-	_, err = renderMarkdown(context.Background(), reader, run, review, final)
-	assertReportArtifactFailure(t, err)
-	if reader.excerptCalls != 0 {
-		t.Fatalf("RenderExcerpt calls = %d, want no read for invalid current excerpt digest", reader.excerptCalls)
-	}
-}
 func TestRenderPreservesExactVerifiedExcerptBytes(t *testing.T) {
 	t.Parallel()
 
@@ -780,7 +480,7 @@ func TestRenderPreservesExactVerifiedExcerptBytes(t *testing.T) {
 		{name: "no final LF", excerpt: []byte("line one\nline two")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			excerptDigest := reportCurrentExcerptDigest(t, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "worktree", "internal/example.go", 1, 2, test.excerpt)
+			excerptDigest := reportCurrentExcerptDigest(t, reportLiveSourceIdentity(t).SHA256(), "worktree", "internal/example.go", 1, 2, test.excerpt)
 			run, review := reportCommittedFixtureWithFinal(t, func(final string) string {
 				const prefix = `"current_excerpt_sha256":"`
 				start := strings.Index(final, prefix)
@@ -792,7 +492,8 @@ func TestRenderPreservesExactVerifiedExcerptBytes(t *testing.T) {
 				if valueEnd < 0 {
 					t.Fatal("fixture current excerpt digest is unterminated")
 				}
-				final = final[:valueStart] + excerptDigest + final[valueStart+valueEnd:]
+				defaultDigest := reportCurrentExcerptDigest(t, reportLiveSourceIdentity(t).SHA256(), "worktree", "internal/example.go", 1, 2, defaultExcerpt)
+				final = strings.ReplaceAll(final, defaultDigest, excerptDigest)
 				if bytes.Equal(test.excerpt, defaultExcerpt) {
 					return final
 				}
@@ -868,7 +569,27 @@ func TestRenderRendersSkippedRoleProvenanceAsAbsent(t *testing.T) {
 	run, review, _, _ := reportCommittedFixtureWithMutations(
 		t,
 		func(final string) string {
-			return replaceReportFixtureString(t, final, completed, skipped)
+			final = replaceReportFixtureString(t, final, completed, skipped)
+			var doc map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(final), &doc); err != nil {
+				t.Fatal(err)
+			}
+			var prov map[string]any
+			if err := json.Unmarshal(doc["provenance"], &prov); err != nil {
+				t.Fatal(err)
+			}
+			lp := prov["live_production"].(map[string]any)
+			kept := make([]any, 0, 2)
+			for _, p := range lp["providers"].([]any) {
+				if p.(map[string]any)["instance"] != "maintainability-fallback" {
+					kept = append(kept, p)
+				}
+			}
+			lp["providers"] = kept
+			provRaw, _ := json.Marshal(prov)
+			doc["provenance"] = provRaw
+			raw, _ := json.Marshal(doc)
+			return string(raw)
 		},
 		func(manifest string) string {
 			withoutFallback := replaceReportFixtureString(t, manifest, maintainabilityAttempt, "")
@@ -1118,6 +839,26 @@ func reportCommittedFixtureWithMutations(
 // reportCommittedPartsFixture builds the fixture without reading it back, so
 // deliberately invalid publications (for example retired-provider ancestors)
 // can be constructed as store state.
+func reportLiveSourceIdentity(t *testing.T) evidence.LiveSourceIdentity {
+	t.Helper()
+	selector, err := ports.NewLiveSourceSelector(domain.LiveSourceWorkspace, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := ports.NewSafeRelativePath("internal/example.go")
+	target, err := ports.NewLiveSourceTarget(selector, ports.GitObjectID{}, ports.GitObjectID{}, false, []ports.LiveSourceChange{
+		{Kind: "included", After: before},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := evidence.NewLiveSourceIdentity(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return identity
+}
+
 func reportCommittedPartsFixture(
 	t *testing.T,
 	finalMutate func(string) string,
@@ -1157,14 +898,24 @@ func reportCommittedPartsFixture(
 		t.Fatal(err)
 	}
 
+	liveID := reportLiveSourceIdentity(t)
+	sourceSHA := liveID.SHA256()
 	excerptBytes := []byte("line one\nline two")
-	currentExcerptSHA256 := reportCurrentExcerptDigest(t, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "worktree", "internal/example.go", 1, 2, excerptBytes)
+	currentExcerptSHA256 := reportCurrentExcerptDigest(t, sourceSHA, "worktree", "internal/example.go", 1, 2, excerptBytes)
+	receipt := "provider-namespace-terminal:v1:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	sourceTerm := "source-terminal:v1:sha256:b8f1fdcf1976a581a293034551ab28d38f2b5f4272dd4677efc0e57bb717266a"
+	providersJSON := fmt.Sprintf(`[
+		{"family":"grok","instance":"maintainability-fallback","version":"1.0.89","executable":"/opt/mulgae-fixture/grok","executable_sha256":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","launcher":"","launcher_sha256":"","profile_generation":"fixture","adapter_profile":"grok","qualification_receipt_ids":[%q],"packet_transport_receipt_ids":[%q],"namespace_terminal_receipt":%q},
+		{"family":"grok","instance":"security-provider","version":"1.0.89","executable":"/opt/mulgae-fixture/grok","executable_sha256":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","launcher":"","launcher_sha256":"","profile_generation":"fixture","adapter_profile":"grok","qualification_receipt_ids":[%q],"packet_transport_receipt_ids":[%q],"namespace_terminal_receipt":%q},
+		{"family":"zcode","instance":"logic-provider","version":"0.16.5","executable":"/opt/mulgae-fixture/zcode","executable_sha256":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","launcher":"","launcher_sha256":"","profile_generation":"fixture","adapter_profile":"zcode","qualification_receipt_ids":[%q],"packet_transport_receipt_ids":[%q],"namespace_terminal_receipt":%q}
+	]`, receipt, receipt, receipt, receipt, receipt, receipt, receipt, receipt, receipt)
+
 	finalBytes := []byte(fmt.Sprintf(`{
-		"schema_version":"mulgae-review-artifact.v1","session_id":%q,"run_id":%q,"review_id":%q,"run_type":"review","created_at":"2026-07-13T03:00:00Z",
+		"schema_version":"mulgae-review-artifact.v6","session_id":%q,"run_id":%q,"review_id":%q,"run_type":"review","created_at":"2026-07-13T03:00:00Z",
 		"mulgae":{"version":"0.1.0","commit":"abc123"},
 		"immutable_lineage":{"parent_run_id":null,"source_run_id":null,"source_review_id":null,"source_finding_ref":null,"replay_mode":null,"lineage_edge_path":%q,"lineage_edge_sha256":%q},
-		"target":{"content_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","manifest_path":"target/target-manifest.json","base_oid":"1111111111111111111111111111111111111111","head_oid":"2222222222222222222222222222222222222222"},
-		"validation":{"status":"repaired_valid","schema_validation":"passed","semantic_validation":"passed","evidence_validation":"passed_with_warnings"},
+		"target":{"manifest_path":"source/source.json","base_oid":null,"head_oid":null,"live_source":{"identity":%s,"source_identity_sha256":%q,"changes":[{"kind":"included","before":"","after":"internal/example.go"}],"no_change":false,"consistency":"caller_maintained","replay_availability":"unsupported","binary_evidence":[]}},
+		"validation":{"status":"repaired_valid","schema_validation":"passed","semantic_validation":"passed","evidence_validation":"passed"},
 		"content_verdict":"request_changes","coverage_status":"incomplete","structured_extraction_status":"structured","publication_status":"committed","ci_decision":"fail","ci_reason_codes":["request_changes_threshold","required_role_incomplete"],
 		"severity_threshold":{"request_changes_at_or_above":"high","policy_source":"project_local"},
 		"role_outcomes":[
@@ -1172,9 +923,11 @@ func reportCommittedPartsFixture(
 			{"role":"security","required":true,"outcome":"completed","attempt_id":"a_019f596a-d0ac-7c12-8b68-0bd73e911b2e","provider_instance":"security-provider","selected_via":"primary","valid_finding_ids":[],"failure_reason":null,"limitations":[]},
 			{"role":"maintainability","required":false,"outcome":"failed","attempt_id":"a_019f596a-d0ad-77c2-8b68-0bd73e911b2e","provider_instance":"maintainability-fallback","selected_via":"fallback","valid_finding_ids":[],"failure_reason":"provider_unavailable","limitations":["optional role did not complete"]}
 		],
-		"findings":[{"id":"F001","fingerprint":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","role":"logic","provider_instance":"logic-provider","severity":"high","title":"title","description":"description","evidence":[{"source":{"session_id":%q,"run_id":%q,"review_id":%q,"finding_id":"F001","source_target_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_excerpt_sha256":%q},"current":{"target_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","side":"worktree","path":"internal/example.go","line_start":1,"line_end":2,"quote":"line one\nline two","current_excerpt_sha256":%q,"verification":"verified"}}],"recommendation":"recommendation","confidence":"high","lifecycle":"open"}],
-		"limitations":["provider telemetry was unavailable"],"provenance":{"aggregation_path":"aggregation.json","final_validation_path":"validation/final-validation.json","manifest_path":"manifest.json"}
-	}`, sessionID.String(), runID.String(), reviewID.String(), edgePath.String(), edge.SHA256(), sessionID.String(), runID.String(), reviewID.String(), reportSHA([]byte("historical source excerpt")), currentExcerptSHA256))
+		"findings":[{"id":"F001","fingerprint":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","role":"logic","provider_instance":"logic-provider","severity":"high","title":"title","description":"description","evidence":[{"source":{"session_id":%q,"run_id":%q,"review_id":%q,"finding_id":"F001","source_identity_sha256":%q,"source_excerpt_sha256":%q},"current":{"source_identity_sha256":%q,"side":"worktree","path":"internal/example.go","line_start":1,"line_end":2,"quote":"line one\nline two","current_excerpt_sha256":%q,"verification":"verified"}}],"recommendation":"recommendation","confidence":"high","lifecycle":"open"}],
+		"limitations":["provider telemetry was unavailable"],
+		"provenance":{"aggregation_path":"aggregation.json","final_validation_path":"validation/final-validation.json","manifest_path":"manifest.json","live_production":{"build_product":"mulgae","build_version":"0.1.0","build_commit":"abc123","objective_sha256":null,"objective_present":false,"source_identity_sha256":%q,"source_terminal_receipt":%q,"providers":%s},"recovery_source_comparison":null},
+		"requirements_support":null,"recovery_support":null
+	}`, sessionID.String(), runID.String(), reviewID.String(), edgePath.String(), edge.SHA256(), string(liveID.Bytes()), sourceSHA, sessionID.String(), runID.String(), reviewID.String(), sourceSHA, currentExcerptSHA256, sourceSHA, currentExcerptSHA256, sourceSHA, sourceTerm, providersJSON))
 	if finalMutate != nil {
 		finalBytes = []byte(finalMutate(string(finalBytes)))
 	}
@@ -1188,9 +941,10 @@ func reportCommittedPartsFixture(
 	}
 
 	manifestBytes := []byte(fmt.Sprintf(`{
-		"schema_version":"mulgae-run-manifest.v1","session_id":%q,"run_id":%q,"run_type":"review","state":"failed","sealed":true,"created_at":"2026-07-13T03:00:00Z","started_at":null,"completed_at":"2026-07-13T03:01:00Z","mulgae_version":"0.1.0",
+		"context_refs":[],"recovery_support":null,"qualification_blocks":[],"requirements_support":null,
+		"schema_version":"mulgae-run-manifest.v7","session_id":%q,"run_id":%q,"run_type":"review","state":"failed","sealed":true,"created_at":"2026-07-13T03:00:00Z","started_at":null,"completed_at":"2026-07-13T03:01:00Z","mulgae_version":"0.1.0",
 		"immutable_lineage":{"parent_run_id":null,"source_run_id":null,"source_review_id":null,"source_finding_ref":null,"replay_mode":null,"lineage_edge_path":%q,"lineage_edge_sha256":%q},
-		"target":{"manifest_path":"target/target-manifest.json","content_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"selected_roles":["logic","security","maintainability"],"required_roles":["logic","security"],"attempts":[{"attempt_id":"a_019f596a-d048-79e7-b2b7-59822f012273","role":"logic","provider_instance":"logic-provider","selected_as":"primary","state":"succeeded","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d048-79e7-b2b7-59822f012273/status.json","invocation_count":1},{"attempt_id":"a_019f596a-d0ac-7c12-8b68-0bd73e911b2e","role":"security","provider_instance":"security-provider","selected_as":"primary","state":"succeeded","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d0ac-7c12-8b68-0bd73e911b2e/status.json","invocation_count":1},{"attempt_id":"a_019f596a-d0ae-7c12-8b68-0bd73e911b2e","role":"maintainability","provider_instance":"maintainability-primary","selected_as":"primary","state":"failed","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d0ae-7c12-8b68-0bd73e911b2e/status.json","invocation_count":1},{"attempt_id":"a_019f596a-d0ad-77c2-8b68-0bd73e911b2e","role":"maintainability","provider_instance":"maintainability-fallback","selected_as":"fallback","state":"failed","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d0ad-77c2-8b68-0bd73e911b2e/status.json","invocation_count":1}],
+		"target":{"manifest_path":"source/source.json","source_identity_sha256":%q},"selected_roles":["logic","security","maintainability"],"required_roles":["logic","security"],"attempts":[{"attempt_id":"a_019f596a-d048-79e7-b2b7-59822f012273","role":"logic","provider_instance":"logic-provider","selected_as":"primary","state":"succeeded","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d048-79e7-b2b7-59822f012273/status.json","invocation_count":1},{"attempt_id":"a_019f596a-d0ac-7c12-8b68-0bd73e911b2e","role":"security","provider_instance":"security-provider","selected_as":"primary","state":"succeeded","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d0ac-7c12-8b68-0bd73e911b2e/status.json","invocation_count":1},{"attempt_id":"a_019f596a-d0ae-7c12-8b68-0bd73e911b2e","role":"maintainability","provider_instance":"maintainability-primary","selected_as":"primary","state":"failed","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d0ae-7c12-8b68-0bd73e911b2e/status.json","invocation_count":1},{"attempt_id":"a_019f596a-d0ad-77c2-8b68-0bd73e911b2e","role":"maintainability","provider_instance":"maintainability-fallback","selected_as":"fallback","state":"failed","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d0ad-77c2-8b68-0bd73e911b2e/status.json","invocation_count":1}],
 		"content_verdict":"request_changes","coverage_status":"incomplete","structured_extraction_status":"structured","publication_status":"committed","ci_decision":"fail","ci_reason_codes":["request_changes_threshold","required_role_incomplete"],"persisted_journal_state":"completed","durable_observation_class":"P2_COMMITTED","derived_publication_status":"committed","publication_authority":"P2",
 		"recovery_journal":{"expected_staged":null,"expected_final":{"path":%q,"sha256":%q},"validated_candidate_sha256":%q},
 		"composite_identity":{"manifest":{"path":%q},"lineage_edge":{"path":%q,"sha256":%q},"epoch":{"path":%q}},"recovery_action":"reconstruct_completed_status",
@@ -1200,42 +954,62 @@ func reportCommittedPartsFixture(
 			{"role":"security","path":"role-reports/security.md","sha256":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","byte_length":16,"provider_instance":"security-provider","attempt_id":"a_019f596a-d0ac-7c12-8b68-0bd73e911b2e","content_type":"text/markdown"}
 		],
 		"failures":[{"class":"provider_unavailable","stage":"review","reason_code":"provider_unavailable","attempt_id":"a_019f596a-d0ae-7c12-8b68-0bd73e911b2e"},{"class":"provider_unavailable","stage":"review","reason_code":"provider_unavailable","attempt_id":"a_019f596a-d0ad-77c2-8b68-0bd73e911b2e"}],"warnings":[],"exit_code":4
-	}`, sessionID.String(), runID.String(), edgePath.String(), edge.SHA256(), finalPath.String(), finalIdentity.SHA256(), finalIdentity.SHA256(), manifestPath.String(), edgePath.String(), edge.SHA256(), epochPath.String(), reviewID.String(), finalPath.String(), finalIdentity.SHA256()))
-	if manifestMutate != nil {
-		manifestBytes = []byte(manifestMutate(string(manifestBytes)))
+	}`, sessionID.String(), runID.String(), edgePath.String(), edge.SHA256(), sourceSHA, finalPath.String(), finalIdentity.SHA256(), finalIdentity.SHA256(), manifestPath.String(), edgePath.String(), edge.SHA256(), epochPath.String(), reviewID.String(), finalPath.String(), finalIdentity.SHA256()))
+	defaultSupport := map[string]ports.ImmutablePublicationArtifact{}
+	entries := make([]string, 0, 8)
+	addSup := func(rel string, body []byte) ports.ImmutablePublicationArtifact {
+		full := prefix + "/" + rel
+		art := reportArtifact(t, reportPath(t, full), body)
+		defaultSupport[full] = art
+		entries = append(entries, fmt.Sprintf(`{"path":%q,"sha256":%q}`, full, art.SHA256()))
+		return art
 	}
+	addSup("source/source.json", liveID.Bytes())
+	logicRep := addSup("role-reports/logic.md", []byte("logic report"))
+	secRep := addSup("role-reports/security.md", []byte("security report\n"))
+	var parsedFinal struct {
+		Findings []struct {
+			ID       string `json:"id"`
+			Evidence []struct {
+				Current struct {
+					Quote string `json:"quote"`
+				} `json:"current"`
+			} `json:"evidence"`
+		} `json:"findings"`
+	}
+	var rawFindings struct {
+		Findings []json.RawMessage `json:"findings"`
+	}
+	if json.Unmarshal(finalBytes, &parsedFinal) == nil && json.Unmarshal(finalBytes, &rawFindings) == nil {
+		for fi, f := range parsedFinal.Findings {
+			addSup("excerpts/"+f.ID+".json", rawFindings.Findings[fi])
+			for ei, ev := range f.Evidence {
+				addSup(fmt.Sprintf("excerpts/%s_%d.md", f.ID, ei+1), []byte(ev.Current.Quote))
+			}
+		}
+	}
+	defaultIndexPath := prefix + "/support/index.json"
+	defaultIndex := reportArtifact(t, reportPath(t, defaultIndexPath), []byte(`{"schema_version":"mulgae-run-support-index.v5","artifacts":[`+strings.Join(entries, ",")+`]}`))
+	defaultSupport[defaultIndexPath] = defaultIndex
+	manifestText := strings.Replace(string(manifestBytes), "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", logicRep.SHA256(), 1)
+	manifestText = strings.Replace(manifestText, "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", secRep.SHA256(), 1)
+	if manifestMutate != nil {
+		manifestText = manifestMutate(manifestText)
+	}
+	if !strings.Contains(manifestText, `"support_index":`) {
+		manifestText = reportSupportIndexMutation(defaultIndexPath, defaultIndex.SHA256())(manifestText)
+	}
+	manifestBytes = []byte(manifestText)
 	manifest := reportArtifact(t, manifestPath, manifestBytes)
 	snapshot, err := ports.NewCommittedPublicationSnapshot(final, manifest, edge, epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	exit := domain.ExitIncompleteCoverage
-	journalPath := reportPath(t, prefix+"/publication/journal.json")
-	journal, err := ports.NewMissingMutablePublicationDocument(ports.MutablePublicationJournal, journalPath)
+	observation, err := ports.NewCommittedPublicationObservation(domain.JournalCompleted, domain.ExitIncompleteCoverage, 1, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	statusPath := reportPath(t, prefix+"/status.json")
-	status, err := ports.NewMissingMutablePublicationDocument(ports.MutablePublicationStatus, statusPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	material, err := ports.NewPublicationRecoveryMaterialWithCommittedSnapshot(final, journal, status, snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation, err := ports.NewPublicationObservationWithRecovery(
-		domain.JournalCompleted,
-		domain.DurableObservationP2Committed,
-		&exit,
-		nil,
-		1,
-		material,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := &reportQueryStore{observation: observation, snapshot: snapshot}
+	store := &reportQueryStore{observation: observation, snapshot: snapshot, auxiliaryArtifacts: defaultSupport}
 	service, err := query.NewService(store, reportValidator{}, 1<<20)
 	if err != nil {
 		t.Fatal(err)
@@ -1336,6 +1110,18 @@ func reportCurrentExcerptDigest(
 	excerpt []byte,
 ) string {
 	t.Helper()
+	liveID := reportLiveSourceIdentity(t)
+	if targetSHA256 == liveID.SHA256() {
+		claim, err := evidence.NewLiveClaim(liveID, evidence.Side(side), path, lineStart, lineEnd, string(excerpt))
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest, err := claim.ExcerptSHA256(excerpt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
 	claim, err := evidence.NewCurrentClaim(evidence.CurrentClaimInput{
 		TargetSHA256: targetSHA256,
 		Side:         evidence.Side(side),
@@ -1386,7 +1172,7 @@ func TestProviderIssueRemediationSeparatesFixableFromRetryable(t *testing.T) {
 }
 
 func TestRenderV5QualificationBlockedRole(t *testing.T) {
-	id, err := ports.ParseAssetID("example:review-artifact.v5.valid.json")
+	id, err := ports.ParseAssetID("example:review-artifact.v6.valid.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1400,7 +1186,7 @@ func TestRenderV5QualificationBlockedRole(t *testing.T) {
 	if err := json.Unmarshal(raw, &final); err != nil {
 		t.Fatal(err)
 	}
-	if final.SchemaVersion != artifactwire.ReviewArtifactV5 || len(final.RoleOutcomes) != 2 {
+	if final.SchemaVersion != artifactwire.ReviewArtifactV6 || len(final.RoleOutcomes) != 2 {
 		t.Fatalf("v5 report lost the selected role roster: %+v", final.RoleOutcomes)
 	}
 	block, err := coreapp.RoleQualificationBlock(final.RoleOutcomes[1])

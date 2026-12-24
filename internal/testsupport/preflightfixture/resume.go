@@ -257,7 +257,7 @@ func resumeAdmission(t *testing.T, observation ports.ProjectBindingObservation, 
 	if err := json.Unmarshal(read("review-artifact.v6"), &final); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(read("run-manifest.v6"), &manifest); err != nil {
+	if err := json.Unmarshal(read("run-manifest.v7"), &manifest); err != nil {
 		t.Fatal(err)
 	}
 	final["recovery_support"], manifest["recovery_support"] = recoveryPointer, recoveryPointer

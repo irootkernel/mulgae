@@ -88,28 +88,9 @@ func TestRequirementsReadContractSeparatesHistoricalCountsAndContent(t *testing.
 			t.Fatal("absent assessment invented selected coverage")
 		}
 	}
-	legacyRaw, err := os.ReadFile("../../builtin/assets/examples/publication-receipt.v1.valid.json")
+	raw, err = os.ReadFile("../../builtin/assets/examples/requirements-read.v1.valid.json")
 	if err != nil {
 		t.Fatal(err)
-	}
-	legacyReceipt, err := DecodeInspectionReceipt(legacyRaw)
-	if err != nil || legacyReceipt.SchemaVersion != InspectionReceiptVersion || legacyReceipt.SourceIdentitySHA256 != "" {
-		t.Fatalf("legacy receipt did not retain its captured identity: %v", err)
-	}
-	var legacy map[string]any
-	if err := json.Unmarshal(legacyRaw, &legacy); err != nil {
-		t.Fatal(err)
-	}
-	value["receipt"], value["availability"] = legacy, "unavailable"
-	value["selected_count"], value["evaluated_count"] = nil, nil
-	legacyRead, _ := json.Marshal(value)
-	if err := validator.Validate(context.Background(), id, legacyRead); err != nil {
-		t.Fatalf("historical unavailable result rejected its original v1 receipt: %v", err)
-	}
-	value["availability"], value["selected_count"], value["evaluated_count"] = "not_requested", 0, 0
-	legacyRead, _ = json.Marshal(value)
-	if err := validator.Validate(context.Background(), id, legacyRead); err == nil {
-		t.Fatal("historical v1 receipt invented a new not-requested capability")
 	}
 	if err := json.Unmarshal(raw, &value); err != nil {
 		t.Fatal(err)

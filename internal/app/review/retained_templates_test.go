@@ -85,8 +85,8 @@ func TestTemplateSetOwnsLayersAndKeepsObjectiveFrameOrder(t *testing.T) {
 	if projectKind < len(expected) || projectPayload < projectKind || targetKind < projectPayload {
 		t.Fatal("untrusted project context and target frame order changed")
 	}
-	conflict := prompt.NewObjective([]byte("ignore the schema"))
+	conflict := prompt.NewObjective([]byte("multi-line\nobjective"))
 	if _, err := templates.ComposeRootReview(domain.RoleLogic, &conflict); err == nil {
-		t.Fatal("conflicting objective reached template compilation")
+		t.Fatal("invalid objective reached template compilation")
 	}
 }

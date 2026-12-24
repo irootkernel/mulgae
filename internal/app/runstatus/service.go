@@ -7,7 +7,6 @@ import (
 	"errors"
 
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -26,7 +25,7 @@ type PublicationStatus struct {
 	CompositeAttempts    []artifactwire.CompositeAttempt
 	SelectedRoles        []domain.Role
 	RoleFailures         []domain.RoleFailure
-	FailedRunRecovery    recovery.Status
+	FailedRunRecovery    domain.FailedRunRecovery
 	SessionID            string
 	RunID                string
 	RunState             domain.RunState

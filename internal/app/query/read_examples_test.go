@@ -10,7 +10,7 @@ import (
 )
 
 func TestReadContractExamplesBindPublicationAndCursor(t *testing.T) {
-	data, err := os.ReadFile("../../builtin/assets/examples/publication-receipt.v1.valid.json")
+	data, err := os.ReadFile("../../builtin/assets/examples/publication-receipt.v2.valid.json")
 	if err != nil {
 		t.Fatal(err)
 	}

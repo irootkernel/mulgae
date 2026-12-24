@@ -28,9 +28,6 @@ func TestReadRunStatusBoundReceiptParity(t *testing.T) {
 		{"live", func(t *testing.T) (*Service, *queryStore, ports.PublicationRun, domain.ProjectBinding) {
 			return liveCommittedFixture(t, 1, 1)
 		}},
-		{"historical v1", func(t *testing.T) (*Service, *queryStore, ports.PublicationRun, domain.ProjectBinding) {
-			return inspectionFixture(t, 1)
-		}},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -205,9 +202,6 @@ func TestFindingCursorsMeetGulPredicate(t *testing.T) {
 	}{
 		{"live", func(t *testing.T) (*Service, *queryStore, ports.PublicationRun, domain.ProjectBinding) {
 			return liveCommittedFixture(t, 3, 1)
-		}},
-		{"historical v1", func(t *testing.T) (*Service, *queryStore, ports.PublicationRun, domain.ProjectBinding) {
-			return inspectionFixture(t, 3)
 		}},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {

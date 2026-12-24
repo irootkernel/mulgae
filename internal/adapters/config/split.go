@@ -126,9 +126,6 @@ func admittedConfigDocument(data []byte) (*yaml.Node, error) {
 	if reason := scanCredentials(root); reason != "" {
 		return nil, reject(reason)
 	}
-	if containsRetiredProviderSemantics(root) {
-		return nil, reject(ReasonProviderRetired)
-	}
 	if !knownProviderIdentities(root) {
 		return nil, reject(ReasonProviderIdentityInvalid)
 	}

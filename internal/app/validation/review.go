@@ -305,6 +305,10 @@ func (validator *ReviewValidator) validate(ctx context.Context, raw []byte, scop
 		}
 		return ValidatedReview{}, nil, err
 	}
+	return validator.validateDecoded(ctx, provider, raw, trustedTarget, scope, originalRaw, repairedRaw, classifyRepair)
+}
+
+func (validator *ReviewValidator) validateDecoded(ctx context.Context, provider map[string]any, raw []byte, trustedTarget string, scope ReviewValidationScope, originalRaw, repairedRaw []byte, classifyRepair bool) (ValidatedReview, *RepairPlan, error) {
 	provider, discardedPaths := projectProviderReview(provider)
 	providerRaw, err := json.Marshal(provider)
 	if err != nil {
@@ -313,37 +317,6 @@ func (validator *ReviewValidator) validate(ctx context.Context, raw []byte, scop
 	if err := validator.schemaValidator.Validate(ctx, validator.wireSchemaID, providerRaw); err != nil {
 		inspection := inspectReview(provider, trustedTarget)
 		schemaErr := fmt.Errorf("review validation: provider wire schema: %w", err)
-		if inspection.hasFatal() {
-			return ValidatedReview{}, nil, errors.Join(schemaErr, inspection.error())
-		}
-		if classifyRepair && isProviderDocumentViolation(err) && inspection.repairOnly() {
-			plan, planErr := newFillRepairPlan(raw, inspection.repairable)
-			if planErr != nil {
-				return ValidatedReview{}, nil, errors.Join(schemaErr, inspection.error(), planErr)
-			}
-			return ValidatedReview{}, plan, schemaErr
-		}
-		return ValidatedReview{}, nil, schemaErr
-	}
-
-	candidate, err := injectTrustedCurrentIdentity(provider, trustedTarget, scope.LiveSource.Valid())
-	if err != nil {
-		return ValidatedReview{}, nil, err
-	}
-	schemaID := validator.schemaID
-	if scope.LiveSource.Valid() {
-		schemaID, err = ports.ParseAssetID(LiveProviderReviewSchemaID)
-		if err != nil {
-			return ValidatedReview{}, nil, err
-		}
-	}
-	candidateRaw, err := json.Marshal(candidate)
-	if err != nil {
-		return ValidatedReview{}, nil, fmt.Errorf("review validation: marshal injected candidate: %w", err)
-	}
-	if err := validator.schemaValidator.Validate(ctx, schemaID, candidateRaw); err != nil {
-		inspection := inspectReview(provider, trustedTarget)
-		schemaErr := fmt.Errorf("review validation: schema: %w", err)
 		if inspection.hasFatal() {
 			return ValidatedReview{}, nil, errors.Join(schemaErr, inspection.error())
 		}
@@ -448,9 +421,9 @@ func canonicalTargetSHA256(value string) (string, error) {
 }
 
 func injectTrustedCurrentIdentity(provider map[string]any, identitySHA256 string, live bool) (map[string]any, error) {
-	candidate, err := cloneJSONObject(provider)
-	if err != nil {
-		return nil, err
+	candidate, ok := cloneJSONValue(provider).(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("review validation: clone provider candidate")
 	}
 	identityKey := "target_sha256"
 	if live {
@@ -547,16 +520,8 @@ func escapeJSONPointerToken(value string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(value, "~", "~0"), "/", "~1")
 }
 
-func cloneJSONObject(value map[string]any) (map[string]any, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, fmt.Errorf("review validation: clone JSON: %w", err)
-	}
-	return decodeJSONObject(raw, "provider candidate")
-}
-
 // decodeJSONObject rejects empty input, non-UTF-8 input, non-object roots,
-// duplicate keys, and any second JSON value.
+// duplicate keys, and any second JSON value in a single token pass.
 func decodeJSONObject(raw []byte, subject string) (map[string]any, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, fmt.Errorf("review validation: %s is empty", subject)
@@ -569,9 +534,9 @@ func decodeJSONObject(raw []byte, subject string) (map[string]any, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, fmt.Errorf("review validation: %s must be one JSON object: %w", subject, err)
+	value, err := decodeUniqueJSONValue(decoder)
+	if err != nil {
+		return nil, fmt.Errorf("review validation: %s: %w", subject, err)
 	}
 	var additional any
 	if err := decoder.Decode(&additional); err != io.EOF {
@@ -580,9 +545,6 @@ func decodeJSONObject(raw []byte, subject string) (map[string]any, error) {
 		}
 		return nil, fmt.Errorf("review validation: %s must contain no trailing content: %w", subject, err)
 	}
-	if err := rejectDuplicateJSONKeys(raw); err != nil {
-		return nil, fmt.Errorf("review validation: %s: %w", subject, err)
-	}
 	object, ok := value.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("review validation: %s must be a JSON object", subject)
@@ -590,74 +552,64 @@ func decodeJSONObject(raw []byte, subject string) (map[string]any, error) {
 	return object, nil
 }
 
-func rejectDuplicateJSONKeys(raw []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if err := consumeJSONValue(decoder); err != nil {
-		return err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return fmt.Errorf("contains multiple JSON values")
-		}
-		return err
-	}
-	return nil
-}
-
-func consumeJSONValue(decoder *json.Decoder) error {
+func decodeUniqueJSONValue(decoder *json.Decoder) (any, error) {
 	token, err := decoder.Token()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	delimiter, ok := token.(json.Delim)
 	if !ok {
-		return nil
+		return token, nil
 	}
 	switch delimiter {
 	case '{':
-		keys := make(map[string]struct{})
+		object := make(map[string]any)
 		for decoder.More() {
 			keyToken, err := decoder.Token()
 			if err != nil {
-				return err
+				return nil, err
 			}
 			key, ok := keyToken.(string)
 			if !ok {
-				return fmt.Errorf("object key is not a string")
+				return nil, fmt.Errorf("object key is not a string")
 			}
-			if _, duplicate := keys[key]; duplicate {
-				return fmt.Errorf("contains duplicate key %q", key)
+			if _, duplicate := object[key]; duplicate {
+				return nil, fmt.Errorf("contains duplicate key %q", key)
 			}
-			keys[key] = struct{}{}
-			if err := consumeJSONValue(decoder); err != nil {
-				return err
+			val, err := decodeUniqueJSONValue(decoder)
+			if err != nil {
+				return nil, err
 			}
+			object[key] = val
 		}
 		end, err := decoder.Token()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if end != json.Delim('}') {
-			return fmt.Errorf("object is not closed")
+			return nil, fmt.Errorf("object is not closed")
 		}
+		return object, nil
 	case '[':
+		items := make([]any, 0)
 		for decoder.More() {
-			if err := consumeJSONValue(decoder); err != nil {
-				return err
+			val, err := decodeUniqueJSONValue(decoder)
+			if err != nil {
+				return nil, err
 			}
+			items = append(items, val)
 		}
 		end, err := decoder.Token()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if end != json.Delim(']') {
-			return fmt.Errorf("array is not closed")
+			return nil, fmt.Errorf("array is not closed")
 		}
+		return items, nil
 	default:
-		return fmt.Errorf("invalid JSON delimiter %q", delimiter)
+		return nil, fmt.Errorf("invalid JSON delimiter %q", delimiter)
 	}
-	return nil
 }
 
 func rejectUnpairedJSONSurrogates(raw []byte) error {

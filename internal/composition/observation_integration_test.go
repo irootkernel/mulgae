@@ -20,7 +20,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"github.com/irootkernel/mulgae/internal/strictjson"
-	"github.com/irootkernel/mulgae/internal/testsupport/historical"
+	"github.com/irootkernel/mulgae/internal/testsupport/livefixture"
 )
 
 type observationRead struct {
@@ -106,7 +106,7 @@ func observationPair(t *testing.T, validator *jsonschema.Validator, neutral, roo
 
 var observationDeclared = []string{"run_ref", "parent_run_id", "parent_run_ref", "scope", "base_oid", "head_oid", "head_state", "context_refs"}
 
-func observationCorpusRoot(t *testing.T, git bool, ids ...string) (string, []historical.Case) {
+func observationLiveRoot(t *testing.T, git bool, count int) (string, []livefixture.RunInfo) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -119,35 +119,25 @@ func observationCorpusRoot(t *testing.T, git bool, ids ...string) (string, []his
 			t.Fatalf("git init: %v %s", err, output)
 		}
 	}
-	corpus, err := historical.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
 	artifacts := filepath.Join(root, ".mulgae")
 	if err := os.Mkdir(artifacts, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	var cases []historical.Case
-	for _, id := range ids {
-		for _, c := range corpus.Cases {
-			if c.ID == id {
-				if err := c.Materialize(artifacts); err != nil {
-					t.Fatal(err)
-				}
-				cases = append(cases, c)
-			}
+	var infos []livefixture.RunInfo
+	for i := 0; i < count; i++ {
+		opts := []livefixture.Option{livefixture.WithEpoch(uint64(i + 1))}
+		if i > 0 {
+			opts = append(opts, livefixture.WithIDs(
+				"s_019f596a-cf80-7c67-b265-f37053d51cd0",
+				"r_019f596a-cfe4-7c9c-b82e-7149158243bb",
+				"019f596a-d174-7321-b920-c2d312c82cc3",
+			))
 		}
+		infos = append(infos, livefixture.MustMaterializeOrdinary(t, artifacts, opts...))
 	}
-	if len(cases) != len(ids) {
-		t.Fatalf("corpus cases %v are incomplete", ids)
-	}
-	return root, cases
+	return root, infos
 }
 
-// TestIntegrationObservationCorpus reads committed, recovery-sourced,
-// composite, retired, tampered and diagnostic-only runs through the real CLI
-// graph in both modes. It also checks the declared members against the runs
-// listing row and the status revision against the inspect receipt.
 func TestIntegrationObservationCorpus(t *testing.T) {
 	t.Parallel()
 	_, validator := mustSharedCompositionTestAssets(t)
@@ -155,17 +145,20 @@ func TestIntegrationObservationCorpus(t *testing.T) {
 	const diagnosticSession, diagnosticRun = "s_019f5a10-0000-7000-8000-0000000000d1", "r_019f5a10-0000-7000-8000-0000000000d2"
 	for _, git := range []bool{true, false} {
 		name := map[bool]string{true: "git root", false: "plain root"}[git]
-		ids := []string{"ordinary-v2", "ordinary-v1-nonminified", "composite-copied-v2", "recovery-child-v2", "failed-recovery", "retired-kimi", "v1-tampered"}
+		modes := []string{"live-committed", "live-tampered"}
 		if !git {
-			ids = ids[:1]
+			modes = modes[:1]
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			for _, id := range ids {
-				t.Run(id, func(t *testing.T) {
+			for _, mode := range modes {
+				t.Run(mode, func(t *testing.T) {
 					t.Parallel()
-					root, cases := observationCorpusRoot(t, git, id)
-					runID := cases[0].RunID
+					root, infos := observationLiveRoot(t, git, 1)
+					runID := infos[0].RunID
+					if mode == "live-tampered" {
+						tamperRunsMember(t, filepath.Join(root, ".mulgae", infos[0].ManifestPath))
+					}
 					_, runs := observationPair(t, validator, neutral, root, "runs", "list", "--limit", "100")
 					var row map[string]any
 					if runs.exit == 0 {
@@ -190,8 +183,6 @@ func TestIntegrationObservationCorpus(t *testing.T) {
 							}
 						}
 					}
-					// A committed run's status revision is the receipt inspect
-					// reports for the same binding; any other run's is computed.
 					if status.exit == 0 && inspect.exit == 0 && git {
 						receipt := inspect.document["data"].(map[string]any)["publication_receipt"]
 						committed := status.document["data"].(map[string]any)["publication_status"] == "committed"
@@ -199,8 +190,6 @@ func TestIntegrationObservationCorpus(t *testing.T) {
 							t.Fatalf("status revision %v, inspect receipt %v, committed %t", revision, receipt, committed)
 						}
 					}
-					// Without a Git binding, a committed status still reads with
-					// its computed revision, where inspect needs the binding.
 					if !git && (status.exit != 0 || status.document["data"].(map[string]any)["publication_status"] != "committed" || inspect.exit != 8) {
 						t.Fatalf("plain-root status = %d %s, inspect exit %d", status.exit, status.stdout, inspect.exit)
 					}
@@ -208,7 +197,7 @@ func TestIntegrationObservationCorpus(t *testing.T) {
 			}
 			t.Run("diagnostic only", func(t *testing.T) {
 				t.Parallel()
-				root, _ := observationCorpusRoot(t, git)
+				root, _ := observationLiveRoot(t, git, 0)
 				plantDiagnosticRun(t, filepath.Join(root, ".mulgae"), diagnosticSession, diagnosticRun)
 				_, status := observationPair(t, validator, neutral, root, "status", "--run", diagnosticRun)
 				_, inspect := observationPair(t, validator, neutral, root, "inspect", "--run", diagnosticRun)
@@ -317,13 +306,13 @@ func TestIntegrationObservationCursors(t *testing.T) {
 		return pages
 	}
 	// A composite store holds the composite and its source runs.
-	root, _ = observationCorpusRoot(t, true, "composite-copied-v2")
+	root, _ = observationLiveRoot(t, true, 2)
 	if pages := walk("runs", "list", "--limit", "1"); pages < 2 {
 		t.Fatalf("runs list took %d pages", pages)
 	}
 	// No corpus publication holds two findings; the query package pages
 	// real finding cursors through the same predicate.
-	root, _ = observationCorpusRoot(t, true, "ordinary-v2")
+	root, _ = observationLiveRoot(t, true, 1)
 	if cursor, _ := page("inspect", "--run", "r_019f596a-cfe4-7c9c-b82e-7149158243ba"); cursor != nil {
 		t.Fatalf("single-page inspect cursor = %v", cursor)
 	}

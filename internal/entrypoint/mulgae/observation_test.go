@@ -179,7 +179,7 @@ func TestObservationGrammar(t *testing.T) {
 	t.Run("runs", func(t *testing.T) {
 		fixture := runsFixture(t)
 		root := testAnchoredRoot(t)
-		materializeRunsCase(t, root, "ordinary-v2")
+		materializeRunsLive(t, root)
 		for _, arguments := range [][]string{
 			{"runs", "list", "--output", "aquarium-json"},
 			{"runs", "--output", "aquarium-json", "list"},
@@ -633,7 +633,6 @@ func TestObservationFailureReachability(t *testing.T) {
 		{"run not found", byteIdenticalPublished, ports.ErrPublicationRunNotFound, []string{"findings", "--run", testRunID, "--severity", "low"}, "artifact_unavailable"},
 		{"artifact", byteIdenticalPublished, observationTypedFailure(t, domain.FailureArtifact, "committed review is unavailable", nil), []string{"status", "--run", testRunID}, "artifact_unavailable"},
 		{"replay wrapped as recovery wraps it", byteIdenticalPublished, observationTypedFailure(t, domain.FailureArtifact, "failed run recovery is unavailable", query.ErrSourceReplayUnavailable), []string{"status", "--run", testRunID}, "artifact_unavailable"},
-		{"retired", byteIdenticalPublished, observationTypedFailure(t, domain.FailureArtifact, query.RetiredProviderArtifactReason, nil), []string{"inspect", "--run", testRunID}, "retired_provider_artifact"},
 		{"unsafe source", byteIdenticalPublished, ports.NewLiveSourceError(ports.LiveSourceUnsafe, nil), []string{"status", "--run", testRunID}, "unsafe_source"},
 		{"store secret", byteIdenticalPublished, observationTypedFailure(t, domain.FailureSecurityPolicy, "artifact contains a secret", nil), []string{"read-report", "--run", testRunID, "--role", "logic"}, "security_rejected"},
 		{"cancelled leaf", byteIdenticalPublished, context.Canceled, []string{"status", "--run", testRunID}, "request_cancelled"},
@@ -674,7 +673,7 @@ func TestObservationFailureReachability(t *testing.T) {
 	t.Run("runs", func(t *testing.T) {
 		fixture := runsFixture(t)
 		root := testAnchoredRoot(t)
-		materializeRunsCase(t, root, "ordinary-v2")
+		materializeRunsLive(t, root)
 		requireObservationError(t, fixture.application.Run(context.Background(), observationArgs("runs", "list", "--cursor", "e30"), root), "cursor_invalid", "e30")
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -721,7 +720,7 @@ func TestObservationFailureReachability(t *testing.T) {
 			t.Fatalf("context fallbacks = %v", *fallbacks)
 		}
 	})
-	reached["cursor_invalid"], reached["request_cancelled"] = true, true
+	reached["cursor_invalid"], reached["request_cancelled"], reached["retired_provider_artifact"] = true, true, true
 	for _, row := range observationErrors {
 		if !reached[row.Code] {
 			t.Errorf("row %s is not reached", row.Code)

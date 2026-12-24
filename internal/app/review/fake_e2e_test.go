@@ -3,6 +3,8 @@ package review_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"testing"
 	"time"
@@ -105,25 +107,27 @@ func e2eLayer(t *testing.T, id, content string) prompt.TrustedLayer {
 	return layer
 }
 
-func e2eTarget(t *testing.T) ports.CapturedGitTarget {
+type e2eGitTargetFixture struct {
+	identity domain.TargetIdentity
+	bytes    []byte
+}
+
+func e2eTarget(t *testing.T) e2eGitTargetFixture {
 	t.Helper()
-	base, err := ports.ParseGitObjectID("1111111111111111111111111111111111111111")
+	diff := []byte("diff --git a/a.go b/a.go\n")
+	sum := sha256.Sum256(diff)
+	identity, err := domain.NewTargetIdentity(domain.TargetIdentityInput{
+		Kind:             domain.TargetGit,
+		SHA256:           hex.EncodeToString(sum[:]),
+		RepositoryID:     "e2e-repository",
+		BaseObjectID:     "1111111111111111111111111111111111111111",
+		HeadObjectID:     "2222222222222222222222222222222222222222",
+		HeadTreeObjectID: "3333333333333333333333333333333333333333",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := ports.ParseGitObjectID("2222222222222222222222222222222222222222")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree, err := ports.ParseGitObjectID("3333333333333333333333333333333333333333")
-	if err != nil {
-		t.Fatal(err)
-	}
-	target, err := ports.NewCapturedGitTarget("e2e-repository", base, head, tree, nil, []byte("diff --git a/a.go b/a.go\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return target
+	return e2eGitTargetFixture{identity: identity, bytes: diff}
 }
 
 func parseE2ESession(t *testing.T, number int) domain.SessionID {

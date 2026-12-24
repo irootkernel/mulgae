@@ -476,11 +476,14 @@ func (candidate LiveCompositeCandidate) Build(ctx context.Context, validator Sch
 	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
 		return PublicationBundle{}, err
 	}
-	manifestSchema := artifactwire.CompositeRunManifestV3Schema
-	manifest.SchemaVersion, manifest.Composition = artifactwire.CompositeRunManifestV3, final.Composition
+	manifestSchema := artifactwire.CompositeRunManifestV4Schema
+	manifest.SchemaVersion, manifest.Composition = artifactwire.CompositeRunManifestV4, final.Composition
 	if candidate.contextRefs != nil {
 		refs := candidate.contextRefs.RawValues()
-		manifestSchema, manifest.SchemaVersion, manifest.ContextRefs = artifactwire.CompositeRunManifestV4Schema, artifactwire.CompositeRunManifestV4, &refs
+		manifest.ContextRefs = &refs
+	} else {
+		empty := []string{}
+		manifest.ContextRefs = &empty
 	}
 	manifest.RecoverySupport = recoveryRef
 	manifest.RecoveryJournal.ValidatedCandidateSHA256 = candidate.digest

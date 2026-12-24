@@ -1,10 +1,6 @@
 package reviewrun
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,77 +9,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
-
-func TestCapturedReviewTargetValidatesExactBytesAndGitMetadata(t *testing.T) {
-	base := reviewRunObjectID(t, "1")
-	head := reviewRunObjectID(t, "2")
-	tree := reviewRunObjectID(t, "3")
-	input := []byte("diff --git a/a b/a\n")
-	target, err := ports.NewCapturedReviewGitTarget("repository:test", base, head, tree, nil, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	input[0] = 'X'
-	if got := target.Bytes(); !bytes.Equal(got, []byte("diff --git a/a b/a\n")) {
-		t.Fatalf("Bytes() = %q", got)
-	}
-	returned := target.Bytes()
-	returned[0] = 'Y'
-	if got := target.Bytes(); got[0] != 'd' {
-		t.Fatalf("Bytes() retained accessor mutation: %q", got)
-	}
-	sum := sha256.Sum256([]byte("diff --git a/a b/a\n"))
-	if got, want := target.Identity().SHA256(), hex.EncodeToString(sum[:]); got != want {
-		t.Fatalf("identity SHA256 = %q, want exact-byte SHA %q", got, want)
-	}
-	if target.Kind() != domain.TargetGit || target.NoChange() {
-		t.Fatalf("Git kind/no-change = %q/%t", target.Kind(), target.NoChange())
-	}
-	if got, ok := target.RepositoryID(); !ok || got != "repository:test" {
-		t.Fatalf("RepositoryID() = %q, %t", got, ok)
-	}
-	if got, ok := target.BaseObjectID(); !ok || got != base {
-		t.Fatalf("BaseObjectID() = %q, %t", got.String(), ok)
-	}
-	if _, ok := target.IndexTreeID(); ok {
-		t.Fatal("IndexTreeID() reported absent index tree")
-	}
-
-	empty, err := ports.NewCapturedReviewGitTarget("repository:test", base, head, tree, nil, nil)
-	if err != nil || !empty.NoChange() {
-		t.Fatalf("empty Git target = %#v, %v", empty, err)
-	}
-	for _, construct := range []func([]byte) (ports.CapturedReviewTarget, error){ports.NewCapturedReviewPatchTarget, ports.NewCapturedReviewStdinTarget} {
-		if _, err := construct(nil); err == nil {
-			t.Fatal("empty non-Git input accepted")
-		}
-		if _, err := construct([]byte{0}); err == nil {
-			t.Fatal("NUL input accepted")
-		}
-		if _, err := construct([]byte{0xff}); err == nil {
-			t.Fatal("invalid UTF-8 input accepted")
-		}
-		if _, err := construct([]byte(strings.Repeat("x", 180000))); err != nil {
-			t.Fatalf("180000-byte input rejected: %v", err)
-		}
-		if target, err := construct([]byte(strings.Repeat("x", 180001))); err != nil || len(target.Bytes()) != 180001 {
-			t.Fatalf("180001-byte input rejected: %v", err)
-		}
-	}
-	patch, err := ports.NewCapturedReviewPatchTarget([]byte("patch"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := patch.RepositoryID(); ok {
-		t.Fatal("non-Git RepositoryID() reported metadata")
-	}
-	if _, ok := patch.BaseObjectID(); ok {
-		t.Fatal("non-Git BaseObjectID() reported metadata")
-	}
-	if patch.NoChange() {
-		t.Fatal("non-Git target reported no change")
-	}
-}
 
 func TestRunSelectionDefendsOwnedValues(t *testing.T) {
 	roles := []domain.Role{domain.RoleSecurity, domain.RoleLogic}
@@ -173,24 +98,6 @@ func TestValidatePlanRejectsRoleAddDropAndReorder(t *testing.T) {
 	if _, err := validatePlan(valid, []domain.Role{domain.RoleSecurity, domain.RoleLogic}); err == nil {
 		t.Fatal("reordered planned roles accepted")
 	}
-}
-
-func reviewRunObjectID(t *testing.T, digit string) ports.GitObjectID {
-	t.Helper()
-	value, err := ports.ParseGitObjectID(strings.Repeat(digit, 40))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return value
-}
-
-func reviewRunPatchTarget(t *testing.T) ports.CapturedReviewTarget {
-	t.Helper()
-	target, err := ports.NewCapturedReviewPatchTarget([]byte("patch"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return target
 }
 
 func reviewRunPlan(t *testing.T, roles []domain.Role) ExecutionPlan {

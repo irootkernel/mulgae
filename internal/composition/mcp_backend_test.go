@@ -24,7 +24,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -57,7 +56,7 @@ func TestMCPCompositeStatusAndFindingsAgreeWithCLI(t *testing.T) {
 	runID := mustMCPRunID(t, "r_019f596a-cf83-7c67-b265-f37053d51ccf")
 	reviewID := "019f596a-d174-7321-b920-c2d312c82cc2"
 	prefix := ".mulgae/" + sessionID.String() + "/" + runID.String() + "/"
-	statusView := runstatus.PublicationStatus{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+	statusView := runstatus.PublicationStatus{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 		SessionID: sessionID.String(), RunID: runID.String(), RunState: domain.RunCompleted, HasRunState: true,
 		PublicationState: domain.PublicationCommitted, RecoveryAction: domain.RecoveryActionReconstructCompletedStatus,
 		FinalArtifactURI: prefix + "review_" + reviewID + ".json", HasFinalArtifact: true,
@@ -351,7 +350,7 @@ func TestMCPBackendListsAndReadsOnlyVerifiedPublicViews(t *testing.T) {
 	}
 	queries := &mcpQueryFake{
 		run: run,
-		status: runstatus.PublicationStatus{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+		status: runstatus.PublicationStatus{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 			SessionID: sessionID.String(), RunID: runID.String(), RunState: domain.RunCompleted, HasRunState: true,
 			PublicationState: domain.PublicationCommitted, RecoveryAction: domain.RecoveryActionReconstructCompletedStatus,
 			FinalArtifactURI: ".mulgae/" + sessionID.String() + "/" + runID.String() + "/review_019f596a-d174-7321-b920-c2d312c82cc2.json", HasFinalArtifact: true,
@@ -411,7 +410,7 @@ func TestMCPBackendRejectsMalformedPublicProjections(t *testing.T) {
 	}
 	queries := &mcpQueryFake{
 		run: run,
-		status: runstatus.PublicationStatus{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"),
+		status: runstatus.PublicationStatus{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"),
 			SessionID: sessionID.String(), RunID: runID.String(), RunState: domain.RunCompleted, HasRunState: true,
 			PublicationState: domain.PublicationCommitted, RecoveryAction: domain.RecoveryActionNone,
 			FinalArtifactURI: ".mulgae/review.json", HasFinalArtifact: true,
@@ -545,7 +544,7 @@ func TestMCPBackendGetRunMergesSessionBoundDiagnosticSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	queries := &mcpQueryFake{run: run, status: runstatus.PublicationStatus{
-		FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"), SessionID: sessionID.String(), RunID: runID.String(),
+		FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"), SessionID: sessionID.String(), RunID: runID.String(),
 		RunState: domain.RunFailed, HasRunState: true, PublicationState: domain.PublicationNotPublished,
 		RecoveryAction: domain.RecoveryActionResumeCollection,
 	}}
@@ -696,7 +695,7 @@ func (fake *mcpMultiQueryFake) ResolveRun(_ context.Context, root ports.Anchored
 func (fake *mcpMultiQueryFake) ReadRunStatus(_ context.Context, run ports.PublicationRun) (runstatus.PublicationStatus, error) {
 	status, ok := fake.statuses[run.RunID()]
 	if !ok {
-		return runstatus.PublicationStatus{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained")}, errors.New("status unavailable")
+		return runstatus.PublicationStatus{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained")}, errors.New("status unavailable")
 	}
 	return status, nil
 }

@@ -19,7 +19,7 @@ func TestLiveCompositeExportKeepsChildAndOriginIdentities(t *testing.T) {
 		t.Helper()
 		source := liveExportProjection(t, nil, "", "")
 		source.Review.SchemaVersion = artifactwire.CompositeReviewArtifactV3
-		source.Run.SchemaVersion = artifactwire.CompositeRunManifestV3
+		source.Run.SchemaVersion = artifactwire.CompositeRunManifestV4
 		source.SchemaVersions = []string{source.Review.SchemaVersion, source.Run.SchemaVersion}
 		source.CurrentIdentity = CurrentIdentity{SourceIdentitySHA256: source.LiveSource.Identity.SHA256()}
 		return source
@@ -76,7 +76,7 @@ func liveExportProjection(t *testing.T, data []byte, mediaType, path string) Ver
 		t.Fatal(err)
 	}
 	source := validProjection()
-	source.Review.SchemaVersion, source.Run.SchemaVersion = "mulgae-review-artifact.v3", "mulgae-run-manifest.v3"
+	source.Review.SchemaVersion, source.Run.SchemaVersion = artifactwire.ReviewArtifactV6, artifactwire.RunManifestV7
 	source.SchemaVersions = []string{source.Review.SchemaVersion, source.Run.SchemaVersion}
 	source.SourceIdentity = SourceIdentity{SessionID: source.SessionID, RunID: source.RunID, ReviewID: source.ReviewID, FindingID: source.Findings[0].ID, SourceIdentitySHA256: identity.SHA256(), SourceExcerptSHA256: source.Evidence[0].SourceExcerptSHA256}
 	source.CurrentIdentity.TargetSHA256, source.CurrentIdentity.SourceIdentitySHA256 = "", identity.SHA256()
@@ -191,8 +191,8 @@ func TestLiveExportRejectsSecretsAndAbsolutePathsInsideRasterBytes(t *testing.T)
 
 func TestRequirementsV4ExportPreservesPortableAllowlist(t *testing.T) {
 	source := liveExportProjection(t, nil, "", "")
-	source.Review.SchemaVersion = "mulgae-review-artifact.v4"
-	source.Run.SchemaVersion = "mulgae-run-manifest.v4"
+	source.Review.SchemaVersion = artifactwire.ReviewArtifactV6
+	source.Run.SchemaVersion = artifactwire.RunManifestV7
 	source.SchemaVersions = []string{source.Review.SchemaVersion, source.Run.SchemaVersion}
 	bundle, _, err := BuildRedactedBundle(source, validOptions())
 	if err != nil {
@@ -211,8 +211,8 @@ func TestRequirementsV4ExportPreservesPortableAllowlist(t *testing.T) {
 
 func TestExportV5QualificationBlockedReview(t *testing.T) {
 	source := liveExportProjection(t, nil, "", "")
-	source.Review = Review{SchemaVersion: "mulgae-review-artifact.v5", ContentVerdict: "findings_present", CoverageStatus: "incomplete"}
-	source.Run = Run{SchemaVersion: "mulgae-run-manifest.v5", State: "failed"}
+	source.Review = Review{SchemaVersion: artifactwire.ReviewArtifactV6, ContentVerdict: "findings_present", CoverageStatus: "incomplete"}
+	source.Run = Run{SchemaVersion: artifactwire.RunManifestV7, State: "failed"}
 	source.SchemaVersions = []string{source.Review.SchemaVersion, source.Run.SchemaVersion}
 	bundle, _, err := BuildRedactedBundle(source, validOptions())
 	if err != nil {

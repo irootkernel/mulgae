@@ -14,7 +14,11 @@ func TestV5QualificationBlockVerifiedReads(t *testing.T) {
 	catalog := builtin.NewCatalog()
 	example := func(name string) []byte {
 		t.Helper()
-		id, err := ports.ParseAssetID("example:" + name + ".v5.valid.json")
+		ver := ".v6.valid.json"
+		if name == "run-manifest" {
+			ver = ".v7.valid.json"
+		}
+		id, err := ports.ParseAssetID("example:" + name + ver)
 		if err != nil {
 			t.Fatal(err)
 		}

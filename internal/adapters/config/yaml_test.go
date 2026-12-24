@@ -68,13 +68,13 @@ func TestDecodeRejectsRetiredProviderBlocks(t *testing.T) {
 		document := []byte("version: 5\nproject:\n  name: project\nproviders:\n  " + family + ":\n    executable: /bin/provider\n")
 		_, err := Decode(document)
 		admission, ok := AsAdmissionError(err)
-		if !ok || admission.Reason() != ReasonProviderRetired {
-			t.Fatalf("Decode(%s) error = %v, want %s", family, err, ReasonProviderRetired)
+		if !ok || admission.Reason() != ReasonProviderIdentityInvalid {
+			t.Fatalf("Decode(%s) error = %v, want %s", family, err, ReasonProviderIdentityInvalid)
 		}
 	}
 	legacyCodex := []byte("version: 5\nproject:\n  name: project\nproviders:\n  codex:\n    executable: /bin/codex\n    default_credential_profile: work\n    credential_homes:\n      - profile: work\n        home: /Users/test/.codex\n")
-	if _, err := Decode(legacyCodex); func() bool { a, ok := AsAdmissionError(err); return !ok || a.Reason() != ReasonProviderRetired }() {
-		t.Fatalf("Decode(legacy codex profiles) error = %v, want %s", err, ReasonProviderRetired)
+	if _, err := Decode(legacyCodex); func() bool { a, ok := AsAdmissionError(err); return !ok || a.Reason() != ReasonProviderIdentityInvalid }() {
+		t.Fatalf("Decode(legacy codex profiles) error = %v, want %s", err, ReasonProviderIdentityInvalid)
 	}
 	config := validConfig()
 	config.Roles, _ = CanonicalRolesConfig(testRoleDefaults(), config.Providers.Families())
@@ -89,8 +89,8 @@ func TestDecodeRejectsRetiredProviderBlocks(t *testing.T) {
 		}
 		_, err = Decode([]byte(retiredRole))
 		admission, ok := AsAdmissionError(err)
-		if !ok || admission.Reason() != ReasonProviderRetired {
-			t.Fatalf("retired role provider (%s) error = %v, want %s", family, err, ReasonProviderRetired)
+		if !ok || admission.Reason() != ReasonRoleMappingInvalid {
+			t.Fatalf("retired role provider (%s) error = %v, want %s", family, err, ReasonRoleMappingInvalid)
 		}
 	}
 }

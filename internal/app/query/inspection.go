@@ -8,9 +8,6 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/irootkernel/mulgae/internal/app/capture"
-	"github.com/irootkernel/mulgae/internal/app/compositesupport"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -60,7 +57,7 @@ type Inspection struct {
 	SelectedRoles              []domain.Role            `json:"-"`
 	Requirements               *RequirementsRead        `json:"requirements"`
 	RequirementContentURIs     map[string]string        `json:"requirement_content_uris"`
-	FailedRunRecovery          recovery.Status          `json:"failed_run_recovery"`
+	FailedRunRecovery          domain.FailedRunRecovery `json:"failed_run_recovery"`
 	SessionID                  string                   `json:"session_id"`
 	RunID                      string                   `json:"run_id"`
 	ReviewID                   string                   `json:"review_id"`
@@ -180,7 +177,7 @@ func (service *Service) Inspect(ctx context.Context, run ports.PublicationRun, b
 		return Inspection{}, ErrCursorInvalid
 	}
 	end := min(offset+uint64(request.Limit), uint64(len(filtered)))
-	result := Inspection{FailedRunRecovery: recovery.UnavailableStatus("published_review"), SessionID: review.SessionID().String(), RunID: review.RunID().String(), ReviewID: review.ReviewID().String(), RunType: string(review.RunType()), RunState: string(review.RunState()), PublicationState: string(domain.PublicationCommitted), PublicationAuthority: string(domain.PublicationAuthorityP2), RecoveryAction: string(node.binding.decision.Action()), ContentVerdict: string(review.ContentVerdict()), CoverageStatus: string(review.CoverageStatus()), StructuredExtractionStatus: string(review.StructuredExtractionStatus()), CIDecision: string(review.CIDecision()), TargetSHA256: review.TargetSHA256(), ReviewArtifactURI: ".mulgae/" + review.FinalPath().String(), PublicationReceipt: identity.String(), Receipt: &receipt, CaptureIdentity: receipt.CaptureIdentity, CaptureAvailability: receipt.CaptureAvailability, Capabilities: ImplementedReadCapabilities(), MinimumSeverity: string(request.MinimumSeverity), FindingCount: len(filtered), Findings: make([]FindingSummary, 0, end-offset), RoleReports: []InspectionRoleReport{}}
+	result := Inspection{FailedRunRecovery: domain.UnavailableFailedRunRecovery("published_review"), SessionID: review.SessionID().String(), RunID: review.RunID().String(), ReviewID: review.ReviewID().String(), RunType: string(review.RunType()), RunState: string(review.RunState()), PublicationState: string(domain.PublicationCommitted), PublicationAuthority: string(domain.PublicationAuthorityP2), RecoveryAction: string(node.binding.decision.Action()), ContentVerdict: string(review.ContentVerdict()), CoverageStatus: string(review.CoverageStatus()), StructuredExtractionStatus: string(review.StructuredExtractionStatus()), CIDecision: string(review.CIDecision()), TargetSHA256: review.TargetSHA256(), ReviewArtifactURI: ".mulgae/" + review.FinalPath().String(), PublicationReceipt: identity.String(), Receipt: &receipt, CaptureIdentity: receipt.CaptureIdentity, CaptureAvailability: receipt.CaptureAvailability, Capabilities: ImplementedReadCapabilities(), MinimumSeverity: string(request.MinimumSeverity), FindingCount: len(filtered), Findings: make([]FindingSummary, 0, end-offset), RoleReports: []InspectionRoleReport{}}
 	requirements, err := review.requirementsPage(receipt, request.RequirementsLimit, request.RequirementsCursor)
 	if err != nil {
 		return Inspection{}, err
@@ -247,18 +244,10 @@ func (service *Service) Inspect(ctx context.Context, run ports.PublicationRun, b
 }
 
 func (service *Service) inspectCommitted(ctx context.Context, context *readContext, node *contextRun, binding domain.ProjectBinding) (CommittedReview, InspectionReceipt, map[string]string, error) {
-	run := node.run
 	if err := context.verifySnapshot(ctx, node); err != nil {
 		return CommittedReview{}, InspectionReceipt{}, nil, err
 	}
-	retired, err := context.committedRetired(ctx, node)
-	if err != nil {
-		return CommittedReview{}, InspectionReceipt{}, nil, err
-	}
-	if retired {
-		return CommittedReview{}, InspectionReceipt{}, nil, typedFailure("query.inspect", domain.FailureArtifact, retiredProviderArtifactReason, nil)
-	}
-	if _, err = context.roleReportURIs(ctx, node); err != nil {
+	if _, err := context.roleReportURIs(ctx, node); err != nil {
 		return CommittedReview{}, InspectionReceipt{}, nil, err
 	}
 	index, err := context.supportIndex(ctx, node, node.review)
@@ -275,37 +264,12 @@ func (service *Service) inspectCommitted(ctx context.Context, context *readConte
 		return CommittedReview{}, InspectionReceipt{}, nil, typedFailure("query.inspect", domain.FailureArtifact, "support index binding is absent", err)
 	}
 	receipt := InspectionReceipt{SchemaVersion: InspectionReceiptVersion, ProjectBinding: binding.String(), SessionID: review.SessionID().String(), RunID: review.RunID().String(), ReviewID: review.ReviewID().String(), RunType: string(review.RunType()), TargetSHA256: review.TargetSHA256(), FinalSHA256: review.FinalSHA256(), ManifestSHA256: review.ManifestSHA256(), SupportSHA256: envelope.CompositeIdentity.SupportIndex.SHA256, LineageSHA256: review.LineageEdgeSHA256(), Epoch: review.Epoch(), CaptureAvailability: "capture_identity_unavailable"}
-	if review.liveSource != nil {
-		receipt.SchemaVersion, receipt.SourceIdentitySHA256, receipt.CaptureAvailability = LiveInspectionReceiptVersion, review.SourceIdentitySHA256(), "not_captured"
-		if review.RunType() == domain.RunTypeComposite {
-			receipt.SchemaVersion = LiveCompositeInspectionReceiptVersion
-		}
-		return review, receipt, index, nil
+	if review.liveSource == nil {
+		return CommittedReview{}, InspectionReceipt{}, nil, typedFailure("query.inspect", domain.FailureArtifact, "non-live publication is unsupported", nil)
 	}
-	if review.compositeSupport != nil {
-		if common := review.compositeSupport.CommonCapture(); common != "" {
-			receipt.CaptureIdentity = common
-			receipt.CaptureAvailability = "verified"
-		}
-		return review, receipt, index, nil
-	}
-	path, _ := ports.NewSafeRelativePath(run.SessionID().String() + "/" + run.RunID().String() + "/target/capture-manifest.json")
-	if _, ok := index[path.String()]; ok {
-		artifact, readErr := context.indexedArtifact(ctx, node, path)
-		if readErr != nil {
-			return CommittedReview{}, InspectionReceipt{}, nil, readErr
-		}
-		manifest, decodeErr := capture.DecodeCaptureManifest(artifact.Bytes())
-		if decodeErr != nil {
-			return CommittedReview{}, InspectionReceipt{}, nil, typedFailure("query.inspect", domain.FailureArtifact, "capture manifest is invalid", decodeErr)
-		}
-		identity, identityErr := manifest.Identity()
-		if identityErr != nil {
-			return CommittedReview{}, InspectionReceipt{}, nil, identityErr
-		}
-		// The single whole-support verification already rebuilt and verified
-		// the complete capture.
-		receipt.CaptureIdentity, receipt.CaptureAvailability = identity.String(), "verified"
+	receipt.SchemaVersion, receipt.SourceIdentitySHA256, receipt.CaptureAvailability = LiveInspectionReceiptVersion, review.SourceIdentitySHA256(), "not_captured"
+	if review.RunType() == domain.RunTypeComposite {
+		receipt.SchemaVersion = LiveCompositeInspectionReceiptVersion
 	}
 	return review, receipt, index, nil
 }
@@ -384,30 +348,6 @@ func (service *Service) ReadFinding(ctx context.Context, run ports.PublicationRu
 		}
 		if finding.ID != findingID {
 			continue
-		}
-		if review.compositeSupport != nil {
-			var detail map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &detail); err != nil {
-				return ContentChunk{}, err
-			}
-			prefix := run.SessionID().String() + "/" + run.RunID().String() + "/"
-			detail["source_finding"] = review.compositeArtifacts[prefix+compositesupport.FindingPath(findingID)].Bytes()
-			for _, copied := range review.compositeSupport.Findings {
-				if copied.ID == findingID {
-					for _, source := range review.compositeSupport.Sources {
-						if source.Role == copied.Role {
-							detail["source_receipt"], err = json.Marshal(source)
-							if err != nil {
-								return ContentChunk{}, err
-							}
-						}
-					}
-				}
-			}
-			raw, err = json.Marshal(detail)
-			if err != nil {
-				return ContentChunk{}, err
-			}
 		}
 		var canonical bytes.Buffer
 		if err = json.Compact(&canonical, raw); err != nil {

@@ -121,7 +121,11 @@ func (validator *ReviewValidator) applyPatchRepairCandidate(ctx context.Context,
 	if err != nil {
 		return ValidatedReview{}, nil, fmt.Errorf("review repair: marshal candidate: %w", err)
 	}
-	review, _, err := validator.validate(ctx, candidateRaw, scope, originalRaw, repairRaw, false)
+	trustedTarget, err := validateScope(scope)
+	if err != nil {
+		return ValidatedReview{}, nil, err
+	}
+	review, _, err := validator.validateDecoded(ctx, original, candidateRaw, trustedTarget, scope, originalRaw, repairRaw, false)
 	if err != nil {
 		return ValidatedReview{}, nil, fmt.Errorf("review repair: patched candidate: %w", err)
 	}
@@ -221,10 +225,7 @@ func setRepairValue(document map[string]any, pointer string, replacement any, al
 		}
 	}
 	last := parts[len(parts)-1]
-	cloned, err := cloneJSONValue(replacement)
-	if err != nil {
-		return err
-	}
+	cloned := cloneJSONValue(replacement)
 	switch container := current.(type) {
 	case map[string]any:
 		if currentValue, exists := container[last]; exists && meaningfulRepairTarget(pointer, currentValue) && !allowMeaningfulEvidenceQuote {
@@ -315,18 +316,23 @@ func parseArrayIndex(value string, length int) (int, error) {
 	return index, nil
 }
 
-func cloneJSONValue(value any) (any, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, fmt.Errorf("clone repair value: %w", err)
+func cloneJSONValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		copied := make(map[string]any, len(typed))
+		for k, v := range typed {
+			copied[k] = cloneJSONValue(v)
+		}
+		return copied
+	case []any:
+		copied := make([]any, len(typed))
+		for i, v := range typed {
+			copied[i] = cloneJSONValue(v)
+		}
+		return copied
+	default:
+		return value
 	}
-	var result any
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.UseNumber()
-	if err := decoder.Decode(&result); err != nil {
-		return nil, fmt.Errorf("clone repair value: %w", err)
-	}
-	return result, nil
 }
 
 func meaningfulJSONValue(value any) bool {

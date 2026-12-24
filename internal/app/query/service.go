@@ -15,8 +15,6 @@ import (
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
-	"github.com/irootkernel/mulgae/internal/app/prompt"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -31,10 +29,10 @@ const (
 	readRuntimeTargetStage = "query.read_runtime_target"
 	readRoleReportStage    = "query.read_role_report"
 
-	finalReviewSchemaURI       = artifactwire.ReviewArtifactV1Schema
-	runManifestSchemaURI       = artifactwire.RunManifestV1Schema
-	compositeFinalSchemaURI    = artifactwire.CompositeReviewArtifactV1Schema
-	compositeManifestSchemaURI = artifactwire.CompositeRunManifestV1Schema
+	finalReviewSchemaURI       = artifactwire.ReviewArtifactV6Schema
+	runManifestSchemaURI       = artifactwire.RunManifestV7Schema
+	compositeFinalSchemaURI    = artifactwire.CompositeReviewArtifactV3Schema
+	compositeManifestSchemaURI = artifactwire.CompositeRunManifestV4Schema
 )
 
 var (
@@ -206,233 +204,6 @@ func (service *Service) ReadCommitted(ctx context.Context, run ports.Publication
 	return node.review, nil
 }
 
-// ReadCommittedForComposition verifies the exact P2 review together with its
-// target and role-report support; the final confirmation covers any change
-// made while that support was verified.
-func (service *Service) ReadCommittedForComposition(ctx context.Context, run ports.PublicationRun) (CommittedReview, error) {
-	context := service.newReadContext()
-	root, err := context.readCommitted(ctx, run, readCommittedStage)
-	if err != nil {
-		return CommittedReview{}, err
-	}
-	if _, err := context.runtimeTarget(ctx, root); err != nil {
-		return CommittedReview{}, err
-	}
-	status, err := service.statusWithin(ctx, context, root)
-	if err != nil {
-		return CommittedReview{}, err
-	}
-	if err := validateCompositionStatus(root.review, status); err != nil {
-		return CommittedReview{}, typedFailure(readCommittedStage, domain.FailureArtifact, err.Error(), nil)
-	}
-	if err := context.finish(ctx); err != nil {
-		return CommittedReview{}, err
-	}
-	return root.review, nil
-}
-
-func validateCompositionStatus(review CommittedReview, status RunStatus) error {
-	if status.SessionID() != review.SessionID() || status.RunID() != review.RunID() ||
-		status.PublicationStatus() != domain.PublicationCommitted || status.Authority() != domain.PublicationAuthorityP2 {
-		return fmt.Errorf("composition support was not verified under exact P2 authority")
-	}
-	if len(status.RoleReportURIs()) != len(review.RoleReports()) {
-		return fmt.Errorf("composition role-report support is incomplete")
-	}
-	return nil
-}
-
-// ReadRuntimeTarget reconstructs target authority only from artifacts bound by a
-// freshly verified P2 final. It never reads a working tree or mutable target.
-func (service *Service) ReadRuntimeTarget(ctx context.Context, run ports.PublicationRun) (RuntimeTarget, error) {
-	if err := service.preflight(ctx, readRuntimeTargetStage); err != nil {
-		return RuntimeTarget{}, err
-	}
-	context := service.newReadContext()
-	node, err := context.readCommitted(ctx, run, readRuntimeTargetStage)
-	if err != nil {
-		return RuntimeTarget{}, err
-	}
-	target, err := context.runtimeTarget(ctx, node)
-	if err != nil {
-		return RuntimeTarget{}, err
-	}
-	if err := context.finish(ctx); err != nil {
-		return RuntimeTarget{}, err
-	}
-	return target, nil
-}
-
-func (context *readContext) runtimeTarget(ctx context.Context, node *contextRun) (RuntimeTarget, error) {
-	run, review := node.run, node.review
-	if review.liveSource != nil {
-		return RuntimeTarget{}, ErrSourceReplayUnavailable
-	}
-	var target finalTargetDTO
-	if review.RunType() == domain.RunTypeComposite {
-		var final compositeFinalDTO
-		if err := decodeStrictDTO(review.FinalBytes(), &final); err != nil {
-			return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed composite final decode failed", err)
-		}
-		target = final.Target
-	} else {
-		final, err := decodeFinalDTO(review.FinalBytes())
-		if err != nil {
-			return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed final decode failed", err)
-		}
-		target = final.Target
-	}
-	index, err := context.supportIndex(ctx, node, node.review)
-	if err != nil {
-		return RuntimeTarget{}, err
-	}
-	targetManifestPath, err := runSupportPath(run, target.ManifestPath)
-	if err != nil {
-		return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed target manifest path is invalid", err)
-	}
-	targetManifest, err := context.indexedArtifact(ctx, node, targetManifestPath)
-	if err != nil {
-		return RuntimeTarget{}, err
-	}
-	var manifest runtimeTargetManifestDTO
-	if err := decodeStrictDTO(targetManifest.Bytes(), &manifest); err != nil {
-		return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target manifest decode failed", err)
-	}
-	if manifest.SchemaVersion != artifactwire.RuntimeTargetManifestV1 || !validSHA256(manifest.Target.SHA256) {
-		return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target manifest is invalid", nil)
-	}
-	targetPath, err := ports.NewSafeRelativePath(manifest.Target.Path)
-	if err != nil {
-		return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target path is invalid", err)
-	}
-	if index[targetPath.String()] != manifest.Target.SHA256 {
-		return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target manifest digest is not support-indexed", nil)
-	}
-	targetArtifact, err := context.indexedArtifact(ctx, node, targetPath)
-	if err != nil {
-		return RuntimeTarget{}, err
-	}
-	// Composite finals bind the target digest; their Git object identities live
-	// in the independently verified runtime manifest read above.
-	if strings.TrimPrefix(manifest.Target.SHA256, "sha256:") != strings.TrimPrefix(target.ContentSHA256, "sha256:") ||
-		(review.RunType() != domain.RunTypeComposite &&
-			(!sameOptionalTargetOID(manifest.BaseObjectID, target.BaseOID) ||
-				!sameOptionalTargetOID(manifest.HeadObjectID, target.HeadOID))) {
-		return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target identity does not match committed final", nil)
-	}
-	identity, err := domain.NewTargetIdentity(domain.TargetIdentityInput{
-		Kind: domain.TargetKind(manifest.TargetKind), SHA256: strings.TrimPrefix(manifest.Target.SHA256, "sha256:"),
-		RepositoryID: manifest.RepositoryID, BaseObjectID: manifest.BaseObjectID, HeadObjectID: manifest.HeadObjectID,
-		HeadTreeObjectID: manifest.HeadTreeObjectID, IndexTreeObjectID: manifest.IndexTreeObjectID,
-		GitMode: domain.GitTargetMode(manifest.GitMode),
-	})
-	if err != nil {
-		return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target identity is invalid", err)
-	}
-	if identity.SHA256() != strings.TrimPrefix(manifest.Target.SHA256, "sha256:") {
-		return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target identity digest mismatch", nil)
-	}
-	var capturedArchive []byte
-	if manifest.CapturedArchive != nil {
-		if !validSHA256(manifest.CapturedArchive.SHA256) {
-			return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "captured archive identity is invalid", nil)
-		}
-		archivePath, pathErr := ports.NewSafeRelativePath(manifest.CapturedArchive.Path)
-		if pathErr != nil || index[archivePath.String()] != manifest.CapturedArchive.SHA256 {
-			return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "captured archive is not support-indexed", pathErr)
-		}
-		archiveArtifact, readErr := context.indexedArtifact(ctx, node, archivePath)
-		if readErr != nil {
-			return RuntimeTarget{}, readErr
-		}
-		references, decodeErr := ports.CapturedReviewArchiveBlobReferences(archiveArtifact.Bytes())
-		if decodeErr != nil {
-			return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "captured archive manifest is invalid", decodeErr)
-		}
-		blobs := make([]ports.CapturedReviewArchiveBlob, 0, len(references))
-		for _, reference := range references {
-			blobPath, blobPathErr := ports.NewSafeRelativePath(fmt.Sprintf("%s/%s/target/%s", run.SessionID(), run.RunID(), reference.Path().String()))
-			if blobPathErr != nil || index[blobPath.String()] != reference.SHA256() {
-				return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "captured archive blob is not support-indexed", blobPathErr)
-			}
-			blobArtifact, blobReadErr := context.indexedArtifact(ctx, node, blobPath)
-			if blobReadErr != nil {
-				return RuntimeTarget{}, blobReadErr
-			}
-			blob, blobErr := ports.NewCapturedReviewArchiveBlob(reference.Path(), blobArtifact.Bytes())
-			if blobErr != nil || blob.SHA256() != reference.SHA256() {
-				return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "captured archive blob identity is invalid", blobErr)
-			}
-			blobs = append(blobs, blob)
-		}
-		material, decodeErr := ports.RestoreCapturedReviewArchive(archiveArtifact.Bytes(), blobs)
-		if decodeErr != nil || material.Target().Identity() != identity || !bytes.Equal(material.Target().Bytes(), targetArtifact.Bytes()) {
-			return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "captured archive target binding is invalid", decodeErr)
-		}
-		legacy, legacyErr := ports.CapturedReviewArchiveIsLegacy(archiveArtifact.Bytes())
-		if legacyErr != nil {
-			return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "captured archive format is invalid", legacyErr)
-		}
-		if legacy {
-			capturedArchive = archiveArtifact.Bytes()
-		} else {
-			capturedArchive, decodeErr = ports.MarshalCapturedReviewMaterial(material)
-			if decodeErr != nil {
-				return RuntimeTarget{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "captured archive reconstruction failed", decodeErr)
-			}
-		}
-	}
-	var artistBrief, artistVisualAssets []byte
-	if manifest.ArtistBrief != nil {
-		artistBrief, err = context.artistSupportArtifact(ctx, node, manifest.ArtistBrief, ports.RunSupportArtifactArtistBrief, "artist brief")
-		if err != nil {
-			return RuntimeTarget{}, err
-		}
-	}
-	if manifest.ArtistVisualAssets != nil {
-		artistVisualAssets, err = context.artistSupportArtifact(ctx, node, manifest.ArtistVisualAssets, ports.RunSupportArtifactArtistVisuals, "artist visual assets")
-		if err != nil {
-			return RuntimeTarget{}, err
-		}
-	}
-	return RuntimeTarget{identity: identity, bytes: targetArtifact.Bytes(), capturedArchive: capturedArchive, artistBrief: artistBrief, artistVisualAssets: artistVisualAssets}, nil
-}
-
-// artistSupportArtifact correlates one optional artist input identity from
-// the runtime target manifest with its exactly retained bytes. It requires the
-// exact canonical path and artifact kind, a valid digest, support-index
-// membership, and a digest-bound read.
-func (context *readContext) artistSupportArtifact(
-	ctx context.Context, node *contextRun,
-	identity *artifactIdentityDTO,
-	expectedKind ports.RunSupportArtifactKind, label string,
-) ([]byte, error) {
-	run := node.run
-	if !validSHA256(identity.SHA256) {
-		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, label+" identity is invalid", nil)
-	}
-	path, err := ports.NewSafeRelativePath(identity.Path)
-	kind, classifyErr := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path)
-	if err != nil || classifyErr != nil || kind != expectedKind {
-		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, label+" path is not canonical", errors.Join(err, classifyErr))
-	}
-	if node.index[path.String()] != identity.SHA256 {
-		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, label+" is not support-indexed", nil)
-	}
-	artifact, err := context.indexedArtifact(ctx, node, path)
-	if err != nil {
-		return nil, err
-	}
-	return artifact.Bytes(), nil
-}
-
-func sameOptionalTargetOID(value string, expected *string) bool {
-	if value == "" {
-		return expected == nil
-	}
-	return expected != nil && value == *expected
-}
-
 func runSupportPath(run ports.PublicationRun, value string) (ports.SafeRelativePath, error) {
 	prefix := run.SessionID().String() + "/" + run.RunID().String() + "/"
 	if !strings.HasPrefix(value, prefix) {
@@ -446,179 +217,6 @@ func runSupportPath(run ports.PublicationRun, value string) (ports.SafeRelativeP
 		return ports.SafeRelativePath{}, err
 	}
 	return path, nil
-}
-
-// ReadCommittedAttempt reconstructs one exact-replay source attempt from P2.
-// The only replay authority is the unique persisted initial prompt for that
-// attempt; repair prompts are deliberately not candidates.
-func (service *Service) ReadCommittedAttempt(ctx context.Context, run ports.PublicationRun, attemptID domain.AttemptID) (CommittedAttempt, error) {
-	context := service.newReadContext()
-	node, err := context.readCommitted(ctx, run, readRuntimeTargetStage)
-	if err != nil {
-		return CommittedAttempt{}, err
-	}
-	review := node.review
-	if review.liveSource != nil {
-		return CommittedAttempt{}, ErrSourceReplayUnavailable
-	}
-	manifest, err := decodeManifestDTO(review.ManifestBytes())
-	if err != nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed manifest decode failed", err)
-	}
-	index, err := context.supportIndex(ctx, node, node.review)
-	if err != nil {
-		return CommittedAttempt{}, err
-	}
-	var selected *manifestAttemptDTO
-	for index := range manifest.Attempts {
-		candidate := &manifest.Attempts[index]
-		if candidate.AttemptID == attemptID.String() {
-			if selected != nil {
-				return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed attempt is ambiguous", nil)
-			}
-			selected = candidate
-		}
-	}
-	if selected == nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed attempt is absent", nil)
-	}
-	role := domain.Role(selected.Role)
-	if !role.Valid() {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed attempt role is invalid", nil)
-	}
-	target, err := context.runtimeTarget(ctx, node)
-	if err != nil {
-		return CommittedAttempt{}, err
-	}
-	final, err := decodeFinalDTO(review.FinalBytes())
-	if err != nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed final decode failed", err)
-	}
-	targetManifestPath, err := runSupportPath(run, final.Target.ManifestPath)
-	if err != nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target manifest path is invalid", err)
-	}
-	targetManifest, err := context.indexedArtifact(ctx, node, targetManifestPath)
-	if err != nil {
-		return CommittedAttempt{}, err
-	}
-	var inventory runtimeTargetManifestDTO
-	if err := decodeStrictDTO(targetManifest.Bytes(), &inventory); err != nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime target manifest decode failed", err)
-	}
-	var promptSelection *selectedReplayPromptDTO
-	for index := range inventory.SelectedReplayPrompts {
-		candidate := &inventory.SelectedReplayPrompts[index]
-		if candidate.AttemptID != attemptID.String() {
-			continue
-		}
-		if promptSelection != nil {
-			return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "selected replay prompt is ambiguous", nil)
-		}
-		promptSelection = candidate
-	}
-	if promptSelection == nil || promptSelection.Sequence != 1 ||
-		domain.InvocationPurpose(promptSelection.Purpose) != domain.InvocationInitial ||
-		!validSHA256(promptSelection.Artifact.SHA256) {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "selected replay prompt is absent or invalid", nil)
-	}
-	promptRef := promptSelection.Artifact
-	promptInventoryMatches := 0
-	for _, candidate := range inventory.Prompts {
-		if candidate.Path == promptRef.Path && candidate.SHA256 == promptRef.SHA256 {
-			promptInventoryMatches++
-		}
-	}
-	if promptInventoryMatches != 1 {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "selected replay prompt is not uniquely inventoried", nil)
-	}
-	expectedSuffix := "/" + artifactwire.PromptBase(promptSelection.Sequence, promptSelection.Purpose) + ".manifest.json"
-	expectedPrefix := run.SessionID().String() + "/" + run.RunID().String() + "/prompts/" + attemptID.String()
-	if !strings.HasPrefix(promptRef.Path, expectedPrefix) || !strings.HasSuffix(promptRef.Path, expectedSuffix) {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "selected replay prompt path does not match its binding", nil)
-	}
-	promptPath, err := ports.NewSafeRelativePath(promptRef.Path)
-	if err != nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "selected replay prompt path is invalid", err)
-	}
-	if index[promptPath.String()] != promptRef.SHA256 {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "selected replay prompt digest is not support-indexed", nil)
-	}
-	promptArtifact, err := context.indexedArtifact(ctx, node, promptPath)
-	if err != nil {
-		return CommittedAttempt{}, err
-	}
-	var wire runtimePromptManifestDTO
-	if err := decodeStrictDTO(promptArtifact.Bytes(), &wire); err != nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime prompt manifest decode failed", err)
-	}
-	promptRole := domain.Role(wire.Role)
-	if !promptRole.Valid() || wire.SchemaVersion != artifactwire.RuntimePromptManifestV1 || promptRole != role ||
-		wire.Target.Path == "" || strings.TrimPrefix(wire.Target.SHA256, "sha256:") != target.Identity().SHA256() ||
-		!validSHA256(wire.Stdin.SHA256) || wire.CompleteStdinSHA256 == "" {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime prompt manifest binding is invalid", nil)
-	}
-	stdinPath, err := ports.NewSafeRelativePath(wire.Stdin.Path)
-	if err != nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime stdin path is invalid", err)
-	}
-	if index[stdinPath.String()] != wire.Stdin.SHA256 {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime stdin digest is not support-indexed", nil)
-	}
-	stdin, err := context.indexedArtifact(ctx, node, stdinPath)
-	if err != nil {
-		return CommittedAttempt{}, err
-	}
-	if prompt.CompleteStdinSHA256(stdin.Bytes()) != wire.CompleteStdinSHA256 {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "runtime complete stdin identity is invalid", nil)
-	}
-	if err := context.finish(ctx); err != nil {
-		return CommittedAttempt{}, err
-	}
-	return CommittedAttempt{
-		lineage:   review.Lineage(),
-		sessionID: review.SessionID(), runID: review.RunID(), reviewID: review.ReviewID(), attemptID: attemptID,
-		role: role, provider: selected.ProviderInstance, target: target,
-		prompt: RuntimePrompt{stdin: stdin.Bytes(), stdinSHA256: wire.Stdin.SHA256,
-			completeStdinSHA256: wire.CompleteStdinSHA256, manifestPath: promptPath,
-			manifestSHA256: promptRef.SHA256, templateID: wire.TemplateID, templateVersion: wire.TemplateVersion,
-			templateSHA256: wire.TemplateSHA256, sourceInvocationID: wire.SourceInvocationID,
-			executionInvocationID: wire.ExecutionInvocationID, scope: wire.Scope, role: promptRole,
-			adapterProfile: wire.AdapterProfile, adapterParameters: wire.AdapterParameters},
-	}, nil
-}
-
-// ResolveCommittedAttempt selects exactly one manifest attempt by role and
-// provider. It deliberately treats zero and multiple matches as artifact
-// failures instead of relying on attempt order.
-func (service *Service) ResolveCommittedAttempt(ctx context.Context, run ports.PublicationRun, role domain.Role, provider string) (CommittedAttempt, error) {
-	if !role.Valid() || strings.TrimSpace(provider) == "" {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "attempt selector is invalid", nil)
-	}
-	review, err := service.ReadCommitted(ctx, run)
-	if err != nil {
-		return CommittedAttempt{}, err
-	}
-	manifest, err := decodeManifestDTO(review.ManifestBytes())
-	if err != nil {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed manifest decode failed", err)
-	}
-	var selected domain.AttemptID
-	matches := 0
-	for _, candidate := range manifest.Attempts {
-		if candidate.Role != string(role) || candidate.ProviderInstance != provider {
-			continue
-		}
-		attemptID, parseErr := domain.ParseAttemptID(candidate.AttemptID)
-		if parseErr != nil {
-			return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "selected attempt ID is invalid", parseErr)
-		}
-		selected, matches = attemptID, matches+1
-	}
-	if matches != 1 {
-		return CommittedAttempt{}, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "attempt selector does not resolve exactly one committed attempt", nil)
-	}
-	return service.ReadCommittedAttempt(ctx, run, selected)
 }
 
 // ReadRunStatus returns classifier-derived status for every valid observation.
@@ -665,23 +263,12 @@ func (service *Service) statusWithin(ctx context.Context, context *readContext, 
 	run := node.run
 	decision := node.binding.decision
 	status := statusFromDecision(run, decision)
-	status.failedRunRecovery = recovery.UnavailableStatus("publication_in_progress")
+	status.failedRunRecovery = domain.UnavailableFailedRunRecovery("publication_in_progress")
 	if decision.Status() == domain.PublicationNotPublished {
-		var err error
-		status.failedRunRecovery, status.runState, err = service.readRecoveryStatus(ctx, run)
-		if err != nil {
-			return RunStatus{}, dependencyFailure(
-				ctx,
-				readStatusStage,
-				domain.FailureArtifact,
-				"failed-run recovery source is invalid",
-				err,
-			)
-		}
-		status.hasRunState = status.runState != ""
+		status.failedRunRecovery = domain.UnavailableFailedRunRecovery("source_not_retained")
 	}
 	if decision.Status() == domain.PublicationCommitted {
-		status.failedRunRecovery = recovery.UnavailableStatus("published_review")
+		status.failedRunRecovery = domain.UnavailableFailedRunRecovery("published_review")
 	}
 	if decision.Status() == domain.PublicationCorrupt {
 		return corruptStatus(run), typedFailure(
@@ -697,13 +284,6 @@ func (service *Service) statusWithin(ctx context.Context, context *readContext, 
 
 	if err := context.verifySnapshot(ctx, node); err != nil {
 		return RunStatus{}, err
-	}
-	retired, err := context.committedRetired(ctx, node)
-	if err != nil {
-		return RunStatus{}, err
-	}
-	if retired {
-		return RunStatus{}, typedFailure(readStatusStage, domain.FailureArtifact, retiredProviderArtifactReason, nil)
 	}
 	review := node.review
 	status.runState = review.RunState()
@@ -871,11 +451,7 @@ func (service *Service) observe(
 	}
 	result := observedRun{decision: decision, storeEpoch: observation.StoreEpoch()}
 	if decision.Authority() == domain.PublicationAuthorityP2 {
-		material, present := observation.RecoveryMaterial()
-		if !present {
-			return observedRun{}, typedFailure(stage, domain.FailureArtifact, "P2 observation omitted immutable identities", nil)
-		}
-		snapshot, present := material.CommittedSnapshot()
+		snapshot, present := observation.CommittedSnapshot()
 		if !present || !snapshot.Valid() || snapshot.Epoch().Value() != observation.StoreEpoch() {
 			return observedRun{}, typedFailure(stage, domain.FailureArtifact, "P2 observation immutable identities are invalid", nil)
 		}
@@ -908,43 +484,14 @@ func (service *Service) buildSnapshotReview(
 	if err := json.Unmarshal(manifestBytes, &manifestEnvelope); err != nil {
 		return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "run manifest envelope decode failed", err)
 	}
-	finalSchema, manifestSchema := finalReviewSchemaAsset, runManifestSchemaAsset
-	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV2 {
-		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV2Schema)
-		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV2Schema)
-	}
-	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV3 {
-		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV3Schema)
-		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV3Schema)
-	}
-	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV4 {
-		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV4Schema)
-		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV4Schema)
-	}
-	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV6 {
-		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV6Schema)
-		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV6Schema)
-		if manifestEnvelope.SchemaVersion == artifactwire.RunManifestV7 {
-			manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV7Schema)
-		}
-	}
-	if schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
-		finalSchema = requiredSchemaAsset(artifactwire.CompositeReviewArtifactV3Schema)
-		manifestSchema = requiredSchemaAsset(artifactwire.CompositeRunManifestV3Schema)
-		if manifestEnvelope.SchemaVersion == artifactwire.CompositeRunManifestV4 {
-			manifestSchema = requiredSchemaAsset(artifactwire.CompositeRunManifestV4Schema)
-		}
-	}
-	if schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV5 {
-		finalSchema = requiredSchemaAsset(artifactwire.ReviewArtifactV5Schema)
-		manifestSchema = requiredSchemaAsset(artifactwire.RunManifestV5Schema)
-	}
-	if schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV1 || schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV2 {
+	var finalSchema, manifestSchema ports.AssetID
+	switch {
+	case schemaEnvelope.SchemaVersion == artifactwire.ReviewArtifactV6 && manifestEnvelope.SchemaVersion == artifactwire.RunManifestV7:
+		finalSchema, manifestSchema = finalReviewSchemaAsset, runManifestSchemaAsset
+	case schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV3 && manifestEnvelope.SchemaVersion == artifactwire.CompositeRunManifestV4:
 		finalSchema, manifestSchema = compositeFinalSchemaAsset, compositeManifestSchemaAsset
-		if schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV2 {
-			finalSchema = requiredSchemaAsset(artifactwire.CompositeReviewArtifactV2Schema)
-			manifestSchema = requiredSchemaAsset(artifactwire.CompositeRunManifestV2Schema)
-		}
+	default:
+		return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "unsupported publication schema version", nil)
 	}
 	if err := service.validator.Validate(ctx, finalSchema, cloneBytes(finalBytes)); err != nil {
 		return CommittedReview{}, dependencyFailure(
@@ -964,25 +511,6 @@ func (service *Service) buildSnapshotReview(
 			err,
 		)
 	}
-	if schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV1 || schemaEnvelope.SchemaVersion == artifactwire.CompositeReviewArtifactV2 {
-		var finalRecord compositeFinalDTO
-		if err := decodeStrictDTO(finalBytes, &finalRecord); err != nil {
-			return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "composite final strict JSON decoding failed", err)
-		}
-		var manifestRecord compositeManifestDTO
-		if err := decodeStrictDTO(manifestBytes, &manifestRecord); err != nil {
-			return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "composite manifest strict JSON decoding failed", err)
-		}
-		review, err := buildCompositeCommittedReview(run, node.binding.decision, snapshot, finalRecord, manifestRecord)
-		if err != nil {
-			return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "committed composite semantic validation failed", err)
-		}
-		review, err = context.bindCompositeSupport(ctx, node, review)
-		if err != nil {
-			return CommittedReview{}, err
-		}
-		return review, nil
-	}
 	finalRecord, err := decodeFinalDTO(finalBytes)
 	if err != nil {
 		return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "final review strict JSON decoding failed", err)
@@ -990,9 +518,6 @@ func (service *Service) buildSnapshotReview(
 	manifestRecord, err := decodeManifestDTO(manifestBytes)
 	if err != nil {
 		return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "run manifest strict JSON decoding failed", err)
-	}
-	if finalRecordRetired(finalRecord, manifestRecord) {
-		return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, retiredProviderArtifactReason, nil)
 	}
 	review, err := buildCommittedReview(run, node.binding.decision, snapshot, finalRecord, manifestRecord)
 	if err != nil {
@@ -1036,7 +561,7 @@ func buildCommittedReview(
 
 	liveComposite := final.SchemaVersion == artifactwire.CompositeReviewArtifactV3
 	live := artifactwire.LiveReviewFormat(final.SchemaVersion) || liveComposite
-	if live && !liveComposite && !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion) || !live && (final.SchemaVersion != sourceLineageVersion(artifactwire.ReviewArtifactV1, final.ImmutableLineage.SourceRecoveryManifestSHA256) || manifest.SchemaVersion != sourceLineageVersion(artifactwire.RunManifestV1, manifest.ImmutableLineage.SourceRecoveryManifestSHA256)) {
+	if !live || (liveComposite && !artifactwire.LiveCompositePair(final.SchemaVersion, manifest.SchemaVersion)) || (!liveComposite && !artifactwire.LiveOrdinaryPair(final.SchemaVersion, manifest.SchemaVersion)) {
 		return CommittedReview{}, fmt.Errorf("schema version does not match committed contract")
 	}
 	contextRefs, err := manifestContextRefs(manifest)
@@ -1130,10 +655,8 @@ func buildCommittedReview(
 	if err != nil {
 		return CommittedReview{}, fmt.Errorf("manifest issuance candidate binding is invalid")
 	}
-	binding, err := ports.NewIssuedFinalBinding(issued, finalIdentity)
-	if err != nil ||
-		binding.ValidatedCandidateSHA256() != *manifest.RecoveryJournal.ValidatedCandidateSHA256 ||
-		binding.Final() != finalIdentity {
+	if !issued.Valid() || !finalIdentity.Valid() || issued.ReviewID() != finalIdentity.ReviewID() ||
+		issued.ValidatedCandidateSHA256() != *manifest.RecoveryJournal.ValidatedCandidateSHA256 {
 		return CommittedReview{}, fmt.Errorf("manifest issuance-to-final binding is invalid")
 	}
 	if manifest.CompositeIdentity.Manifest == nil || manifest.CompositeIdentity.LineageEdge == nil || manifest.CompositeIdentity.Epoch == nil ||
@@ -2363,7 +1886,7 @@ func corruptStatus(run ports.PublicationRun) RunStatus {
 	return RunStatus{
 		sessionID: run.SessionID(), runID: run.RunID(), publication: domain.PublicationCorrupt,
 		authority: domain.PublicationAuthorityNone, action: domain.RecoveryActionEmitImmutableCorruptionDiagnostic,
-		failedRunRecovery: recovery.UnavailableStatus("source_invalid"),
+		failedRunRecovery: domain.UnavailableFailedRunRecovery("source_invalid"),
 	}
 }
 

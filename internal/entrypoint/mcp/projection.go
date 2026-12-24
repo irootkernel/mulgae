@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -24,7 +23,7 @@ type RunStatusProjection struct {
 	CompositeAttempts    []query.CompositeAttempt
 	SelectedRoles        []domain.Role
 	RoleFailures         []domain.RoleFailure
-	FailedRunRecovery    recovery.Status
+	FailedRunRecovery    domain.FailedRunRecovery
 	SessionID            string
 	RunID                string
 	RunState             domain.RunState
@@ -201,7 +200,7 @@ func ProjectDiagnosticRunStatus(status ports.RuntimeDiagnosticRunStatus, expecte
 		terminalPhase = string(phase)
 	}
 	data := map[string]any{
-		"failed_run_recovery": recovery.UnavailableStatus("source_not_retained"),
+		"failed_run_recovery": domain.UnavailableFailedRunRecovery("source_not_retained"),
 		"kind":                "diagnostic_status_read", "session_id": status.SessionID().String(), "run_id": status.RunID().String(),
 		"run_state": string(status.State()), "publication_status": nil, "recovery_action": "none",
 		"final_artifact_uri": nil, "report_resource_uri": nil, "content_verdict": nil, "coverage_status": nil, "ci_decision": nil,

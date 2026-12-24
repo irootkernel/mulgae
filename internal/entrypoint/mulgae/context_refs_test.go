@@ -296,7 +296,7 @@ func TestAmbientContextFormattingSafety(t *testing.T) {
 func TestRunsFilterRedactionAlteredIsUsage(t *testing.T) {
 	fixture := runsFixture(t)
 	root := testAnchoredRoot(t)
-	materializeRunsCase(t, root, "ordinary-v2")
+	materializeRunsLive(t, root)
 	for _, filter := range []string{"aq:test:token:" + runsCanary, "aq:a:b:AKIA" + strings.ToUpper(runsCanary[:8]) + "01234567", "aq:Bad:" + runsCanary} {
 		for _, format := range []string{"human", "json"} {
 			result := fixture.application.Run(context.Background(), []string{"runs", "list", "--output", format, "--context-ref", filter}, root)

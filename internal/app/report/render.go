@@ -145,6 +145,7 @@ func reportFinalFromCommitted(review query.CommittedReview) (reportFinalDTO, err
 	final := reportFinalDTO{CreatedAt: metadata.CreatedAt, SchemaVersion: metadata.SchemaVersion, SessionID: review.SessionID().String(), RunID: review.RunID().String(), ReviewID: review.ReviewID().String(), RunType: string(review.RunType()), Target: reportTargetDTO{ContentSHA256: review.TargetSHA256(), ManifestPath: "target/target-manifest.json"}, ImmutableLineage: reportLineageDTO{LineageEdgePath: review.LineageEdgePath().String(), LineageEdgeSHA256: review.LineageEdgeSHA256()}, ContentVerdict: string(review.ContentVerdict()), CoverageStatus: string(review.CoverageStatus()), StructuredExtractionStatus: string(review.StructuredExtractionStatus()), PublicationStatus: string(review.PublicationStatus()), CIDecision: string(review.CIDecision()), CIReasonCodes: metadata.CIReasonCodes, SeverityThreshold: reportSeverityDTO{RequestChangesAtOrAbove: string(review.RequestChangesThreshold()), PolicySource: "root_review"}, RoleOutcomes: []reportRoleDTO{}, Findings: []reportFindingDTO{}, Limitations: []string{}, Provenance: reportProvenanceDTO{ManifestPath: "manifest.json"}}
 	if review.SourceIdentitySHA256() != "" {
 		// Query has already verified the live final and its indexed source support.
+		final.Mulgae = metadata.Mulgae
 		final.Target = metadata.Target
 		final.Validation = metadata.Validation
 		final.SeverityThreshold = metadata.SeverityThreshold
@@ -206,7 +207,7 @@ func decodeReportStrictObject(raw []byte, destination any) error {
 }
 
 func (final reportFinalDTO) consistentWith(review query.CommittedReview) error {
-	if final.SchemaVersion != artifactwire.ReviewArtifactV1 && final.SchemaVersion != artifactwire.ReviewArtifactV2 && !((artifactwire.LiveReviewFormat(final.SchemaVersion) || final.SchemaVersion == artifactwire.CompositeReviewArtifactV3) && review.SourceIdentitySHA256() != "") && (final.SchemaVersion != artifactwire.CompositeReviewArtifactV1 && final.SchemaVersion != artifactwire.CompositeReviewArtifactV2) ||
+	if !((artifactwire.LiveReviewFormat(final.SchemaVersion) || final.SchemaVersion == artifactwire.CompositeReviewArtifactV3) && review.SourceIdentitySHA256() != "") ||
 		final.SessionID != review.SessionID().String() ||
 		final.RunID != review.RunID().String() ||
 		final.ReviewID != review.ReviewID().String() ||

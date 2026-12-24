@@ -278,7 +278,7 @@ func parsePublicationFinalFacts(document []byte) (publicationFinalFacts, error) 
 		return publicationFinalFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || schema != artifactwire.ReviewArtifactV1 && schema != artifactwire.ReviewArtifactV2 && !artifactwire.LiveReviewFormat(schema) && (schema != artifactwire.CompositeReviewArtifactV1 && schema != artifactwire.CompositeReviewArtifactV2 && schema != artifactwire.CompositeReviewArtifactV3) {
+	if err != nil || !artifactwire.LiveReviewFormat(schema) && schema != artifactwire.CompositeReviewArtifactV3 {
 		return publicationFinalFacts{}, errors.New("invalid final review schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")
@@ -311,7 +311,7 @@ func parsePublicationManifestFacts(document []byte) (publicationManifestFacts, e
 		return publicationManifestFacts{}, err
 	}
 	schema, err := requiredPublicationJSON[string](object, "schema_version")
-	if err != nil || schema != artifactwire.RunManifestV1 && schema != artifactwire.RunManifestV2 && !artifactwire.LiveManifestFormat(schema) && (schema != artifactwire.CompositeRunManifestV1 && schema != artifactwire.CompositeRunManifestV2 && !artifactwire.CompositeManifestFormat(schema)) {
+	if err != nil || !artifactwire.LiveManifestFormat(schema) && !artifactwire.CompositeManifestFormat(schema) {
 		return publicationManifestFacts{}, errors.New("invalid manifest schema version")
 	}
 	sessionID, err := requiredPublicationJSON[string](object, "session_id")
@@ -399,16 +399,10 @@ func parsePublicationLineage(document []byte) (publicationLineageWire, error) {
 	if err := strictDecodePublicationJSON(document, &wire); err != nil {
 		return publicationLineageWire{}, err
 	}
-	if (wire.SchemaVersion != artifactwire.LineageEdgeV1 && wire.SchemaVersion != artifactwire.LineageEdgeV2) || wire.EdgeID == "" ||
-		wire.Child.SessionID == "" || wire.Child.RunID == "" || wire.Child.ReviewID == "" {
+	if wire.SchemaVersion != artifactwire.LineageEdgeV1 || wire.EdgeID == "" ||
+		wire.Child.SessionID == "" || wire.Child.RunID == "" || wire.Child.ReviewID == "" ||
+		wire.SourceRecoveryManifestSHA256 != nil || wire.SourceKind != "" {
 		return publicationLineageWire{}, errors.New("invalid lineage edge")
-	}
-	if wire.SchemaVersion == artifactwire.LineageEdgeV2 {
-		if wire.SourceRunID == nil || wire.SourceReviewID != nil || wire.SourceRecoveryManifestSHA256 == nil || !validPublicationSHA256(*wire.SourceRecoveryManifestSHA256) || wire.SourceKind != "failed_run_recovery" || wire.SourceAttemptID == nil {
-			return publicationLineageWire{}, errors.New("invalid recovery lineage edge")
-		}
-	} else if wire.SourceRecoveryManifestSHA256 != nil || wire.SourceKind != "" {
-		return publicationLineageWire{}, errors.New("v1 lineage edge contains recovery fields")
 	}
 	if _, err := domain.ParseSessionID(wire.Child.SessionID); err != nil {
 		return publicationLineageWire{}, err

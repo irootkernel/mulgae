@@ -24,7 +24,6 @@ import (
 	appinit "github.com/irootkernel/mulgae/internal/app/init"
 	"github.com/irootkernel/mulgae/internal/app/providers"
 	appquery "github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	approles "github.com/irootkernel/mulgae/internal/app/roles"
@@ -1451,7 +1450,7 @@ func statusResultData(request StatusRequest, status RunStatusView) ([]byte, erro
 			return nil, errors.New("non-P2 status exposed role report URIs")
 		}
 		return json.Marshal(struct {
-			FailedRunRecovery recovery.Status          `json:"failed_run_recovery"`
+			FailedRunRecovery domain.FailedRunRecovery `json:"failed_run_recovery"`
 			Kind              string                   `json:"kind"`
 			RunID             string                   `json:"run_id"`
 			RunState          *string                  `json:"run_state"`
@@ -1476,7 +1475,7 @@ func statusResultData(request StatusRequest, status RunStatusView) ([]byte, erro
 	return json.Marshal(struct {
 		CompositeAttempts []artifactwire.CompositeAttempt `json:"composite_attempts,omitempty"`
 		SelectedRoles     []domain.Role                   `json:"selected_roles,omitempty"`
-		FailedRunRecovery recovery.Status                 `json:"failed_run_recovery"`
+		FailedRunRecovery domain.FailedRunRecovery        `json:"failed_run_recovery"`
 		Kind              string                          `json:"kind"`
 		RunID             string                          `json:"run_id"`
 		RunState          *string                         `json:"run_state"`
@@ -1546,7 +1545,7 @@ func diagnosticStatusResultData(request StatusRequest, status ports.RuntimeDiagn
 	recoveryAction := "none"
 	diagnosticSummary, hasDiagnosticSummary := status.DiagnosticSummary()
 	return json.Marshal(struct {
-		FailedRunRecovery    recovery.Status          `json:"failed_run_recovery"`
+		FailedRunRecovery    domain.FailedRunRecovery `json:"failed_run_recovery"`
 		Kind                 string                   `json:"kind"`
 		SessionID            string                   `json:"session_id"`
 		RunID                string                   `json:"run_id"`
@@ -1569,7 +1568,7 @@ func diagnosticStatusResultData(request StatusRequest, status ports.RuntimeDiagn
 		PublicationAuthority bool                     `json:"publication_authority"`
 		DiagnosticSummary    *diagnosticSummaryResult `json:"diagnostic_summary,omitempty"`
 	}{
-		FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"), Kind: "diagnostic_status_read", SessionID: status.SessionID().String(), RunID: status.RunID().String(),
+		FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"), Kind: "diagnostic_status_read", SessionID: status.SessionID().String(), RunID: status.RunID().String(),
 		RecoveryAction: &recoveryAction,
 		RunState:       string(status.State()), StartedAt: status.StartedAt().Format(time.RFC3339Nano), UpdatedAt: status.UpdatedAt().Format(time.RFC3339Nano),
 		CompletedAt: completedAtValue, SelectedRoles: roleStrings(status.SelectedRoles()), RolePathTotal: total,

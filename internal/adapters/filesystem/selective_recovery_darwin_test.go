@@ -159,7 +159,7 @@ func bindOrdinaryRecoveryFixture(t *testing.T, fixture *publicationStoreTestFixt
 	final["recovery_support"], manifest["recovery_support"] = ref, ref
 	indexVersion := artifactwire.SupportIndexV5
 	if mutation == "legacy" {
-		final["schema_version"], manifest["schema_version"], indexVersion = artifactwire.ReviewArtifactV5, artifactwire.RunManifestV5, artifactwire.SupportIndexV4
+		final["schema_version"], manifest["schema_version"], indexVersion = artifactwire.ReviewArtifactV6, artifactwire.RunManifestV7, artifactwire.SupportIndexV5
 		delete(final, "recovery_support")
 		delete(manifest, "recovery_support")
 		delete(final["provenance"].(map[string]any), "recovery_source_comparison")
@@ -526,7 +526,7 @@ func TestIntegrationSelectiveRecoveryPreP2Restart(t *testing.T) {
 			}[mutation]
 			version := artifactwire.ReviewArtifactV6
 			if mutation == "legacy" {
-				version = artifactwire.ReviewArtifactV5
+				version = artifactwire.ReviewArtifactV6
 			}
 			if err := store.validateLiveRecovery(t.Context(), fixture.run, version, fixture.composite.Manifest().Bytes(), fixture.final.Bytes()); err == nil || !strings.Contains(err.Error(), expected) {
 				t.Fatalf("fixture reached wrong validation failure, want %q: %v", expected, err)

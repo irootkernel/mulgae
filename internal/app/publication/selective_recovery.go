@@ -10,10 +10,10 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-// WithSelectiveRecovery sets the current ordinary publication format. Legacy
-// fixture builders can still construct exact earlier artifacts.
+// WithSelectiveRecovery attaches selective recovery support to the ordinary
+// publication candidate.
 func WithSelectiveRecovery(candidate PreparedLiveCandidate, doc *artifactwire.SelectiveRecovery) (PreparedLiveCandidate, error) {
-	if (doc == nil) != candidate.candidate.noChange || candidate.candidate.target.live == nil || candidate.candidate.recoveryFormat {
+	if (doc == nil) != candidate.candidate.noChange || candidate.candidate.target.live == nil || candidate.candidate.recoveryFormat || candidate.candidate.contextRefFormat {
 		return PreparedLiveCandidate{}, fmt.Errorf("invalid selective recovery attachment")
 	}
 	candidate.candidate.recoveryFormat = true
@@ -55,9 +55,6 @@ func WithContextRefs(candidate PreparedLiveCandidate, refs domain.ConstrainedCon
 }
 
 func (candidate PreparedCandidate) recoveryBinding() json.RawMessage {
-	if !candidate.recoveryFormat {
-		return nil
-	}
 	if len(candidate.recoverySupport) == 0 {
 		return json.RawMessage("null")
 	}
@@ -65,6 +62,13 @@ func (candidate PreparedCandidate) recoveryBinding() json.RawMessage {
 		Path: artifactwire.SelectiveRecoveryPath, SHA256: coreapp.RecoveryDigest(candidate.recoverySupport),
 	})
 	return value
+}
+
+func (candidate PreparedCandidate) recoveryComparison() json.RawMessage {
+	if len(candidate.recoverySummary) == 0 {
+		return json.RawMessage("null")
+	}
+	return candidate.recoverySummary
 }
 
 func (candidate PreparedCandidate) recoveryArtifact() (ports.ImmutablePublicationArtifact, error) {

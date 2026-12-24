@@ -14,7 +14,7 @@ func TestLiveCompositeMixedOriginExport(t *testing.T) {
 	raster := []byte{137, 80, 78, 71, 13, 10, 26, 10, 0}
 	source := liveExportProjection(t, raster, "image/png", "figure.png")
 	source.Review.SchemaVersion = artifactwire.CompositeReviewArtifactV3
-	source.Run.SchemaVersion = artifactwire.CompositeRunManifestV3
+	source.Run.SchemaVersion = artifactwire.CompositeRunManifestV4
 	source.SchemaVersions = []string{source.Review.SchemaVersion, source.Run.SchemaVersion}
 	source.CurrentIdentity = CurrentIdentity{SourceIdentitySHA256: source.LiveSource.Identity.SHA256()}
 	origin := FindingOrigin{

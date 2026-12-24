@@ -183,7 +183,7 @@ func validateConfigProjection(config LocalConfigProjection) error {
 
 func validConfigFailureReason(reason string) bool {
 	switch reason {
-	case "config_yaml_invalid", "config_size_invalid", "config_provider_timeout_invalid", "config_provider_identity_invalid", "config_provider_retired", "config_role_mapping_invalid":
+	case "config_yaml_invalid", "config_size_invalid", "config_provider_timeout_invalid", "config_provider_identity_invalid", "config_role_mapping_invalid":
 		return true
 	default:
 		return false

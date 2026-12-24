@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -58,11 +59,22 @@ func applyFixtureConfig() {
 func main() {
 	applyFixtureConfig()
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		version := "1.0.89"
-		if qualificationMode == "version" {
-			version = "1.0.88"
+		switch qualificationMode {
+		case "version":
+			fmt.Println("grok 1.0.88 (abcdef123456)")
+			return
+		case "login":
+			fmt.Fprintln(os.Stderr, "auth.login_required")
+			os.Exit(1)
+		case "unavailable":
+			fmt.Fprintln(os.Stderr, "service unavailable")
+			os.Exit(1)
+		case "wait-for-adapter-timer":
+			for {
+				time.Sleep(time.Second)
+			}
 		}
-		fmt.Printf("grok %s (abcdef123456)\n", version)
+		fmt.Println("grok 1.0.89 (abcdef123456)")
 		return
 	}
 	// The review command can exceed the PTY's canonical input limit when it

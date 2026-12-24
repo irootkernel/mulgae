@@ -19,7 +19,6 @@ import (
 	"unicode/utf8"
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
-	"github.com/irootkernel/mulgae/internal/app/capture"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/app/validation"
@@ -29,8 +28,8 @@ import (
 )
 
 const (
-	finalReviewSchemaAsset = artifactwire.ReviewArtifactV1Schema
-	runManifestSchemaAsset = artifactwire.RunManifestV1Schema
+	finalReviewSchemaAsset = artifactwire.ReviewArtifactV6Schema
+	runManifestSchemaAsset = artifactwire.RunManifestV7Schema
 
 	targetManifestPath   = "target/target-manifest.json"
 	aggregationPath      = "aggregation.json"
@@ -2122,8 +2121,6 @@ func validatePublicationBundleSemantics(bundle PublicationBundle) error {
 	}
 	if err := json.Unmarshal(bundle.final.Bytes(), &envelope); err == nil {
 		switch envelope.SchemaVersion {
-		case artifactwire.CompositeReviewArtifactV1, artifactwire.CompositeReviewArtifactV2:
-			return validateCompositeBundleSemantics(bundle)
 		case artifactwire.CompositeReviewArtifactV3:
 			return validateLiveCompositeBundle(bundle)
 		}
@@ -2300,17 +2297,14 @@ func validateBundleSupportIndexForFormat(
 	if err := unmarshalCanonicalPublicationRecord(indexArtifact.Bytes(), &index, "support index"); err != nil {
 		return err
 	}
-	validVersion := index.SchemaVersion == artifactwire.SupportIndexV1 || index.SchemaVersion == artifactwire.SupportIndexV2
-	if live != nil {
-		validVersion = manifestVersionMatches(*live, manifestVersion) && index.SchemaVersion == artifactwire.LiveSupportIndexVersion(manifestVersion)
-	}
+	validVersion := live != nil && manifestVersionMatches(*live, manifestVersion) && index.SchemaVersion == artifactwire.LiveSupportIndexVersion(manifestVersion)
 	if !validVersion || len(index.Artifacts) != len(expected) {
 		return fmt.Errorf("support index contents are invalid")
 	}
 	for _, item := range index.Artifacts {
 		path, pathErr := ports.NewSafeRelativePath(item.Path)
 		kind, classifyErr := ports.ClassifyRunSupportArtifactPath(session, run, path)
-		if pathErr != nil || classifyErr != nil || (kind == ports.RunSupportArtifactCaptureManifest && index.SchemaVersion != artifactwire.SupportIndexV2) {
+		if pathErr != nil || classifyErr != nil || kind == ports.RunSupportArtifactCaptureManifest {
 			return fmt.Errorf("support index artifact path or version is invalid")
 		}
 		if kind == ports.RunSupportArtifactSelectiveRecovery && index.SchemaVersion != artifactwire.SupportIndexV5 {
@@ -2327,15 +2321,6 @@ func validateBundleSupportIndexForFormat(
 	}
 	if len(expected) != 0 {
 		return fmt.Errorf("support index omits generated artifacts")
-	}
-	if index.SchemaVersion == artifactwire.SupportIndexV2 {
-		byPath := make(map[string]ports.ImmutablePublicationArtifact, len(artifacts))
-		for _, artifact := range artifacts {
-			byPath[artifact.Path().String()] = artifact
-		}
-		if _, err := capture.VerifySupport(session, run, targetSHA256, baseOID, headOID, byPath); err != nil {
-			return err
-		}
 	}
 	if live != nil {
 		byPath := make(map[string]ports.ImmutablePublicationArtifact, len(artifacts))
@@ -2365,12 +2350,6 @@ func validatePublicationMaterialSemantics(
 ) (domain.OperationalExitCode, error) {
 	if final.Identity().Path().String() != artifactwire.FinalPath(run.SessionID().String(), run.RunID().String(), final.Identity().ReviewID().String()) {
 		return 0, fmt.Errorf("committed final path is not canonical for the observed run")
-	}
-	var envelope struct {
-		SchemaVersion string `json:"schema_version"`
-	}
-	if err := json.Unmarshal(final.Bytes(), &envelope); err == nil && (envelope.SchemaVersion == artifactwire.CompositeReviewArtifactV1 || envelope.SchemaVersion == artifactwire.CompositeReviewArtifactV2) {
-		return validateCompositeMaterial(run, final, manifest, lineage, epoch)
 	}
 	return validatePublicationCompositeSemantics(final, manifest, lineage, epoch)
 }
@@ -3324,19 +3303,6 @@ func validateManifestFailures(manifest runManifestWire, outcomes []roleOutcomeWi
 }
 
 func decodePublicationRecoveryJournal(raw []byte) (recoveryJournalWire, error) {
-	var envelope struct {
-		SchemaVersion string `json:"schema_version"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return recoveryJournalWire{}, err
-	}
-	if envelope.SchemaVersion == artifactwire.CompositeRunManifestV1 || envelope.SchemaVersion == artifactwire.CompositeRunManifestV2 {
-		var wire compositeManifestWire
-		if err := unmarshalCanonicalPublicationRecord(raw, &wire, "composite run manifest"); err != nil {
-			return recoveryJournalWire{}, err
-		}
-		return wire.RecoveryJournal, nil
-	}
 	var wire runManifestWire
 	if err := unmarshalCanonicalPublicationRecord(raw, &wire, "run manifest"); err != nil {
 		return recoveryJournalWire{}, err

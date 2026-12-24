@@ -233,7 +233,7 @@ func TestFinalArtifactV4SerializesVerifiedVisualEvidence(t *testing.T) {
 	if err := unmarshalExact(finalBytes, &final); err != nil {
 		t.Fatal(err)
 	}
-	if final.SchemaVersion != "mulgae-review-artifact.v5" {
+	if final.SchemaVersion != "mulgae-review-artifact.v6" {
 		t.Fatalf("schema version = %q", final.SchemaVersion)
 	}
 	visual := final.Findings[0].Evidence[0].Visual

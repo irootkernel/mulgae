@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -59,7 +58,7 @@ func statusBranchFixture(t *testing.T, branch int, missing error) (foundationFix
 		query.resolveErr = ports.ErrPublicationRunNotFound
 		diagnostics.err = missing
 	case 2:
-		query.status = RunStatusView{FailedRunRecovery: recovery.UnavailableStatus("source_not_retained"), SessionID: g006SessionID, RunID: testRunID, PublicationState: domain.PublicationNotPublished, RecoveryAction: domain.RecoveryActionResumeCollection}
+		query.status = RunStatusView{FailedRunRecovery: domain.UnavailableFailedRunRecovery("source_not_retained"), SessionID: g006SessionID, RunID: testRunID, PublicationState: domain.PublicationNotPublished, RecoveryAction: domain.RecoveryActionResumeCollection}
 		diagnostics.err = missing
 	}
 	fixture := newG006Fixture(t, query, newG006ReportFake())

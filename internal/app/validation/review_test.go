@@ -187,20 +187,12 @@ func TestReviewValidatorInjectsTrustedIdentityAndNormalizesFindings(t *testing.T
 	if plan != nil {
 		t.Fatalf("repair plan = %#v, want nil", plan)
 	}
-	if len(schema.calls) != 2 || schema.calls[0].id.String() != ProviderReviewWireSchemaID || schema.calls[1].id.String() != ProviderReviewSchemaID {
+	if len(schema.calls) != 1 || schema.calls[0].id.String() != ProviderReviewWireSchemaID {
 		t.Fatalf("schema calls = %#v", schema.calls)
 	}
-	candidate, err := decodeJSONObject(schema.calls[1].raw, "candidate")
-	if err != nil {
-		t.Fatal(err)
-	}
-	finding := candidate["findings"].([]any)[0].(map[string]any)
-	current := finding["evidence"].([]any)[0].(map[string]any)["current"].(map[string]any)
-	if current["target_sha256"] != "sha256:"+strings.Repeat("a", 64) || current["verification"] != "claimed" {
-		t.Fatalf("injected current = %#v", current)
-	}
-	if _, exists := finding["source"]; exists {
-		t.Fatalf("root review unexpectedly has source: %#v", finding)
+	claims := review.EvidenceClaims()
+	if len(claims) != 1 || claims[0].Claims()[0].TargetSHA256() != "sha256:"+strings.Repeat("a", 64) {
+		t.Fatalf("normalized evidence claims = %#v", claims)
 	}
 	findings := review.Findings()
 	if len(findings) != 1 || findings[0].ID() != "F001" || findings[0].Role() != domain.RoleSecurity || findings[0].ProviderInstance() != "fake/security" || findings[0].EvidenceState() != domain.EvidenceUnverified {

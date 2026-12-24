@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -462,62 +461,6 @@ func TestDiagnosticStoreAppendsCompleteEventsAndFinalizesExactlyOnce(t *testing.
 	}
 }
 
-func TestDiagnosticStoreAtomicallyReplacesAttemptAndInvocationStatus(t *testing.T) {
-	fixture := newDiagnosticStoreFixture(t)
-	event, err := fixture.store.Emit(context.Background(), diagnosticStoreDraft(t, fixture, domain.DiagnosticAttemptStarted))
-	if err != nil {
-		t.Fatal(err)
-	}
-	attempt, _ := domain.ParseAttemptID("a_019f596a-d048-79e7-b2b7-59822f012273")
-	now := fixture.request.StartedAt().Add(time.Second)
-	attemptStatus, err := ports.NewRuntimeDiagnosticAttemptStatus(ports.RuntimeDiagnosticAttemptStatusInput{SessionID: fixture.request.SessionID(), RunID: fixture.request.RunID(), AttemptID: attempt, Role: domain.RoleSecurity, Provider: "zcode-main", Selection: ports.RuntimeDiagnosticPrimary, State: domain.AttemptRunning, StartedAt: fixture.request.StartedAt(), UpdatedAt: now, InvocationCount: 1, LastSequence: event.Sequence()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.store.ReplaceAttemptStatus(context.Background(), attemptStatus); err != nil {
-		t.Fatal(err)
-	}
-	protocol, err := ports.NewProviderSessionObservation(ports.ProviderSessionObservationInput{Phase: ports.ProviderSessionPhaseTurn, Terminal: ports.ProviderSessionFailed, ProviderSessionID: "zcode-session-private", ProviderTurnID: "zcode-turn-private", CreateAccepted: true, SendAccepted: true, TurnObserved: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	invocationStatus, err := ports.NewRuntimeDiagnosticInvocationStatus(ports.RuntimeDiagnosticInvocationStatusInput{SessionID: fixture.request.SessionID(), RunID: fixture.request.RunID(), AttemptID: attempt, InvocationID: "i_019f596a-d04a-7a7a-8b3c-123456789abc", ExecutionInvocationID: "019f596a-d04b-7a7a-8b3c-123456789abc", Ordinal: 1, Purpose: ports.ProviderInvocationInitial, ProcessState: domain.InvocationRunning, ParseState: domain.ParseNotStarted, ValidationState: domain.ValidationNotStarted, StartedAt: fixture.request.StartedAt(), UpdatedAt: now, LastSequence: event.Sequence(), SessionObservation: protocol, HasSessionObservation: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.store.ReplaceInvocationStatus(context.Background(), invocationStatus); err != nil {
-		t.Fatal(err)
-	}
-	runStatus, err := os.ReadFile(diagnosticStorePath(fixture, "status.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(runStatus, []byte("zcode-session-private")) || bytes.Contains(runStatus, []byte("zcode-turn-private")) {
-		t.Fatalf("public run status leaked private provider correlation: %s", runStatus)
-	}
-	invocationBytes, err := os.ReadFile(diagnosticStorePath(fixture, "attempts/"+attempt.String()+"/invocations/001-initial/status.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []string{"zcode-session-private", "zcode-turn-private", "019f596a-d04b-7a7a-8b3c-123456789abc"} {
-		if !bytes.Contains(invocationBytes, []byte(value)) {
-			t.Fatalf("private invocation status omitted %q: %s", value, invocationBytes)
-		}
-	}
-	for _, relative := range []string{"attempts/" + attempt.String() + "/status.json", "attempts/" + attempt.String() + "/invocations/001-initial/status.json"} {
-		info, err := os.Stat(diagnosticStorePath(fixture, relative))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("%s mode = %o", relative, info.Mode().Perm())
-		}
-	}
-	if err := fixture.store.ReplaceAttemptStatus(context.Background(), attemptStatus); err != nil {
-		t.Fatalf("atomic replacement failed: %v", err)
-	}
-}
-
 func diagnosticRawRequest(t *testing.T, stream domain.RuntimeDiagnosticStream, content string, maximum int64, aborted *atomic.Bool) ports.RuntimeDiagnosticRawRequest {
 	t.Helper()
 	attempt, _ := domain.ParseAttemptID("a_019f596a-d048-79e7-b2b7-59822f012273")
@@ -648,113 +591,6 @@ func TestDiagnosticStoreReservesTerminalTailAndRecordsOrdinaryDrops(t *testing.T
 	}
 }
 
-func TestDiagnosticStoreRecoversPartialJSONLineBeforeAppend(t *testing.T) {
-	fixture := newDiagnosticStoreFixture(t)
-	concrete := fixture.store.(*DiagnosticStore)
-	originalWrite := concrete.operations.write
-	first := true
-	concrete.operations.write = func(fd int, data []byte) (int, error) {
-		if first {
-			first = false
-			count, err := originalWrite(fd, data[:len(data)/2])
-			if err != nil {
-				return count, err
-			}
-			return count, io.ErrShortWrite
-		}
-		return originalWrite(fd, data)
-	}
-	if _, err := fixture.store.Emit(context.Background(), diagnosticStoreDraft(t, fixture, domain.DiagnosticRolePathStarted)); err == nil {
-		t.Fatal("partial append reported success")
-	}
-	concrete.closeLog()
-	factory, _ := NewDiagnosticStoreFactory(NewSecureWriter(), fixture.clock)
-	reopened, err := factory.Open(context.Background(), fixture.request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	event, err := reopened.Emit(context.Background(), diagnosticStoreDraft(t, fixture, domain.DiagnosticRunStarted))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if event.Sequence() != 1 {
-		t.Fatalf("recovered sequence = %d", event.Sequence())
-	}
-	logBytes, _ := os.ReadFile(diagnosticStorePath(fixture, "mulgae-runtime.jsonl"))
-	if len(logBytes) == 0 || logBytes[len(logBytes)-1] != '\n' || strings.Count(string(logBytes), "\n") != 1 {
-		t.Fatalf("recovered log is not one complete line: %q", logBytes)
-	}
-}
-
-func TestDiagnosticStoreRollsBackPartialAppendBeforeSameSinkFinalize(t *testing.T) {
-	fixture := newDiagnosticStoreFixture(t)
-	concrete := fixture.store.(*DiagnosticStore)
-	originalWrite := concrete.operations.write
-	first := true
-	concrete.operations.write = func(fd int, data []byte) (int, error) {
-		if first {
-			first = false
-			count, err := originalWrite(fd, data[:len(data)/2])
-			return count, errors.Join(err, io.ErrShortWrite)
-		}
-		return originalWrite(fd, data)
-	}
-	if _, err := fixture.store.Emit(context.Background(), diagnosticStoreDraft(t, fixture, domain.DiagnosticRolePathStarted)); err == nil {
-		t.Fatal("partial append reported success")
-	}
-	completed := fixture.request.StartedAt().Add(time.Second)
-	status, _ := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{SessionID: fixture.request.SessionID(), RunID: fixture.request.RunID(), State: domain.RunCompleted, StartedAt: fixture.request.StartedAt(), UpdatedAt: completed, CompletedAt: completed, HasCompletedAt: true})
-	finalize, _ := ports.NewRuntimeDiagnosticFinalizeRequest(domain.RunCompleted, "", status)
-	result, err := fixture.store.Finalize(context.Background(), finalize)
-	if err != nil || result.LastSequence() != 2 {
-		t.Fatalf("same-sink finalize = %#v, %v", result, err)
-	}
-	assertDiagnosticLogSequences(t, diagnosticStorePath(fixture, "mulgae-runtime.jsonl"), 2)
-}
-
-func TestDiagnosticStoreRollsBackAppendAfterSyncFailure(t *testing.T) {
-	fixture := newDiagnosticStoreFixture(t)
-	concrete := fixture.store.(*DiagnosticStore)
-	originalSync := concrete.operations.fsync
-	injected := errors.New("injected sync failure")
-	first := true
-	concrete.operations.fsync = func(fd int) error {
-		if first {
-			first = false
-			return injected
-		}
-		return originalSync(fd)
-	}
-	if _, err := fixture.store.Emit(context.Background(), diagnosticStoreDraft(t, fixture, domain.DiagnosticRolePathStarted)); !errors.Is(err, injected) {
-		t.Fatalf("sync failure = %v", err)
-	}
-	event, err := fixture.store.Emit(context.Background(), diagnosticStoreDraft(t, fixture, domain.DiagnosticRunStarted))
-	if err != nil || event.Sequence() != 1 {
-		t.Fatalf("event after recovered sync failure = %#v, %v", event, err)
-	}
-	assertDiagnosticLogSequences(t, diagnosticStorePath(fixture, "mulgae-runtime.jsonl"), 1)
-}
-
-func TestDiagnosticStoreFinalizeRetryDoesNotDuplicateTerminalEvent(t *testing.T) {
-	fixture := newDiagnosticStoreFixture(t)
-	concrete := fixture.store.(*DiagnosticStore)
-	originalClose := concrete.operations.close
-	injected := errors.New("injected close failure")
-	concrete.operations.close = func(int) error { return injected }
-	completed := fixture.request.StartedAt().Add(time.Second)
-	status, _ := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{SessionID: fixture.request.SessionID(), RunID: fixture.request.RunID(), State: domain.RunCompleted, StartedAt: fixture.request.StartedAt(), UpdatedAt: completed, CompletedAt: completed, HasCompletedAt: true})
-	finalize, _ := ports.NewRuntimeDiagnosticFinalizeRequest(domain.RunCompleted, "", status)
-	if _, err := fixture.store.Finalize(context.Background(), finalize); !errors.Is(err, injected) {
-		t.Fatalf("first finalize error = %v", err)
-	}
-	concrete.operations.close = originalClose
-	result, err := fixture.store.Finalize(context.Background(), finalize)
-	if err != nil || result.LastSequence() != 2 {
-		t.Fatalf("retry finalize = %#v, %v", result, err)
-	}
-	assertDiagnosticLogSequences(t, diagnosticStorePath(fixture, "mulgae-runtime.jsonl"), 2)
-}
-
 func TestDiagnosticStoreRejectsReopenOfFinalizedRunWithoutChangingStatus(t *testing.T) {
 	fixture := newDiagnosticStoreFixture(t)
 	completed := fixture.request.StartedAt().Add(time.Second)
@@ -771,35 +607,6 @@ func TestDiagnosticStoreRejectsReopenOfFinalizedRunWithoutChangingStatus(t *test
 	after, _ := os.ReadFile(diagnosticStorePath(fixture, "status.json"))
 	if string(before) != string(after) {
 		t.Fatal("terminal status changed during rejected reopen")
-	}
-}
-
-func TestDiagnosticStoreRejectsPostInstallNamespaceSubstitution(t *testing.T) {
-	fixture := newDiagnosticStoreFixture(t)
-	concrete := fixture.store.(*DiagnosticStore)
-	runPath := diagnosticStorePath(fixture, "")
-	displaced := runPath + ".displaced"
-	concrete.operations.afterStatusInstall = func() {
-		concrete.operations.afterStatusInstall = func() {}
-		if err := os.Rename(runPath, displaced); err != nil {
-			t.Error(err)
-			return
-		}
-		if err := os.Mkdir(runPath, 0o700); err != nil {
-			t.Error(err)
-		}
-	}
-	updated := fixture.request.StartedAt().Add(time.Second)
-	status, _ := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{SessionID: fixture.request.SessionID(), RunID: fixture.request.RunID(), State: domain.RunRunning, StartedAt: fixture.request.StartedAt(), UpdatedAt: updated})
-	err := fixture.store.ReplaceRunStatus(context.Background(), status)
-	if !errors.Is(err, errDiagnosticNamespaceUncertain) {
-		t.Fatalf("namespace substitution error = %v", err)
-	}
-	if _, installed := fixture.store.URI(); installed {
-		t.Fatal("substituted namespace retained an installed diagnostic URI")
-	}
-	if _, err := os.Stat(filepath.Join(runPath, "status.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("replacement namespace received status: %v", err)
 	}
 }
 

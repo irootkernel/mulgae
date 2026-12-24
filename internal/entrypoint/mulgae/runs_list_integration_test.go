@@ -4,10 +4,7 @@ package mulgae
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,7 +18,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
-	"github.com/irootkernel/mulgae/internal/testsupport/historical"
 )
 
 // runsStatusFixture wires the real status and listing graphs for one root, as
@@ -49,35 +45,6 @@ func runsStatusFixture(t *testing.T, root string) foundationFixture {
 	fixture.application.publicationQueries = runstatus.NewPublicationQueryService(queries)
 	fixture.application.diagnosticQueries = filesystem.NewDiagnosticStatusReader()
 	return fixture
-}
-
-func runsTreeSnapshot(t *testing.T, root string) map[string]string {
-	t.Helper()
-	snapshot := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		value := info.Mode().String() + " " + info.ModTime().UTC().Format(time.RFC3339Nano)
-		if info.Mode().IsRegular() {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			sum := sha256.Sum256(raw)
-			value += " " + hex.EncodeToString(sum[:])
-		}
-		snapshot[path] = value
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return snapshot
 }
 
 type runsPage struct {
@@ -152,99 +119,6 @@ func treeRunIDs(t *testing.T, artifacts string) []string {
 	return ids
 }
 
-func TestIntegrationRunsListHistoricalCorpus(t *testing.T) {
-	corpus, err := historical.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range corpus.Cases {
-		t.Run(c.ID, func(t *testing.T) {
-			root := testAnchoredRoot(t)
-			materializeRunsCase(t, root, c.ID)
-			fixture := runsStatusFixture(t, root)
-			artifacts := filepath.Join(root, ".mulgae")
-			before := runsTreeSnapshot(t, artifacts)
-			page := listAllRuns(t, fixture, root)
-			if after := runsTreeSnapshot(t, artifacts); !reflect.DeepEqual(before, after) {
-				t.Fatal("runs list changed the artifact tree")
-			}
-			counted := 0
-			for _, id := range treeRunIDs(t, artifacts) {
-				exit, status := statusRead(t, fixture, root, id)
-				row, listed := page.rows[id]
-				if (exit == 0) != listed {
-					t.Fatalf("run %s: status exit %d, listed %t", id, exit, listed)
-				}
-				if !listed {
-					counted++
-					continue
-				}
-				if row["kind"] != status["kind"] || row["publication_status"] != status["publication_status"] {
-					t.Fatalf("run %s: row %v/%v, status %v/%v", id, row["kind"], row["publication_status"], status["kind"], status["publication_status"])
-				}
-				if row["publication_status"] == "committed" && (row["head_state"] != "unknown" || row["scope"] != nil || row["parent_run_id"] != nil) {
-					t.Fatalf("historical committed run %s carries anchors: %v", id, row)
-				}
-			}
-			if page.omitted != counted {
-				t.Fatalf("omitted_count = %d, want the %d runs status cannot read", page.omitted, counted)
-			}
-			if c.ID == "retired-kimi" || c.ID == "composite-mixed-v1" {
-				if _, listed := page.rows[c.RunID]; listed {
-					t.Fatalf("retired run %s is a row", c.RunID)
-				}
-				result := fixture.application.Run(context.Background(), []string{"status", "--run", c.RunID, "--output", "json"}, root)
-				if !strings.Contains(string(result.Stdout()), query.RetiredProviderArtifactReason) {
-					t.Fatalf("retired run status = %s", result.Stdout())
-				}
-			}
-		})
-	}
-}
-
-// TestIntegrationRunsListPublicationStates reads each publication state the
-// frozen corpus holds through the real adapters. Staged, installed and live
-// composite trees are covered by the filesystem view tests and the binary e2e.
-func TestIntegrationRunsListPublicationStates(t *testing.T) {
-	for _, test := range []struct {
-		id, publication, runType string
-		counted                  bool
-	}{
-		{id: "ordinary-v2", publication: "committed", runType: "review"},
-		{id: "followup-still_open", publication: "committed", runType: "followup"},
-		{id: "rerun-exact", publication: "committed", runType: "rerun"},
-		{id: "failed-recovery", publication: "not_published"},
-		{id: "composite-legacy-v1", publication: "committed", runType: "composite"},
-		{id: "retired-kimi", counted: true},
-		{id: "composite-mixed-v1", counted: true},
-		{id: "child-wrong-lineage", counted: true},
-		{id: "composite-tampered-copy", counted: true},
-	} {
-		t.Run(test.id, func(t *testing.T) {
-			root := testAnchoredRoot(t)
-			c := materializeRunsCase(t, root, test.id)
-			fixture := runsStatusFixture(t, root)
-			page := listAllRuns(t, fixture, root)
-			row, listed := page.rows[c.RunID]
-			if test.counted {
-				if listed || page.omitted == 0 {
-					t.Fatalf("run %s: listed %t, omitted %d", c.RunID, listed, page.omitted)
-				}
-				return
-			}
-			if !listed || row["publication_status"] != test.publication || row["kind"] != "status_read" || row["diagnostic_only"] != false {
-				t.Fatalf("run %s row = %v", c.RunID, row)
-			}
-			if test.runType != "" && row["run_type"] != test.runType {
-				t.Fatalf("run %s run_type = %v, want %s", c.RunID, row["run_type"], test.runType)
-			}
-			if test.publication == "not_published" && (row["coverage_status"] != nil || row["content_verdict"] != nil || row["ci_decision"] != nil) {
-				t.Fatalf("unpublished run %s carries axes: %v", c.RunID, row)
-			}
-		})
-	}
-}
-
 func openListingDiagnosticRun(t *testing.T, artifacts string, session, run string, started time.Time) ports.RuntimeDiagnosticSink {
 	t.Helper()
 	root, err := ports.NewAnchoredRoot(artifacts)
@@ -270,7 +144,7 @@ func openListingDiagnosticRun(t *testing.T, artifacts string, session, run strin
 
 func TestIntegrationRunsListMatchesStatus(t *testing.T) {
 	root := testAnchoredRoot(t)
-	c := materializeRunsCase(t, root, "ordinary-v2")
+	c := materializeRunsLive(t, root)
 	artifacts := filepath.Join(root, ".mulgae")
 	const (
 		diagnosticSession = "s_019f5a10-0000-7000-8000-000000000001"

@@ -1352,7 +1352,8 @@ func waitCoreExit(coreWaitCh <-chan error, deadline time.Time) bool {
 		return true
 	}
 	select {
-	case <-coreWaitCh:
+	case err := <-coreWaitCh:
+		_ = err
 		return true
 	default:
 	}
@@ -1363,7 +1364,8 @@ func waitCoreExit(coreWaitCh <-chan error, deadline time.Time) bool {
 	timer := time.NewTimer(waitRem)
 	defer timer.Stop()
 	select {
-	case <-coreWaitCh:
+	case err := <-coreWaitCh:
+		_ = err
 		return true
 	case <-timer.C:
 		return false
@@ -1379,7 +1381,8 @@ func stopWatchdogCleanly(cmd *exec.Cmd, pipe *os.File, waitCh chan error) {
 		return
 	}
 	select {
-	case <-waitCh:
+	case err := <-waitCh:
+		_ = err
 		return
 	case <-time.After(defaultWatchdogStopTimeout):
 	}
@@ -1387,7 +1390,8 @@ func stopWatchdogCleanly(cmd *exec.Cmd, pipe *os.File, waitCh chan error) {
 		_ = unix.Kill(-cmd.Process.Pid, unix.SIGKILL)
 	}
 	select {
-	case <-waitCh:
+	case err := <-waitCh:
+		_ = err
 	case <-time.After(time.Second):
 	}
 }

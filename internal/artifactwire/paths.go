@@ -50,14 +50,9 @@ func EvidenceExcerptName(finding string, position int) string {
 }
 func FindingName(finding string) string { return finding + ".json" }
 func RoleReportPath(role string) string { return "role-reports/" + role + ".md" }
-func RecoveryBlobPath(digest string) string {
-	return "recovery/blobs/sha256-" + strings.TrimPrefix(digest, "sha256:")
-}
 func CapturedBlobPath(digest string) string {
 	return "blobs/sha256-" + strings.TrimPrefix(digest, "sha256:")
 }
-func CompositeSourcePrefix(role string) string   { return "support/sources/" + role + "/target/" }
-func CompositeFindingPath(finding string) string { return "support/findings/" + FindingName(finding) }
 func DiagnosticHaepariLockIntentPath(session, run string) string {
 	return "diagnostics/" + session + "/" + run + "/" + HaepariLockIntentFilename
 }

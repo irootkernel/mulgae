@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/irootkernel/mulgae/internal/app/evidence"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -50,14 +49,11 @@ type runtimeLeg struct {
 
 func newRuntimeLeg(t *testing.T) *runtimeLeg {
 	t.Helper()
-	run, snapshot, observation, artifacts, paths, attempt := queryRuntimeFixture(t)
-	store := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
+	service, store, run, _ := liveCommittedFixture(t, 1, 1)
 	return &runtimeLeg{
-		service:   mustQueryService(t, store, &queryValidator{}),
-		store:     store,
-		run:       run,
-		attempt:   attempt,
-		targetSHA: artifacts[paths["target"]].SHA256(),
+		service: service,
+		store:   store,
+		run:     run,
 	}
 }
 
@@ -91,79 +87,6 @@ func liveImageFixture(t *testing.T) (*Service, *queryStore, ports.PublicationRun
 	return service, store, run
 }
 
-// recoveryConsumedCommittedFixture builds a recovery run whose retained
-// source is a published review, so the recovery readers consume one committed
-// ancestor. The recompose replay mode keeps exact-replay verification from
-// re-reading that ancestor, leaving the final confirmation as the only guard.
-func recoveryConsumedCommittedFixture(t *testing.T) (*Service, *recoveryParentStore, ports.PublicationRun, ports.PublicationRun) {
-	t.Helper()
-	parent, snapshot, observation, artifacts, _, attemptID := queryRuntimeFixture(t, true)
-	base := &queryStore{snapshot: snapshot, observation: observation, auxiliaryArtifacts: artifacts}
-	p0, err := ports.NewPublicationObservation(domain.JournalCollecting, domain.DurableObservationP0None, nil, nil, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := &recoveryParentStore{queryStore: base, parent: parent.RunID(), p0: p0}
-	service, err := NewService(store, &queryValidator{}, 8<<20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	original, err := service.ReadCommittedAttempt(context.Background(), parent, attemptID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	childID := "a_019f5a09-5eec-7001-8001-000000000025"
-	childRunID, err := domain.ParseRunID("r_019f5a09-5eec-7001-8001-000000000025")
-	if err != nil {
-		t.Fatal(err)
-	}
-	childAttemptID, err := domain.ParseAttemptID(childID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	childRun, err := ports.NewPublicationRun(parent.Root(), parent.SessionID(), childRunID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The recompose replay mode keeps exact-replay verification from
-	// re-reading the ancestor, but requires the child prompt to carry its own
-	// scope, so compile one instead of reusing the parent's.
-	compiled := queryCanonicalReplayPrompt(t, childRun, childAttemptID, original.target.bytes)
-	blobs := map[string][]byte{}
-	input := original.prompt
-	prompt := recovery.Prompt{Stdin: recovery.AddBlob(blobs, compiled.Stdin()), SourceInvocationID: compiled.Scope().SourceInvocationID().String(), ExecutionInvocationID: compiled.Scope().ExecutionInvocationID().String(), TemplateID: compiled.TrustedTemplate().ID(), TemplateVersion: compiled.TrustedTemplate().Version(), TemplateSHA256: "sha256:" + compiled.TrustedTemplate().SHA256(), AdapterProfile: input.adapterProfile, AdapterParameters: input.adapterParameters, Scope: compiled.Scope().FrameScope().String()}
-	reviewID := original.ReviewID().String()
-	document := recovery.Document{SchemaVersion: recovery.SchemaVersion, SessionID: parent.SessionID().String(), RunID: "r_019f5a09-5eec-7001-8001-000000000025", RunType: domain.RunTypeRerun, RunState: domain.RunCancelled, Threshold: domain.SeverityHigh,
-		Source:                 &recovery.Source{Kind: "published_review", RunID: parent.RunID().String(), ReviewID: &reviewID, AttemptID: attemptID.String(), ReplayMode: "recompose"},
-		Target:                 recovery.Target{Kind: domain.TargetPatch, SHA256: "sha256:" + original.target.identity.SHA256(), Bytes: recovery.AddBlob(blobs, original.target.bytes), CapturedArchive: recovery.AddBlob(blobs, original.target.capturedArchive)},
-		SnapshotManifestSHA256: "sha256:" + strings.Repeat("a", 64), WorkspaceTerminalReceipt: "workspace-terminal:v1:sha256:" + strings.Repeat("b", 64), Findings: []recovery.Finding{},
-		Attempts: []recovery.Attempt{{AttemptID: childID, Role: original.role, ProviderInstance: original.provider, State: domain.AttemptCancelled, FailureClass: domain.FailureCancelled, ReasonCode: "cancelled", InitialPrompt: prompt}},
-		Roles:    []recovery.Role{{Role: original.role, Required: true, Outcome: "failed", AttemptID: childID, ProviderInstance: original.provider, FindingIDs: []string{}}},
-	}
-	child := installQueryRecovery(t, base, parent.Root(), document, blobs)
-	base.resolutionsByRun = map[string]ports.PublicationRun{child.RunID().String(): child, parent.RunID().String(): parent}
-	return service, store, child, parent
-}
-
-// TestEntryPointsConfirmConsumedPublicationsBeforeReturning pins the DF-010
-// final-confirmation rule for ListFindings, ReadCommittedRoleReport,
-// ReadRuntimeTarget, ReadCommittedAttempt, ReadCommittedFindingSource,
-// RenderExcerptAt, ReadCommittedForComposition, ReadCompositionSupport,
-// ReadSourceImageArtifact, ReadFailedRunRecovery and
-// ReadRecoveryCompositionProviders: the unmutated call succeeds, and a
-// publication-identity change of a consumed committed publication, armed
-// after its snapshot read and visible only to the final confirmation, fails
-// the call without returning data. Recovery legs arm the change on the
-// consumed committed ancestor. The other context owners are covered
-// elsewhere: ReadCommitted by TestReadCommittedBindsSnapshotToStableP2Epoch
-// and TestReadCommittedStableWithoutSupportIndexKeepsTwoObservations, Inspect
-// by TestInspectionInterleavingsFailClosedAtEveryObservationPoint, ReadFinding
-// by TestReadFindingInterleavingsAfterSnapshotFailClosed, ReadRunStatus by
-// TestReadRunStatusInterleavingsPreserveCorruptIdentity, the content reads by
-// TestReadContentInterleavingsFailClosed and
-// TestReadSourceEvidenceRejectsReboundAndUnservedCorruptSupport, and
-// WithVerifiedSnapshot by the report package's
-// TestWithVerifiedSnapshotConfirmsBeforeReturning.
 func TestEntryPointsConfirmConsumedPublicationsBeforeReturning(t *testing.T) {
 	entries := []struct {
 		name            string
@@ -215,40 +138,6 @@ func TestEntryPointsConfirmConsumedPublicationsBeforeReturning(t *testing.T) {
 		},
 
 		{
-			name: "ReadCommittedForComposition",
-			stable: func(t *testing.T) {
-				run, _, service := compositionReadyRuntimeFixture(t)
-				if _, err := service.ReadCommittedForComposition(context.Background(), run); err != nil {
-					t.Fatalf("stable composition read = %v", err)
-				}
-			},
-			mutated: func(t *testing.T) {
-				run, store, service := compositionReadyRuntimeFixture(t)
-				armIdentityChangeAfterSnapshot(t, store, run)
-				if review, err := service.ReadCommittedForComposition(context.Background(), run); failureClass(t, err) != domain.FailureArtifact || review.ReviewID().String() != "" {
-					t.Fatalf("changed composition source = %+v (%v)", review, err)
-				}
-			},
-		},
-		{
-			name: "ReadCompositionSupport",
-			stable: func(t *testing.T) {
-				deltaRun, _, _, service := deltaRuntimeCompositionFixture(t)
-				if _, err := service.ReadCompositionSupport(context.Background(), deltaRun); err != nil {
-					t.Fatalf("stable composition support = %v", err)
-				}
-			},
-			mutated: func(t *testing.T) {
-				deltaRun, _, store, service := deltaRuntimeCompositionFixture(t)
-				armRunIdentityChangeAfterSnapshot(t, store, deltaRun)
-				// ReadCompositionSupport reports partial material alongside
-				// errors; the artifact failure governs the call.
-				if _, err := service.ReadCompositionSupport(context.Background(), deltaRun); failureClass(t, err) != domain.FailureArtifact {
-					t.Fatalf("changed composition support = %v", err)
-				}
-			},
-		},
-		{
 			name: "ReadSourceImageArtifact",
 			stable: func(t *testing.T) {
 				service, _, run := liveImageFixture(t)
@@ -273,39 +162,6 @@ func TestEntryPointsConfirmConsumedPublicationsBeforeReturning(t *testing.T) {
 				}
 			},
 		},
-		{
-			name: "ReadFailedRunRecovery",
-			stable: func(t *testing.T) {
-				service, _, child, _ := recoveryConsumedCommittedFixture(t)
-				if snapshot, err := service.ReadFailedRunRecovery(context.Background(), child); err != nil || !snapshot.Status().Available {
-					t.Fatalf("stable recovery read = %+v (%v)", snapshot.Status(), err)
-				}
-			},
-			mutated: func(t *testing.T) {
-				service, store, child, parent := recoveryConsumedCommittedFixture(t)
-				armIdentityChangeAfterSnapshot(t, store.queryStore, parent)
-				if snapshot, err := service.ReadFailedRunRecovery(context.Background(), child); failureClass(t, err) != domain.FailureArtifact || len(snapshot.Manifest()) != 0 {
-					t.Fatalf("changed recovery ancestor = %+v (%v)", snapshot.Status(), err)
-				}
-			},
-		},
-		{
-			name: "ReadRecoveryCompositionProviders",
-			stable: func(t *testing.T) {
-				service, _, child, _ := recoveryConsumedCommittedFixture(t)
-				providers, err := service.ReadRecoveryCompositionProviders(context.Background(), child)
-				if err != nil || len(providers) == 0 {
-					t.Fatalf("stable recovery providers = %v (%v)", providers, err)
-				}
-			},
-			mutated: func(t *testing.T) {
-				service, store, child, parent := recoveryConsumedCommittedFixture(t)
-				armIdentityChangeAfterSnapshot(t, store.queryStore, parent)
-				if providers, err := service.ReadRecoveryCompositionProviders(context.Background(), child); failureClass(t, err) != domain.FailureArtifact || len(providers) != 0 {
-					t.Fatalf("changed recovery ancestor providers = %v (%v)", providers, err)
-				}
-			},
-		},
 	}
 	// Each runtime call reports whether it returned data, so the mutated leg
 	// can assert the failure carried none.
@@ -313,18 +169,6 @@ func TestEntryPointsConfirmConsumedPublicationsBeforeReturning(t *testing.T) {
 		name string
 		call func(*runtimeLeg) (bool, error)
 	}{
-		{name: "ReadRuntimeTarget", call: func(leg *runtimeLeg) (bool, error) {
-			target, err := leg.service.ReadRuntimeTarget(context.Background(), leg.run)
-			return target.Identity().SHA256() != "" || len(target.Bytes()) != 0, err
-		}},
-		{name: "ReadCommittedAttempt", call: func(leg *runtimeLeg) (bool, error) {
-			attempt, err := leg.service.ReadCommittedAttempt(context.Background(), leg.run, leg.attempt)
-			return attempt.ReviewID().String() != "" || len(attempt.prompt.stdin) != 0, err
-		}},
-		{name: "ReadCommittedFindingSource", call: func(leg *runtimeLeg) (bool, error) {
-			source, err := leg.service.ReadCommittedFindingSource(context.Background(), leg.run, "F001")
-			return len(source.Normalized()) != 0 || len(source.Excerpt()) != 0, err
-		}},
 		{name: "RenderExcerptAt", call: func(leg *runtimeLeg) (bool, error) {
 			excerpt, err := leg.service.RenderExcerpt(context.Background(), leg.run, "F001", leg.targetSHA)
 			return len(excerpt) != 0, err

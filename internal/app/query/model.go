@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/irootkernel/mulgae/internal/app/compositesupport"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -27,41 +25,39 @@ type SchemaValidator interface {
 type CommittedReview struct {
 	// contextRefs are the caller refs the verified manifest records; empty
 	// before run manifest v7 and composite run manifest v4.
-	contextRefs        domain.ConstrainedContextRefs
-	roleFailures       []domain.RoleFailure
-	requirements       *verifiedRequirements
-	liveSource         *evidence.LiveSourceRead
-	liveComposition    *artifactwire.LiveComposition
-	compositeSupport   *compositesupport.Document
-	compositeArtifacts map[string]ports.ImmutablePublicationArtifact
-	sessionID          domain.SessionID
-	runID              domain.RunID
-	reviewID           domain.ReviewID
-	runType            domain.RunType
-	runState           domain.RunState
-	finalPath          ports.SafeRelativePath
-	finalSHA256        string
-	manifestPath       ports.SafeRelativePath
-	manifestSHA256     string
-	lineageEdgePath    ports.SafeRelativePath
-	lineageEdgeSHA     string
-	epoch              uint64
-	epochPath          ports.SafeRelativePath
-	targetSHA256       string
-	severityThreshold  domain.Severity
-	content            domain.ContentVerdict
-	coverage           domain.CoverageStatus
-	extraction         domain.StructuredExtractionStatus
-	publication        domain.PublicationStatus
-	ci                 domain.CIDecision
-	followupOutcome    *FollowupOutcome
-	roles              []Role
-	roleReports        []RoleReport
-	attempts           []AttemptSummary
-	findings           []Finding
-	finalBytes         []byte
-	manifestBytes      []byte
-	lineage            CommittedLineage
+	contextRefs       domain.ConstrainedContextRefs
+	roleFailures      []domain.RoleFailure
+	requirements      *verifiedRequirements
+	liveSource        *evidence.LiveSourceRead
+	liveComposition   *artifactwire.LiveComposition
+	sessionID         domain.SessionID
+	runID             domain.RunID
+	reviewID          domain.ReviewID
+	runType           domain.RunType
+	runState          domain.RunState
+	finalPath         ports.SafeRelativePath
+	finalSHA256       string
+	manifestPath      ports.SafeRelativePath
+	manifestSHA256    string
+	lineageEdgePath   ports.SafeRelativePath
+	lineageEdgeSHA    string
+	epoch             uint64
+	epochPath         ports.SafeRelativePath
+	targetSHA256      string
+	severityThreshold domain.Severity
+	content           domain.ContentVerdict
+	coverage          domain.CoverageStatus
+	extraction        domain.StructuredExtractionStatus
+	publication       domain.PublicationStatus
+	ci                domain.CIDecision
+	followupOutcome   *FollowupOutcome
+	roles             []Role
+	roleReports       []RoleReport
+	attempts          []AttemptSummary
+	findings          []Finding
+	finalBytes        []byte
+	manifestBytes     []byte
+	lineage           CommittedLineage
 }
 
 // RoleReport is one verified committed free-form role-report inventory entry.
@@ -384,130 +380,6 @@ func (item FollowupEvidence) Verification() evidence.ReceiptStatus {
 	return item.verification
 }
 
-// RuntimeTarget is the immutable target material reconstructed from a committed
-// P2 target manifest. Its bytes and identity are returned as defensive copies.
-type RuntimeTarget struct {
-	identity           domain.TargetIdentity
-	bytes              []byte
-	capturedArchive    []byte
-	artistBrief        []byte
-	artistVisualAssets []byte
-}
-
-func (target RuntimeTarget) Identity() domain.TargetIdentity { return target.identity }
-func (target RuntimeTarget) Bytes() []byte                   { return cloneBytes(target.bytes) }
-func (target RuntimeTarget) CapturedArchive() []byte         { return cloneBytes(target.capturedArchive) }
-
-// ArtistBrief returns the exactly retained brief bytes when the runtime
-// target manifest binds an artist brief.
-func (target RuntimeTarget) ArtistBrief() ([]byte, bool) {
-	return cloneBytes(target.artistBrief), target.artistBrief != nil
-}
-
-// ArtistVisualAssets returns the exactly retained artist visual manifest
-// bytes when the runtime target manifest binds one.
-func (target RuntimeTarget) ArtistVisualAssets() ([]byte, bool) {
-	return cloneBytes(target.artistVisualAssets), target.artistVisualAssets != nil
-}
-
-// RuntimePrompt is exact persisted replay material from one initial invocation.
-type RuntimePrompt struct {
-	stdin                 []byte
-	stdinSHA256           string
-	completeStdinSHA256   string
-	manifestPath          ports.SafeRelativePath
-	manifestSHA256        string
-	templateID            string
-	templateVersion       string
-	templateSHA256        string
-	sourceInvocationID    string
-	executionInvocationID string
-	scope                 string
-	role                  domain.Role
-	adapterProfile        string
-	adapterParameters     map[string]string
-}
-
-func (prompt RuntimePrompt) Stdin() []byte                        { return cloneBytes(prompt.stdin) }
-func (prompt RuntimePrompt) StdinSHA256() string                  { return prompt.stdinSHA256 }
-func (prompt RuntimePrompt) CompleteStdinSHA256() string          { return prompt.completeStdinSHA256 }
-func (prompt RuntimePrompt) ManifestPath() ports.SafeRelativePath { return prompt.manifestPath }
-func (prompt RuntimePrompt) ManifestSHA256() string               { return prompt.manifestSHA256 }
-func (prompt RuntimePrompt) TemplateID() string                   { return prompt.templateID }
-func (prompt RuntimePrompt) TemplateVersion() string              { return prompt.templateVersion }
-func (prompt RuntimePrompt) TemplateSHA256() string               { return prompt.templateSHA256 }
-func (prompt RuntimePrompt) SourceInvocationID() string           { return prompt.sourceInvocationID }
-func (prompt RuntimePrompt) ExecutionInvocationID() string        { return prompt.executionInvocationID }
-func (prompt RuntimePrompt) Scope() string                        { return prompt.scope }
-func (prompt RuntimePrompt) Role() domain.Role                    { return prompt.role }
-func (prompt RuntimePrompt) AdapterProfile() string               { return prompt.adapterProfile }
-func (prompt RuntimePrompt) AdapterParameters() map[string]string {
-	result := make(map[string]string, len(prompt.adapterParameters))
-	for key, value := range prompt.adapterParameters {
-		result[key] = value
-	}
-	return result
-}
-
-// CommittedAttempt is the unique P2-bound source projection for one attempt.
-type CommittedAttempt struct {
-	lineage   CommittedLineage
-	sessionID domain.SessionID
-	runID     domain.RunID
-	reviewID  domain.ReviewID
-	attemptID domain.AttemptID
-	role      domain.Role
-	provider  string
-	target    RuntimeTarget
-	prompt    RuntimePrompt
-}
-
-func (attempt CommittedAttempt) SessionID() domain.SessionID { return attempt.sessionID }
-func (attempt CommittedAttempt) RunID() domain.RunID         { return attempt.runID }
-func (attempt CommittedAttempt) ReviewID() domain.ReviewID   { return attempt.reviewID }
-func (attempt CommittedAttempt) AttemptID() domain.AttemptID { return attempt.attemptID }
-func (attempt CommittedAttempt) Role() domain.Role           { return attempt.role }
-func (attempt CommittedAttempt) Provider() string            { return attempt.provider }
-func (attempt CommittedAttempt) Target() RuntimeTarget {
-	return RuntimeTarget{
-		identity:           attempt.target.identity,
-		bytes:              cloneBytes(attempt.target.bytes),
-		capturedArchive:    cloneBytes(attempt.target.capturedArchive),
-		artistBrief:        cloneBytes(attempt.target.artistBrief),
-		artistVisualAssets: cloneBytes(attempt.target.artistVisualAssets),
-	}
-}
-func (attempt CommittedAttempt) Prompt() RuntimePrompt {
-	return RuntimePrompt{
-		stdin: cloneBytes(attempt.prompt.stdin), stdinSHA256: attempt.prompt.stdinSHA256,
-		completeStdinSHA256: attempt.prompt.completeStdinSHA256, manifestPath: attempt.prompt.manifestPath,
-		manifestSHA256: attempt.prompt.manifestSHA256, templateID: attempt.prompt.templateID, templateVersion: attempt.prompt.templateVersion,
-		templateSHA256: attempt.prompt.templateSHA256, sourceInvocationID: attempt.prompt.sourceInvocationID,
-		executionInvocationID: attempt.prompt.executionInvocationID, scope: attempt.prompt.scope, role: attempt.prompt.role,
-		adapterProfile: attempt.prompt.adapterProfile, adapterParameters: attempt.prompt.AdapterParameters(),
-	}
-}
-
-// CommittedFindingSource contains the exact P2 support artifacts bound to a
-// committed finding. All byte accessors return defensive copies.
-type CommittedFindingSource struct {
-	review     CommittedReview
-	finding    Finding
-	normalized []byte
-	excerpt    []byte
-}
-
-func (source CommittedFindingSource) Review() CommittedReview { return source.review }
-func (source CommittedFindingSource) Finding() Finding        { return source.finding }
-func (source CommittedFindingSource) Normalized() []byte      { return cloneBytes(source.normalized) }
-func (source CommittedFindingSource) Excerpt() []byte         { return cloneBytes(source.excerpt) }
-
-type runtimeTargetManifestDTO = artifactwire.RuntimeTargetManifest
-
-type selectedReplayPromptDTO = artifactwire.SelectedReplayPrompt
-
-type runtimePromptManifestDTO = artifactwire.RuntimePromptManifest
-
 // Role is the report-facing summary for one selected role.
 type Role struct {
 	qualification    domain.QualificationBlock
@@ -689,7 +561,7 @@ type RunStatus struct {
 	compositeAttempts []CompositeAttempt
 	roleFailures      []domain.RoleFailure
 	selectedRoles     []domain.Role
-	failedRunRecovery recovery.Status
+	failedRunRecovery domain.FailedRunRecovery
 	sessionID         domain.SessionID
 	runID             domain.RunID
 	publication       domain.PublicationStatus

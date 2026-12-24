@@ -77,7 +77,7 @@ func TestContextRefsOrdinaryManifest(t *testing.T) {
 		refs *domain.ConstrainedContextRefs
 		want contextRefManifest
 	}{
-		"without refs": {nil, contextRefManifest{artifactwire.RunManifestV6, nil}},
+		"without refs": {nil, contextRefManifest{artifactwire.RunManifestV7, &[]string{}}},
 		"empty":        {&empty, contextRefManifest{artifactwire.RunManifestV7, &[]string{}}},
 		"two":          {&two, contextRefManifest{artifactwire.RunManifestV7, &[]string{"aq:test:ref:2", "aq:test:ref:1"}}},
 	} {
@@ -217,7 +217,7 @@ func TestContextRefsOrdinaryRecoveryGate(t *testing.T) {
 	status := encode(artifactwire.AttemptStatus{SchemaVersion: "mulgae-attempt-status.v1", AttemptID: attemptID,
 		Invocations: []artifactwire.AttemptInvocationStatus{{Sequence: 1, Purpose: "initial", State: "succeeded", Artifacts: []artifactwire.AttemptStatusArtifact{}}}})
 	validator := retainedSchema(t)
-	for _, manifestName := range []string{"run-manifest.v6", "run-manifest.v7"} {
+	for _, manifestName := range []string{"run-manifest.v7"} {
 		for _, test := range []struct {
 			name   string
 			mutate func(final, manifest, index map[string]any, recovery *[]byte)
@@ -235,7 +235,7 @@ func TestContextRefsOrdinaryRecoveryGate(t *testing.T) {
 				*recovery = append([]byte(" "), *recovery...)
 			}, "ordinary recovery support is missing or changed"},
 			{"class 5 index v4", func(_, _, index map[string]any, _ *[]byte) {
-				index["schema_version"] = artifactwire.SupportIndexV4
+				index["schema_version"] = "mulgae-run-support-index.v4"
 			}, "invalid ordinary recovery descriptors"},
 			{"class 5 index v6", func(_, _, index map[string]any, _ *[]byte) {
 				index["schema_version"] = artifactwire.SupportIndexV6

@@ -246,29 +246,7 @@ func (store *PublicationStore) publicationRunPresence(ctx context.Context, run p
 	sessionName, runName := run.SessionID().String(), run.RunID().String()
 	manifest, err := readPublicationFile(run.Root(), publicationManifestPath(run), maxReadBytes)
 	if errors.Is(err, errPublicationAbsent) {
-		path := mustPublicationSafePath(artifactwire.RunPath(sessionName, runName, artifactwire.RecoveryManifestPath))
-		recovery, recoveryErr := readPublicationFile(run.Root(), path, maxReadBytes)
-		if errors.Is(recoveryErr, errPublicationAbsent) {
-			return false, nil
-		}
-		if recoveryErr != nil {
-			return false, fmt.Errorf("resolve recovery run: manifest: %w", recoveryErr)
-		}
-		schema, schemaErr := ports.ParseAssetID(artifactwire.RunRecoveryV1Schema)
-		if schemaErr != nil {
-			return false, schemaErr
-		}
-		if schemaErr := store.validatePublicationSchema(ctx, schema, recovery.bytes); schemaErr != nil {
-			return false, fmt.Errorf("resolve recovery run: manifest schema: %w", schemaErr)
-		}
-		var identity struct {
-			SessionID string `json:"session_id"`
-			RunID     string `json:"run_id"`
-		}
-		if json.Unmarshal(recovery.bytes, &identity) != nil || identity.SessionID != sessionName || identity.RunID != runName {
-			return false, errors.New("resolve recovery run: manifest identity mismatch")
-		}
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("resolve publication run: manifest: %w", err)
@@ -495,8 +473,6 @@ func authorizedUnscannedRunSupportKind(kind ports.RunSupportArtifactKind) bool {
 	case ports.RunSupportArtifactRequirementsInput, ports.RunSupportArtifactRequirementsContent, ports.RunSupportArtifactRecoveryBlob, ports.RunSupportArtifactRecoveryManifest, ports.RunSupportArtifactExcerpt,
 		ports.RunSupportArtifactTargetBytes,
 		ports.RunSupportArtifactTargetManifest,
-		ports.RunSupportArtifactCapturedArchive,
-		ports.RunSupportArtifactCapturedBlob,
 		ports.RunSupportArtifactArtistBrief,
 		ports.RunSupportArtifactArtistVisuals,
 		ports.RunSupportArtifactPromptStdin,
@@ -2944,21 +2920,13 @@ func (store *PublicationStore) validatePublicationSchema(
 		finalFamily := schema == store.finalSchema || schema == store.compositeFinalSchema
 		selected := ""
 		switch envelope.SchemaVersion {
-		case artifactwire.RunManifestV2, artifactwire.RunManifestV3, artifactwire.RunManifestV4, artifactwire.RunManifestV5, artifactwire.RunManifestV6, artifactwire.RunManifestV7, artifactwire.CompositeRunManifestV2, artifactwire.CompositeRunManifestV3, artifactwire.CompositeRunManifestV4:
+		case artifactwire.RunManifestV7, artifactwire.CompositeRunManifestV4:
 			if manifestFamily {
 				selected = envelope.SchemaVersion
 			}
-		case artifactwire.ReviewArtifactV2, artifactwire.ReviewArtifactV3, artifactwire.ReviewArtifactV4, artifactwire.ReviewArtifactV5, artifactwire.ReviewArtifactV6, artifactwire.CompositeReviewArtifactV2, artifactwire.CompositeReviewArtifactV3:
+		case artifactwire.ReviewArtifactV6, artifactwire.CompositeReviewArtifactV3:
 			if finalFamily {
 				selected = envelope.SchemaVersion
-			}
-		case artifactwire.CompositeReviewArtifactV1:
-			if finalFamily {
-				schema = store.compositeFinalSchema
-			}
-		case artifactwire.CompositeRunManifestV1:
-			if manifestFamily {
-				schema = store.compositeManifestSchema
 			}
 		}
 		if selected != "" {

@@ -132,12 +132,7 @@ func validateProjection(source VerifiedSourceProjection, options BuildOptions) e
 	}) {
 		return fmt.Errorf("%w: empty composite source summary", ErrMalformedProjection)
 	}
-	compositeWithoutEvidence := (source.Review.SchemaVersion == artifactwire.CompositeReviewArtifactV1 || source.Review.SchemaVersion == artifactwire.CompositeReviewArtifactV2) &&
-		(source.Run.SchemaVersion == artifactwire.CompositeRunManifestV1 || source.Run.SchemaVersion == artifactwire.CompositeRunManifestV2) &&
-		source.Review.CoverageStatus == string(domain.CoverageComplete) && len(source.Evidence) == 0 &&
-		source.SourceIdentity == (SourceIdentity{SessionID: source.SessionID, RunID: source.RunID, ReviewID: source.ReviewID, SourceTargetSHA256: source.CurrentIdentity.TargetSHA256}) &&
-		source.CurrentIdentity == (CurrentIdentity{TargetSHA256: source.SourceIdentity.SourceTargetSHA256})
-	if source.SourceIdentity.FindingID == "" && len(source.Findings) != 0 && !compositeWithoutEvidence {
+	if source.SourceIdentity.FindingID == "" && len(source.Findings) != 0 {
 		return fmt.Errorf("%w: findings require source finding identity", ErrMalformedProjection)
 	}
 	return nil

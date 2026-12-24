@@ -669,26 +669,6 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 		observation, observeErr := runtime.observed.Observe(providerCtx, providerInvocation)
 		providerElapsed := time.Since(providerStarted)
 		if observeErr != nil {
-			var invariant *ports.ProviderObservationInvariantError
-			if errors.As(observeErr, &invariant) {
-				if err := runtime.emitInvariantDiagnostic(invocationCtx, job, invariant); err != nil {
-					if persisted := runtimePersistenceOutcome(job, err); persistenceOverridesCondition(AttemptConditionInternalInvariant, persisted) {
-						return persisted
-					}
-				}
-				process := invariant.ProcessObservation()
-				if err := runtime.capture(invocationCtx, job, nil, process.Stdout(), process.Stderr(), false); err != nil {
-					if persisted := runtimePersistenceOutcome(job, err); persistenceOverridesCondition(AttemptConditionInternalInvariant, persisted) {
-						return persisted
-					}
-				}
-				if err := runtime.replaceInvariantInvocationDiagnosticStatus(invocationCtx, job, invariant); err != nil {
-					if persisted := runtimePersistenceOutcome(job, err); persistenceOverridesCondition(AttemptConditionInternalInvariant, persisted) {
-						return persisted
-					}
-				}
-				return runtimeProviderCondition(job, AttemptConditionInternalInvariant, providerElapsed)
-			}
 			if observation.Validate() == nil && sameProviderInvocation(observation.Invocation(), providerInvocation) {
 				diagnosticObservation = diagnosticObservationPointer(observation)
 				condition, cause := runtimeProviderErrorConditionAndCause(providerCtx, observeErr)
@@ -781,20 +761,6 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 		scope.TargetSHA256, scope.LiveSource = "", runtime.liveIdentity
 		if job.Role() == domain.RoleArtist {
 			scope.ArtistInputsConfigured, scope.ArtistInputsReady, scope.VisualAssets = runtime.liveArtist, runtime.liveArtistReady, runtime.liveVisuals
-		}
-	}
-	if job.Role() == domain.RoleArtist && len(material.CapturedArchive) > 0 {
-		if captured, archiveErr := ports.UnmarshalCapturedReviewMaterial(material.CapturedArchive); archiveErr == nil {
-			scope.ArtistInputsConfigured = true
-			scope.ArtistInputsReady = captured.ArtistVisualsReady()
-			scope.VisualAssets = make(map[string]string)
-			if workspace, workspaceErr := captured.ProviderWorkspace(); workspaceErr == nil {
-				for _, file := range workspace.Files() {
-					if file.MediaType() == "image/png" || file.MediaType() == "image/jpeg" || file.MediaType() == "image/webp" {
-						scope.VisualAssets[file.Path().String()] = file.SHA256()
-					}
-				}
-			}
 		}
 	}
 	assistantContent := append([]byte(nil), stdout...)

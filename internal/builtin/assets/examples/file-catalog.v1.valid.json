@@ -40,18 +40,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "verified-review-contracts"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-capture-manifest.v1.schema.json",
-      "path": "sot/examples/capture-manifest.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-capture-manifest.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "clean-plan-validator"
       ],
       "disposition": "ADDED",
@@ -69,297 +57,9 @@
       "disposition": "ADDED",
       "exclusion_reason": null,
       "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v10.schema.json",
-      "path": "sot/examples/command-result.v10.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v10.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v11.schema.json",
-      "path": "sot/examples/command-result.v11.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v11.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v12.schema.json",
-      "path": "sot/examples/command-result.v12.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v12.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v13.schema.json",
-      "path": "sot/examples/command-result.v13.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v13.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v14.schema.json",
-      "path": "sot/examples/command-result.v14.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v14.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v15.schema.json",
-      "path": "sot/examples/command-result.v15.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v15.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v16.schema.json",
-      "path": "sot/examples/command-result.v16.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v16.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v17.schema.json",
-      "path": "sot/examples/command-result.v17.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v17.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v18.schema.json",
-      "path": "sot/examples/command-result.v18.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v18.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v19.schema.json",
-      "path": "sot/examples/command-result.v19.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v19.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v20.schema.json",
-      "path": "sot/examples/command-result.v20.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v20.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v21.schema.json",
-      "path": "sot/examples/command-result.v21.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v21.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v22.schema.json",
-      "path": "sot/examples/command-result.v22.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v22.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v23.schema.json",
-      "path": "sot/examples/command-result.v23.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v23.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v24.schema.json",
-      "path": "sot/examples/command-result.v24.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v24.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v25.schema.json",
-      "path": "sot/examples/command-result.v25.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v25.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v26.schema.json",
-      "path": "sot/examples/command-result.v26.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v26.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
       "pair": "sot/schemas/mulgae-command-result.v27.schema.json",
       "path": "sot/examples/command-result.v27.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v27.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v5.schema.json",
-      "path": "sot/examples/command-result.v5.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v6.schema.json",
-      "path": "sot/examples/command-result.v6.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v6.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v7.schema.json",
-      "path": "sot/examples/command-result.v7.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v7.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v8.schema.json",
-      "path": "sot/examples/command-result.v8.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v8.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-command-result.v9.schema.json",
-      "path": "sot/examples/command-result.v9.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v9.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "composite-review-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-composite-review-artifact.v1.schema.json",
-      "path": "sot/examples/composite-review-artifact.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-review-artifact.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-composite-review-artifact.v2.schema.json",
-      "path": "sot/examples/composite-review-artifact.v2.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-review-artifact.v2.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -376,42 +76,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "composite-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-composite-run-manifest.v1.schema.json",
-      "path": "sot/examples/composite-run-manifest.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-run-manifest.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-composite-run-manifest.v2.schema.json",
-      "path": "sot/examples/composite-run-manifest.v2.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-run-manifest.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-publication"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-composite-run-manifest.v3.schema.json",
-      "path": "sot/examples/composite-run-manifest.v3.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-run-manifest.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "verified-publication"
       ],
       "disposition": "ADDED",
@@ -420,102 +84,6 @@
       "pair": "sot/schemas/mulgae-composite-run-manifest.v4.schema.json",
       "path": "sot/examples/composite-run-manifest.v4.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-composite-run-manifest.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-review-contracts"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-composite-support.v1.schema.json",
-      "path": "sot/examples/composite-support.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-support.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-doctor-result.v2.schema.json",
-      "path": "sot/examples/doctor-result.v2.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-doctor-result.v3.schema.json",
-      "path": "sot/examples/doctor-result.v3.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-doctor-result.v4.schema.json",
-      "path": "sot/examples/doctor-result.v4.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-doctor-result.v5.schema.json",
-      "path": "sot/examples/doctor-result.v5.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-doctor-result.v6.schema.json",
-      "path": "sot/examples/doctor-result.v6.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v6.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-doctor-result.v7.schema.json",
-      "path": "sot/examples/doctor-result.v7.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v7.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-doctor-result.v8.schema.json",
-      "path": "sot/examples/doctor-result.v8.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v8.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -540,18 +108,6 @@
       "pair": "sot/schemas/mulgae-error.v1.schema.json",
       "path": "sot/examples/error.v1.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-error.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "export-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-export-manifest.v1.schema.json",
-      "path": "sot/examples/export-manifest.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-export-manifest.v1.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -673,107 +229,9 @@
       "disposition": "ADDED",
       "exclusion_reason": null,
       "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-provider-contract-evidence.v2.schema.json",
-      "path": "sot/examples/provider-contract-evidence.v2.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-contract-evidence.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "provider-evidence-validator",
-        "doctor"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-provider-contract-evidence.v3.schema.json",
-      "path": "sot/examples/provider-contract-evidence.v3.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-contract-evidence.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "provider-evidence-validator",
-        "doctor"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
       "pair": "sot/schemas/mulgae-provider-contract-evidence.v4.schema.json",
       "path": "sot/examples/provider-contract-evidence.v4.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-provider-contract-evidence.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "provider-output-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-provider-followup-output.v1.schema.json",
-      "path": "sot/examples/provider-followup-output.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-followup-output.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-provider-heartbeat-result.v1.schema.json",
-      "path": "sot/examples/provider-heartbeat-result.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-provider-heartbeat-result.v2.schema.json",
-      "path": "sot/examples/provider-heartbeat-result.v2.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-provider-heartbeat-result.v3.schema.json",
-      "path": "sot/examples/provider-heartbeat-result.v3.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-provider-heartbeat-result.v4.schema.json",
-      "path": "sot/examples/provider-heartbeat-result.v4.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-provider-heartbeat-result.v5.schema.json",
-      "path": "sot/examples/provider-heartbeat-result.v5.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v5.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -867,18 +325,6 @@
       "disposition": "ADDED",
       "exclusion_reason": null,
       "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-publication-receipt.v1.schema.json",
-      "path": "sot/examples/publication-receipt.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-publication-receipt.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-review-contracts"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
       "pair": "sot/schemas/mulgae-publication-receipt.v2.schema.json",
       "path": "sot/examples/publication-receipt.v2.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-publication-receipt.v2.schema.json"
@@ -906,18 +352,6 @@
       "pair": "sot/schemas/mulgae-repair-patch.v1.schema.json",
       "path": "sot/examples/repair-patch.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-repair-patch.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "repair-validator"
-      ],
-      "disposition": "UNCHANGED_VALIDATED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-repair-request.v1.schema.json",
-      "path": "sot/examples/repair-request.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-repair-request.v1.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -1006,66 +440,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "review-artifact-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-artifact.v1.schema.json",
-      "path": "sot/examples/review-artifact.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-artifact.v2.schema.json",
-      "path": "sot/examples/review-artifact.v2.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-artifact-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-artifact.v3.schema.json",
-      "path": "sot/examples/review-artifact.v3.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-artifact-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-artifact.v4.schema.json",
-      "path": "sot/examples/review-artifact.v4.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-publication"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-artifact.v5.schema.json",
-      "path": "sot/examples/review-artifact.v5.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "verified-publication"
       ],
       "disposition": "ADDED",
@@ -1102,54 +476,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v10.schema.json",
-      "path": "sot/examples/review-preflight.v10.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v10.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v11.schema.json",
-      "path": "sot/examples/review-preflight.v11.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v11.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v12.schema.json",
-      "path": "sot/examples/review-preflight.v12.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v12.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v13.schema.json",
-      "path": "sot/examples/review-preflight.v13.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v13.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "review-preflight"
       ],
       "disposition": "ADDED",
@@ -1158,162 +484,6 @@
       "pair": "sot/schemas/mulgae-review-preflight.v14.schema.json",
       "path": "sot/examples/review-preflight.v14.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v14.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v3.schema.json",
-      "path": "sot/examples/review-preflight.v3.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v4.schema.json",
-      "path": "sot/examples/review-preflight.v4.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v5.schema.json",
-      "path": "sot/examples/review-preflight.v5.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v6.schema.json",
-      "path": "sot/examples/review-preflight.v6.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v6.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v7.schema.json",
-      "path": "sot/examples/review-preflight.v7.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v7.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v8.schema.json",
-      "path": "sot/examples/review-preflight.v8.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v8.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-review-preflight.v9.schema.json",
-      "path": "sot/examples/review-preflight.v9.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v9.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "run-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-run-manifest.v1.schema.json",
-      "path": "sot/examples/run-manifest.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-run-manifest.v2.schema.json",
-      "path": "sot/examples/run-manifest.v2.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "run-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-run-manifest.v3.schema.json",
-      "path": "sot/examples/run-manifest.v3.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "run-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-run-manifest.v4.schema.json",
-      "path": "sot/examples/run-manifest.v4.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-publication"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-run-manifest.v5.schema.json",
-      "path": "sot/examples/run-manifest.v5.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-publication"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-run-manifest.v6.schema.json",
-      "path": "sot/examples/run-manifest.v6.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v6.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -1330,18 +500,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-run-recovery.v1.schema.json",
-      "path": "sot/examples/run-recovery.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-recovery.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "observation-output"
       ],
       "disposition": "ADDED",
@@ -1350,18 +508,6 @@
       "pair": "sot/schemas/mulgae-run-status.v1.schema.json",
       "path": "sot/examples/run-status.v1.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-run-status.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "requirements-assessment"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-run-support-index.v4.schema.json",
-      "path": "sot/examples/run-support-index.v4.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-support-index.v4.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -1407,18 +553,6 @@
       "disposition": "ADDED",
       "exclusion_reason": null,
       "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-runtime-run-status.v4.schema.json",
-      "path": "sot/examples/runtime-run-status.v4.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-runtime-run-status.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "runtime-diagnostics"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
       "pair": "sot/schemas/mulgae-runtime-run-status.v5.schema.json",
       "path": "sot/examples/runtime-run-status.v5.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json"
@@ -1446,30 +580,6 @@
       "pair": "sot/schemas/mulgae-selective-recovery.v2.schema.json",
       "path": "sot/examples/selective-recovery.v2.valid.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-selective-recovery.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "validation-receipt-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-validation-receipt.v1.schema.json",
-      "path": "sot/examples/validation-receipt.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-validation-receipt.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "validation-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/schemas/mulgae-validation-result.v1.schema.json",
-      "path": "sot/examples/validation-result.v1.valid.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-validation-result.v1.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -1666,18 +776,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "verified-review-contracts"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/examples/capture-manifest.v1.valid.json",
-      "path": "sot/schemas/mulgae-capture-manifest.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-capture-manifest.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "clean-plan-validator"
       ],
       "disposition": "ADDED",
@@ -1695,297 +793,9 @@
       "disposition": "ADDED",
       "exclusion_reason": null,
       "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v10.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v10.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v10.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v11.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v11.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v11.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v12.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v12.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v12.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v13.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v13.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v13.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v14.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v14.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v14.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v15.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v15.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v15.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v16.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v16.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v16.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v17.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v17.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v17.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v18.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v18.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v18.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v19.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v19.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v19.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v20.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v20.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v20.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v21.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v21.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v21.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v22.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v22.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v22.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v23.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v23.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v23.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v24.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v24.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v24.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v25.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v25.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v25.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v26.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v26.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v26.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
       "pair": "sot/examples/command-result.v27.valid.json",
       "path": "sot/schemas/mulgae-command-result.v27.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v27.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v5.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v5.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v6.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v6.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v6.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v7.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v7.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v7.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v8.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v8.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v8.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "command-result"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/command-result.v9.valid.json",
-      "path": "sot/schemas/mulgae-command-result.v9.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-command-result.v9.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "composite-review-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/composite-review-artifact.v1.valid.json",
-      "path": "sot/schemas/mulgae-composite-review-artifact.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-review-artifact.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/composite-review-artifact.v2.valid.json",
-      "path": "sot/schemas/mulgae-composite-review-artifact.v2.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-review-artifact.v2.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -2002,42 +812,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "composite-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/composite-run-manifest.v1.valid.json",
-      "path": "sot/schemas/mulgae-composite-run-manifest.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-run-manifest.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/composite-run-manifest.v2.valid.json",
-      "path": "sot/schemas/mulgae-composite-run-manifest.v2.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-run-manifest.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-publication"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/composite-run-manifest.v3.valid.json",
-      "path": "sot/schemas/mulgae-composite-run-manifest.v3.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-run-manifest.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "verified-publication"
       ],
       "disposition": "ADDED",
@@ -2046,102 +820,6 @@
       "pair": "sot/examples/composite-run-manifest.v4.valid.json",
       "path": "sot/schemas/mulgae-composite-run-manifest.v4.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-composite-run-manifest.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-review-contracts"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/examples/composite-support.v1.valid.json",
-      "path": "sot/schemas/mulgae-composite-support.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-composite-support.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/doctor-result.v2.valid.json",
-      "path": "sot/schemas/mulgae-doctor-result.v2.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/doctor-result.v3.valid.json",
-      "path": "sot/schemas/mulgae-doctor-result.v3.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/doctor-result.v4.valid.json",
-      "path": "sot/schemas/mulgae-doctor-result.v4.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/doctor-result.v5.valid.json",
-      "path": "sot/schemas/mulgae-doctor-result.v5.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/doctor-result.v6.valid.json",
-      "path": "sot/schemas/mulgae-doctor-result.v6.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v6.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/doctor-result.v7.valid.json",
-      "path": "sot/schemas/mulgae-doctor-result.v7.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v7.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "doctor-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/doctor-result.v8.valid.json",
-      "path": "sot/schemas/mulgae-doctor-result.v8.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-doctor-result.v8.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -2166,18 +844,6 @@
       "pair": "sot/examples/error.v1.valid.json",
       "path": "sot/schemas/mulgae-error.v1.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-error.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "export-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/export-manifest.v1.valid.json",
-      "path": "sot/schemas/mulgae-export-manifest.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-export-manifest.v1.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -2275,107 +941,9 @@
       "disposition": "ADDED",
       "exclusion_reason": null,
       "media_type": "application/schema+json",
-      "pair": "sot/examples/provider-contract-evidence.v2.valid.json",
-      "path": "sot/schemas/mulgae-provider-contract-evidence.v2.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-contract-evidence.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "provider-evidence-validator",
-        "doctor"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/provider-contract-evidence.v3.valid.json",
-      "path": "sot/schemas/mulgae-provider-contract-evidence.v3.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-contract-evidence.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "provider-evidence-validator",
-        "doctor"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
       "pair": "sot/examples/provider-contract-evidence.v4.valid.json",
       "path": "sot/schemas/mulgae-provider-contract-evidence.v4.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-provider-contract-evidence.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "provider-output-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/provider-followup-output.v1.valid.json",
-      "path": "sot/schemas/mulgae-provider-followup-output.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-followup-output.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/provider-heartbeat-result.v1.valid.json",
-      "path": "sot/schemas/mulgae-provider-heartbeat-result.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/provider-heartbeat-result.v2.valid.json",
-      "path": "sot/schemas/mulgae-provider-heartbeat-result.v2.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/provider-heartbeat-result.v3.valid.json",
-      "path": "sot/schemas/mulgae-provider-heartbeat-result.v3.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/provider-heartbeat-result.v4.valid.json",
-      "path": "sot/schemas/mulgae-provider-heartbeat-result.v4.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "heartbeat-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/provider-heartbeat-result.v5.valid.json",
-      "path": "sot/schemas/mulgae-provider-heartbeat-result.v5.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-provider-heartbeat-result.v5.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -2469,18 +1037,6 @@
       "disposition": "ADDED",
       "exclusion_reason": null,
       "media_type": "application/json",
-      "pair": "sot/examples/publication-receipt.v1.valid.json",
-      "path": "sot/schemas/mulgae-publication-receipt.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-publication-receipt.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-review-contracts"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
       "pair": "sot/examples/publication-receipt.v2.valid.json",
       "path": "sot/schemas/mulgae-publication-receipt.v2.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-publication-receipt.v2.schema.json"
@@ -2508,18 +1064,6 @@
       "pair": "sot/examples/repair-patch.json",
       "path": "sot/schemas/mulgae-repair-patch.v1.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-repair-patch.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "repair-validator"
-      ],
-      "disposition": "UNCHANGED_VALIDATED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/repair-request.json",
-      "path": "sot/schemas/mulgae-repair-request.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-repair-request.v1.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -2608,66 +1152,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "review-artifact-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-artifact.v1.valid.json",
-      "path": "sot/schemas/mulgae-review-artifact.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-artifact.v2.valid.json",
-      "path": "sot/schemas/mulgae-review-artifact.v2.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-artifact-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-artifact.v3.valid.json",
-      "path": "sot/schemas/mulgae-review-artifact.v3.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-artifact-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-artifact.v4.valid.json",
-      "path": "sot/schemas/mulgae-review-artifact.v4.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-publication"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-artifact.v5.valid.json",
-      "path": "sot/schemas/mulgae-review-artifact.v5.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-artifact.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "verified-publication"
       ],
       "disposition": "ADDED",
@@ -2704,54 +1188,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v10.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v10.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v10.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v11.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v11.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v11.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v12.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v12.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v12.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v13.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v13.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v13.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "review-preflight"
       ],
       "disposition": "ADDED",
@@ -2760,162 +1196,6 @@
       "pair": "sot/examples/review-preflight.v14.valid.json",
       "path": "sot/schemas/mulgae-review-preflight.v14.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v14.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v3.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v3.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v4.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v4.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v5.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v5.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v6.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v6.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v6.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v7.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v7.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v7.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v8.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v8.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v8.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "review-preflight-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/review-preflight.v9.valid.json",
-      "path": "sot/schemas/mulgae-review-preflight.v9.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-review-preflight.v9.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "run-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/run-manifest.v1.valid.json",
-      "path": "sot/schemas/mulgae-run-manifest.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/run-manifest.v2.valid.json",
-      "path": "sot/schemas/mulgae-run-manifest.v2.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "run-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/run-manifest.v3.valid.json",
-      "path": "sot/schemas/mulgae-run-manifest.v3.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v3.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "run-manifest-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/run-manifest.v4.valid.json",
-      "path": "sot/schemas/mulgae-run-manifest.v4.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-publication"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/run-manifest.v5.valid.json",
-      "path": "sot/schemas/mulgae-run-manifest.v5.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v5.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "verified-publication"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/run-manifest.v6.valid.json",
-      "path": "sot/schemas/mulgae-run-manifest.v6.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-manifest.v6.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -2932,18 +1212,6 @@
     {
       "checksum_inclusion": true,
       "consumers": [
-        "failed-run-recovery"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/run-recovery.v1.valid.json",
-      "path": "sot/schemas/mulgae-run-recovery.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-recovery.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
         "observation-output"
       ],
       "disposition": "ADDED",
@@ -2952,18 +1220,6 @@
       "pair": "sot/examples/run-status.v1.valid.json",
       "path": "sot/schemas/mulgae-run-status.v1.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-run-status.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "requirements-assessment"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/json",
-      "pair": "sot/examples/run-support-index.v4.valid.json",
-      "path": "sot/schemas/mulgae-run-support-index.v4.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-run-support-index.v4.schema.json"
     },
     {
       "checksum_inclusion": true,
@@ -3009,18 +1265,6 @@
       "disposition": "ADDED",
       "exclusion_reason": null,
       "media_type": "application/schema+json",
-      "pair": "sot/examples/runtime-run-status.v4.valid.json",
-      "path": "sot/schemas/mulgae-runtime-run-status.v4.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-runtime-run-status.v4.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "runtime-diagnostics"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
       "pair": "sot/examples/runtime-run-status.v5.valid.json",
       "path": "sot/schemas/mulgae-runtime-run-status.v5.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-runtime-run-status.v5.schema.json"
@@ -3048,30 +1292,6 @@
       "pair": "sot/examples/selective-recovery.v2.valid.json",
       "path": "sot/schemas/mulgae-selective-recovery.v2.schema.json",
       "schema_id": "https://mulgae.local/schemas/mulgae-selective-recovery.v2.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "validation-receipt-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/validation-receipt.v1.valid.json",
-      "path": "sot/schemas/mulgae-validation-receipt.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-validation-receipt.v1.schema.json"
-    },
-    {
-      "checksum_inclusion": true,
-      "consumers": [
-        "validation-result-validator"
-      ],
-      "disposition": "ADDED",
-      "exclusion_reason": null,
-      "media_type": "application/schema+json",
-      "pair": "sot/examples/validation-result.v1.valid.json",
-      "path": "sot/schemas/mulgae-validation-result.v1.schema.json",
-      "schema_id": "https://mulgae.local/schemas/mulgae-validation-result.v1.schema.json"
     },
     {
       "checksum_inclusion": true,

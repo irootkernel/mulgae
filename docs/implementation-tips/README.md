@@ -1256,8 +1256,8 @@ version axes. A legacy composite without copied support uses support-index v1;
 support-index v2 requires `support/composite.json`. Explicitly unavailable
 evidence remains distinct from a missing bound copy.
 
-The one-time provenance is in
-[`testdata/provenance.md`](../../internal/testsupport/historical/testdata/provenance.md).
+The one-time historical provenance (`internal/testsupport/historical`, retired in `EPIC-026`)
+was recorded alongside the former synthetic compatibility corpus.
 Expected report/export digests and reconstructed-archive digests come from
 baseline consumer reads. Tests load these fixed expectations; they have no
 update mode and invoke no historical producer to reconstruct their inputs.

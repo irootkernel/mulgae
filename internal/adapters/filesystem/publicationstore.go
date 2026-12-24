@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	finalReviewSchemaAsset       = artifactwire.ReviewArtifactV1Schema
-	runManifestSchemaAsset       = artifactwire.RunManifestV1Schema
-	compositeFinalSchemaAsset    = artifactwire.CompositeReviewArtifactV1Schema
-	compositeManifestSchemaAsset = artifactwire.CompositeRunManifestV1Schema
+	finalReviewSchemaAsset       = artifactwire.ReviewArtifactV6Schema
+	runManifestSchemaAsset       = artifactwire.RunManifestV7Schema
+	compositeFinalSchemaAsset    = artifactwire.CompositeReviewArtifactV3Schema
+	compositeManifestSchemaAsset = artifactwire.CompositeRunManifestV4Schema
 )
 
 // PublicationSchemaValidator validates the two consumer-owned publication

@@ -6,61 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"testing"
 
-	"github.com/irootkernel/mulgae/internal/app/capture"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 func inspectionFixture(t *testing.T, count int) (*Service, *queryStore, ports.PublicationRun, domain.ProjectBinding) {
 	t.Helper()
-	run, snapshot, _, artifacts, _ := queryStatusRoleReportFixture(t)
-	final, err := decodeFinalDTO(snapshot.Final().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	prototype := final.Findings[0]
-	final.Findings = []finalFindingDTO{}
-	final.RoleOutcomes[0].ValidFindingIDs = []string{}
-	for i := 0; i < count; i++ {
-		f := prototype
-		f.ID = fmt.Sprintf("F%03d", i+1)
-		f.Fingerprint = querySHA([]byte(f.ID))
-		f.Evidence = append([]finalEvidenceDTO(nil), prototype.Evidence...)
-		for j := range f.Evidence {
-			f.Evidence[j].Source.FindingID = f.ID
-		}
-		final.Findings = append(final.Findings, f)
-		final.RoleOutcomes[0].ValidFindingIDs = append(final.RoleOutcomes[0].ValidFindingIDs, f.ID)
-	}
-	exitCode := domain.ExitCommittedCIRejected
-	if count == 0 {
-		final.ContentVerdict = string(domain.ContentNoFindings)
-		final.CIDecision = string(domain.CIPass)
-		final.CIReasonCodes = []string{"policy_evaluated"}
-		exitCode = domain.ExitCommittedPass
-	}
-	finalBytes, _ := json.Marshal(final)
-	id, _ := ports.NewFinalReviewIdentity(snapshot.Final().Identity().ReviewID(), snapshot.Final().Identity().Path(), querySHA(finalBytes))
-	artifact, _ := ports.NewFinalReviewArtifact(id, finalBytes)
-	manifest, _ := decodeManifestDTO(snapshot.Manifest().Bytes())
-	manifest.ExitCode = int(exitCode)
-	manifest.ContentVerdict = final.ContentVerdict
-	manifest.CIDecision = final.CIDecision
-	manifest.CIReasonCodes = final.CIReasonCodes
-	manifest.FinalReview.SHA256 = id.SHA256()
-	manifest.RecoveryJournal.ExpectedFinal.SHA256 = id.SHA256()
-	manifestBytes, _ := json.Marshal(manifest)
-	snapshot, err = ports.NewCommittedPublicationSnapshot(artifact, mustQueryArtifact(t, snapshot.Manifest().Path(), manifestBytes), snapshot.LineageEdge(), snapshot.Epoch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := &queryStore{snapshot: snapshot, observation: queryP2Observation(t, run, snapshot, domain.JournalCompleted, exitCode, 1), auxiliaryArtifacts: artifacts}
-	binding, _ := domain.ParseProjectBinding("sha256:" + strings.Repeat("1", 64))
-	return mustQueryService(t, store, &queryValidator{}), store, run, binding
+	return liveCommittedFixture(t, count, 1)
 }
 
 func TestInspectionPagesBindOnePublicationAndPreserveTotal(t *testing.T) {
@@ -78,7 +33,7 @@ func TestInspectionPagesBindOnePublicationAndPreserveTotal(t *testing.T) {
 				if page.FindingCount != count || page.ReturnedCount != len(page.Findings) || page.ReturnedCount > 2 {
 					t.Fatalf("bad counts: %+v", page)
 				}
-				if page.CaptureAvailability != "capture_identity_unavailable" || page.CaptureIdentity != "" || page.Receipt == nil {
+				if page.CaptureAvailability != "not_captured" || page.CaptureIdentity != "" || page.Receipt == nil {
 					t.Fatalf("historical capture: %+v", page)
 				}
 				if receipt != "" && receipt != page.PublicationReceipt {
@@ -353,26 +308,7 @@ func TestReadFindingReturnsBoundCompleteJSON(t *testing.T) {
 
 func TestReadFindingRejectsChangedBoundExcerpt(t *testing.T) {
 	service, store, run, binding := inspectionFixture(t, 1)
-	prefix := run.SessionID().String() + "/" + run.RunID().String()
-	path := prefix + "/excerpts/F001_1.md"
-	artifact := mustQueryArtifact(t, mustQueryPath(t, path), []byte("line one\nline two"))
-	store.auxiliaryArtifacts[path] = artifact
-	supportPath := prefix + "/support/index.json"
-	var support runtimeSupportIndexDTO
-	if err := json.Unmarshal(store.auxiliaryArtifacts[supportPath].Bytes(), &support); err != nil {
-		t.Fatal(err)
-	}
-	support.Artifacts = append(support.Artifacts, artifactIdentityDTO{Path: path, SHA256: artifact.SHA256()})
-	sort.Slice(support.Artifacts, func(i, j int) bool { return support.Artifacts[i].Path < support.Artifacts[j].Path })
-	encoded, err := json.Marshal(support)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.auxiliaryArtifacts[supportPath] = mustQueryArtifact(t, mustQueryPath(t, supportPath), encoded)
-	final, _ := decodeFinalDTO(store.snapshot.Final().Bytes())
-	manifest, _ := decodeManifestDTO(store.snapshot.Manifest().Bytes())
-	manifest.CompositeIdentity.SupportIndex.SHA256 = querySHA(encoded)
-	rebindInspection(t, store, run, final, manifest)
+	path := run.SessionID().String() + "/" + run.RunID().String() + "/excerpts/F001_1.md"
 	if _, err := service.ReadFinding(context.Background(), run, binding, "F001", ContentContinuation{}); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +420,11 @@ func TestReadFindingReassemblesLargeDetailAndRejectsStaleContent(t *testing.T) {
 	final, _ := decodeFinalDTO(store.snapshot.Final().Bytes())
 	manifest, _ := decodeManifestDTO(store.snapshot.Manifest().Bytes())
 	final.Findings[0].Description = strings.Repeat("가", 11000)
-	rebindInspection(t, store, run, final, manifest)
+	findingJSON, err := json.Marshal(final.Findings[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindContentFixture(t, store, run, final, manifest, map[string][]byte{"excerpts/F001.json": findingJSON})
 	continuation := ContentContinuation{}
 	var all []byte
 	for {
@@ -504,86 +444,6 @@ func TestReadFindingReassemblesLargeDetailAndRejectsStaleContent(t *testing.T) {
 	}
 	continuation.ContentSHA256 = "sha256:" + strings.Repeat("8", 64)
 	if _, err := service.ReadFinding(context.Background(), run, binding, "F001", continuation); !errors.Is(err, ErrContentDigestMismatch) {
-		t.Fatal(err)
-	}
-}
-
-func TestInspectionVerifiesCompleteCaptureAndRejectsLostBlob(t *testing.T) {
-	service, store, run, binding := inspectionFixture(t, 0)
-	target, err := ports.NewCapturedReviewPatchTarget([]byte("capture patch\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	request, err := ports.NewWorkspaceSnapshotRequest(nil, "inspection-capture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	evidence, err := ports.NewCapturedTargetEvidence(map[ports.CapturedEvidenceSide][]ports.WorkspaceSnapshotFile{ports.CapturedEvidenceHead: nil})
-	if err != nil {
-		t.Fatal(err)
-	}
-	material, err := ports.NewCapturedReviewMaterialWithEvidence(target, request, nil, evidence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	captureManifest, err := capture.NewCaptureManifest(material)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := captureManifest.CanonicalBytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, err := captureManifest.Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	archive, err := ports.NewCapturedReviewArchive(material)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefix := run.SessionID().String() + "/" + run.RunID().String() + "/target/"
-	additions := map[string][]byte{prefix + "capture-manifest.json": encoded, prefix + "captured-review.json": archive.Manifest()}
-	blobPath := ""
-	for _, blob := range archive.Blobs() {
-		blobPath = prefix + blob.Path().String()
-		additions[blobPath] = blob.Bytes()
-	}
-	supportPath := run.SessionID().String() + "/" + run.RunID().String() + "/support/index.json"
-	var support runtimeSupportIndexDTO
-	if err = json.Unmarshal(store.auxiliaryArtifacts[supportPath].Bytes(), &support); err != nil {
-		t.Fatal(err)
-	}
-	support.SchemaVersion = "mulgae-run-support-index.v2"
-	for path, data := range additions {
-		artifact := mustQueryArtifact(t, mustQueryPath(t, path), data)
-		store.auxiliaryArtifacts[path] = artifact
-		support.Artifacts = append(support.Artifacts, artifactIdentityDTO{Path: path, SHA256: artifact.SHA256()})
-	}
-	sort.Slice(support.Artifacts, func(i, j int) bool { return support.Artifacts[i].Path < support.Artifacts[j].Path })
-	encoded, err = json.Marshal(support)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.auxiliaryArtifacts[supportPath] = mustQueryArtifact(t, mustQueryPath(t, supportPath), encoded)
-	final, _ := decodeFinalDTO(store.snapshot.Final().Bytes())
-	manifest, _ := decodeManifestDTO(store.snapshot.Manifest().Bytes())
-	final.Target.ContentSHA256 = "sha256:" + target.Identity().SHA256()
-	manifest.Target.ContentSHA256 = final.Target.ContentSHA256
-	manifest.CompositeIdentity.SupportIndex.SHA256 = querySHA(encoded)
-	rebindInspection(t, store, run, final, manifest)
-	page, err := service.Inspect(context.Background(), run, binding, InspectionRequest{QueryKind: "inspect"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if page.CaptureAvailability != "verified" || page.CaptureIdentity != identity.String() {
-		t.Fatalf("capture unavailable: %+v", page)
-	}
-	if blobPath == "" {
-		t.Fatal("fixture has no blob")
-	}
-	delete(store.auxiliaryArtifacts, blobPath)
-	if _, err = service.Inspect(context.Background(), run, binding, InspectionRequest{QueryKind: "inspect"}); failureClass(t, err) != domain.FailureArtifact {
 		t.Fatal(err)
 	}
 }
@@ -712,26 +572,6 @@ func TestInspectionStatusAndFindingPassCountsReduced(t *testing.T) {
 			return err
 		}, store); got != (counts{2, 9, 1, 1}) {
 			t.Fatalf("live ReadFinding counts = %+v, want {2 9 1 1}", got)
-		}
-	})
-	t.Run("historical v1", func(t *testing.T) {
-		service, store, run, binding := inspectionFixture(t, 1)
-		if got := capture(func() error { _, err := service.ReadRunStatus(context.Background(), run); return err }, store); got != (counts{2, 3, 1, 1}) {
-			t.Fatalf("v1 ReadRunStatus counts = %+v, want {2 3 1 1}", got)
-		}
-		service, store, run, binding = inspectionFixture(t, 1)
-		if got := capture(func() error {
-			_, err := service.Inspect(context.Background(), run, binding, InspectionRequest{QueryKind: "inspect", MinimumSeverity: domain.SeverityLow})
-			return err
-		}, store); got != (counts{2, 3, 1, 1}) {
-			t.Fatalf("v1 Inspect counts = %+v, want {2 3 1 1}", got)
-		}
-		service, store, run, binding = inspectionFixture(t, 1)
-		if got := capture(func() error {
-			_, err := service.ReadFinding(context.Background(), run, binding, "F001", ContentContinuation{})
-			return err
-		}, store); got != (counts{2, 3, 1, 1}) {
-			t.Fatalf("v1 ReadFinding counts = %+v, want {2 3 1 1}", got)
 		}
 	})
 }

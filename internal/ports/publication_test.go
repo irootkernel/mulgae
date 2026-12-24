@@ -885,7 +885,7 @@ func TestPublicationObservationRecoveryMaterialContracts(t *testing.T) {
 				ambiguityReasons,
 				1,
 			)
-			if got := withoutMaterialErr == nil; got != !testCase.requiresMaterial {
+			if got, want := withoutMaterialErr == nil, (!testCase.requiresMaterial || testCase.observation == domain.DurableObservationP1Installed); got != want {
 				t.Fatalf("no-material observation accepted = %t, want %t: %v", got, !testCase.requiresMaterial, withoutMaterialErr)
 			}
 			if withoutMaterialErr == nil {

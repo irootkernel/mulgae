@@ -3,7 +3,6 @@ package review_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -39,10 +38,7 @@ func (s g008PromptSource) Prompt(_ context.Context, job review.InvocationJob, re
 func TestIntegrationG008ProviderRuntimeCapturesRepairArtifactsDeterministically(t *testing.T) {
 	ctx := context.Background()
 	target := e2eTarget(t)
-	identity, err := domain.NewTargetIdentity(domain.TargetIdentityInput{Kind: domain.TargetGit, SHA256: strings.TrimPrefix(target.SHA256(), "sha256:"), RepositoryID: target.RepositoryID(), BaseObjectID: target.BaseObjectID().String(), HeadObjectID: target.HeadObjectID().String(), HeadTreeObjectID: target.HeadTreeID().String()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	identity := target.identity
 	common := e2eLayer(t, "common", "Common review constraints.")
 	runLayer := e2eLayer(t, "review-run", "This is a review run.")
 	jsonLayer := e2eLayer(t, "json-output", "Return JSON only.")
@@ -58,7 +54,7 @@ func TestIntegrationG008ProviderRuntimeCapturesRepairArtifactsDeterministically(
 	}
 	ids := &e2eIDs{}
 	sessionID, runID, attemptID := parseE2ESession(t, 1), parseE2ERun(t, 2), parseE2EAttempt(t, 3)
-	initial := compileE2EPrompt(t, logicTemplate, sessionID, runID, parseE2ERoleTask(t, 5), attemptID, parseE2ESource(t, 7), parseE2EExecution(t, 8), target.Bytes(), nil)
+	initial := compileE2EPrompt(t, logicTemplate, sessionID, runID, parseE2ERoleTask(t, 5), attemptID, parseE2ESource(t, 7), parseE2EExecution(t, 8), target.bytes, nil)
 	repairBase, err := prompt.NewTrustedLayer("repair-base", "v1", logicTemplate.Bytes())
 	if err != nil {
 		t.Fatal(err)
@@ -73,14 +69,14 @@ func TestIntegrationG008ProviderRuntimeCapturesRepairArtifactsDeterministically(
 	}
 	initialRaw := []byte(`{"schema_version":"mulgae-provider-review-output.v1","completeness":"complete","limitations":[],"findings":[{"severity":"high","title":"Fallback after valid negative review","description":"The coordinator must preserve valid negative review results.","evidence":[{"current":{"path":"internal/app/coordinator.go","side":"head","line_start":120,"line_end":120,"quote":"queueFallback(task)"}}],"recommendation":"Treat valid findings as successful role output.","confidence":"high"}]}`)
 	prior := prompt.NewPayload(initialRaw)
-	repair := compileE2EPrompt(t, repairTemplate, sessionID, runID, parseE2ERoleTask(t, 5), attemptID, parseE2ESource(t, 9), parseE2EExecution(t, 10), target.Bytes(), &prior)
+	repair := compileE2EPrompt(t, repairTemplate, sessionID, runID, parseE2ERoleTask(t, 5), attemptID, parseE2ESource(t, 9), parseE2EExecution(t, 10), target.bytes, &prior)
 	securityAttempt := parseE2EAttempt(t, 4)
-	security := compileE2EPrompt(t, securityTemplate, sessionID, runID, parseE2ERoleTask(t, 6), securityAttempt, parseE2ESource(t, 11), parseE2EExecution(t, 12), target.Bytes(), nil)
+	security := compileE2EPrompt(t, securityTemplate, sessionID, runID, parseE2ERoleTask(t, 6), securityAttempt, parseE2ESource(t, 11), parseE2EExecution(t, 12), target.bytes, nil)
 	extraRoles := []domain.Role{domain.RoleMaintainability, domain.RoleProduct, domain.RoleDocumentation, domain.RoleTesting}
 	extraAttempts := []domain.AttemptID{parseE2EAttempt(t, 5), parseE2EAttempt(t, 6), parseE2EAttempt(t, 7), parseE2EAttempt(t, 8)}
 	extraPackets := make([]prompt.CompiledPrompt, 0, len(extraRoles))
 	for index := range extraRoles {
-		extraPackets = append(extraPackets, compileE2EPrompt(t, securityTemplate, sessionID, runID, parseE2ERoleTask(t, 13+index), extraAttempts[index], parseE2ESource(t, 21+index*2), parseE2EExecution(t, 22+index*2), target.Bytes(), nil))
+		extraPackets = append(extraPackets, compileE2EPrompt(t, securityTemplate, sessionID, runID, parseE2ERoleTask(t, 13+index), extraAttempts[index], parseE2ESource(t, 21+index*2), parseE2EExecution(t, 22+index*2), target.bytes, nil))
 	}
 	// The initial packet is schema-invalid (missing summary), forcing the real validator repair path.
 	invalid := initialRaw
@@ -115,12 +111,12 @@ func TestIntegrationG008ProviderRuntimeCapturesRepairArtifactsDeterministically(
 		t.Fatal(err)
 	}
 	packets := map[string]review.RuntimePrompt{
-		fmt.Sprintf("%s/%s", domain.RoleLogic, domain.InvocationInitial):    {Prompt: initial, Target: target.Bytes()},
-		fmt.Sprintf("%s/%s", domain.RoleLogic, domain.InvocationRepair):     {Prompt: repair, Target: target.Bytes()},
-		fmt.Sprintf("%s/%s", domain.RoleSecurity, domain.InvocationInitial): {Prompt: security, Target: target.Bytes()},
+		fmt.Sprintf("%s/%s", domain.RoleLogic, domain.InvocationInitial):    {Prompt: initial, Target: target.bytes},
+		fmt.Sprintf("%s/%s", domain.RoleLogic, domain.InvocationRepair):     {Prompt: repair, Target: target.bytes},
+		fmt.Sprintf("%s/%s", domain.RoleSecurity, domain.InvocationInitial): {Prompt: security, Target: target.bytes},
 	}
 	for index, role := range extraRoles {
-		packets[fmt.Sprintf("%s/%s", role, domain.InvocationInitial)] = review.RuntimePrompt{Prompt: extraPackets[index], Target: target.Bytes()}
+		packets[fmt.Sprintf("%s/%s", role, domain.InvocationInitial)] = review.RuntimePrompt{Prompt: extraPackets[index], Target: target.bytes}
 	}
 	runtime, err := review.NewProviderInvocationRuntime(provider, g008PromptSource{packets: packets}, validator, verifier)
 	if err != nil {

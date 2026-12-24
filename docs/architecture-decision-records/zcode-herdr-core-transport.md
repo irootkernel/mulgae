@@ -1,6 +1,6 @@
 # ZCode herdr-core terminal transport
 
-Status: Accepted. Supersedes [ZCode app-server transport](zcode-app-server-transport.md).
+Status: Accepted. Supersedes the retired ZCode app-server transport ADR.
 
 Roadmap: [EPIC-019](../roadmap/README.md#epic-019-zcode-herdr-core-terminal-runtime-migration-via-herdr-zcode)
 
@@ -8,7 +8,7 @@ Roadmap: [EPIC-019](../roadmap/README.md#epic-019-zcode-herdr-core-terminal-runt
 
 In `EPIC-003`, Mulgae migrated ZCode (`FamilyZcode`) from print mode onto
 `ZCode.app`'s bundled `zcode.cjs app-server --stdio` NDJSON wire protocol
-([ZCode app-server transport](zcode-app-server-transport.md)). That design
+(retired ZCode app-server transport). That design
 required Mulgae itself to own four tightly coupled layers of ZCode Desktop
 internals in Go:
 

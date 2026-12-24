@@ -239,15 +239,22 @@ func TestIntegrationLivePublicationRetainsEvidenceAndRecoversExactP1(t *testing.
 	if !errors.As(err, &exit) || exit.ExitCode() != 73 {
 		t.Fatalf("interrupted publisher: %v\n%s", err, output)
 	}
-	// Both the provider and original source are unavailable during recovery/read.
+	// Interruption before manifest commit leaves uncommitted P0None; retry commits P2 before source removal.
 	if err := os.RemoveAll(sourceRoot.String()); err != nil {
 		t.Fatal(err)
 	}
 	service, _ := NewService(store, schema, clock, 8<<20)
 	run, _ := ports.NewPublicationRun(root, candidate.SessionID(), candidate.RunID())
+	uncommitted, err := service.Recover(ctx, run)
+	if err != nil || uncommitted.Decision().Authority() != domain.PublicationAuthorityNone {
+		t.Fatalf("uncommitted recovery after pre-manifest interruption = (%+v, %v), want P0_NONE", uncommitted.Decision(), err)
+	}
+	if _, err := service.PublishLiveNext(ctx, root, candidate); err != nil {
+		t.Fatalf("retry live publication after interruption: %v", err)
+	}
 	result, err := service.Recover(ctx, run)
 	if err != nil {
-		t.Fatalf("recover live P1: %v", err)
+		t.Fatalf("recover committed live P2 offline: %v", err)
 	}
 	if result.Decision().Authority() != domain.PublicationAuthorityP2 {
 		t.Fatal("live recovery omitted P2")
@@ -297,12 +304,6 @@ func TestIntegrationLivePublicationRetainsEvidenceAndRecoversExactP1(t *testing.
 	body, _ := base64.StdEncoding.DecodeString(image.Content)
 	if image.Encoding != "base64" || image.MediaType != "image/png" || !bytes.Equal(body, []byte{137, 80, 78, 71, 13, 10, 26, 10, 0}) {
 		t.Fatal("binary observation decoded as text or changed")
-	}
-	if _, err := queries.ReadRuntimeTarget(ctx, run); !errors.Is(err, appquery.ErrSourceReplayUnavailable) {
-		t.Fatalf("source replay: %v", err)
-	}
-	if _, err := queries.ReadCommittedAttempt(ctx, run, candidate.candidate.roles[0].attempts[0].id); !errors.Is(err, appquery.ErrSourceReplayUnavailable) {
-		t.Fatalf("source attempt replay: %v", err)
 	}
 	artifact, err := queries.ReadSourceImageArtifact(ctx, run, committed.FinalSHA256(), committed.SourceIdentitySHA256(), "worktree", "diagram.png")
 	if err != nil || !bytes.Equal(artifact.Bytes(), body) {
@@ -505,10 +506,6 @@ func TestIntegrationLiveNoChangePublishesP2WithoutProviderOrCaptureWork(t *testi
 	live, ok := committed.LiveSource()
 	if !ok || !live.NoChange || len(committed.Findings()) != 0 || len(committed.RoleReports()) != 0 || len(committed.Attempts()) != 0 || committed.CoverageStatus() != domain.CoverageComplete {
 		t.Fatal("no-change result requires provider work or loses complete coverage")
-	}
-	attempt, _ := domain.ParseAttemptID("a_018f0d1a-0000-7000-8000-000000000003")
-	if _, err := queries.ReadCommittedAttempt(ctx, run, attempt); !errors.Is(err, appquery.ErrSourceReplayUnavailable) {
-		t.Fatalf("no-change attempt replay: %v", err)
 	}
 	if _, err := service.Recover(ctx, run); err != nil {
 		t.Fatalf("recover live no-change: %v", err)

@@ -11,21 +11,10 @@ import (
 func TestRoleReportSchemaBoundsAcceptAndReject(t *testing.T) {
 	t.Parallel()
 
-	for _, versions := range []struct{ command, manifest string }{{"v6", "v1"}, {"v7", "v2"}, {"v8", "v2"}} {
-		t.Run(versions.command+"/"+versions.manifest, func(t *testing.T) {
-			checkRoleReportSchemaBounds(t, versions.command, versions.manifest)
-		})
-	}
-}
-
-func checkRoleReportSchemaBounds(t *testing.T, commandVersion, manifestVersion string) {
-	t.Helper()
-	commandName := "mulgae-command-result." + commandVersion + ".schema.json"
-	manifestName := "mulgae-run-manifest." + manifestVersion + ".schema.json"
-	commandDoc := readAssetJSON(t, "schemas/"+commandName)
-	manifestDoc := readAssetJSON(t, "schemas/"+manifestName)
-	commandID := "https://mulgae.local/schemas/" + commandName
-	manifestID := "https://mulgae.local/schemas/" + manifestName
+	commandDoc := readAssetJSON(t, "schemas/mulgae-command-result.v27.schema.json")
+	manifestDoc := readAssetJSON(t, "schemas/mulgae-run-manifest.v7.schema.json")
+	commandID := "https://mulgae.local/schemas/mulgae-command-result.v27.schema.json"
+	manifestID := "https://mulgae.local/schemas/mulgae-run-manifest.v7.schema.json"
 
 	seven := []any{
 		map[string]any{"role": "logic", "uri": "role-reports/logic.md"},
@@ -49,49 +38,11 @@ func checkRoleReportSchemaBounds(t *testing.T, commandVersion, manifestVersion s
 		t.Fatal("role_report_uris accepted a non-canonical role")
 	}
 
-	followupSuccess := map[string]any{
-		"kind":                         "followup_started",
-		"session_id":                   "s_019f596a-cf80-7c67-b265-f37053d51ccf",
-		"run_id":                       "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2e",
-		"followup_artifact_uri":        ".mulgae/s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-e254-7b6f-93cd-4c67cf3d4b2e/followup.json",
-		"resolution":                   "resolved",
-		"structured_extraction_status": "structured",
-		"role_report_uris":             []any{map[string]any{"role": "logic", "uri": "role-reports/logic.md"}},
-	}
-	if err := validateAgainstRef(t, commandID, commandDoc, commandID+"#/$defs/results/followup/oneOf/0", followupSuccess); err != nil {
-		t.Fatalf("followup success with exactly one role_report_uris rejected: %v", err)
-	}
-	followupReportsOnly := map[string]any{
-		"kind":                         "followup_started",
-		"session_id":                   "s_019f596a-cf80-7c67-b265-f37053d51ccf",
-		"run_id":                       "r_019f596a-e254-7b6f-93cd-4c67cf3d4b2e",
-		"followup_artifact_uri":        ".mulgae/s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-e254-7b6f-93cd-4c67cf3d4b2e/followup.json",
-		"resolution":                   nil,
-		"structured_extraction_status": "reports_only",
-		"role_report_uris":             []any{map[string]any{"role": "logic", "uri": "role-reports/logic.md"}},
-	}
-	if err := validateAgainstRef(t, commandID, commandDoc, commandID+"#/$defs/results/followup/oneOf/1", followupReportsOnly); err != nil {
-		t.Fatalf("reports-only followup success rejected: %v", err)
-	}
-	followupZero := cloneMap(followupSuccess)
-	followupZero["role_report_uris"] = []any{}
-	if err := validateAgainstRef(t, commandID, commandDoc, commandID+"#/$defs/results/followup/oneOf/0", followupZero); err == nil {
-		t.Fatal("followup success accepted zero role_report_uris")
-	}
-	followupTwo := cloneMap(followupSuccess)
-	followupTwo["role_report_uris"] = []any{
-		map[string]any{"role": "logic", "uri": "role-reports/logic.md"},
-		map[string]any{"role": "security", "uri": "role-reports/security.md"},
-	}
-	if err := validateAgainstRef(t, commandID, commandDoc, commandID+"#/$defs/results/followup/oneOf/0", followupTwo); err == nil {
-		t.Fatal("followup success accepted more than one role_report_uris")
-	}
-
 	manifestReports := []any{
 		map[string]any{
 			"role": "logic", "path": "role-reports/logic.md",
 			"sha256":      "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-			"byte_length": 12, "provider_instance": "logic-provider",
+			"byte_length": 12, "provider_instance": "zcode-logic",
 			"attempt_id": "a_019f596a-d048-79e7-b2b7-59822f012273", "content_type": "text/markdown",
 			"transport": "stdout",
 		},
@@ -109,12 +60,12 @@ func checkRoleReportSchemaBounds(t *testing.T, commandVersion, manifestVersion s
 	}
 }
 
-func TestReviewPreflightV3RolePathSchemaBounds(t *testing.T) {
+func TestReviewPreflightV14RolePathSchemaBounds(t *testing.T) {
 	t.Parallel()
 
-	document := readAssetJSON(t, "schemas/mulgae-review-preflight.v4.schema.json")
-	resourceID := "https://mulgae.local/schemas/mulgae-review-preflight.v4.schema.json"
-	ref := resourceID + "#/properties/budget/properties/role_paths"
+	document := readAssetJSON(t, "schemas/mulgae-review-preflight.v14.schema.json")
+	resourceID := "https://mulgae.local/schemas/mulgae-review-preflight.v14.schema.json"
+	ref := resourceID + "#/oneOf/0/properties/budget/properties/role_paths"
 	roles := []string{"logic", "security", "maintainability", "product", "documentation", "testing", "artist"}
 	paths := make([]any, 0, len(roles))
 	for _, role := range roles {
@@ -130,7 +81,7 @@ func TestReviewPreflightV3RolePathSchemaBounds(t *testing.T) {
 
 	duplicateRole := append([]any(nil), paths...)
 	duplicateRole[1] = map[string]any{
-		"role": "logic", "provider_instance": "agy-logic",
+		"role": "logic", "provider_instance": "grok-logic",
 		"invocation_count": 2, "transition_count": 1,
 		"invocation_timeouts": "30m0s", "deadline": "30m2s",
 	}
@@ -147,7 +98,7 @@ func TestReviewPreflightV3RolePathSchemaBounds(t *testing.T) {
 			}}
 			invalid[0].(map[string]any)[field] = 3
 			if err := validateAgainstRef(t, resourceID, document, ref, invalid); err == nil {
-				t.Fatalf("role_paths accepted %s above its v2 bound", field)
+				t.Fatalf("role_paths accepted %s above its bound", field)
 			}
 		})
 	}

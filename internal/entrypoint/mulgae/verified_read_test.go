@@ -14,7 +14,6 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -24,7 +23,7 @@ func (fake *g006QueryFake) Inspect(ctx context.Context, run ports.PublicationRun
 	if err != nil {
 		return query.Inspection{}, err
 	}
-	page := query.Inspection{FailedRunRecovery: recovery.UnavailableStatus("published_review"), RunID: view.RunID, ReviewArtifactURI: view.ReviewArtifactURI, FindingCount: len(view.Findings), ReturnedCount: len(view.Findings), Findings: []query.FindingSummary{}, RoleReports: []query.InspectionRoleReport{}}
+	page := query.Inspection{FailedRunRecovery: domain.UnavailableFailedRunRecovery("published_review"), RunID: view.RunID, ReviewArtifactURI: view.ReviewArtifactURI, FindingCount: len(view.Findings), ReturnedCount: len(view.Findings), Findings: []query.FindingSummary{}, RoleReports: []query.InspectionRoleReport{}}
 	receipt := query.InspectionReceipt{SchemaVersion: query.InspectionReceiptVersion, ProjectBinding: binding.String(), SessionID: run.SessionID().String(), RunID: run.RunID().String(), ReviewID: "019f596a-d048-79e7-b2b7-59822f012273", RunType: string(domain.RunTypeReview), TargetSHA256: "sha256:" + strings.Repeat("a", 64), FinalSHA256: "sha256:" + strings.Repeat("b", 64), ManifestSHA256: "sha256:" + strings.Repeat("c", 64), SupportSHA256: "sha256:" + strings.Repeat("d", 64), LineageSHA256: "sha256:" + strings.Repeat("e", 64), Epoch: 1, CaptureAvailability: "capture_identity_unavailable"}
 	identity, err := receipt.Identity()
 	if err != nil {
@@ -158,9 +157,116 @@ type FindingsView struct {
 
 func TestVerifiedReadEnvelopeRejectsUnknownContractFields(t *testing.T) {
 	fixture := newFoundationFixture(t)
-	schema := mustFoundationAssetID(t, "https://mulgae.local/schemas/mulgae-command-result.v16.schema.json")
-	exampleID := mustFoundationAssetID(t, "example:command-result.v16.valid.json")
-	_, raw, err := fixture.catalog.Read(context.Background(), exampleID)
+	schema := mustFoundationAssetID(t, commandSchemaID)
+	ones := "sha256:" + strings.Repeat("1", 64)
+	envelopeDoc := map[string]any{
+		"schema_version": "mulgae-command-result.v27",
+		"command":        "inspect",
+		"request": map[string]any{
+			"request_id":       "i_019f596a-cf80-7c67-b265-f37053d51ccf",
+			"command":          "inspect",
+			"run_id":           "r_01900000-0000-7000-8000-000000000002",
+			"minimum_severity": "low",
+			"output_format":    "json",
+		},
+		"completed_at": "2026-09-04T06:00:00Z",
+		"exit":         map[string]any{"code": 0, "kind": "success"},
+		"reasons":      []any{},
+		"result": map[string]any{
+			"session_id":                   "s_01900000-0000-7000-8000-000000000001",
+			"run_id":                       "r_01900000-0000-7000-8000-000000000002",
+			"review_id":                    "01900000-0000-7000-8000-000000000003",
+			"run_type":                     "review",
+			"run_state":                    "completed",
+			"publication_state":            "committed",
+			"publication_authority":        "P2",
+			"recovery_action":              "reconstruct_completed_status",
+			"content_verdict":              "no_findings",
+			"coverage_status":              "complete",
+			"structured_extraction_status": "structured",
+			"ci_decision":                  "pass",
+			"target_sha256":                "",
+			"source_identity_sha256":       ones,
+			"review_artifact_uri":          ".mulgae/s_01900000-0000-7000-8000-000000000001/r_01900000-0000-7000-8000-000000000002/review_01900000-0000-7000-8000-000000000003.json",
+			"capture_availability":         "not_captured",
+			"capture_identity":             "",
+			"minimum_severity":             "low",
+			"kind":                         "review_inspected",
+			"publication_receipt":          ones,
+			"receipt": map[string]any{
+				"schema_version":         "mulgae-publication-receipt.v2",
+				"project_binding":        ones,
+				"session_id":             "s_01900000-0000-7000-8000-000000000001",
+				"run_id":                 "r_01900000-0000-7000-8000-000000000002",
+				"review_id":              "01900000-0000-7000-8000-000000000003",
+				"run_type":               "review",
+				"source_identity_sha256": ones,
+				"final_sha256":           ones,
+				"manifest_sha256":        ones,
+				"support_sha256":         ones,
+				"lineage_sha256":         ones,
+				"epoch":                  1,
+				"capture_identity":       "",
+				"capture_availability":   "not_captured",
+			},
+			"capabilities": map[string]any{
+				"project_binding":         "v1",
+				"execution_guard":         "",
+				"capture_identity":        "",
+				"inspection":              "v1",
+				"finding_pages":           "v1",
+				"finding_details":         "v1",
+				"report_content":          "v1",
+				"indexed_evidence":        "v1",
+				"composite_evidence":      "v1",
+				"live_source":             "v1",
+				"source_evidence":         "v1",
+				"requirements_assessment": "v1",
+			},
+			"role_reports":    []any{},
+			"finding_count":   0,
+			"returned_count":  0,
+			"findings":        []any{},
+			"next_cursor":     "",
+			"diagnostic_only": false,
+			"failed_run_recovery": map[string]any{
+				"available":          false,
+				"source_kind":        nil,
+				"run_id":             nil,
+				"manifest_sha256":    nil,
+				"accepted_roles":     []any{},
+				"retry_attempts":     []any{},
+				"unavailable_reason": "published_review",
+			},
+			"requirements": map[string]any{
+				"schema_version":  "mulgae-requirements-read.v1",
+				"availability":    "not_requested",
+				"input_sha256":    nil,
+				"selected_count":  0,
+				"evaluated_count": 0,
+				"items":           []any{},
+				"next_cursor":     nil,
+				"receipt": map[string]any{
+					"schema_version":         "mulgae-publication-receipt.v2",
+					"project_binding":        ones,
+					"session_id":             "s_01900000-0000-7000-8000-000000000001",
+					"run_id":                 "r_01900000-0000-7000-8000-000000000002",
+					"review_id":              "01900000-0000-7000-8000-000000000003",
+					"run_type":               "review",
+					"source_identity_sha256": ones,
+					"final_sha256":           ones,
+					"manifest_sha256":        ones,
+					"support_sha256":         ones,
+					"lineage_sha256":         ones,
+					"epoch":                  1,
+					"capture_identity":       "",
+					"capture_availability":   "not_captured",
+				},
+			},
+			"requirement_content_uris": map[string]any{},
+		},
+	}
+	raw, err := json.Marshal(envelopeDoc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +276,7 @@ func TestVerifiedReadEnvelopeRejectsUnknownContractFields(t *testing.T) {
 	for name, mutate := range map[string]func(map[string]any){
 		"unknown page field": func(doc map[string]any) { doc["result"].(map[string]any)["raw_final"] = map[string]any{} },
 		"unimplemented capability": func(doc map[string]any) {
-			doc["result"].(map[string]any)["capabilities"].(map[string]any)["report_content"] = "v1"
+			doc["result"].(map[string]any)["capabilities"].(map[string]any)["capture_identity"] = "v1"
 		},
 		"unknown receipt version": func(doc map[string]any) {
 			doc["result"].(map[string]any)["receipt"].(map[string]any)["schema_version"] = "mulgae-publication-receipt.v999"
@@ -244,8 +350,36 @@ func TestVerifiedContentParserPreservesSelectorsAndLegacyExcerpt(t *testing.T) {
 
 func TestVerifiedContentEnvelopeRejectsInvalidSelectorsAndFields(t *testing.T) {
 	fixture := newFoundationFixture(t)
-	schema := mustFoundationAssetID(t, "https://mulgae.local/schemas/mulgae-command-result.v18.schema.json")
-	_, raw, err := fixture.catalog.Read(context.Background(), mustFoundationAssetID(t, "example:command-result.v18.valid.json"))
+	schema := mustFoundationAssetID(t, commandSchemaID)
+	ones := "sha256:" + strings.Repeat("1", 64)
+	envelopeDoc := map[string]any{
+		"schema_version": "mulgae-command-result.v27",
+		"command":        "read-report",
+		"request": map[string]any{
+			"request_id":    "i_019f596a-cf80-7c67-b265-f37053d51ccf",
+			"command":       "read-report",
+			"run_id":        "r_01900000-0000-7000-8000-000000000002",
+			"role":          "logic",
+			"output_format": "json",
+		},
+		"completed_at": "2026-09-04T06:00:00Z",
+		"exit":         map[string]any{"code": 0, "kind": "success"},
+		"reasons":      []any{},
+		"result": map[string]any{
+			"run_id":              "r_01900000-0000-7000-8000-000000000002",
+			"role":                "logic",
+			"publication_receipt": ones,
+			"content_sha256":      "sha256:497b7725a00101d6cf82489ef502fb0918962b10aaa7279962ab5ec3edc62533",
+			"media_type":          "text/markdown",
+			"encoding":            "utf8",
+			"offset":              0,
+			"total_bytes":         9,
+			"returned_bytes":      9,
+			"next_offset":         nil,
+			"content":             "# Report\n",
+		},
+	}
+	raw, err := json.Marshal(envelopeDoc)
 	if err != nil {
 		t.Fatal(err)
 	}

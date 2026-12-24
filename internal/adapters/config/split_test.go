@@ -81,12 +81,12 @@ func TestConfigV4SplitRejectsRetiredProvidersInProjectOrLocal(t *testing.T) {
 	}
 	for _, family := range []string{"kimi", "cursor", "codex", "agy"} {
 		retiredProject := bytes.Replace(project, []byte("providers:\n"), []byte("providers:\n  "+family+": {}\n"), 1)
-		if _, err := DecodeSplit(retiredProject, local); func() bool { a, ok := AsAdmissionError(err); return !ok || a.Reason() != ReasonProviderRetired }() {
-			t.Fatalf("project DecodeSplit(%s) err = %v, want %s", family, err, ReasonProviderRetired)
+		if _, err := DecodeSplit(retiredProject, local); func() bool { a, ok := AsAdmissionError(err); return !ok || a.Reason() != ReasonProviderIdentityInvalid }() {
+			t.Fatalf("project DecodeSplit(%s) err = %v, want %s", family, err, ReasonProviderIdentityInvalid)
 		}
 		retiredLocal := bytes.Replace(local, []byte("providers:\n"), []byte("providers:\n  "+family+":\n    executable: \"/bin/"+family+"\"\n"), 1)
-		if _, err := DecodeSplit(project, retiredLocal); func() bool { a, ok := AsAdmissionError(err); return !ok || a.Reason() != ReasonProviderRetired }() {
-			t.Fatalf("local DecodeSplit(%s) err = %v, want %s", family, err, ReasonProviderRetired)
+		if _, err := DecodeSplit(project, retiredLocal); func() bool { a, ok := AsAdmissionError(err); return !ok || a.Reason() != ReasonProviderIdentityInvalid }() {
+			t.Fatalf("local DecodeSplit(%s) err = %v, want %s", family, err, ReasonProviderIdentityInvalid)
 		}
 	}
 }

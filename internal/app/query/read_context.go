@@ -6,7 +6,6 @@ import (
 	"math"
 
 	coreapp "github.com/irootkernel/mulgae/internal/app"
-	"github.com/irootkernel/mulgae/internal/app/capture"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -30,7 +29,6 @@ type readContext struct {
 	byRun                map[string]*contextRun
 	order                []*contextRun
 	walking              *contextRun
-	recoverySeen         map[string]struct{}
 }
 
 // contextRun is one publication consumed inside a read context.
@@ -42,10 +40,8 @@ type contextRun struct {
 	stage                string
 	binding              observedRun
 
-	review        CommittedReview
-	hasReview     bool
-	retireChecked bool
-	retired       bool
+	review    CommittedReview
+	hasReview bool
 
 	index     map[string]string
 	deps      []*contextRun
@@ -133,18 +129,7 @@ func (context *readContext) snapshotReview(ctx context.Context, run ports.Public
 // verification inside the snapshot read completes before the retirement walk
 // starts, so a support failure keeps precedence over a retired ancestor.
 func (context *readContext) readCommitted(ctx context.Context, run ports.PublicationRun, stage string) (*contextRun, error) {
-	node, err := context.snapshotReview(ctx, run, stage)
-	if err != nil {
-		return nil, err
-	}
-	retired, err := context.committedRetired(ctx, node)
-	if err != nil {
-		return nil, err
-	}
-	if retired {
-		return nil, typedFailure(readCommittedStage, domain.FailureArtifact, retiredProviderArtifactReason, nil)
-	}
-	return node, nil
+	return context.snapshotReview(ctx, run, stage)
 }
 
 // verifySnapshot performs the store snapshot read, schema and semantic
@@ -204,13 +189,11 @@ func (context *readContext) verifySnapshot(ctx context.Context, node *contextRun
 func supportIndexVersionAccepted(live, liveComposite bool, manifestVersion, indexVersion string) bool {
 	switch {
 	case liveComposite:
-		return live && indexVersion == artifactwire.SupportIndexV6
+		return live && artifactwire.CompositeManifestFormat(manifestVersion) && indexVersion == artifactwire.SupportIndexV6
 	case live && artifactwire.CurrentRecoveryManifest(manifestVersion):
 		return indexVersion == artifactwire.SupportIndexV5
-	case live:
-		return indexVersion == artifactwire.SupportIndexV3 || indexVersion == artifactwire.SupportIndexV4
 	default:
-		return indexVersion == artifactwire.SupportIndexV1 || indexVersion == artifactwire.SupportIndexV2
+		return false
 	}
 }
 
@@ -225,20 +208,11 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 		return node.index, nil
 	}
 	run := node.run
-	var ref *artifactIdentityDTO
-	if review.RunType() == domain.RunTypeComposite && review.liveComposition == nil {
-		var manifest compositeManifestDTO
-		if err := decodeStrictDTO(review.ManifestBytes(), &manifest); err != nil {
-			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed composite manifest decode failed", err)
-		}
-		ref = manifest.CompositeIdentity.SupportIndex
-	} else {
-		manifest, err := decodeManifestDTO(review.ManifestBytes())
-		if err != nil {
-			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed manifest decode failed", err)
-		}
-		ref = manifest.CompositeIdentity.SupportIndex
+	manifest, err := decodeManifestDTO(review.ManifestBytes())
+	if err != nil {
+		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed manifest decode failed", err)
 	}
+	ref := manifest.CompositeIdentity.SupportIndex
 	if ref == nil || !validSHA256(ref.SHA256) {
 		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "manifest-bound support index is absent", nil)
 	}
@@ -260,14 +234,7 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 	}
 	live := review.liveSource != nil
 	liveComposite := review.liveComposition != nil
-	manifestVersion := ""
-	if live {
-		manifest, err := decodeManifestDTO(review.ManifestBytes())
-		if err != nil {
-			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed manifest decode failed", err)
-		}
-		manifestVersion = manifest.SchemaVersion
-	}
+	manifestVersion := manifest.SchemaVersion
 	currentRecovery := live && artifactwire.CurrentRecoveryManifest(manifestVersion)
 	if !supportIndexVersionAccepted(live, liveComposite, manifestVersion, index.SchemaVersion) {
 		return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "support index is invalid", nil)
@@ -283,7 +250,7 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 		if classifyErr != nil {
 			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "support index artifact path is invalid", classifyErr)
 		}
-		if (kind == ports.RunSupportArtifactCaptureManifest || kind == ports.RunSupportArtifactCompositeMetadata || kind == ports.RunSupportArtifactSourceFinding) && index.SchemaVersion != artifactwire.SupportIndexV2 {
+		if kind == ports.RunSupportArtifactCaptureManifest || kind == ports.RunSupportArtifactCompositeMetadata || kind == ports.RunSupportArtifactSourceFinding {
 			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "capture manifest requires support index v2", nil)
 		}
 		if (kind == ports.RunSupportArtifactSelectiveRecovery && !currentRecovery && !liveComposite) ||
@@ -366,38 +333,7 @@ func (context *readContext) supportIndex(ctx context.Context, node *contextRun, 
 		node.index = identities
 		return identities, nil
 	}
-	if index.SchemaVersion == artifactwire.SupportIndexV2 && review.RunType() == domain.RunTypeComposite {
-		if _, ok := identities[run.SessionID().String()+"/"+run.RunID().String()+"/support/composite.json"]; !ok {
-			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "composite support metadata absent", nil)
-		}
-		// The committed snapshot reader verifies every copied artifact and final binding.
-		node.index = identities
-		return identities, nil
-	}
-	if index.SchemaVersion == artifactwire.SupportIndexV2 {
-		artifacts := make(map[string]ports.ImmutablePublicationArtifact)
-		for name, digest := range identities {
-			path, _ := ports.NewSafeRelativePath(name)
-			kind, _ := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path)
-			if kind != ports.RunSupportArtifactCaptureManifest && kind != ports.RunSupportArtifactCapturedArchive && kind != ports.RunSupportArtifactCapturedBlob {
-				continue
-			}
-			artifact, err := context.boundArtifact(ctx, node, path, digest, math.MaxInt64-1)
-			if err != nil {
-				return nil, err
-			}
-			artifacts[name] = artifact
-		}
-		final, err := decodeFinalDTO(review.FinalBytes())
-		if err != nil {
-			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed final decode failed", err)
-		}
-		if _, err := capture.VerifySupport(run.SessionID(), run.RunID(), review.TargetSHA256(), final.Target.BaseOID, final.Target.HeadOID, artifacts); err != nil {
-			return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "committed capture support is invalid", err)
-		}
-	}
-	node.index = identities
-	return identities, nil
+	return nil, typedFailure(readRuntimeTargetStage, domain.FailureArtifact, "historical non-live support index is unsupported", nil)
 }
 
 // boundArtifact reads one support artifact digest-bound to the initially

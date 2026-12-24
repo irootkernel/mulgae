@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/irootkernel/mulgae/internal/testsupport/historical"
+	"github.com/irootkernel/mulgae/internal/testsupport/livefixture"
 )
 
 const projectRootUsageStderr = "mulgae: invalid command usage\nhint: run mulgae help workflows\n"
@@ -162,32 +162,19 @@ func snapshotDirFiles(t *testing.T, root string) map[string]explicitRootDirEntry
 
 func materializeExplicitRootCorpusRun(t *testing.T, root string) string {
 	t.Helper()
-	corpus, err := historical.Load()
-	if err != nil {
+	artifacts := filepath.Join(root, ".mulgae")
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range corpus.Cases {
-		if c.ID != "ordinary-v2" {
-			continue
-		}
-		artifacts := filepath.Join(root, ".mulgae")
-		if err := os.MkdirAll(artifacts, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Materialize(artifacts); err != nil {
-			t.Fatal(err)
-		}
-		lockDir := filepath.Join(artifacts, "store", "locks")
-		if err := os.MkdirAll(lockDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(lockDir, "store.lock"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return c.RunID
+	info := livefixture.MustMaterializeOrdinary(t, artifacts)
+	lockDir := filepath.Join(artifacts, "store", "locks")
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("historical case ordinary-v2 is absent")
-	return ""
+	if err := os.WriteFile(filepath.Join(lockDir, "store.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return info.RunID
 }
 
 // TestIntegrationExplicitProjectRootCLIAndMCP verifies E1-E10 through the real

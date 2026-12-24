@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/irootkernel/mulgae/internal/app/evidence"
@@ -527,15 +529,8 @@ func decodeProviderRequirementRow(
 		if !requirementObjectFields(current, "path", "side", "line_start", "line_end", "quote") {
 			return ValidatedRequirementAnswer{}, wrapRuntimeError(fmt.Errorf("requirements: invalid current fields"), domain.DiagnosticCauseCandidateValidationFailed), false
 		}
-		encoded, _ := json.Marshal(current)
-		var wire struct {
-			Path  string `json:"path"`
-			Side  string `json:"side"`
-			Start int    `json:"line_start"`
-			End   int    `json:"line_end"`
-			Quote string `json:"quote"`
-		}
-		if json.Unmarshal(encoded, &wire) != nil || utf8.RuneCountInString(wire.Path) > 4096 || utf8.RuneCountInString(wire.Quote) > 8000 {
+		wire, wireOK := decodeRequirementCurrentFields(current)
+		if !wireOK || utf8.RuneCountInString(wire.Path) > 4096 || utf8.RuneCountInString(wire.Quote) > 8000 {
 			return ValidatedRequirementAnswer{}, wrapRuntimeError(fmt.Errorf("requirements: invalid evidence bounds"), domain.DiagnosticCauseCandidateValidationFailed), false
 		}
 		if !identity.SupportsSide(evidence.Side(wire.Side)) {
@@ -578,9 +573,8 @@ func decodeProviderRequirementRow(
 			if !ok || !requirementObjectFields(bbox, "x", "y", "width", "height") {
 				return ValidatedRequirementAnswer{}, wrapRuntimeError(fmt.Errorf("requirements: invalid visual bounds"), domain.DiagnosticCauseCandidateValidationFailed), false
 			}
-			encoded, _ := json.Marshal(object)
-			var image artifactwire.VisualEvidence
-			if json.Unmarshal(encoded, &image) != nil || role != domain.RoleArtist || visuals[wire.Side+"\x00"+image.Path] != image.SHA256 {
+			image, imageOK := decodeRequirementVisualFields(object, bbox)
+			if !imageOK || role != domain.RoleArtist || visuals[wire.Side+"\x00"+image.Path] != image.SHA256 {
 				return ValidatedRequirementAnswer{}, wrapRuntimeError(fmt.Errorf("requirements: unverified visual"), domain.DiagnosticCauseCandidateValidationFailed), false
 			}
 			image.Verification = "verified"
@@ -588,11 +582,11 @@ func decodeProviderRequirementRow(
 		}
 		content.Evidence = append(content.Evidence, normalized)
 	}
-	encoded, err := json.Marshal(content)
-	if err != nil {
+	if err := validateRequirementContentSemantics(content, assessment, identity.SHA256()); err != nil {
 		return ValidatedRequirementAnswer{}, wrapRuntimeError(err, domain.DiagnosticCauseCandidateValidationFailed), false
 	}
-	if _, err = DecodeRequirementContent(encoded, assessment, identity.SHA256()); err != nil {
+	encoded, err := json.Marshal(content)
+	if err != nil {
 		return ValidatedRequirementAnswer{}, wrapRuntimeError(err, domain.DiagnosticCauseCandidateValidationFailed), false
 	}
 	return ValidatedRequirementAnswer{requirement: r, assessment: assessment, content: encoded, source: identity.SHA256()}, nil, false
@@ -792,4 +786,57 @@ func (output NormalizedRequirementsOutput) Bytes() ([]byte, error) {
 	}
 	object["requirements"] = map[string]any{"schema_version": "mulgae-provider-requirements.v1", "assessments": rows}
 	return json.Marshal(object)
+}
+
+type requirementWireEvidence struct {
+	Path  string
+	Side  string
+	Start int
+	End   int
+	Quote string
+}
+
+func parseStrictJSONInt(v any) (int, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	s := n.String()
+	if strings.ContainsAny(s, ".eE") {
+		return 0, false
+	}
+	parsed, err := strconv.ParseInt(s, 10, 0)
+	if err != nil {
+		return 0, false
+	}
+	return int(parsed), true
+}
+
+func decodeRequirementCurrentFields(current map[string]any) (requirementWireEvidence, bool) {
+	path, ok1 := current["path"].(string)
+	side, ok2 := current["side"].(string)
+	start, ok3 := parseStrictJSONInt(current["line_start"])
+	end, ok4 := parseStrictJSONInt(current["line_end"])
+	quote, ok5 := current["quote"].(string)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
+		return requirementWireEvidence{}, false
+	}
+	return requirementWireEvidence{Path: path, Side: side, Start: start, End: end, Quote: quote}, true
+}
+
+func decodeRequirementVisualFields(object, bbox map[string]any) (artifactwire.VisualEvidence, bool) {
+	path, ok1 := object["path"].(string)
+	digest, ok2 := object["sha256"].(string)
+	x, ok3 := parseStrictJSONInt(bbox["x"])
+	y, ok4 := parseStrictJSONInt(bbox["y"])
+	w, ok5 := parseStrictJSONInt(bbox["width"])
+	h, ok6 := parseStrictJSONInt(bbox["height"])
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
+		return artifactwire.VisualEvidence{}, false
+	}
+	return artifactwire.VisualEvidence{
+		Path:   path,
+		SHA256: digest,
+		BBox:   artifactwire.VisualBoundingBox{X: x, Y: y, Width: w, Height: h},
+	}, true
 }

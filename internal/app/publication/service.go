@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/irootkernel/mulgae/internal/app/capture"
-	"github.com/irootkernel/mulgae/internal/app/compositesupport"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -1149,7 +1147,7 @@ func (service *Service) readManifestBoundSupportArtifacts(
 		SchemaVersion string `json:"schema_version"`
 	}
 	_ = json.Unmarshal(snapshot.Manifest().Bytes(), &envelope)
-	if envelope.SchemaVersion == artifactwire.CompositeRunManifestV1 || envelope.SchemaVersion == artifactwire.CompositeRunManifestV2 {
+	if artifactwire.CompositeManifestFormat(envelope.SchemaVersion) {
 		var composite compositeManifestReadWire
 		if err := unmarshalCanonicalPublicationRecord(snapshot.Manifest().Bytes(), &composite, "committed composite manifest"); err != nil {
 			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed composite manifest is invalid", err)
@@ -1184,9 +1182,7 @@ func (service *Service) readManifestBoundSupportArtifacts(
 	if err := unmarshalCanonicalPublicationRecord(indexArtifact.Bytes(), &supportIndex, "committed support index"); err != nil {
 		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index is invalid", err)
 	}
-	live := artifactwire.LiveManifestFormat(envelope.SchemaVersion)
-	expectedLiveIndex := artifactwire.LiveSupportIndexVersion(envelope.SchemaVersion)
-	if live && supportIndex.SchemaVersion != expectedLiveIndex || !live && supportIndex.SchemaVersion != artifactwire.SupportIndexV1 && supportIndex.SchemaVersion != artifactwire.SupportIndexV2 {
+	if !artifactwire.LiveManifestFormat(envelope.SchemaVersion) || supportIndex.SchemaVersion != artifactwire.LiveSupportIndexVersion(envelope.SchemaVersion) {
 		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index schema is invalid", nil)
 	}
 	captureArtifacts := make(map[string]ports.ImmutablePublicationArtifact)
@@ -1198,89 +1194,37 @@ func (service *Service) readManifestBoundSupportArtifacts(
 		roleReportLengths[run.SessionID().String()+"/"+run.RunID().String()+"/"+report.Path] = int64(report.ByteLength)
 	}
 	for _, item := range supportIndex.Artifacts {
-		if !validSHA256(item.SHA256) {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support identity is invalid", nil)
-		}
-		path, err := ports.NewSafeRelativePath(item.Path)
-		if err != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support path is invalid", err)
-		}
-		if _, duplicate := seen[path.String()]; duplicate {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support paths are ambiguous", nil)
+		path, pathErr := ports.NewSafeRelativePath(run.SessionID().String() + "/" + run.RunID().String() + "/" + item.Path)
+		if _, dup := seen[path.String()]; pathErr != nil || dup {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support index entry is invalid", pathErr)
 		}
 		seen[path.String()] = struct{}{}
-		readMaximum := service.maxBytes
-		if publicationVariableSizedSupportPath(path) {
-			readMaximum = math.MaxInt64 - 1
+		readReq, reqErr := ports.NewReadRunSupportArtifactRequest(run, path, item.SHA256, math.MaxInt64-1)
+		if reqErr != nil {
+			return nil, reqErr
 		}
-		if reportLength := roleReportLengths[path.String()]; reportLength > readMaximum {
-			readMaximum = reportLength
+		artifact, readErr := service.store.ReadAuxiliaryArtifact(ctx, readReq)
+		if readErr != nil {
+			return nil, readErr
 		}
-		request, err := ports.NewReadRunSupportArtifactRequest(run, path, item.SHA256, readMaximum)
-		if err != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support read request is invalid", err)
+		if !artifact.Valid() || artifact.SHA256() != item.SHA256 {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support artifact is missing or mismatched", nil)
 		}
-		artifact, err := service.store.ReadAuxiliaryArtifact(ctx, request)
-		if err != nil {
-			return nil, service.storeFailure(ctx, "publication.support", "committed support read failed", err)
+		if expectedLen, ok := roleReportLengths[path.String()]; ok && int64(artifact.ByteLength()) != expectedLen {
+			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed role report byte length mismatch", nil)
 		}
-		if !artifact.Valid() || artifact.Path() != path || artifact.SHA256() != item.SHA256 {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support artifact does not match", nil)
-		}
-		identities = append(identities, runSupportArtifactIdentity(artifact))
-		kind, classifyErr := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path)
-		if classifyErr != nil {
+		if _, classifyErr := ports.ClassifyRunSupportArtifactPath(run.SessionID(), run.RunID(), path); classifyErr != nil {
 			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed support path invalid", classifyErr)
 		}
-		if kind == ports.RunSupportArtifactSelectiveRecovery && expectedLiveIndex != artifactwire.SupportIndexV5 && expectedLiveIndex != artifactwire.SupportIndexV6 {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "legacy index declares recovery support", nil)
-		}
-		if (kind == ports.RunSupportArtifactCaptureManifest || kind == ports.RunSupportArtifactCompositeMetadata || kind == ports.RunSupportArtifactSourceFinding) && supportIndex.SchemaVersion != artifactwire.SupportIndexV2 {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "capture manifest requires support v2", nil)
-		}
-		if !live && (kind == ports.RunSupportArtifactLiveSource || kind == ports.RunSupportArtifactSourceImage) {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "historical support contains live source authority", nil)
-		}
-		if supportIndex.SchemaVersion == artifactwire.SupportIndexV2 || live {
-			captureArtifacts[path.String()] = artifact
-		}
+		identities = append(identities, runSupportArtifactIdentity(artifact))
+		captureArtifacts[path.String()] = artifact
 	}
-	if live {
-		var final finalReviewWire
-		if err := unmarshalCanonicalPublicationRecord(snapshot.Final().Bytes(), &final, "committed live final"); err != nil {
-			return nil, err
-		}
-		if err := validateLiveSupport(final, captureArtifacts); err != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed source support is invalid", err)
-		}
-		return identities, nil
+	var final finalReviewWire
+	if err := unmarshalCanonicalPublicationRecord(snapshot.Final().Bytes(), &final, "committed live final"); err != nil {
+		return nil, err
 	}
-	if supportIndex.SchemaVersion == artifactwire.SupportIndexV2 && (envelope.SchemaVersion == artifactwire.CompositeRunManifestV1 || envelope.SchemaVersion == artifactwire.CompositeRunManifestV2) {
-		var final struct {
-			Target struct {
-				SHA256 string `json:"content_sha256"`
-			} `json:"target"`
-		}
-		if err := json.Unmarshal(snapshot.Final().Bytes(), &final); err != nil {
-			return nil, err
-		}
-		doc, err := compositesupport.Verify(run.SessionID(), run.RunID(), final.Target.SHA256, captureArtifacts)
-		if err != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "composite support invalid", err)
-		}
-		if err := compositesupport.VerifyFinal(doc, run.SessionID(), run.RunID(), snapshot.Final().Bytes(), captureArtifacts); err != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "composite source binding invalid", err)
-		}
-		return identities, nil
-	}
-	if supportIndex.SchemaVersion == artifactwire.SupportIndexV2 {
-		var final finalReviewWire
-		if err := unmarshalCanonicalPublicationRecord(snapshot.Final().Bytes(), &final, "committed final"); err != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed final is invalid", err)
-		}
-		if _, err := capture.VerifySupport(run.SessionID(), run.RunID(), manifest.Target.ContentSHA256, final.Target.BaseOID, final.Target.HeadOID, captureArtifacts); err != nil {
-			return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed capture support is invalid", err)
-		}
+	if err := validateLiveSupport(final, captureArtifacts); err != nil {
+		return nil, publicationFailure("publication.support", domain.FailureArtifact, "committed source support is invalid", err)
 	}
 	return identities, nil
 }
@@ -1305,7 +1249,7 @@ func (service *Service) p2RecoveryFailure(
 
 func committedSnapshotValidatedCandidateSHA256(snapshot ports.CommittedPublicationSnapshot) (string, error) {
 	var composite compositeManifestReadWire
-	if err := unmarshalCanonicalPublicationRecord(snapshot.Manifest().Bytes(), &composite, "committed composite manifest"); err == nil && (composite.SchemaVersion == artifactwire.CompositeRunManifestV1 || composite.SchemaVersion == artifactwire.CompositeRunManifestV2) {
+	if err := unmarshalCanonicalPublicationRecord(snapshot.Manifest().Bytes(), &composite, "committed composite manifest"); err == nil && artifactwire.CompositeManifestFormat(composite.SchemaVersion) {
 		if !validSHA256(composite.RecoveryJournal.ValidatedCandidateSHA256) {
 			return "", fmt.Errorf("manifest candidate binding is invalid")
 		}
@@ -1437,8 +1381,8 @@ func completedRecoveryDocuments(
 		return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("decode committed manifest: %w", err)
 	}
 	var canonicalValue any = manifest
-	if manifest.SchemaVersion == artifactwire.CompositeRunManifestV1 || manifest.SchemaVersion == artifactwire.CompositeRunManifestV2 {
-		var composite compositeManifestWire
+	if artifactwire.CompositeManifestFormat(manifest.SchemaVersion) {
+		var composite compositeManifestReadWire
 		if err := json.Unmarshal(manifestBytes, &composite); err != nil {
 			return PublicationDocument{}, PublicationDocument{}, fmt.Errorf("decode committed composite manifest: %w", err)
 		}
@@ -1459,7 +1403,7 @@ func completedRecoveryDocuments(
 		return PublicationDocument{}, PublicationDocument{}, err
 	}
 	normalExit := domain.OperationalExitCode(manifest.ExitCode)
-	if (manifest.SchemaVersion != artifactwire.RunManifestV1 && manifest.SchemaVersion != artifactwire.RunManifestV2 && !artifactwire.LiveManifestFormat(manifest.SchemaVersion) && (manifest.SchemaVersion != artifactwire.CompositeRunManifestV1 && manifest.SchemaVersion != artifactwire.CompositeRunManifestV2)) ||
+	if (!artifactwire.LiveManifestFormat(manifest.SchemaVersion) && !artifactwire.CompositeManifestFormat(manifest.SchemaVersion)) ||
 		manifest.SessionID != run.SessionID().String() ||
 		manifest.RunID != run.RunID().String() ||
 		manifest.PersistedJournalState != string(domain.JournalManifestCommitted) ||

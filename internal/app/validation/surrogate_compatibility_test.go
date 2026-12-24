@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/irootkernel/mulgae/internal/domain"
-	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 // DF-013: these are provider-parser controls, independent of schema parsing.
@@ -25,7 +24,6 @@ func TestProviderJSONSurrogateCompatibility(t *testing.T) {
 				decode func([]byte) (map[string]any, error)
 			}{
 				{"review", func(raw []byte) (map[string]any, error) { return decodeJSONObject(raw, "provider output") }},
-				{"followup", decodeFollowupJSONObject},
 			} {
 				t.Run(parser.name, func(t *testing.T) {
 					got, err := parser.decode([]byte(`{"summary":"` + test.escaped + `"}`))
@@ -49,18 +47,6 @@ func TestProviderJSONSurrogateCompatibility(t *testing.T) {
 				}
 			} else if err != nil || plan != nil {
 				t.Fatalf("review error=%v plan=%v", err, plan)
-			}
-			followup := followupTestValidator(t, followupSchemaFunc(func(context.Context, ports.AssetID, []byte) error { return nil }))
-			document := followupTestDocument("resolved", "The issue was removed by the current change.")
-			document["summary"] = "SURROGATE"
-			followupRaw := []byte(strings.Replace(string(followupTestJSON(t, document)), "SURROGATE", test.escaped, 1))
-			_, repairable, err := followup.ValidateWithRepairAuthority(context.Background(), followupRaw, followupTestScope(t))
-			if test.reason != "" {
-				if err == nil || !strings.Contains(err.Error(), test.reason) || !repairable {
-					t.Fatalf("followup error=%v repairable=%t", err, repairable)
-				}
-			} else if err != nil || repairable {
-				t.Fatalf("followup error=%v repairable=%t", err, repairable)
 			}
 		})
 	}

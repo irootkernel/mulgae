@@ -11,66 +11,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-// ReadCommittedFindingSource rereads the final and manifest, then exposes only
-// normalized finding and excerpt artifacts whose exact identities are bound by
-// the manifest support index for one stable P2 finding.
-func (service *Service) ReadCommittedFindingSource(ctx context.Context, run ports.PublicationRun, findingID string) (CommittedFindingSource, error) {
-	if err := service.preflight(ctx, renderExcerptStage); err != nil {
-		return CommittedFindingSource{}, err
-	}
-	if !validFindingID(findingID) {
-		return CommittedFindingSource{}, typedFailure(renderExcerptStage, domain.FailureConfiguration, "finding ID is invalid", nil)
-	}
-	context := service.newReadContext()
-	node, err := context.readCommitted(ctx, run, renderExcerptStage)
-	if err != nil {
-		return CommittedFindingSource{}, err
-	}
-	review := node.review
-	var finding Finding
-	for _, candidate := range review.Findings() {
-		if candidate.ID() == findingID {
-			finding = candidate
-			break
-		}
-	}
-	if finding.ID() == "" {
-		return CommittedFindingSource{}, typedFailure(renderExcerptStage, domain.FailureArtifact, "finding is not bound to the requested run", nil)
-	}
-	normalizedPath, err := ports.NewSafeRelativePath(artifactwire.RunPath(run.SessionID().String(), run.RunID().String(), "excerpts/"+artifactwire.FindingName(findingID)))
-	if err != nil {
-		return CommittedFindingSource{}, typedFailure(renderExcerptStage, domain.FailureArtifact, "normalized finding artifact path is invalid", err)
-	}
-	if _, err := context.supportIndex(ctx, node, node.review); err != nil {
-		return CommittedFindingSource{}, err
-	}
-	normalized, err := context.indexedArtifact(ctx, node, normalizedPath)
-	if err != nil {
-		return CommittedFindingSource{}, err
-	}
-	if len(normalized.Bytes()) == 0 {
-		return CommittedFindingSource{}, typedFailure(renderExcerptStage, domain.FailureArtifact, "normalized finding artifact is invalid", nil)
-	}
-	claims := finding.Evidence()
-	if len(claims) == 0 {
-		return CommittedFindingSource{}, typedFailure(renderExcerptStage, domain.FailureArtifact, "finding has no committed current evidence", nil)
-	}
-	var excerpt []byte
-	for evidenceIndex, current := range claims {
-		persisted, readErr := context.readCommittedFindingExcerpt(ctx, node, findingID, evidenceIndex+1, current)
-		if readErr != nil {
-			return CommittedFindingSource{}, readErr
-		}
-		if evidenceIndex == 0 {
-			excerpt = persisted
-		}
-	}
-	if err := context.finish(ctx); err != nil {
-		return CommittedFindingSource{}, err
-	}
-	return CommittedFindingSource{review: review, finding: finding, normalized: normalized.Bytes(), excerpt: excerpt}, nil
-}
-
 func (context *readContext) readCommittedFindingExcerpt(
 	ctx context.Context,
 	node *contextRun,

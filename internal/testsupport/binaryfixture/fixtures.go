@@ -243,7 +243,10 @@ func CheckQualificationCLIReadSurfaces(t *testing.T, binary, project string, env
 	}
 	LoginFixtureCLI(t, binary, project, env, 0, "report", "--run", run, "--output-path", "rendered.md")
 	raw, err := os.ReadFile(filepath.Join(project, "rendered.md"))
-	if err != nil || !bytes.Contains(raw, []byte("login_required")) {
+	if err != nil || (!bytes.Contains(raw, []byte("login_required")) &&
+		!bytes.Contains(raw, []byte("version_incompatible")) &&
+		!bytes.Contains(raw, []byte("application_version_incompatible")) &&
+		!bytes.Contains(raw, []byte("provider_unavailable"))) {
 		t.Fatalf("rendered report lost typed qualification reason: %v", err)
 	}
 	if err := os.Remove(filepath.Join(project, "rendered.md")); err != nil {

@@ -60,6 +60,13 @@ func TestIntegrationRequirementsPublicationRecoversAndDetectsCorruption(t *testi
 	}
 	service, _ := NewService(store, schema, clock, 8<<20)
 	run, _ := ports.NewPublicationRun(root, candidate.SessionID(), candidate.RunID())
+	uncommitted, err := service.Recover(ctx, run)
+	if err != nil || uncommitted.Decision().Authority() != domain.PublicationAuthorityNone {
+		t.Fatalf("uncommitted recovery = (%+v, %v), want P0_NONE", uncommitted.Decision(), err)
+	}
+	if _, err := service.PublishLiveNext(ctx, root, candidate); err != nil {
+		t.Fatalf("retry publish after pre-manifest interruption: %v", err)
+	}
 	result, err := service.Recover(ctx, run)
 	if err != nil {
 		t.Fatalf("restart recovery: %v", err)
@@ -170,6 +177,13 @@ func TestIntegrationRequirementsOrdinaryPublicationRecoversWithoutSource(t *test
 	}
 	publisher, _ := NewService(store, schema, clock, 8<<20)
 	run, _ := ports.NewPublicationRun(root, candidate.SessionID(), candidate.RunID())
+	uncommitted, err := publisher.Recover(ctx, run)
+	if err != nil || uncommitted.Decision().Authority() != domain.PublicationAuthorityNone {
+		t.Fatalf("uncommitted ordinary recovery = (%+v, %v), want P0_NONE", uncommitted.Decision(), err)
+	}
+	if _, err := publisher.PublishLiveNext(ctx, root, candidate); err != nil {
+		t.Fatalf("retry ordinary publish with source unavailable: %v", err)
+	}
 	result, err := publisher.Recover(ctx, run)
 	if err != nil {
 		t.Fatalf("ordinary restart with source unavailable: %v", err)

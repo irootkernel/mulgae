@@ -33,24 +33,6 @@ explain why durable choices were made.
   version allocation, where context refs may appear, non-authoritative rows,
   ref storage and its identity exclusions, and the rejected alternatives.
 
-## Superseded
-
-- [ZCode app-server transport](zcode-app-server-transport.md) preserves the
-  protocol and wire shapes verified for the previous ZCode adapter.
-
-## Deprecated / Retired
-
-- [Cursor ACP transport](cursor-acp-transport.md) preserves the historical
-  explicit Cursor ACP transport decision; Cursor support has been retired from
-  the active provider portfolio.
-- [Codex app-server transport](codex-app-server-transport.md) preserves the
-  historical ephemeral Codex review provider transport decision; Codex review
-  provider support has been retired from the active provider portfolio (Codex
-  remains verified only as an external MCP client).
-- [AGY stream-JSON transport](agy-stream-json-transport.md) preserves the
-  historical single-account AGY review provider transport decision; AGY review
-  provider support has been retired from the active provider portfolio.
-
 ## Accepted design for planned implementation
 
 - [Runtime slimming, legacy purge, and same-UID trust-boundary realignment](runtime-slimming-and-same-uid-trust-boundary.md)

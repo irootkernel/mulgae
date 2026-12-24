@@ -447,7 +447,7 @@ func TestIntegrationRequirementsLiveServicePublishesOrdinaryAndEveryNoChange(t *
 				Reports       []json.RawMessage `json:"role_reports"`
 				Blocks        []json.RawMessage `json:"qualification_blocks"`
 			}
-			if json.Unmarshal(manifestRaw, &manifest) != nil || manifest.SchemaVersion != "mulgae-run-manifest.v5" || manifest.Blocks == nil || len(manifest.Blocks) != 0 || empty && (len(manifest.Attempts) != 0 || len(manifest.Reports) != 0 || source.reads != 0) {
+			if json.Unmarshal(manifestRaw, &manifest) != nil || manifest.SchemaVersion != "mulgae-run-manifest.v7" || manifest.Blocks == nil || len(manifest.Blocks) != 0 || empty && (len(manifest.Attempts) != 0 || len(manifest.Reports) != 0 || source.reads != 0) {
 				t.Fatal("no-change fabricated work")
 			}
 

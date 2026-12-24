@@ -209,28 +209,17 @@ func openAndHashVerifiedExecutable(canonical string, euid uint32, expected *Froz
 	if len(components) == 0 || len(components) > maxResolvePathComponents {
 		return ResolvedExecutable{}, fmt.Errorf("invalid executable path")
 	}
-	dirFD, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return ResolvedExecutable{}, err
-	}
-	if err := validateExecutableAncestorFD(dirFD, euid); err != nil {
-		_ = unix.Close(dirFD)
+	current := "/"
+	if err := validateSafeDirectoryPath(current, euid); err != nil {
 		return ResolvedExecutable{}, err
 	}
 	for _, component := range components[:len(components)-1] {
-		nextFD, openErr := unix.Openat(dirFD, component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(dirFD)
-		if openErr != nil {
-			return ResolvedExecutable{}, openErr
-		}
-		dirFD = nextFD
-		if err := validateExecutableAncestorFD(dirFD, euid); err != nil {
-			_ = unix.Close(dirFD)
+		current = filepath.Join(current, component)
+		if err := validateSafeDirectoryPath(current, euid); err != nil {
 			return ResolvedExecutable{}, err
 		}
 	}
-	fileFD, openErr := unix.Openat(dirFD, components[len(components)-1], unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	_ = unix.Close(dirFD)
+	fileFD, openErr := unix.Open(canonical, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if openErr != nil {
 		return ResolvedExecutable{}, openErr
 	}

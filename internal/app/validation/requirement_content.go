@@ -69,36 +69,46 @@ func DecodeRequirementContent(raw []byte, assessment domain.RequirementAssessmen
 		}
 	}
 	var content RequirementContent
-	if err := json.Unmarshal(raw, &content); err != nil || content.SchemaVersion != RequirementContentVersion || content.RequirementID != assessment.RequirementID() || !assessment.OwnerRole().Valid() || !assessment.Verdict().Valid() || !requirementContentText(content.Rationale, false) || !requirementContentText(content.ExaminedScope, true) || content.Limitations == nil || len(content.Limitations) > 20 {
+	if err := json.Unmarshal(raw, &content); err != nil {
 		return RequirementContent{}, fmt.Errorf("requirement content: invalid identity or text")
+	}
+	if err := validateRequirementContentSemantics(content, assessment, sourceIdentitySHA256); err != nil {
+		return RequirementContent{}, err
+	}
+	return content, nil
+}
+
+func validateRequirementContentSemantics(content RequirementContent, assessment domain.RequirementAssessment, sourceIdentitySHA256 string) error {
+	if content.SchemaVersion != RequirementContentVersion || content.RequirementID != assessment.RequirementID() || !assessment.OwnerRole().Valid() || !assessment.Verdict().Valid() || !requirementContentText(content.Rationale, false) || !requirementContentText(content.ExaminedScope, true) || content.Limitations == nil || len(content.Limitations) > 20 {
+		return fmt.Errorf("requirement content: invalid identity or text")
 	}
 	for _, limitation := range content.Limitations {
 		if !requirementContentText(limitation, false) {
-			return RequirementContent{}, fmt.Errorf("requirement content: invalid limitation")
+			return fmt.Errorf("requirement content: invalid limitation")
 		}
 	}
 	for _, evidence := range content.Evidence {
 		if err := validateRequirementContentEvidence(evidence.Current, sourceIdentitySHA256); err != nil {
-			return RequirementContent{}, err
+			return err
 		}
 		if visual := evidence.Visual; visual != nil {
 			_, pathErr := ports.NewSafeRelativePath(visual.Path)
 			digest, digestErr := canonicalTargetSHA256(visual.SHA256)
 			if pathErr != nil || utf8.RuneCountInString(visual.Path) > 4096 || digestErr != nil || digest != visual.SHA256 || visual.Verification != "verified" || visual.BBox.X < 0 || visual.BBox.Y < 0 || visual.BBox.Width < 1 || visual.BBox.Height < 1 {
-				return RequirementContent{}, fmt.Errorf("requirement content: invalid visual evidence")
+				return fmt.Errorf("requirement content: invalid visual evidence")
 			}
 		}
 	}
 	if assessment.Origin() == domain.AssessmentDerived && (len(content.Evidence) != 0 || content.ExaminedScope != "") {
-		return RequirementContent{}, fmt.Errorf("requirement content: derived assessment invents examined evidence")
+		return fmt.Errorf("requirement content: derived assessment invents examined evidence")
 	}
 	if (assessment.Verdict() == domain.RequirementMet || assessment.Verdict() == domain.RequirementPartiallyMet) && len(content.Evidence) == 0 {
-		return RequirementContent{}, fmt.Errorf("requirement content: supported verdict needs source evidence")
+		return fmt.Errorf("requirement content: supported verdict needs source evidence")
 	}
 	if assessment.Verdict() == domain.RequirementUnmet && len(content.Evidence) == 0 && (strings.TrimSpace(content.ExaminedScope) == "" || len(content.Limitations) == 0) {
-		return RequirementContent{}, fmt.Errorf("requirement content: absence claim needs examined scope and limitations")
+		return fmt.Errorf("requirement content: absence claim needs examined scope and limitations")
 	}
-	return content, nil
+	return nil
 }
 
 func validRequirementVisualFields(value any) bool {

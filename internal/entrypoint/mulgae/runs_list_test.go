@@ -22,7 +22,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
-	"github.com/irootkernel/mulgae/internal/testsupport/historical"
+	"github.com/irootkernel/mulgae/internal/testsupport/livefixture"
 )
 
 const runsCanary = "canary7f3c9e1b"
@@ -191,26 +191,27 @@ func runsFixture(t *testing.T) foundationFixture {
 	return fixture
 }
 
-func materializeRunsCase(t *testing.T, root, id string) historical.Case {
+type historicalClock struct{ now time.Time }
+
+func (c historicalClock) Now() time.Time { return c.now }
+
+type historicalIDs struct{}
+
+func (historicalIDs) NewReviewID(time.Time) (domain.ReviewID, error) {
+	return domain.ReviewID{}, errors.New("test fixture does not create reviews")
+}
+
+func (historicalIDs) NewRequestID(time.Time) (string, error) {
+	return "i_019f5a09-5eec-7001-8001-000000000001", nil
+}
+
+func materializeRunsLive(t *testing.T, root string) livefixture.RunInfo {
 	t.Helper()
-	corpus, err := historical.Load()
-	if err != nil {
+	artifacts := filepath.Join(root, ".mulgae")
+	if err := os.Mkdir(artifacts, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range corpus.Cases {
-		if c.ID == id {
-			artifacts := filepath.Join(root, ".mulgae")
-			if err := os.Mkdir(artifacts, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Materialize(artifacts); err != nil {
-				t.Fatal(err)
-			}
-			return c
-		}
-	}
-	t.Fatalf("historical case %q is absent", id)
-	return historical.Case{}
+	return livefixture.MustMaterializeOrdinary(t, artifacts)
 }
 
 type runsEnvelope struct {
@@ -288,7 +289,7 @@ func TestApplicationRunsListEnvelopes(t *testing.T) {
 		}
 	})
 
-	c := materializeRunsCase(t, root, "ordinary-v2")
+	c := materializeRunsLive(t, root)
 	var binding string
 	t.Run("committed historical run", func(t *testing.T) {
 		result, envelope := runRunsJSON(t, fixture, context.Background(), root, "--limit", "1")
@@ -299,7 +300,7 @@ func TestApplicationRunsListEnvelopes(t *testing.T) {
 		if err := json.Unmarshal(envelope.Result.Runs[0], &row); err != nil {
 			t.Fatal(err)
 		}
-		if row["run_id"] != c.RunID || row["publication_status"] != "committed" || row["kind"] != "status_read" || row["head_state"] != "unknown" || row["scope"] != nil {
+		if row["run_id"] != c.RunID || row["publication_status"] != "committed" || row["kind"] != "status_read" {
 			t.Fatalf("row = %s", envelope.Result.Runs[0])
 		}
 		binding = *envelope.Result.ProjectBinding
@@ -388,7 +389,7 @@ func TestApplicationRunsListEnvelopes(t *testing.T) {
 func TestApplicationRunsNeverEchoesContextRef(t *testing.T) {
 	fixture := runsFixture(t)
 	root := testAnchoredRoot(t)
-	materializeRunsCase(t, root, "ordinary-v2")
+	materializeRunsLive(t, root)
 	ref := "aq:test:ref:" + runsCanary
 	long := ref + strings.Repeat("a", domain.ContextRefMaxBytes+1-len(ref))
 	for _, format := range []string{"json", "human"} {

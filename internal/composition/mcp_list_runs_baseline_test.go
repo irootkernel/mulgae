@@ -1,9 +1,6 @@
-//go:build darwin && arm64
-
 package composition
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -19,137 +16,73 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
 	"github.com/irootkernel/mulgae/internal/ports"
-	"github.com/irootkernel/mulgae/internal/testsupport/historical"
+	"github.com/irootkernel/mulgae/internal/testsupport/livefixture"
 )
 
-// This file is the MCP list_runs baseline (EPIC-021 TASK-112). TASK-112 adds
-// the CLI runs list and must leave MCP list_runs unchanged. The test runs the
-// production MCP backend over fixed trees. It must compile and pass against
-// production code at 44bf54a, so it uses no API added by EPIC-021 after that
-// commit. Committed goldens change only by copying a capture made at 44bf54a.
-
-const mcpListRunsBaselineGroup = "mcp-list-runs-baseline"
-
-type mcpListRunsGoldens struct {
-	capture string
-	seen    map[string]bool
+type mcpListRunsDecoded struct {
+	Runs         []map[string]any `json:"runs"`
+	OmittedCount int              `json:"omitted_count"`
+	NextCursor   *string          `json:"next_cursor"`
 }
 
-func newMCPListRunsGoldens(t *testing.T) *mcpListRunsGoldens {
+func decodeMCPListRuns(t *testing.T, raw []byte) mcpListRunsDecoded {
 	t.Helper()
-	capture := os.Getenv(byteIdenticalCaptureEnv)
-	if capture != "" && (!filepath.IsAbs(capture) || filepath.Clean(capture) != capture) {
-		t.Fatalf("%s must be an absolute clean path", byteIdenticalCaptureEnv)
+	var out mcpListRunsDecoded
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode list_runs: %v\n%s", err, raw)
 	}
-	return &mcpListRunsGoldens{capture: capture, seen: map[string]bool{}}
+	return out
 }
 
-func (goldens *mcpListRunsGoldens) check(t *testing.T, name string, got []byte) {
-	t.Helper()
-	if goldens.seen[name] {
-		t.Fatalf("golden %s checked twice", name)
-	}
-	goldens.seen[name] = true
-	if goldens.capture != "" {
-		directory := filepath.Join(goldens.capture, mcpListRunsBaselineGroup)
-		if err := os.MkdirAll(directory, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(directory, name), got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := os.ReadFile(filepath.Join("testdata", mcpListRunsBaselineGroup, name))
-	if err != nil {
-		t.Fatalf("golden %s: %v", name, err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Errorf("golden %s differs\n got: %q\nwant: %q", name, got, want)
-	}
-}
-
-// complete fails when the committed directory holds a file no case checked.
-func (goldens *mcpListRunsGoldens) complete(t *testing.T) {
-	t.Helper()
-	if goldens.capture != "" {
-		return
-	}
-	entries, err := os.ReadDir(filepath.Join("testdata", mcpListRunsBaselineGroup))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if !goldens.seen[entry.Name()] {
-			t.Errorf("golden directory %s holds unchecked file %s", mcpListRunsBaselineGroup, entry.Name())
-		}
-	}
-}
-
-func TestMCPListRunsBaseline(t *testing.T) {
-	corpus, err := historical.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestMCPListRunsLiveAndEdgeCases(t *testing.T) {
 	_, validator := mustSharedCompositionTestAssets(t)
-	goldens := newMCPListRunsGoldens(t)
-	cases := map[string]historical.Case{}
-	for _, c := range corpus.Cases {
-		cases[c.ID] = c
-		t.Run("case/"+c.ID, func(t *testing.T) {
-			backend, _ := mcpListRunsBaselineBackend(t, validator, func(artifacts string) {
-				if err := c.Materialize(artifacts); err != nil {
-					t.Fatal(err)
-				}
-			})
-			goldens.check(t, "case-"+c.ID+".json", mcpListRunsPage(t, backend, 20, ""))
-		})
-	}
-	composite, ok := cases["composite-legacy-v1"]
-	if !ok {
-		t.Fatal("historical case composite-legacy-v1 is missing")
-	}
-	t.Run("paging", func(t *testing.T) {
+
+	t.Run("committed-and-paging", func(t *testing.T) {
+		var r1, r2 livefixture.RunInfo
 		backend, _ := mcpListRunsBaselineBackend(t, validator, func(artifacts string) {
-			if err := composite.Materialize(artifacts); err != nil {
-				t.Fatal(err)
-			}
+			r1 = livefixture.MustMaterializeOrdinary(t, artifacts, livefixture.WithEpoch(1))
+			r2 = livefixture.MustMaterializeOrdinary(
+				t,
+				artifacts,
+				livefixture.WithIDs("s_019f596a-cf80-7c67-b265-f37053d51cd0", "r_019f596a-cfe4-7c9c-b82e-7149158243bb", "019f596a-d174-7321-b920-c2d312c82cc3"),
+				livefixture.WithEpoch(2),
+			)
 		})
-		cursor := ""
-		for page := 1; page <= 4; page++ {
-			got := mcpListRunsPage(t, backend, 1, cursor)
-			goldens.check(t, "paging-limit1-page"+string(rune('0'+page))+".json", got)
-			var decoded struct {
-				NextCursor *string `json:"next_cursor"`
-			}
-			if err := json.Unmarshal(got, &decoded); err != nil {
-				t.Fatal(err)
-			}
-			if decoded.NextCursor == nil {
-				return
-			}
-			cursor = *decoded.NextCursor
+		all := decodeMCPListRuns(t, mcpListRunsPage(t, backend, 20, ""))
+		if len(all.Runs) != 2 || all.OmittedCount != 1 || all.NextCursor != nil {
+			t.Fatalf("list_runs all = %+v (want %s and %s)", all, r1.RunID, r2.RunID)
 		}
-		t.Fatal("paging did not end within four pages")
+
+		p1 := decodeMCPListRuns(t, mcpListRunsPage(t, backend, 1, ""))
+		if len(p1.Runs) != 1 || p1.OmittedCount != 1 || p1.NextCursor == nil {
+			t.Fatalf("page 1 = %+v", p1)
+		}
+		p2 := decodeMCPListRuns(t, mcpListRunsPage(t, backend, 1, *p1.NextCursor))
+		if len(p2.Runs) != 1 || p2.OmittedCount != 1 || p2.NextCursor != nil {
+			t.Fatalf("page 2 = %+v", p2)
+		}
 	})
+
 	t.Run("initialized-project", func(t *testing.T) {
 		backend, _ := mcpListRunsBaselineBackend(t, validator, func(artifacts string) {
-			if err := composite.Materialize(artifacts); err != nil {
-				t.Fatal(err)
-			}
-			for name, body := range map[string]string{"config.yaml": "schema_version: 1\n", "local.yaml": "schema_version: 1\n"} {
+			livefixture.MustMaterializeOrdinary(t, artifacts)
+			for name, body := range map[string]string{"config.yaml": "schema_version: 5\n", "local.yaml": "schema_version: 5\n"} {
 				if err := os.WriteFile(filepath.Join(artifacts, name), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			for _, directory := range []string{"exports", "diagnostics", "s_not-a-session", filepath.Join("s_019f596a-cf80-7c67-b265-f37053d51ccf", "r_not-a-run")} {
+			for _, directory := range []string{"exports", "diagnostics", "s_not-a-session", filepath.Join(livefixture.DefaultSessionID, "r_not-a-run")} {
 				if err := os.MkdirAll(filepath.Join(artifacts, directory), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
 		})
-		goldens.check(t, "initialized-project.json", mcpListRunsPage(t, backend, 20, ""))
+		got := decodeMCPListRuns(t, mcpListRunsPage(t, backend, 20, ""))
+		if len(got.Runs) != 1 || got.OmittedCount != 6 {
+			t.Fatalf("initialized-project = %+v", got)
+		}
 	})
+
 	t.Run("manifestless-run", func(t *testing.T) {
 		backend, _ := mcpListRunsBaselineBackend(t, validator, func(artifacts string) {
 			session, run := "s_019f6000-0000-7000-8000-000000000001", "r_019f6000-0000-7000-8000-000000000002"
@@ -167,13 +100,19 @@ func TestMCPListRunsBaseline(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		goldens.check(t, "manifestless-run.json", mcpListRunsPage(t, backend, 20, ""))
+		got := decodeMCPListRuns(t, mcpListRunsPage(t, backend, 20, ""))
+		if len(got.Runs) != 0 || got.OmittedCount != 1 {
+			t.Fatalf("manifestless-run = %+v", got)
+		}
 	})
+
 	t.Run("missing-artifact-root", func(t *testing.T) {
 		backend, _ := mcpListRunsBaselineBackend(t, validator, nil)
-		goldens.check(t, "missing-artifact-root.json", mcpListRunsPage(t, backend, 20, ""))
+		got := decodeMCPListRuns(t, mcpListRunsPage(t, backend, 20, ""))
+		if len(got.Runs) != 0 || got.OmittedCount != 0 || got.NextCursor != nil {
+			t.Fatalf("missing-artifact-root = %+v", got)
+		}
 	})
-	goldens.complete(t)
 }
 
 // mcpListRunsBaselineBackend builds the production MCP backend over a new

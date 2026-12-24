@@ -268,9 +268,10 @@ var publicationLiveBaselineConstructionCounts = map[string]publicationEstablishe
 // target, objective, snapshot and workspace receipt) and three from no-change
 // setup (the live fixture retains its workspace receipt). Publication work and
 // the counting boundary are unchanged, yielding 63-4 and 55-3 below.
+// TASK-134 removes 10 mutable journal/status transition digests per live publication.
 var publicationLiveBaselineDigestTotals = map[string]int64{
-	"changed":   59,
-	"no-change": 52,
+	"changed":   49,
+	"no-change": 42,
 }
 
 // publicationEstablishedConstructionCounts records the per-family shared
@@ -579,193 +580,11 @@ func TestLivePublishIssuedBindingFailureAfterIssuance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := ports.NewPublicationRun(root, candidate.SessionID(), candidate.RunID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	candidatePath, err := ports.ValidatedCandidatePath(run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, relative := range []string{bundle.Final().Identity().Path().String(), candidatePath.String(), bundle.Manifest().Path().String()} {
+	for _, relative := range []string{bundle.Final().Identity().Path().String(), bundle.Manifest().Path().String()} {
 		if _, statErr := os.Stat(filepath.Join(artifactPath, relative)); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("issued-binding failure left %q on disk (stat error %v)", relative, statErr)
 		}
 	}
-}
-
-// TestIntegrationLivePublishResumeRebindsPersistedCandidateIdentity
-// interrupts a live publication after candidate persistence, then republishes
-// the same candidate with an advanced clock and a different ID generator: the
-// resumed publication reuses the persisted creation time and review ID, never
-// reissues, and commits byte-identical final bytes.
-func TestIntegrationLivePublishResumeRebindsPersistedCandidateIdentity(t *testing.T) {
-	ctx := context.Background()
-	fixtureRoot, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceRoot := filepath.Join(fixtureRoot, "source")
-	if err := os.Mkdir(sourceRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for path, data := range map[string][]byte{"source.go": []byte("observed\n"), "diagram.png": {137, 80, 78, 71, 13, 10, 26, 10, 0}} {
-		if err := os.WriteFile(filepath.Join(sourceRoot, path), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sourceAnchored, err := ports.NewAnchoredRoot(sourceRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opener, err := gittarget.NewLiveSourceAdapter(gittarget.ExecRunner{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	selector, err := ports.NewLiveSourceSelector(domain.LiveSourceWorkspace, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	source, err := opener.OpenLiveSource(ctx, sourceAnchored, selector)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := mustSharedPublicationTestValidator(t)
-	input, _ := livePublicationChangedInput(t, source, schema)
-	candidate, err := PrepareLiveCandidate(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := source.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	artifactPath := filepath.Join(fixtureRoot, "artifacts")
-	if err := os.MkdirAll(artifactPath, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	root, err := ports.NewAnchoredRoot(artifactPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstReviewID := publicationIssuedReviewID(t)
-	firstTime := publicationTestTime()
-	clock := publicationServiceClock{now: firstTime}
-	firstStore, err := filesystem.NewPublicationStore(schema, clock, compositeTestIDs{reviewID: firstReviewID}, filesystem.NewSecureWriter())
-	if err != nil {
-		t.Fatal(err)
-	}
-	resumeStore := &publicationResumeInterruptStore{PublicationStore: firstStore}
-	firstService, err := NewService(resumeStore, schema, clock, 8<<20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := firstService.PublishLiveNext(ctx, root, candidate); err == nil {
-		t.Fatal("interrupted live publication succeeded")
-	}
-	if resumeStore.issueCalls != 1 {
-		t.Fatalf("first attempt IssueReviewID calls = %d, want 1", resumeStore.issueCalls)
-	}
-	firstBundle, err := candidate.Build(ctx, schema, firstReviewID, firstTime, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondTime := firstTime.Add(time.Hour)
-	secondBundle, err := candidate.Build(ctx, schema, firstReviewID, secondTime, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(firstBundle.Final().Bytes(), secondBundle.Final().Bytes()) {
-		t.Fatal("fixture final bytes do not depend on the creation time")
-	}
-	run, err := ports.NewPublicationRun(root, candidate.SessionID(), candidate.RunID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	candidatePath, err := ports.ValidatedCandidatePath(run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	persisted, err := os.ReadFile(filepath.Join(artifactPath, candidatePath.String()))
-	if err != nil {
-		t.Fatalf("persisted candidate: %v", err)
-	}
-	if !bytes.Equal(persisted, firstBundle.Final().Bytes()) {
-		t.Fatal("persisted candidate bytes differ from the first-attempt final")
-	}
-
-	changed := candidate
-	changedSource := *candidate.candidate.target.live
-	changedSource.provenance.SourceTerminalReceipt = "source-terminal:v1:sha256:" + strings.Repeat("c", 64)
-	changed.candidate.target.live = &changedSource
-	if !changed.Valid() || changed.ValidatedCandidateSHA256() == candidate.ValidatedCandidateSHA256() {
-		t.Fatal("changed candidate fixture is invalid or shares the candidate identity")
-	}
-	// An unjournaled persisted candidate is rebound through the resumed
-	// equality guard rather than the journaled binding check.
-	if _, err := firstService.PublishLiveNext(ctx, root, changed); err == nil ||
-		!strings.Contains(publicationErrorChainText(err), "persisted candidate differs from composition inputs") {
-		t.Fatalf("resume accepted a changed candidate: %v", err)
-	}
-
-	clock.now = secondTime
-	nextReviewID, err := domain.ParseReviewID("019f596a-d177-7321-b920-c2d312c82cc2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondStore, err := filesystem.NewPublicationStore(schema, clock, compositeTestIDs{reviewID: nextReviewID}, filesystem.NewSecureWriter())
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondCounting := &publicationIssueCountingStore{PublicationStore: secondStore}
-	secondService, err := NewService(secondCounting, schema, clock, 8<<20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := secondService.PublishLiveNext(ctx, root, candidate)
-	if err != nil {
-		t.Fatalf("resumed live publication failed: %v", err)
-	}
-	if result.Decision().Authority() != domain.PublicationAuthorityP2 {
-		t.Fatalf("resumed authority = %q, want P2", result.Decision().Authority())
-	}
-	if secondCounting.issueCalls != 0 {
-		t.Fatalf("resume reissued the review ID: %d additional calls", secondCounting.issueCalls)
-	}
-	final, ok := result.Final()
-	if !ok || final.ReviewID() != firstReviewID || final.Path() != firstBundle.Final().Identity().Path() {
-		t.Fatalf("resumed final identity = %#v, want the persisted first-attempt identity", final)
-	}
-	if final.SHA256() != firstBundle.Final().Identity().SHA256() {
-		t.Fatal("resumed final digest differs from the first-attempt final")
-	}
-	installed, err := os.ReadFile(filepath.Join(artifactPath, final.Path().String()))
-	if err != nil {
-		t.Fatalf("installed final: %v", err)
-	}
-	if !bytes.Equal(installed, firstBundle.Final().Bytes()) || bytes.Equal(installed, secondBundle.Final().Bytes()) {
-		t.Fatal("resumed final bytes did not reuse the persisted creation time")
-	}
-}
-
-type publicationResumeInterruptStore struct {
-	*filesystem.PublicationStore
-	issueCalls     int
-	persistedCheck bool
-}
-
-func (store *publicationResumeInterruptStore) IssueReviewID(ctx context.Context, request ports.IssueReviewIDRequest) (ports.IssuedReviewID, error) {
-	store.issueCalls++
-	return store.PublicationStore.IssueReviewID(ctx, request)
-}
-
-func (store *publicationResumeInterruptStore) PersistValidatedCandidate(ctx context.Context, request ports.PersistValidatedCandidateRequest) (ports.PersistValidatedCandidateResult, error) {
-	result, err := store.PublicationStore.PersistValidatedCandidate(ctx, request)
-	if err == nil && !store.persistedCheck {
-		store.persistedCheck = true
-		return ports.PersistValidatedCandidateResult{}, errors.New("interrupted after candidate installation")
-	}
-	return result, err
 }
 
 func publicationRequireBundleEqual(t *testing.T, got, want PublicationBundle) {

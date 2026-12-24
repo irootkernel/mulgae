@@ -262,8 +262,8 @@ func TestIntegrationIsolatedReleaseFixtureLiveSelectors(t *testing.T) {
 			binaryfixture.LogFakeProviderPanic(t, sharedProject)
 			t.Fatalf("two-role shared ZCode review failed: %s %s", result.Stdout, result.Stderr)
 		}
-		if got := countCapabilities() - beforeCapabilities; got != 1 {
-			t.Fatalf("two-role ZCode capability probes = %d, want 1 shared probe", got)
+		if got := countCapabilities() - beforeCapabilities; got != 0 {
+			t.Fatalf("two-role ZCode capability probes = %d, want 0 synthetic probes during review", got)
 		}
 		afterReviews := binaryfixture.FakeZCodeReviewObservations(t, log)
 		if len(afterReviews) != beforeReviews+2 {

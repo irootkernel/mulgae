@@ -116,7 +116,7 @@ func TestReadContentRenderedSnapshotReobservesAfterRenderer(t *testing.T) {
 // when the callback requests the excerpt, and publication-identity changes
 // fail whether they are made inside the callback or after it completes.
 func TestReadContentInterleavingsFailClosed(t *testing.T) {
-	target := "sha256:" + strings.Repeat("a", 64)
+	target := ""
 	excerptPath := func(run ports.PublicationRun) string {
 		return run.SessionID().String() + "/" + run.RunID().String() + "/excerpts/F001_1.md"
 	}
@@ -185,7 +185,7 @@ func TestReadSourceEvidenceRejectsReboundAndUnservedCorruptSupport(t *testing.T)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			service, store, run, binding := liveAgyCommittedFixture(t)
+			service, store, run, binding := liveCommittedFixture(t, 1, 1)
 			review, err := service.ReadCommitted(context.Background(), run)
 			if err != nil {
 				t.Fatal(err)
@@ -200,9 +200,13 @@ func TestReadSourceEvidenceRejectsReboundAndUnservedCorruptSupport(t *testing.T)
 }
 
 func TestReadContentEveryEvidenceIndexAndMissingSupport(t *testing.T) {
-	service, store, run, binding := inspectionFixture(t, 1)
+	service, store, run, binding := liveCommittedFixture(t, 1, 1)
 	final, _ := decodeFinalDTO(store.snapshot.Final().Bytes())
 	manifest, _ := decodeManifestDTO(store.snapshot.Manifest().Bytes())
+	liveRead, err := evidence.ValidateLiveSourceMetadata(final.Target.LiveSource)
+	if err != nil {
+		t.Fatal(err)
+	}
 	prototype := final.Findings[0].Evidence[0]
 	data := [][]byte{[]byte("line one\nline two"), []byte("tab\tline\nlast line\n")}
 	final.Findings[0].Evidence = nil
@@ -210,7 +214,7 @@ func TestReadContentEveryEvidenceIndexAndMissingSupport(t *testing.T) {
 	for _, content := range data {
 		item := prototype
 		item.Current.Quote = string(content)
-		claim, err := evidence.NewCurrentClaim(evidence.CurrentClaimInput{TargetSHA256: item.Current.TargetSHA256, Side: evidence.Side(item.Current.Side), Path: item.Current.Path, LineStart: item.Current.LineStart, LineEnd: item.Current.LineEnd, Quote: string(content)})
+		claim, err := evidence.NewLiveClaim(liveRead.Identity, evidence.Side(item.Current.Side), item.Current.Path, item.Current.LineStart, item.Current.LineEnd, string(content))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,26 +232,31 @@ func TestReadContentEveryEvidenceIndexAndMissingSupport(t *testing.T) {
 		data[i] = []byte(item.Current.Quote)
 		additions["excerpts/F001_"+strconv.Itoa(i+1)+".md"] = data[i]
 	}
+	findingJSON, err := json.Marshal(final.Findings[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	additions["excerpts/F001.json"] = findingJSON
 	bindContentFixture(t, store, run, final, manifest, additions)
 	page, err := service.Inspect(context.Background(), run, binding, InspectionRequest{QueryKind: "inspect"})
 	if err != nil {
 		t.Fatalf("%v: %v", err, errors.Unwrap(err))
 	}
 	for i, expected := range data {
-		chunk, err := service.ReadEvidence(context.Background(), run, binding, "F001", page.TargetSHA256, i, ContentContinuation{PublicationReceipt: page.PublicationReceipt})
+		chunk, err := service.ReadSourceEvidence(context.Background(), run, binding, "F001", page.SourceIdentitySHA256, i, ContentContinuation{PublicationReceipt: page.PublicationReceipt})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal([]byte(chunk.Content), expected) || chunk.EvidenceIndex == nil || *chunk.EvidenceIndex != i || page.Findings[0].Evidence[i].Availability != "verified" || page.Findings[0].Evidence[i].URI != EvidenceContentURI(run.RunID().String(), "F001", page.TargetSHA256, i, binding.String(), page.PublicationReceipt, querySHA(expected), 0) {
+		if !bytes.Equal([]byte(chunk.Content), expected) || chunk.EvidenceIndex == nil || *chunk.EvidenceIndex != i || page.Findings[0].Evidence[i].Availability != "verified" || page.Findings[0].Evidence[i].URI != SourceEvidenceContentURI(run.RunID().String(), "F001", page.SourceIdentitySHA256, i, binding.String(), page.PublicationReceipt, querySHA(expected), 0) {
 			t.Fatalf("index %d not preserved", i)
 		}
 	}
-	if _, err := service.ReadEvidence(context.Background(), run, binding, "F001", page.TargetSHA256, 2, ContentContinuation{}); err == nil {
+	if _, err := service.ReadSourceEvidence(context.Background(), run, binding, "F001", page.SourceIdentitySHA256, 2, ContentContinuation{}); err == nil {
 		t.Fatal("unbound index accepted")
 	}
 	path := run.SessionID().String() + "/" + run.RunID().String() + "/excerpts/F001_2.md"
 	delete(store.auxiliaryArtifacts, path)
-	if _, err := service.ReadEvidence(context.Background(), run, binding, "F001", page.TargetSHA256, 1, ContentContinuation{}); failureClass(t, err) != domain.FailureArtifact {
+	if _, err := service.ReadSourceEvidence(context.Background(), run, binding, "F001", page.SourceIdentitySHA256, 1, ContentContinuation{}); failureClass(t, err) != domain.FailureArtifact {
 		t.Fatalf("lost bound support: %v", err)
 	}
 }

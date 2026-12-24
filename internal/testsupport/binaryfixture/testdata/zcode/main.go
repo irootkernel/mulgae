@@ -94,6 +94,14 @@ func main() {
 			fmt.Println(`{"reason":"desktop_keychain_unavailable","message":"fixture"}`)
 			os.Exit(1)
 		}
+		if cfg.Mode == "offline-unavailable" {
+			fmt.Println(`{"reason":"preparation_interrupted","message":"fixture"}`)
+			os.Exit(1)
+		}
+		if cfg.Mode == "offline-security" {
+			fmt.Println(`{"reason":"catalog_invalid","message":"fixture"}`)
+			os.Exit(1)
+		}
 		auth, catalog := filepath.Join(dir, "auth.json"), filepath.Join(dir, "catalog.json")
 		account := "fixture-account"
 		contents := []byte(`{"revision":30}`)
@@ -200,6 +208,12 @@ func main() {
 			switch {
 			case cfg.Mode == "exec-login-all" || role[1] == "SECURITY" && (cfg.Mode == "exec-login-blocked" || cfg.Mode == "exec-login-mixed" || cfg.Mode == "resume-partial-repair"):
 				block("AUTH")
+				return
+			case cfg.Mode == "exec-rate_limit":
+				block("RATE_LIMIT")
+				return
+			case cfg.Mode == "exec-quota":
+				block("QUOTA")
 				return
 			case cfg.Mode == "resume-mixed-parent" && (role[1] == "SECURITY" || role[1] == "TESTING"),
 				role[1] == "SECURITY" && (cfg.Mode == "resume-mixed-unavailable" || cfg.Mode == "resume-mixed-accepted" || cfg.Mode == "resume-login-barrier"):

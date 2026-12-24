@@ -42,19 +42,22 @@ func TestValidateLiveReviewInjectsSelectionIdentityWithoutCapturedContentClaim(t
 	if err != nil || plan != nil {
 		t.Fatalf("validation: %v", err)
 	}
-	if len(schema.calls) != 2 || schema.calls[0].id.String() != ProviderReviewWireSchemaID || schema.calls[1].id.String() != LiveProviderReviewSchemaID {
+	if len(schema.calls) != 1 || schema.calls[0].id.String() != ProviderReviewWireSchemaID {
 		t.Fatalf("schemas: %+v", schema.calls)
 	}
 	var document map[string]any
-	if err := json.Unmarshal(schema.calls[1].raw, &document); err != nil {
+	if err := json.Unmarshal(schema.calls[0].raw, &document); err != nil {
 		t.Fatal(err)
 	}
 	current := document["findings"].([]any)[0].(map[string]any)["evidence"].([]any)[0].(map[string]any)["current"].(map[string]any)
-	if current["source_identity_sha256"] != scope.LiveSource.SHA256() || current["verification"] != "claimed" || document["schema_version"] != "mulgae-provider-review-output.v2" {
-		t.Fatal("provider controlled trusted live fields")
+	if _, exists := current["source_identity_sha256"]; exists {
+		t.Fatal("wire projection retained provider source_identity_sha256")
 	}
 	if _, exists := current["target_sha256"]; exists {
-		t.Fatal("live normalization claimed captured-content identity")
+		t.Fatal("wire projection retained provider target_sha256")
+	}
+	if _, exists := current["verification"]; exists {
+		t.Fatal("wire projection retained provider verification")
 	}
 	groups := validated.EvidenceClaims()
 	if len(groups) != 1 || !groups[0].MatchesFinding(validated.Findings()[0]) {

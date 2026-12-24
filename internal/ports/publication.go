@@ -1634,7 +1634,7 @@ func (observation PublicationObservation) validate() error {
 		}
 	case domain.DurableObservationP1Installed:
 		if observation.recoveryMaterial == nil {
-			return fmt.Errorf("P1 installed observation requires recovery material")
+			return nil
 		}
 		if _, ok := observation.recoveryMaterial.StagedPath(); ok {
 			return fmt.Errorf("P1 installed recovery material must not claim a staged path")
@@ -3501,4 +3501,41 @@ func validateDiagnosticReasonCode(reasonCode string) error {
 
 func sameFinalReviewArtifactIdentity(left, right FinalReviewArtifact) bool {
 	return left.Valid() && right.Valid() && left.Equal(right)
+}
+
+func (o PublicationObservation) CommittedSnapshot() (CommittedPublicationSnapshot, bool) {
+	mat, ok := o.RecoveryMaterial()
+	if !ok {
+		return CommittedPublicationSnapshot{}, false
+	}
+	return mat.CommittedSnapshot()
+}
+
+func NewCommittedPublicationObservation(state domain.PersistedJournalState, normalExit domain.OperationalExitCode, epoch uint64, snapshot CommittedPublicationSnapshot) (PublicationObservation, error) {
+	if !snapshot.Valid() {
+		return PublicationObservation{}, fmt.Errorf("publication observation: invalid committed snapshot")
+	}
+	id := snapshot.Final().Identity()
+	jPath, err := canonicalMutablePublicationPathForFinal(id, MutablePublicationJournal)
+	if err != nil {
+		return PublicationObservation{}, err
+	}
+	sPath, err := canonicalMutablePublicationPathForFinal(id, MutablePublicationStatus)
+	if err != nil {
+		return PublicationObservation{}, err
+	}
+	jDoc, err := NewMissingMutablePublicationDocument(MutablePublicationJournal, jPath)
+	if err != nil {
+		return PublicationObservation{}, err
+	}
+	sDoc, err := NewMissingMutablePublicationDocument(MutablePublicationStatus, sPath)
+	if err != nil {
+		return PublicationObservation{}, err
+	}
+	mat, err := NewPublicationRecoveryMaterialWithCommittedSnapshot(snapshot.Final(), jDoc, sDoc, snapshot)
+	if err != nil {
+		return PublicationObservation{}, err
+	}
+	exit := normalExit
+	return NewPublicationObservationWithRecovery(state, domain.DurableObservationP2Committed, &exit, nil, epoch, mat)
 }

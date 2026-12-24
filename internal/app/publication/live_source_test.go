@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -59,7 +57,7 @@ func TestLiveNoChangeBuildUsesSourceMetadataWithoutCapturedContent(t *testing.T)
 	if err := unmarshalCanonicalPublicationRecord(bundle.Manifest().Bytes(), &manifest, "manifest"); err != nil {
 		t.Fatal(err)
 	}
-	if final.SchemaVersion != "mulgae-review-artifact.v5" || manifest.SchemaVersion != "mulgae-run-manifest.v5" || manifest.QualificationBlocks == nil || len(*manifest.QualificationBlocks) != 0 || final.Target.ContentSHA256 != "" || manifest.Target.ContentSHA256 != "" || final.Target.LiveSource == nil || !final.Target.LiveSource.NoChange {
+	if final.SchemaVersion != "mulgae-review-artifact.v6" || manifest.SchemaVersion != "mulgae-run-manifest.v7" || manifest.QualificationBlocks == nil || len(*manifest.QualificationBlocks) != 0 || final.Target.ContentSHA256 != "" || manifest.Target.ContentSHA256 != "" || final.Target.LiveSource == nil || !final.Target.LiveSource.NoChange {
 		t.Fatal("live no-change publication claimed captured contents")
 	}
 	if final.Provenance.Production != nil || final.Provenance.LiveProduction == nil || len(final.Provenance.LiveProduction.Providers) != 0 || len(manifest.Attempts) != 0 || len(manifest.RoleReports) != 0 || len(final.Findings) != 0 {
@@ -84,7 +82,7 @@ func TestLiveNoChangeBuildUsesSourceMetadataWithoutCapturedContent(t *testing.T)
 	if err := json.Unmarshal(bundle.Excerpts()[1].Bytes(), &index); err != nil {
 		t.Fatal(err)
 	}
-	if index.SchemaVersion != "mulgae-run-support-index.v4" || len(index.Artifacts) != 1 {
+	if index.SchemaVersion != "mulgae-run-support-index.v5" || len(index.Artifacts) != 1 {
 		t.Fatal("live support index claimed capture support")
 	}
 	if final.Target.LiveSource.Consistency != "caller_maintained" || final.Target.LiveSource.ReplayAvailability != "unsupported" {
@@ -112,115 +110,12 @@ func TestLiveCandidateRejectsCapturedMaterialAndBindsSourceClosure(t *testing.T)
 }
 
 func TestPublicationRejectsMixedCapturedAndLiveTargetAuthority(t *testing.T) {
-	for _, live := range []bool{false, true} {
-		for _, field := range []string{"source identity", "production provenance"} {
-			t.Run(field+"/live="+strconv.FormatBool(live), func(t *testing.T) {
-				bundle := retainedHistoricalFixture(t, "ordinary-v2").bundle
-				if live {
-					var err error
-					bundle, err = livePublicationNoChange(t).Build(context.Background(), &publicationTestValidator{}, publicationTestReviewID(t), publicationTestTime(), 1)
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
-				var final finalReviewWire
-				var manifest runManifestWire
-				if err := json.Unmarshal(bundle.Final().Bytes(), &final); err != nil {
-					t.Fatal(err)
-				}
-				if err := json.Unmarshal(bundle.Manifest().Bytes(), &manifest); err != nil {
-					t.Fatal(err)
-				}
-				if err := validatePublicationTargetFormats(final, manifest); err != nil {
-					t.Fatalf("valid publication fixture: %v", err)
-				}
-				if field == "source identity" {
-					if live {
-						manifest.Target.ContentSHA256 = "sha256:" + strings.Repeat("a", 64)
-					} else {
-						manifest.Target.SourceIdentitySHA256 = "sha256:" + strings.Repeat("a", 64)
-					}
-				} else if live {
-					final.Provenance.Production = &productionProvenanceWire{}
-				} else {
-					final.Provenance.LiveProduction = &liveProductionProvenanceWire{}
-				}
-				if err := validatePublicationTargetFormats(final, manifest); err == nil {
-					t.Fatal("mixed target authority accepted")
-				}
-			})
-		}
-	}
-}
-
-func TestHistoricalPublicationRejectsManifestBoundLiveSupport(t *testing.T) {
-	fixture := retainedHistoricalFixture(t, "ordinary-v2")
-	var original finalReviewWire
-	if err := json.Unmarshal(fixture.bundle.Final().Bytes(), &original); err != nil {
-		t.Fatal(err)
-	}
-	for _, suffix := range []string{"source/source.json", "evidence/images/sha256-" + strings.Repeat("a", 64) + ".png"} {
-		t.Run(suffix, func(t *testing.T) {
-			prefix := fixture.run.SessionID().String() + "/" + fixture.run.RunID().String() + "/"
-			path, _ := ports.NewSafeRelativePath(prefix + suffix)
-			artifact, err := immutableArtifact(path, []byte("adversarial live support"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			indexPath, _ := ports.NewSafeRelativePath(prefix + "support/index.json")
-			indexBytes, _ := marshalCanonical(runSupportIndexWire{SchemaVersion: "mulgae-run-support-index.v1", Artifacts: []artifactIdentityWire{{Path: path.String(), SHA256: artifact.SHA256()}}})
-			index, err := immutableArtifact(indexPath, indexBytes)
-			if err != nil {
-				t.Fatal(err)
-			}
-			identity := artifactIdentityWire{Path: index.Path().String(), SHA256: index.SHA256()}
-			if err := validateBundleSupportIndex([]ports.ImmutablePublicationArtifact{artifact, index}, identity, fixture.run.SessionID(), fixture.run.RunID(), original.Target.ContentSHA256, nil, nil); err == nil {
-				t.Fatal("captured bundle admitted live support")
-			}
-			var manifest runManifestWire
-			if err := json.Unmarshal(fixture.bundle.Manifest().Bytes(), &manifest); err != nil {
-				t.Fatal(err)
-			}
-			manifest.CompositeIdentity.SupportIndex = identity
-			manifestBytes, _ := marshalCanonical(manifest)
-			boundManifest, err := immutableArtifact(fixture.bundle.Manifest().Path(), manifestBytes)
-			if err != nil {
-				t.Fatal(err)
-			}
-			snapshot, err := ports.NewCommittedPublicationSnapshot(fixture.bundle.Final(), boundManifest, fixture.bundle.LineageEdge(), fixture.bundle.Epoch())
-			if err != nil {
-				t.Fatal(err)
-			}
-			store := newPublicationServiceHappyStore(t, fixture)
-			store.readAuxiliary = func(request ports.ReadAuxiliaryArtifactRequest) (ports.ImmutablePublicationArtifact, error) {
-				if request.Path() == index.Path() {
-					return index, nil
-				}
-				if request.Path() == artifact.Path() {
-					return artifact, nil
-				}
-				return ports.ImmutablePublicationArtifact{}, errors.New("unexpected fixture path")
-			}
-			service, err := NewService(store, publicationServiceValidator{}, publicationServiceClock{now: publicationTestTime()}, 8<<20)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = service.readManifestBoundSupportArtifacts(context.Background(), fixture.run, snapshot)
-			var failure *domain.Failure
-			if !errors.As(err, &failure) || failure.Class() != domain.FailureArtifact || len(store.calls) != 2 {
-				t.Fatalf("historical live support admission: %v, reads %v", err, store.calls)
-			}
-		})
-	}
-}
-
-func TestLivePublicationRejectsReboundResolvedOperands(t *testing.T) {
-	bundle, err := livePublicationNoChange(t).Build(context.Background(), &publicationTestValidator{}, publicationTestReviewID(t), publicationTestTime(), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{"base", "head"} {
+	for _, field := range []string{"source identity", "production provenance", "missing live source"} {
 		t.Run(field, func(t *testing.T) {
+			bundle, err := livePublicationNoChange(t).Build(context.Background(), &publicationTestValidator{}, publicationTestReviewID(t), publicationTestTime(), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
 			var final finalReviewWire
 			var manifest runManifestWire
 			if err := json.Unmarshal(bundle.Final().Bytes(), &final); err != nil {
@@ -230,16 +125,18 @@ func TestLivePublicationRejectsReboundResolvedOperands(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := validatePublicationTargetFormats(final, manifest); err != nil {
-				t.Fatalf("valid live publication: %v", err)
+				t.Fatalf("valid publication fixture: %v", err)
 			}
-			oid := strings.Repeat("a", 40)
-			if field == "base" {
-				final.Target.BaseOID = &oid
-			} else {
-				final.Target.HeadOID = &oid
+			switch field {
+			case "source identity":
+				manifest.Target.ContentSHA256 = "sha256:" + strings.Repeat("a", 64)
+			case "production provenance":
+				final.Provenance.Production = &productionProvenanceWire{}
+			case "missing live source":
+				final.Target.LiveSource = nil
 			}
 			if err := validatePublicationTargetFormats(final, manifest); err == nil {
-				t.Fatal("resolved operands disagree with source selection")
+				t.Fatal("mixed or absent target authority accepted")
 			}
 		})
 	}

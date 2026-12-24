@@ -191,48 +191,23 @@ func publicationOptionalStringsEqual(left, right *string) bool {
 }
 
 func finalArtifactVersion(final finalReviewWire) string {
-	if final.Target.LiveSource != nil {
-		if artifactwire.LiveReviewFormat(final.SchemaVersion) || final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
-			return final.SchemaVersion
-		}
-		return artifactwire.ReviewArtifactV3
+	if final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
+		return artifactwire.CompositeReviewArtifactV3
 	}
-	return lineageVersion(artifactwire.ReviewArtifactV1, final.ImmutableLineage.SourceRecoveryManifestSHA256)
+	return artifactwire.ReviewArtifactV6
 }
 
 func manifestArtifactVersion(final finalReviewWire) string {
-	if final.Target.LiveSource != nil {
-		switch final.SchemaVersion {
-		case artifactwire.ReviewArtifactV4:
-			return artifactwire.RunManifestV4
-		case artifactwire.ReviewArtifactV6:
-			return artifactwire.RunManifestV6
-		case artifactwire.ReviewArtifactV5:
-			return artifactwire.RunManifestV5
-		case artifactwire.CompositeReviewArtifactV3:
-			return artifactwire.CompositeRunManifestV3
-		}
-		return artifactwire.RunManifestV3
+	if final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
+		return artifactwire.CompositeRunManifestV4
 	}
-	return lineageVersion(artifactwire.RunManifestV1, final.ImmutableLineage.SourceRecoveryManifestSHA256)
+	return artifactwire.RunManifestV7
 }
 
-// manifestVersionMatches reports whether manifest is a version the review's
-// family allows: the expected version, or the context-ref version of the
-// current ordinary and composite families.
 func manifestVersionMatches(final finalReviewWire, manifest string) bool {
-	switch expected := manifestArtifactVersion(final); expected {
-	case artifactwire.RunManifestV6:
-		return artifactwire.CurrentRecoveryManifest(manifest)
-	case artifactwire.CompositeRunManifestV3:
-		return artifactwire.CompositeManifestFormat(manifest)
-	default:
-		return manifest == expected
-	}
+	return manifest == manifestArtifactVersion(final)
 }
 
-// validateManifestContextRefs requires context_refs exactly in the versions
-// that record them and reads it by grammar only.
 func validateManifestContextRefs(manifest runManifestWire) error {
 	if artifactwire.ManifestHasContextRefs(manifest.SchemaVersion) != (manifest.ContextRefs != nil) {
 		return fmt.Errorf("run manifest context refs do not match its version")
@@ -253,10 +228,7 @@ func validatePublicationTargetFormats(final finalReviewWire, manifest runManifes
 		return fmt.Errorf("requirements publication: legacy binding")
 	}
 	if final.Target.LiveSource == nil {
-		if final.Target.ManifestPath != targetManifestPath || !validSHA256(final.Target.ContentSHA256) || manifest.Target.SourceIdentitySHA256 != "" || final.Provenance.LiveProduction != nil {
-			return fmt.Errorf("captured publication contains live source authority")
-		}
-		return nil
+		return fmt.Errorf("live publication: live source target is required")
 	}
 	liveComposite := artifactwire.LiveCompositePair(final.SchemaVersion, manifest.SchemaVersion) && final.RunType == string(domain.RunTypeComposite)
 	if !liveComposite && final.RunType != string(domain.RunTypeReview) || final.FollowupOutcome != nil || manifest.FollowupOutcome != nil || manifest.Target.ContentSHA256 != "" || manifest.Target.SourceIdentitySHA256 != final.Target.LiveSource.SourceIdentitySHA256 || final.Provenance.Production != nil || final.Provenance.LiveProduction == nil {
@@ -291,17 +263,14 @@ func sourceEvidenceIdentity(item sourceEvidenceWire) string {
 }
 
 func publishedCurrentClaim(target finalTargetWire, item currentEvidenceWire) (evidence.CurrentClaim, error) {
-	if target.LiveSource != nil {
-		identity, err := evidence.DecodeLiveSourceIdentity(target.LiveSource.Identity)
-		if err != nil || item.TargetSHA256 != "" || item.SourceIdentitySHA256 != identity.SHA256() || !identity.SupportsSide(evidence.Side(item.Side)) {
-			return evidence.CurrentClaim{}, fmt.Errorf("live publication: rebound evidence claim")
-		}
-		return evidence.NewLiveClaim(identity, evidence.Side(item.Side), item.Path, item.LineStart, item.LineEnd, item.Quote)
+	if target.LiveSource == nil {
+		return evidence.CurrentClaim{}, fmt.Errorf("live publication: live source target is required")
 	}
-	if item.SourceIdentitySHA256 != "" || item.TargetSHA256 != target.ContentSHA256 {
-		return evidence.CurrentClaim{}, fmt.Errorf("captured publication contains live evidence")
+	identity, err := evidence.DecodeLiveSourceIdentity(target.LiveSource.Identity)
+	if err != nil || item.TargetSHA256 != "" || item.SourceIdentitySHA256 != identity.SHA256() || !identity.SupportsSide(evidence.Side(item.Side)) {
+		return evidence.CurrentClaim{}, fmt.Errorf("live publication: rebound evidence claim")
 	}
-	return evidence.NewCurrentClaim(evidence.CurrentClaimInput{TargetSHA256: item.TargetSHA256, Side: evidence.Side(item.Side), Path: item.Path, LineStart: item.LineStart, LineEnd: item.LineEnd, Quote: item.Quote})
+	return evidence.NewLiveClaim(identity, evidence.Side(item.Side), item.Path, item.LineStart, item.LineEnd, item.Quote)
 }
 
 func validateLiveFinalProvenance(final finalReviewWire) error {

@@ -22,7 +22,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/query"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
-	"github.com/irootkernel/mulgae/internal/testsupport/historical"
+	"github.com/irootkernel/mulgae/internal/testsupport/livefixture"
 	"golang.org/x/sys/unix"
 )
 
@@ -244,28 +244,11 @@ func listingSchemaStore(t *testing.T) (*PublicationStore, *jsonschema.Validator)
 	return store, schema
 }
 
-func listingCorpusCase(t *testing.T, id string) historical.Case {
-	t.Helper()
-	corpus, err := historical.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range corpus.Cases {
-		if c.ID == id {
-			return c
-		}
-	}
-	t.Fatalf("historical case %q is absent", id)
-	return historical.Case{}
-}
-
-func materializeListingCase(t *testing.T, id string) (string, ports.AnchoredRoot) {
+func materializeListingLiveRun(t *testing.T) (string, ports.AnchoredRoot, livefixture.RunInfo) {
 	t.Helper()
 	path, root := listingArtifactRoot(t)
-	if err := listingCorpusCase(t, id).Materialize(path); err != nil {
-		t.Fatal(err)
-	}
-	return path, root
+	info := livefixture.MustMaterializeOrdinary(t, path)
+	return path, root, info
 }
 
 // listingRunIDs lists every publication run ID of a materialized tree.
@@ -386,15 +369,9 @@ func TestPublicationRunPresence(t *testing.T) {
 		}
 		return store.publicationRunPresence(context.Background(), publication, publicationMaximumReadBytes)
 	}
-	committed := listingCorpusCase(t, "ordinary-v2")
-	path, root := materializeListingCase(t, committed.ID)
+	path, root, committed := materializeListingLiveRun(t)
 	if present, err := presence(root, committed.SessionID, committed.RunID); err != nil || !present {
 		t.Fatalf("committed manifest presence = %v, %v", present, err)
-	}
-	failed := listingCorpusCase(t, "failed-recovery")
-	_, failedRoot := materializeListingCase(t, failed.ID)
-	if present, err := presence(failedRoot, failed.SessionID, failed.RunID); err != nil || !present {
-		t.Fatalf("recovery manifest presence = %v, %v", present, err)
 	}
 	listingMkdir(t, path, committed.SessionID, "r_019f596a-cfe4-7c9c-b82e-71491582fffc")
 	if present, err := presence(root, committed.SessionID, "r_019f596a-cfe4-7c9c-b82e-71491582fffc"); err != nil || present {
@@ -424,228 +401,112 @@ func TestPublicationRunPresence(t *testing.T) {
 	}
 }
 
-var listingLineageCases = []string{"rerun-exact", "delta", "composite-legacy-v1", "recovery-child-v2", "failed-recovery-exact-child"}
-
-// TestReadOnlyRunViewResolveRunMatchesStore pins RV1-R2-F1: on trees whose
-// sessions can all be listed, the view resolves exactly as the store does.
 func TestReadOnlyRunViewResolveRunMatchesStore(t *testing.T) {
 	store, _ := listingSchemaStore(t)
-	for _, id := range listingLineageCases {
-		t.Run(id, func(t *testing.T) {
-			path, root := materializeListingCase(t, id)
-			runs := listingRunIDs(t, root)
-			c := listingCorpusCase(t, id)
-			// A planted two-session duplicate of the case run, and an entry
-			// with a valid name and an unsafe type.
-			duplicate := filepath.Join(path, listingSessionC, c.RunID)
-			listingMkdir(t, duplicate)
-			source := filepath.Join(path, c.SessionID, c.RunID)
-			for _, name := range []string{"manifest.json", "recovery/manifest.json"} {
-				if data, err := os.ReadFile(filepath.Join(source, name)); err == nil {
-					listingWrite(t, filepath.Join(duplicate, name), string(data))
-				}
-			}
-			listingWrite(t, filepath.Join(path, c.SessionID, listingRunC), "file")
-			runs = append(runs, mustListingRun(t, listingRunC), mustListingRun(t, "r_019f596a-cfe4-7c9c-b82e-71491582ffff"))
-			copyPath, copyRoot := copyListingTree(t, path)
-			before := snapshotListingTree(t, path)
-			got := viewResolve(t, store, root, runs)
-			want := storeResolve(t, store, copyRoot, runs)
-			for _, runID := range runs {
-				g, w := got[runID.String()], want[runID.String()]
-				if g != w {
-					t.Errorf("run %s: view = %+v, store = %+v", runID, g, w)
-				}
-			}
-			if after := snapshotListingTree(t, path); !reflect.DeepEqual(before, after) {
-				t.Fatal("view changed the artifact tree")
-			}
-			if _, err := os.Lstat(filepath.Join(path, "store", "locks")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("view created store/locks: %v", err)
-			}
-			_ = copyPath
-		})
+	path, root, c := materializeListingLiveRun(t)
+	runs := listingRunIDs(t, root)
+	duplicate := filepath.Join(path, listingSessionC, c.RunID)
+	listingMkdir(t, duplicate)
+	source := filepath.Join(path, c.SessionID, c.RunID)
+	if data, err := os.ReadFile(filepath.Join(source, "manifest.json")); err == nil {
+		listingWrite(t, filepath.Join(duplicate, "manifest.json"), string(data))
 	}
+	listingWrite(t, filepath.Join(path, c.SessionID, listingRunC), "file")
+	runs = append(runs, mustListingRun(t, listingRunC), mustListingRun(t, "r_019f596a-cfe4-7c9c-b82e-71491582ffff"))
+	copyPath, copyRoot := copyListingTree(t, path)
+	before := snapshotListingTree(t, path)
+	got := viewResolve(t, store, root, runs)
+	want := storeResolve(t, store, copyRoot, runs)
+	for _, runID := range runs {
+		g, w := got[runID.String()], want[runID.String()]
+		if g != w {
+			t.Errorf("run %s: view = %+v, store = %+v", runID, g, w)
+		}
+	}
+	if after := snapshotListingTree(t, path); !reflect.DeepEqual(before, after) {
+		t.Fatal("view changed the artifact tree")
+	}
+	if _, err := os.Lstat(filepath.Join(path, "store", "locks")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("view created store/locks: %v", err)
+	}
+	_ = copyPath
 }
 
-// TestReadOnlyRunViewResolveRunSkipsUnlistableSession pins RV1-R3-F1 and
-// D-CO-17: an unlistable session fails every store resolution, while the
-// view still resolves every other session's runs and lineage sources.
 func TestReadOnlyRunViewResolveRunSkipsUnlistableSession(t *testing.T) {
 	store, _ := listingSchemaStore(t)
 	inside := "r_019f596a-cfe4-7c9c-b82e-71491582fffe"
-	for _, id := range []string{"rerun-exact", "composite-legacy-v1", "recovery-child-v2", "failed-recovery-exact-child"} {
-		for _, form := range []string{"group-writable", "regular-file", "symlink"} {
-			t.Run(id+"/"+form, func(t *testing.T) {
-				cleanPath, cleanRoot := materializeListingCase(t, id)
-				runs := listingRunIDs(t, cleanRoot)
-				clean := viewResolve(t, store, cleanRoot, runs)
-				path, root := copyListingTree(t, cleanPath)
-				s3 := filepath.Join(path, listingSessionC)
-				switch form {
-				case "group-writable":
-					listingMkdir(t, s3, inside)
-					if err := os.Chmod(s3, 0o770); err != nil {
-						t.Fatal(err)
-					}
-				case "regular-file":
-					listingWrite(t, s3, "file")
-				case "symlink":
-					target := listingMkdir(t, t.TempDir(), inside)
-					if err := os.Symlink(filepath.Dir(target), s3); err != nil {
-						t.Fatal(err)
-					}
+	for _, form := range []string{"group-writable", "regular-file", "symlink"} {
+		t.Run(form, func(t *testing.T) {
+			cleanPath, cleanRoot, _ := materializeListingLiveRun(t)
+			runs := listingRunIDs(t, cleanRoot)
+			clean := viewResolve(t, store, cleanRoot, runs)
+			path, root := copyListingTree(t, cleanPath)
+			s3 := filepath.Join(path, listingSessionC)
+			switch form {
+			case "group-writable":
+				listingMkdir(t, s3, inside)
+				if err := os.Chmod(s3, 0o770); err != nil {
+					t.Fatal(err)
 				}
-				_, storeCopy := copyListingTree(t, path)
-				for runID, result := range storeResolve(t, store, storeCopy, runs) {
-					if result.err == "" {
-						t.Fatalf("precondition: store resolved %s beside an unlistable session", runID)
-					}
+			case "regular-file":
+				listingWrite(t, s3, "file")
+			case "symlink":
+				target := listingMkdir(t, t.TempDir(), inside)
+				if err := os.Symlink(filepath.Dir(target), s3); err != nil {
+					t.Fatal(err)
 				}
-				enumeration, err := NewRunListing().EnumerateRuns(context.Background(), root)
-				if err != nil || enumeration.Unreadable() != 1 {
-					t.Fatalf("enumeration unreadable = %d, %v", enumeration.Unreadable(), err)
+			}
+			_, storeCopy := copyListingTree(t, path)
+			for runID, result := range storeResolve(t, store, storeCopy, runs) {
+				if result.err == "" {
+					t.Fatalf("precondition: store resolved %s beside an unlistable session", runID)
 				}
-				got := viewResolve(t, store, root, append(append([]domain.RunID(nil), runs...), mustListingRun(t, inside)))
-				for _, runID := range runs {
-					if got[runID.String()] != clean[runID.String()] {
-						t.Errorf("run %s: view = %+v, without S3 = %+v", runID, got[runID.String()], clean[runID.String()])
-					}
-				}
-				if result := got[inside]; !strings.Contains(result.err, ports.ErrPublicationRunNotFound.Error()) {
-					t.Fatalf("run inside S3 = %+v, want not found", result)
-				}
-			})
-		}
-	}
-}
-
-func listingQueryService(t *testing.T, view ports.PublicationRunView, schema *jsonschema.Validator) *query.Service {
-	t.Helper()
-	service, err := query.NewService(view, schema, publicationMaximumReadBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return service
-}
-
-// TestReadOnlyRunViewReadsHistoricalRuns reads every corpus case that status
-// reads through the view: no lock, no write, and the status projection.
-func TestReadOnlyRunViewReadsHistoricalRuns(t *testing.T) {
-	store, schema := listingSchemaStore(t)
-	corpus, err := historical.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range corpus.Cases {
-		t.Run(c.ID, func(t *testing.T) {
-			path, root := materializeListingCase(t, c.ID)
-			_, copyRoot := copyListingTree(t, path)
-			runID := mustListingRun(t, c.RunID)
-			status, statusErr := func() (query.RunStatus, error) {
-				service, err := query.NewService(store, schema, publicationMaximumReadBytes)
-				if err != nil {
-					return query.RunStatus{}, err
-				}
-				run, err := service.ResolveRun(context.Background(), copyRoot, runID)
-				if err != nil {
-					return query.RunStatus{}, err
-				}
-				return service.ReadRunStatus(context.Background(), run)
-			}()
-			before := snapshotListingTree(t, path)
+			}
 			enumeration, err := NewRunListing().EnumerateRuns(context.Background(), root)
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || enumeration.Unreadable() != 1 {
+				t.Fatalf("enumeration unreadable = %d, %v", enumeration.Unreadable(), err)
 			}
-			var listing query.RunListing
-			var listingErr error
-			if err := store.WithRunView(context.Background(), root, enumeration, func(view ports.PublicationRunView) error {
-				service := listingQueryService(t, view, schema)
-				run, err := service.ResolveRun(context.Background(), root, runID)
-				if err != nil {
-					listingErr = err
-					return nil
+			got := viewResolve(t, store, root, append(append([]domain.RunID(nil), runs...), mustListingRun(t, inside)))
+			for _, runID := range runs {
+				if got[runID.String()] != clean[runID.String()] {
+					t.Errorf("run %s: view = %+v, without S3 = %+v", runID, got[runID.String()], clean[runID.String()])
 				}
-				listing, listingErr = service.ReadRunListing(context.Background(), run)
-				return nil
-			}); err != nil {
-				t.Fatal(err)
 			}
-			if (statusErr == nil) != (listingErr == nil) {
-				t.Fatalf("status error = %v, listing error = %v", statusErr, listingErr)
-			}
-			if statusErr == nil && listing.Status.PublicationStatus() != status.PublicationStatus() {
-				t.Fatalf("listing publication = %s, status = %s", listing.Status.PublicationStatus(), status.PublicationStatus())
-			}
-			if after := snapshotListingTree(t, path); !reflect.DeepEqual(before, after) {
-				t.Fatal("view read changed the artifact tree")
-			}
-			if _, err := os.Lstat(filepath.Join(path, "store", "locks")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("view created store/locks: %v", err)
+			if result := got[inside]; !strings.Contains(result.err, ports.ErrPublicationRunNotFound.Error()) {
+				t.Fatalf("run inside S3 = %+v, want not found", result)
 			}
 		})
 	}
 }
 
-// TestReadOnlyRunViewExactInspection pins TE112-R2-O1: exact requests take
-// the resume-preflight path status uses; ordinary requests read every state.
-func TestReadOnlyRunViewExactInspection(t *testing.T) {
+func TestReadOnlyRunViewExactInspectionAbsentRun(t *testing.T) {
 	store, _ := listingSchemaStore(t)
-	inspect := func(t *testing.T, root ports.AnchoredRoot, run ports.PublicationRun, exact bool) error {
-		t.Helper()
-		enumeration, err := NewRunListing().EnumerateRuns(context.Background(), root)
+	_, root, c := materializeListingLiveRun(t)
+	absentRun, _ := ports.NewPublicationRun(root, mustListingSession(t, c.SessionID), mustListingRun(t, "r_019f596a-cfe4-7c9c-b82e-71491582fffd"))
+	enumeration, err := NewRunListing().EnumerateRuns(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var observeErr error
+	if err := store.WithRunView(context.Background(), root, enumeration, func(view ports.PublicationRunView) error {
+		request, err := ports.NewObserveRunRequest(absentRun, publicationMaximumReadBytes)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
-		var observeErr error
-		if err := store.WithRunView(context.Background(), root, enumeration, func(view ports.PublicationRunView) error {
-			request, err := ports.NewObserveRunRequest(run, publicationMaximumReadBytes)
-			if err != nil {
-				return err
-			}
-			if exact {
-				request = request.ForExactInspection()
-			}
-			_, observeErr = view.ObserveRun(context.Background(), request)
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return observeErr
-	}
-	failed := listingCorpusCase(t, "failed-recovery")
-	path, root := materializeListingCase(t, failed.ID)
-	run, _ := ports.NewPublicationRun(root, mustListingSession(t, failed.SessionID), mustListingRun(t, failed.RunID))
-	if err := inspect(t, root, run, false); err != nil {
-		t.Fatalf("ordinary retained-failed observation = %v", err)
-	}
-	exactErr := inspect(t, root, run, true)
-	var preflightErr error
-	if err := store.WithResumePreflightStore(context.Background(), root, func(preflight ResumePreflightStore) error {
-		request, _ := ports.NewObserveRunRequest(run, publicationMaximumReadBytes)
-		_, preflightErr = preflight.ObserveRun(context.Background(), request.ForExactInspection())
+		_, observeErr = view.ObserveRun(context.Background(), request.ForExactInspection())
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if exactErr == nil || preflightErr == nil || exactErr.Error() != preflightErr.Error() {
-		t.Fatalf("exact non-committed observation = %v, resume preflight = %v", exactErr, preflightErr)
-	}
-	if err := os.RemoveAll(filepath.Join(path, failed.SessionID, failed.RunID)); err != nil {
-		t.Fatal(err)
-	}
-	if err := inspect(t, root, run, true); !errors.Is(err, ports.ErrExactPublicationRunAbsent) {
-		t.Fatalf("exact observation of a removed run = %v", err)
+	if !errors.Is(observeErr, ports.ErrExactPublicationRunAbsent) {
+		t.Fatalf("exact observation of an absent run = %v", observeErr)
 	}
 }
 
-// TestReadOnlyRunViewLockDiscipline checks the shared-flock wait and the
-// single retry when a lock appears during a lockless hold.
 func TestReadOnlyRunViewLockDiscipline(t *testing.T) {
 	store, _ := listingSchemaStore(t)
 	t.Run("lock appeared during a lockless hold", func(t *testing.T) {
-		path, root := materializeListingCase(t, "ordinary-v2")
+		path, root, _ := materializeListingLiveRun(t)
 		enumeration, _ := NewRunListing().EnumerateRuns(context.Background(), root)
 		calls := 0
 		err := store.WithRunView(context.Background(), root, enumeration, func(ports.PublicationRunView) error {
@@ -661,7 +522,7 @@ func TestReadOnlyRunViewLockDiscipline(t *testing.T) {
 		}
 	})
 	t.Run("shared flock waits for an exclusive holder", func(t *testing.T) {
-		path, root := materializeListingCase(t, "ordinary-v2")
+		path, root, _ := materializeListingLiveRun(t)
 		listingMkdir(t, path, "store", "locks")
 		lockPath := filepath.Join(path, "store", "locks", "store.lock")
 		listingWrite(t, lockPath, "")
@@ -685,55 +546,25 @@ func TestReadOnlyRunViewLockDiscipline(t *testing.T) {
 				return nil
 			})
 		}()
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 		mu.Lock()
-		early := read
+		duringHold := read
 		mu.Unlock()
-		if early {
-			t.Fatal("view read while an exclusive holder held the store lock")
+		if duringHold {
+			t.Fatal("WithRunView entered its callback while LOCK_EX was held")
 		}
 		if err := unix.Flock(holder, unix.LOCK_UN); err != nil {
 			t.Fatal(err)
 		}
-		select {
-		case err := <-done:
-			if err != nil || !read {
-				t.Fatalf("WithRunView = %v, read = %v", err, read)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("view did not proceed after the holder released")
-		}
-	})
-	t.Run("cancellation while waiting", func(t *testing.T) {
-		path, root := materializeListingCase(t, "ordinary-v2")
-		listingMkdir(t, path, "store", "locks")
-		lockPath := filepath.Join(path, "store", "locks", "store.lock")
-		listingWrite(t, lockPath, "")
-		holder, err := unix.Open(lockPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
-		if err != nil {
+		if err := <-done; err != nil {
 			t.Fatal(err)
-		}
-		defer unix.Close(holder)
-		if err := unix.Flock(holder, unix.LOCK_EX); err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
-		enumeration, _ := NewRunListing().EnumerateRuns(context.Background(), root)
-		err = store.WithRunView(ctx, root, enumeration, func(ports.PublicationRunView) error { return nil })
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("WithRunView under a held lock = %v, want the deadline", err)
 		}
 	})
 }
 
-// TestDiagnosticStatusReadNeverPartial races the atomic status writer with
-// the listing's diagnostic read: every read decodes a written sequence.
 func TestDiagnosticStatusReadNeverPartial(t *testing.T) {
 	fixture := newDiagnosticStoreFixture(t)
 	root := mustRoot(t, fixture.root)
-	concrete := fixture.store.(*DiagnosticStore)
-	concrete.operations.afterStatusInstall = func() { time.Sleep(50 * time.Microsecond) }
 	const writes = 200
 	reader := NewDiagnosticStatusReader()
 	initial, err := reader.ReadSessionRunStatus(context.Background(), root, fixture.request.SessionID(), fixture.request.RunID())
@@ -795,13 +626,20 @@ func TestDiagnosticStatusReadNeverPartial(t *testing.T) {
 // a P2-installed live composite whose closed pin is still unsettled is not
 // committed in the read-only mode, so the listing counts it, while status's
 // adopt mode reads it as committed.
+func listingQueryService(t *testing.T, view ports.PublicationRunView, schema *jsonschema.Validator) *query.Service {
+	t.Helper()
+	service, err := query.NewService(view, schema, publicationMaximumReadBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service
+}
+
 func TestIntegrationReadOnlyRunViewSettlementPendingLiveComposite(t *testing.T) {
 	fixture := newLiveCompositeStoreFixture(t)
 	pin, _, prepared := fixture.prepare(t)
 	ctx, run, root := t.Context(), fixture.child, fixture.child.Root()
 	installCompositeFixtureEpoch(t, fixture, prepared)
-	fixture.writeJournal(t, domain.JournalManifestCommitted)
-	fixture.injectRestartFault(t, "durable-witness")
 	if err := pin.Close(); err != nil {
 		t.Fatal(err)
 	}

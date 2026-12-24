@@ -35,7 +35,7 @@ func TestTestSupportDependencyDirection(t *testing.T) {
 
 func TestTestSupportDependencyControls(t *testing.T) {
 	for _, root := range []string{"internal/testsupport", "internal/adapters/fakeprovider"} {
-		for _, suffix := range []string{"", "/historical"} {
+		for _, suffix := range []string{"", "/binaryfixture"} {
 			for _, alias := range []string{"", "renamed", "_", "."} {
 				for _, header := range []string{"", "//go:build ignore\n\n", "//go:build windows\n\n"} {
 					t.Run(root+suffix+"/"+alias+"/"+header, func(t *testing.T) {
@@ -55,7 +55,7 @@ func TestTestSupportDependencyControls(t *testing.T) {
 		{"main.go", modulePath + "internal/adapters/fakeproviderish"},
 		{"main.go", "example.org/internal/testsupport"},
 		{"internal/testsupport/binaryfixture/process.go", modulePath + "internal/testsupport/haeparifixture"},
-		{"internal/app/read_test.go", modulePath + "internal/testsupport/historical"},
+		{"internal/app/read_test.go", modulePath + "internal/testsupport/binaryfixture"},
 		{"internal/app/review/fake_test.go", modulePath + "internal/adapters/fakeprovider"},
 		{"internal/adapters/filesystem/read.go", modulePath + "internal/adapters/workspace"},
 	} {

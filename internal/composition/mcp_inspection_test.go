@@ -16,7 +16,6 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/domain"
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -34,7 +33,7 @@ func fixtureInspection(view mcpFixtureFindings, run ports.PublicationRun, bindin
 	if err != nil {
 		return query.Inspection{}, err
 	}
-	page := query.Inspection{FailedRunRecovery: recovery.UnavailableStatus("published_review"), RunID: view.RunID, TargetSHA256: view.TargetSHA256, ReviewArtifactURI: view.ReviewArtifactURI, FindingCount: len(view.Findings), ReturnedCount: len(view.Findings), MinimumSeverity: string(request.MinimumSeverity), Findings: []query.FindingSummary{}, RoleReports: []query.InspectionRoleReport{}}
+	page := query.Inspection{FailedRunRecovery: domain.UnavailableFailedRunRecovery("published_review"), RunID: view.RunID, TargetSHA256: view.TargetSHA256, ReviewArtifactURI: view.ReviewArtifactURI, FindingCount: len(view.Findings), ReturnedCount: len(view.Findings), MinimumSeverity: string(request.MinimumSeverity), Findings: []query.FindingSummary{}, RoleReports: []query.InspectionRoleReport{}}
 	reviewID := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(view.ReviewArtifactURI), "review_"), ".json")
 	target := view.TargetSHA256
 	if target == "" {

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/domain"
 )
 
@@ -95,38 +94,11 @@ func TestCommittedLineageDefensivelyExposesSourceAttempt(t *testing.T) {
 	}
 }
 
-func TestCompositionStatusRequiresExactP2AndCompleteRoleReports(t *testing.T) {
-	t.Parallel()
-	session, err := domain.ParseSessionID("s_019f596a-cf80-7c67-b265-f37053d51ccf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, err := domain.ParseRunID("r_019f596a-cfe4-7c9c-b82e-7149158243ba")
-	if err != nil {
-		t.Fatal(err)
-	}
-	review := CommittedReview{sessionID: session, runID: run, roleReports: []RoleReport{{role: "logic"}}}
-	valid := RunStatus{sessionID: session, runID: run, publication: domain.PublicationCommitted, authority: domain.PublicationAuthorityP2, roleReportURIs: []RoleReportURI{{Role: "logic"}}}
-	if err := validateCompositionStatus(review, valid); err != nil {
-		t.Fatalf("valid composition status rejected: %v", err)
-	}
-	invalid := valid
-	invalid.authority = domain.PublicationAuthorityP1
-	if err := validateCompositionStatus(review, invalid); err == nil {
-		t.Fatal("P1 composition support status was accepted")
-	}
-	invalid = valid
-	invalid.roleReportURIs = nil
-	if err := validateCompositionStatus(review, invalid); err == nil {
-		t.Fatal("incomplete role-report support status was accepted")
-	}
-}
-
 func TestRunStatusRecoveryDefendsCallerMutations(t *testing.T) {
 	kind, run, hash, reason := "failed_run_recovery", "run", "hash", "source_not_retained"
-	for _, original := range []recovery.Status{
-		{Available: true, SourceKind: &kind, RunID: &run, ManifestSHA256: &hash, AcceptedRoles: []domain.Role{domain.RoleLogic}, RetryAttempts: []recovery.RetryAttempt{{Role: domain.RoleSecurity, AttemptID: "attempt"}}},
-		recovery.UnavailableStatus(reason),
+	for _, original := range []domain.FailedRunRecovery{
+		{Available: true, SourceKind: &kind, RunID: &run, ManifestSHA256: &hash, AcceptedRoles: []domain.Role{domain.RoleLogic}, RetryAttempts: []domain.FailedRunRecoveryRetryAttempt{{Role: domain.RoleSecurity, AttemptID: "attempt"}}},
+		domain.UnavailableFailedRunRecovery(reason),
 	} {
 		status := RunStatus{failedRunRecovery: original}
 		got := status.FailedRunRecovery()

@@ -2,6 +2,8 @@ package reviewrun
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"reflect"
 	"sync"
 	"testing"
@@ -205,9 +207,14 @@ func TestIntegrationQualifiedPlannerRoutesReachSixRoleCoordinatorUnchanged(t *te
 		result review.CoordinatorResult
 		err    error
 	}
+	patchSum := sha256.Sum256([]byte("patch"))
+	patchID, err := domain.NewTargetIdentity(domain.TargetIdentityInput{Kind: domain.TargetPatch, SHA256: hex.EncodeToString(patchSum[:])})
+	if err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan execution, 1)
 	go func() {
-		result, executeErr := coordinator.Execute(context.Background(), reviewRunPatchTarget(t).Identity(), plan.Assignments, plan.Threshold, plan.Policy)
+		result, executeErr := coordinator.Execute(context.Background(), patchID, plan.Assignments, plan.Threshold, plan.Policy)
 		done <- execution{result: result, err: executeErr}
 	}()
 	want := map[domain.Role]string{

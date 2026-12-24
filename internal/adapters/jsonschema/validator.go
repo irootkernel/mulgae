@@ -24,7 +24,7 @@ import (
 const (
 	draft2020URI                    = "https://json-schema.org/draft/2020-12/schema"
 	fileCatalogExampleID            = "example:file-catalog.v1.valid.json"
-	authoritativePairCount          = 118
+	authoritativePairCount          = 44
 	regexpMatchTimeout              = 500 * time.Millisecond
 	maxSpuriousRegexpTimeoutRetries = 2
 	maxJSONDepth                    = 256

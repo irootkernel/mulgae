@@ -119,6 +119,12 @@ func ValidateOrdinaryRecovery(ctx context.Context, validator validation.SchemaVa
 		}
 		return nil, nil
 	}
+	if string(final.Recovery) == "null" {
+		if string(final.Provenance.Comparison) != "null" || recoveryDigest != "" {
+			return nil, fmt.Errorf("invalid ordinary recovery descriptors")
+		}
+		return nil, nil
+	}
 	var pointer artifactwire.ArtifactIdentity
 	if err := strictjson.DecodeObject(final.Recovery, &pointer); err != nil || pointer.Path != artifactwire.SelectiveRecoveryPath || pointer.SHA256 != recoveryDigest || !validRecoveryDigest(recoveryDigest) {
 		return nil, fmt.Errorf("invalid ordinary recovery support pointer")

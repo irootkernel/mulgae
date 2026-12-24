@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/irootkernel/mulgae/internal/app/recovery"
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -86,22 +85,6 @@ func (service *Service) ReadRunListing(ctx context.Context, run ports.Publicatio
 	}
 	if err := context.finish(ctx); err != nil {
 		return RunListing{}, err
-	}
-	if status.publication == domain.PublicationNotPublished && status.failedRunRecovery.Available {
-		snapshot, err := service.ReadFailedRunRecovery(ctx, run)
-		if err != nil && !errors.Is(err, recovery.ErrUnavailable) {
-			return RunListing{}, err
-		}
-		if err == nil {
-			document := snapshot.Document()
-			if document.RunType.Valid() {
-				listing.RunType = document.RunType
-			}
-			listing.SelectedRoles = make([]domain.Role, 0, len(document.Roles))
-			for _, role := range document.Roles {
-				listing.SelectedRoles = append(listing.SelectedRoles, role.Role)
-			}
-		}
 	}
 	return listing, nil
 }

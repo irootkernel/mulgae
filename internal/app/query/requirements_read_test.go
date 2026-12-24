@@ -28,8 +28,8 @@ func TestRequirementsV4NullPreservesLiveSourceBinding(t *testing.T) {
 	}
 	final.RequirementsSupport = []byte("null")
 	manifest.RequirementsSupport = []byte("null")
-	final.SchemaVersion = artifactwire.ReviewArtifactV4
-	manifest.SchemaVersion = artifactwire.RunManifestV4
+	final.SchemaVersion = artifactwire.ReviewArtifactV6
+	manifest.SchemaVersion = artifactwire.RunManifestV7
 	if _, err := validateLivePublicationBinding(final, manifest); err != nil {
 		t.Fatalf("new explicit-null v4 publication lost its live source binding: %v", err)
 	}
@@ -40,14 +40,14 @@ func requirementsReadFixture(t *testing.T, large bool) (*Service, *queryStore, p
 	service, store, run, binding := liveCommittedFixture(t, 1, 1)
 	final, _ := decodeFinalDTO(store.snapshot.Final().Bytes())
 	manifest, _ := decodeManifestDTO(store.snapshot.Manifest().Bytes())
-	final.SchemaVersion, manifest.SchemaVersion = artifactwire.ReviewArtifactV4, artifactwire.RunManifestV4
+	final.SchemaVersion, manifest.SchemaVersion = artifactwire.ReviewArtifactV6, artifactwire.RunManifestV7
 	prefix := run.SessionID().String() + "/" + run.RunID().String() + "/"
 	indexPath := prefix + "support/index.json"
 	var index runtimeSupportIndexDTO
 	if err := json.Unmarshal(store.auxiliaryArtifacts[indexPath].Bytes(), &index); err != nil {
 		t.Fatal(err)
 	}
-	index.SchemaVersion = artifactwire.SupportIndexV4
+	index.SchemaVersion = artifactwire.SupportIndexV5
 	rawIndex, _ := json.Marshal(index)
 	store.auxiliaryArtifacts[indexPath] = mustQueryArtifact(t, mustQueryPath(t, indexPath), rawIndex)
 	input := []byte(`{"schema_version":"mulgae-requirements-input.v1","requirements":[{"id":"A","text":"Requirement A","acceptance_criteria":["criterion"],"owner_role":"logic"},{"id":"a","text":"Requirement a","acceptance_criteria":["criterion"],"owner_role":"security"},{"id":"C","text":"Requirement C","acceptance_criteria":["criterion"],"owner_role":"logic"}]}`)
@@ -215,47 +215,17 @@ func TestRequirementsContentKeepsUnboundedBodyAndReceiptContinuation(t *testing.
 }
 
 func TestRequirementsReadSeparatesLegacyUnknownFromNewNotRequested(t *testing.T) {
-	for _, mode := range []string{"historical", "live-v3", "live-v4-null"} {
-		t.Run(mode, func(t *testing.T) {
-			service, store, run, binding := liveCommittedFixture(t, 1, 1)
-			if mode == "historical" {
-				service, store, run, binding = inspectionFixture(t, 0)
-			}
-			if mode == "live-v4-null" {
-				final, _ := decodeFinalDTO(store.snapshot.Final().Bytes())
-				manifest, _ := decodeManifestDTO(store.snapshot.Manifest().Bytes())
-				final.SchemaVersion, manifest.SchemaVersion = artifactwire.ReviewArtifactV4, artifactwire.RunManifestV4
-				final.RequirementsSupport, manifest.RequirementsSupport = []byte("null"), []byte("null")
-				path := run.SessionID().String() + "/" + run.RunID().String() + "/support/index.json"
-				var index runtimeSupportIndexDTO
-				if err := json.Unmarshal(store.auxiliaryArtifacts[path].Bytes(), &index); err != nil {
-					t.Fatal(err)
-				}
-				index.SchemaVersion = artifactwire.SupportIndexV4
-				raw, _ := json.Marshal(index)
-				store.auxiliaryArtifacts[path] = mustQueryArtifact(t, mustQueryPath(t, path), raw)
-				manifest.CompositeIdentity.SupportIndex.SHA256 = querySHA(raw)
-				rebindInspection(t, store, run, final, manifest)
-			}
-			page, err := service.Inspect(context.Background(), run, binding, InspectionRequest{QueryKind: "inspect"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			r := page.Requirements
-			if r == nil || r.InputSHA256 != nil || len(r.Items) != 0 || r.NextCursor != nil {
-				t.Fatal("absent support invented input or rows")
-			}
-			if mode == "live-v4-null" {
-				if r.Availability != domain.AssessmentNotRequested || r.SelectedCount == nil || *r.SelectedCount != 0 || r.EvaluatedCount == nil || *r.EvaluatedCount != 0 {
-					t.Fatal("new explicit null did not establish not requested")
-				}
-			} else if r.Availability != domain.AssessmentUnavailable || r.SelectedCount != nil || r.EvaluatedCount != nil {
-				t.Fatal("historical capability absence invented zero counts")
-			}
-			if mode == "historical" && r.Receipt.SchemaVersion != InspectionReceiptVersion {
-				t.Fatal("historical receipt acquired live identity")
-			}
-		})
+	service, _, run, binding := liveCommittedFixture(t, 1, 1)
+	page, err := service.Inspect(context.Background(), run, binding, InspectionRequest{QueryKind: "inspect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := page.Requirements
+	if r == nil || r.InputSHA256 != nil || len(r.Items) != 0 || r.NextCursor != nil {
+		t.Fatal("absent support invented input or rows")
+	}
+	if r.Availability != domain.AssessmentNotRequested || r.SelectedCount == nil || *r.SelectedCount != 0 || r.EvaluatedCount == nil || *r.EvaluatedCount != 0 {
+		t.Fatalf("explicit null requirements_support did not establish not_requested: %+v", r)
 	}
 }
 

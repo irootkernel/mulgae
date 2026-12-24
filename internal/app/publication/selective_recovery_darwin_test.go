@@ -28,7 +28,7 @@ func TestSelectiveRecoveryBundle(t *testing.T) {
 				SchemaVersion string          `json:"schema_version"`
 				Recovery      json.RawMessage `json:"recovery_support"`
 			}
-			expected := []string{artifactwire.ReviewArtifactV6, artifactwire.RunManifestV6}[index]
+			expected := []string{artifactwire.ReviewArtifactV6, artifactwire.RunManifestV7}[index]
 			if err := json.Unmarshal(raw, &member); err != nil || member.SchemaVersion != expected || string(member.Recovery) != "null" {
 				t.Fatalf("wrong v6 no-change fields: %#v / %v", member, err)
 			}
@@ -60,7 +60,7 @@ func TestSelectiveRecoveryBundle(t *testing.T) {
 			}
 			return raw
 		}
-		final, manifest, index, support := read("review-artifact.v6"), read("run-manifest.v6"), read("run-support-index.v5"), read("selective-recovery.v1")
+		final, manifest, index, support := read("review-artifact.v6"), read("run-manifest.v7"), read("run-support-index.v5"), read("selective-recovery.v1")
 		doc, err := coreapp.DecodeSelectiveRecovery(support)
 		if err != nil {
 			t.Fatal(err)

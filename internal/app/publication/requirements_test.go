@@ -47,7 +47,7 @@ func TestRequirementsPublicationBindsExactInputAndNoChangeRows(t *testing.T) {
 	var manifest runManifestWire
 	_ = json.Unmarshal(bundle.Final().Bytes(), &final)
 	_ = json.Unmarshal(bundle.Manifest().Bytes(), &manifest)
-	if final.SchemaVersion != artifactwire.ReviewArtifactV5 || manifest.SchemaVersion != artifactwire.RunManifestV5 || final.RequirementsSupport == nil || *final.RequirementsSupport != *manifest.RequirementsSupport || len(manifest.Attempts) != 0 || len(manifest.RoleReports) != 0 || len(final.Findings) != 0 {
+	if final.SchemaVersion != artifactwire.ReviewArtifactV6 || manifest.SchemaVersion != artifactwire.RunManifestV7 || final.RequirementsSupport == nil || *final.RequirementsSupport != *manifest.RequirementsSupport || len(manifest.Attempts) != 0 || len(manifest.RoleReports) != 0 || len(final.Findings) != 0 {
 		t.Fatal("invalid v4 no-change projection")
 	}
 	if err := validatePublicationBundleSize(bundle, 8<<20); err != nil {
@@ -94,7 +94,7 @@ func TestRequirementsPublicationRejectsInputAndBindingTamper(t *testing.T) {
 	if err := validatePublishedRequirements(final, artifacts); err == nil {
 		t.Fatal("changed exact input accepted")
 	}
-	final.SchemaVersion = artifactwire.ReviewArtifactV3
+	final.SchemaVersion = "mulgae-review-artifact.v3"
 	if err := validatePublishedRequirements(final, artifacts); err == nil {
 		t.Fatal("v3 accepted v4 support")
 	}
