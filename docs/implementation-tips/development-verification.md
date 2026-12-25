@@ -486,7 +486,7 @@ candidate (`TASK-132` through `TASK-136`) on `darwin/arm64`:
 | Metric | Baseline (`6f188b8`) | Post-`EPIC-026` candidate | Outcome |
 |---|---:|---:|---|
 | Go files (`internal` + `test`) | `888` | `679` (`344` prod + `335` test) | `-23.5%` (`209` obsolete/coupled Go files retired) |
-| Production Go (`internal`, non-test) | `155,438 LOC` | `128,467 LOC` | `-17.4%` (`internal/ports` non-test Go cut `-52.3%` from `15,897 LOC` to `7,575 LOC` across `10` idiomatic files) |
+| Production Go (`internal`, non-test) | `155,438 LOC` | `128,472 LOC` | `-17.4%` (`internal/ports` non-test Go cut `-52.3%` from `15,897 LOC` to `7,575 LOC` across `10` idiomatic files) |
 | Test Go (`internal` `*_test.go` + `test/**`) | `200,397 LOC` | `100,845 LOC` | `-49.7%` (`99,552 LOC` of obsolete/coupled Go tests + `301K+` historical corpus/schema lines retired) |
 | Embedded JSON Schemas (`*.schema.json`) | `118` | `44` (`44` paired examples) | `-62.7%` (`74` superseded/captured schema pairs retired) |
 | Pre-launch credential-root hardlink traversal | Recursive `SYS_GETATTRLISTBULK` walk per pane | `0` syscalls (`0ms`) | Enforced directly by kernel Seatbelt `CredentialRoots` / `ControlPlaneRoots` subpaths and sockets |

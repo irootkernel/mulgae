@@ -941,4 +941,4 @@ Haepari coordination interfaces:
    streamlined `validation` and `prompt/compiler.go` to single-pass boundary
    validation and UTF-8/byte-length checks, and aligned the repository from
    `888` Go files (`155,438` production LOC / `200,397` test LOC) to `679` Go
-   files (`128,467` production LOC / `100,845` test LOC).
+   files (`128,472` production LOC / `100,845` test LOC).

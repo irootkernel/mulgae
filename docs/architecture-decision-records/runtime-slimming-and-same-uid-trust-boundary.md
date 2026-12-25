@@ -238,7 +238,7 @@ CLI, MCP, Gul cockpit observation, and Haepari coordination contracts**:
   live synthetic probing isolated to `mulgae heartbeat --authorize-live-request`.
 - **Across `TASK-132` through `TASK-136`**, Go files across `internal` and `test`
   dropped from `888` to `679` (`344` production + `335` test), production Go
-  dropped from `155,438 LOC` to `128,467 LOC` (`internal/ports` non-test Go cut
+  dropped from `155,438 LOC` to `128,472 LOC` (`internal/ports` non-test Go cut
   by `52.3%` from `15,897 LOC` to `7,575 LOC` across `10` idiomatic files), test
   Go dropped by `49.7%` from `200,397 LOC` to `100,845 LOC` (`99,552 LOC` of
   obsolete and white-box coupled Go tests retired), and embedded JSON Schemas

@@ -144,8 +144,13 @@ func (service *rootCleaningReviewRunService) StartReviewRun(ctx context.Context,
 	}
 	defer func() {
 		if _, retained := reviewrun.LiveCleanupFromError(err); retained {
-
 			err = errors.Join(err, service.graph.closeTerminalSession(context.Background()))
+			if service.graph.workspaceRoot.Valid() {
+				_ = os.Remove(service.graph.workspaceRoot.String())
+			}
+			if service.graph.namespaceRoot.Valid() {
+				_ = os.Remove(service.graph.namespaceRoot.String())
+			}
 			return
 		}
 		err = errors.Join(err, service.graph.cleanupRoots())
