@@ -410,13 +410,13 @@ func measureLineagePopulation(t *testing.T, fixture runsFixture) {
 	binary := fixture.binary
 	providers := canonicalTestTempDir(t)
 	partial, bundle := fixture.provider(providers, "resume-mixed-parent", "")
-	success, _ := fixture.provider(providers, "success", "")
 	root := canonicalTestTempDir(t)
 	initializeReviewGitRepository(t, root)
 	commitReviewTarget(t, root)
 	initializeOfflineProvidersForRoles(t, binary, root, partial, "zcode", "logic,security", bundle)
 	artifacts := filepath.Join(root, ".mulgae")
 	parentRun := fixture.review(root, partial, 4, "review", "--head", "--roles", "logic,security")
+	success, _ := fixture.provider(providers, "success", "")
 	_ = fixture.review(root, success, 0, "review", "--resume-run", parentRun)
 	page := decodeRuns(t, runMulgaeBinaryWithEnv(t, binary, canonicalTestTempDir(t), runsPathOnly, "runs", "list", "--project-root", root, "--limit", "100", "--output", "json"))
 	var lineage, plain []string
