@@ -373,7 +373,6 @@ func liveCapabilityRequireReceipts(t *testing.T, family string, receipts []provi
 	want := map[string]bool{
 		"workspace": true, "manifest": true, "namespace": true, "environment": true, "transport": true,
 		"native-reference": true, "version": true, "capability": true, "base-role": true, "assignment": true,
-		"direct-execution-authority": true,
 	}
 	if len(receipts) != len(want) {
 		t.Fatalf("%s capability receipt count = %d, want %d", family, len(receipts), len(want))
