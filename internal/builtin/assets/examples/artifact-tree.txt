@@ -6,6 +6,7 @@ Current live-source review (logical layout):
   diagnostics/
     <session_id>/<run_id>/
       status.json
+      haepari-lock.json
       mulgae-runtime.jsonl
       attempts/<attempt_id>/invocations/<invocation>/
         status.json
@@ -21,9 +22,6 @@ Current live-source review (logical layout):
         stdout.raw
         stderr.raw
     validation/
-    publication/
-      journal.json
-      staged/
     role-reports/<role>.md
     source/source.json
     support/index.json
@@ -31,56 +29,21 @@ Current live-source review (logical layout):
     evidence/images/sha256-<digest>.png
     review_<review_id>.json
   store/
-    manifests/m_<review_id>.json
-    lineage-edges/e_<review_id>.json
-    epochs/epoch_<number>.json
     locks/store.lock
+    resume-pins/
     clean/
       plans/<sha256>.json
       tombstones/<run-and-plan-sha256>.json
   exports/<run_id>.zip
 
-Optional evidence and invocation paths appear only when present. Source
-selection is metadata, not a copied tree or an atomic content fingerprint.
-Selected excerpts and raster observations are integrity-bound retained evidence.
-Native paths, credentials and raw provider streams remain private and are not
-included in redacted exports.
+Optional evidence, requirements support, and invocation paths appear only when
+present. Source selection is metadata, not a copied tree or an atomic content
+fingerprint. Selected excerpts and raster observations are integrity-bound
+retained evidence. Native paths, credentials, and raw provider streams remain
+private and are not included in redacted exports.
 
-Historical reader-only layouts:
-
-.mulgae/<session_id>/
-  <ordinary_or_child_run_id>/
-    target/
-      target-manifest.json
-      captured-review.json
-      blobs/sha256-<digest>
-    attempts/
-    review_<review_id>.json
-  <composite_run_id>/
-    manifest.json
-    status.json
-    validation/final-candidate.json
-    publication/journal.json
-    role-reports/
-    support/index.json
-    target/
-      target.bytes
-      target-manifest.json
-      captured-review.json
-      blobs/sha256-<digest>
-    review_<review_id>.json
-  <failed_run_id>/
-    recovery/
-      manifest.json
-      blobs/sha256-<digest>
-
-Historical composite runs have no provider runtime stream or attempts.
-Historical failed-run recovery inputs do not grant replay, child or compose
-execution. Readers verify retained capture/blob identity and lineage; unavailable
-historical evidence cannot be reconstructed from current files.
-
-A committed publication is visible only when the epoch references its matching
-immutable manifest and lineage-edge hashes. Provider-free P0/P1/P2 reconciliation
-checks the journal and staged, installed, manifest, edge and epoch observations.
-Cleanup protects active, incomplete, corrupt and required-ancestor state. Plans
-and tombstones are removed after successful deletion.
+A publication is committed and visible once its validated `manifest.json` is
+atomically installed under `store.lock` (and any selective-resume parent pin is
+settled). Uncommitted run directories without `manifest.json` carry no
+publication authority. Cleanup protects active, pinned-parent, and corrupt
+state, and removes clean plans and tombstones after successful deletion.

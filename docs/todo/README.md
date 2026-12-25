@@ -10,7 +10,7 @@ None currently open.
 
 ## Adopted active dossiers
 
-- [EPIC-026: Runtime slimming, legacy purge, and same-UID trust-boundary realignment](EPIC-026-runtime-slimming-legacy-purge-and-trust-boundary-realignment.md) (`TASK-132` through `TASK-136`; [roadmap entry](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment))
+None currently open.
 
 Execute the Epics and their Tasks in the order owned by the
 [roadmap](../roadmap/README.md#adopted-execution-order). Adoption does not imply

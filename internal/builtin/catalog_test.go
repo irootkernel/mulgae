@@ -518,14 +518,16 @@ func TestCatalogArtifactsHelpDocumentsLiveAndHistoricalLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	for source, content := range map[string]string{"help": string(help), "example": string(example)} {
-		for _, required := range []string{"status.json", "publication/", "role-reports/", "support/", "source/source.json", "target/", "final-candidate.json"} {
+		for _, required := range []string{"manifest.json", "status.json", "role-reports/", "support/index.json", "source/source.json", "excerpts/", "store.lock"} {
 			if !strings.Contains(content, required) {
 				t.Errorf("%s artifact layout is missing %q", source, required)
 			}
 		}
-	}
-	if !strings.Contains(string(help), "Historical composite runs have no provider runtime stream or attempts") {
-		t.Error("artifact help does not distinguish provider-free composite runs")
+		for _, retired := range []string{"P0/P1/P2", "journal.json", "final-candidate.json", "store/epochs"} {
+			if strings.Contains(content, retired) {
+				t.Errorf("%s artifact layout retains retired token %q", source, retired)
+			}
+		}
 	}
 }
 

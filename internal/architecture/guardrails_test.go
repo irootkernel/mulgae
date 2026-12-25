@@ -111,11 +111,13 @@ func validateGaoriTesterContract(makefileText, gaoriYAML string) error {
 	if err != nil {
 		return err
 	}
-	if _, hasOffline := commands["offline"]; hasOffline {
-		return fmt.Errorf(".gaori/tester.yaml defines retired offline command")
+	for _, forbiddenID := range []string{"offline", "integration", "release"} {
+		if _, exists := commands[forbiddenID]; exists {
+			return fmt.Errorf(".gaori/tester.yaml defines retired or reserved command %q", forbiddenID)
+		}
 	}
 	required := []string{
-		"prepare", "unit", "integration", "release",
+		"prepare", "unit", "int", "binary-fixture",
 		"e2e-system", "e2e", "full",
 		"zcode-extended", "grok", "mcp-clients",
 		"deploy-int", "deploy-e2e", "deploy", "diff-check",
@@ -134,8 +136,8 @@ func validateGaoriTesterContract(makefileText, gaoriYAML string) error {
 	}
 	for id, spec := range commands {
 		for _, arg := range spec.command {
-			if arg == "test-offline" {
-				return fmt.Errorf("command %q invokes retired test-offline", id)
+			if arg == "test-offline" || arg == "test-release" {
+				return fmt.Errorf("command %q invokes retired or reserved target %q", id, arg)
 			}
 		}
 		if len(spec.command) >= 2 && spec.command[0] == "make" {
@@ -151,8 +153,8 @@ func validateGaoriTesterContract(makefileText, gaoriYAML string) error {
 		children []string
 	}{
 		{parent: "e2e", children: []string{"e2e-system"}},
-		{parent: "e2e-system", children: []string{"release"}},
-		{parent: "full", children: []string{"prepare", "unit", "integration", "e2e"}},
+		{parent: "e2e-system", children: []string{"binary-fixture"}},
+		{parent: "full", children: []string{"prepare", "unit", "int", "e2e"}},
 		{parent: "deploy-e2e", children: []string{"zcode-extended", "grok", "mcp-clients"}},
 		{parent: "deploy", children: []string{"deploy-int", "deploy-e2e"}},
 	}
@@ -190,6 +192,16 @@ func TestGaoriTesterYAMLContractAndTimeoutHierarchy(t *testing.T) {
 		mutated := strings.Replace(gaoriText, "commands:\n", "commands:\n  offline:\n    command: [\"make\", \"test-prepare\"]\n    timeout_sec: 100\n", 1)
 		if err := validateGaoriTesterContract(makefileText, mutated); err == nil {
 			t.Fatal("accepted reintroduced offline command")
+		}
+	})
+	t.Run("rejects-reserved-release-command-or-target", func(t *testing.T) {
+		mutatedCmd := strings.Replace(gaoriText, "commands:\n", "commands:\n  release:\n    command: [\"make\", \"test-binary-fixture\"]\n    timeout_sec: 100\n", 1)
+		if err := validateGaoriTesterContract(makefileText, mutatedCmd); err == nil {
+			t.Fatal("accepted reserved release command ID")
+		}
+		mutatedTarget := strings.Replace(gaoriText, `["make", "test-binary-fixture"]`, `["make", "test-release"]`, 1)
+		if err := validateGaoriTesterContract(makefileText, mutatedTarget); err == nil {
+			t.Fatal("accepted reserved test-release Makefile target")
 		}
 	})
 	t.Run("rejects-missing-make-target", func(t *testing.T) {

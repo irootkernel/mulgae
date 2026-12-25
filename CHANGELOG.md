@@ -52,7 +52,7 @@ This file records concise shipped outcomes and the planned next stable release.
 ### Changed
 
 - Store source observations and effective review policy in verified ordinary
-  review artifacts. Existing historical artifacts keep their original formats.
+  review artifacts so partial live reviews support selective resume.
 
 - Classify ZCode `blocked(auth)`, `desktop_account_unavailable`, and
   `desktop_keychain_unavailable` as shared login failures in review and
@@ -84,10 +84,20 @@ This file records concise shipped outcomes and the planned next stable release.
 - Reject `--resume-run` against pre-calibration partial runs with `resume_policy_changed`
   because selective-recovery policy binds trusted prompt digests.
 - Compile embedded JSON Schemas lazily per schema on first validation rather than
-  eagerly compiling all 118 schemas on every command invocation, cutting fixed
-  read-command setup CPU by ~86% (`~1.2 s` to `~169 ms` p50) while preserving
-  eager startup catalog integrity, strict JSON decoding, and Draft 2020-12
-  metadata/reference validation.
+  eagerly compiling every embedded schema on each command invocation, cutting
+  fixed read-command setup CPU by ~86% (`~1.2 s` to `~169 ms` p50) while
+  preserving eager startup catalog integrity, strict JSON decoding, and Draft
+  2020-12 metadata/reference validation.
+- Admit `mulgae review` provider routes offline in milliseconds (verifying
+  executables, `herdr-core`/`herdr-zcode` packages, version floors, and
+  credential/account readiness without pre-dispatch live synthetic LLM turns or
+  recursive credential-root directory walks), isolating live synthetic readiness
+  probes (`current-qualification-fixture-v4`) exclusively to
+  `mulgae heartbeat --provider <zcode|grok> --authorize-live-request`.
+- Commit ordinary live (`v6`/`v7`) and selective-resume composite (`v3`/`v4`)
+  publications atomically via `manifest.json` installation under `store.lock`
+  (with parent-pin settlement for live composites), replacing `P0/P1/P2`
+  journals and `.mulgae/store/epochs/`.
 
 ### Fixed
 
@@ -106,8 +116,17 @@ This file records concise shipped outcomes and the planned next stable release.
 - Accept MCP objectives beginning with `--` and document the 4,096 UTF-8 byte
   limit, which now also applies to MCP resume requests.
 - Give the ZCode companion up to 120 seconds instead of 20 to start, and at
-  most half of each invocation's time limit, so reviews and their
-  qualification no longer time out during normal ZCode startup.
+  most half of each invocation's time limit, so reviews and heartbeat probes no
+  longer time out during normal ZCode startup.
+
+### Removed
+
+- Remove 74 superseded and captured-era embedded JSON Schema and example pairs
+  (retaining the 44 active current-era contracts), historical pre-`v7`/`v4`
+  artifact and retired-provider lineage readers, `P0/P1/P2` publication journal
+  and `.mulgae/store/epochs/` files, and English prose keyword heuristics on
+  review objectives. Unrecognized legacy `.mulgae/` run directories count under
+  `runs list` `omitted_count` and remain removable through `mulgae clean`.
 
 ## v0.1.28 - 2026-11-27
 

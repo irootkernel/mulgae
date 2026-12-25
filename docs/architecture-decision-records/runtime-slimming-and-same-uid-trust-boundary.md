@@ -1,10 +1,8 @@
 # Runtime slimming, legacy purge, and same-UID trust-boundary realignment
 
-Status: Accepted (for planned [EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment) implementation)
+Status: Accepted
 
 Roadmap: [EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment) (`TASK-132` through `TASK-136`)
-
-Detailed Execution Plan: [EPIC-026 dossier](../todo/EPIC-026-runtime-slimming-legacy-purge-and-trust-boundary-realignment.md)
 
 ## Context
 
@@ -236,12 +234,14 @@ CLI, MCP, Gul cockpit observation, and Haepari coordination contracts**:
 
 - `mulgae review` startup drops from 20–100+ seconds of pre-dispatch overhead
   (recursive credential-root directory walks + live LLM qualification probes)
-  to sub-second local admission before parallel role pane launch.
-- Embedded schema/example assets shrink by ~63% (`118 -> 44` schemas),
-  production Go shrinks from `155,438 LOC` toward `~55,000–65,000 LOC`, and test
-  Go shrinks from `200,397 LOC` toward `~75,000–90,000 LOC`, cutting deterministic
-  build and test turnaround dramatically while making every package readable end
-  to end.
+  to sub-second offline route admission before parallel role pane launch, with
+  live synthetic probing isolated to `mulgae heartbeat --authorize-live-request`.
+- **Across `TASK-132` through `TASK-136`**, Go files across `internal` and `test`
+  dropped from `888` to `758` (`345` production + `413` test), production Go
+  dropped from `155,438 LOC` to `131,090 LOC` (`internal/ports` non-test Go cut
+  by `50.7%` from `15,897 LOC` to `7,843 LOC` across `10` idiomatic files), test
+  Go dropped from `200,397 LOC` to `162,845 LOC`, and embedded JSON Schemas
+  dropped by ~63% (`118 -> 44` active schemas and `44` paired examples).
 - Pre-`EPIC-026` `.mulgae/` run directories written with older manifest/artifact
   versions (`run-manifest.v1..v6`, `review-artifact.v1..v5`,
   `composite-review-artifact.v1..v2`, `composite-run-manifest.v1..v3`, or

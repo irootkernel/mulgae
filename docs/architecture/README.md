@@ -102,30 +102,27 @@ composition remain supported. These guards preserve existing product contracts.
 | `internal/entrypoint/mcp` | Attached stdio MCP grammar, protocol admission, and tool projection |
 | `internal/app/runstatus` | Publication-first status acquisition, missing-only fallback, session-bound diagnostic merging, and the read-only run listing |
 | `internal/app` | Shared operational error-tree selection and canonical precedence |
-| `internal/app/reviewrun` | Typed review requests, role/artist selection, live source admission, planning and limits, qualification grouping and admission, prompts, orchestration |
+| `internal/app/reviewrun` | Typed review requests, role/artist selection, live source admission, planning and limits, offline route admission grouping, prompts, orchestration |
 | `internal/app/review` | Assignments, coordination, aggregation, results |
-| `internal/app/validation` | Wire parsing, trusted-field injection, checks, repair |
-| `internal/app/recovery` | Historical failed-run support validation and inspection |
-| `internal/app/publication` | Manifests, attempts, final artifacts, recovery, integrity |
-| `internal/app/compositesupport` | Portable copied source receipts, findings, evidence and per-role capture verification |
+| `internal/app/validation` | Single-pass boundary wire parsing, trusted-field injection, checks, repair |
+| `internal/app/publication` | Single-manifest atomic assembly, attempts, final artifacts, selective recovery, integrity |
 | `internal/app/{query,report,clean,export}` | Inspection and artifact lifecycle |
 | `internal/domain` | IDs, findings, failures, states, roles, immutable values |
-| `internal/ports` | Interfaces and safe values crossing application boundaries |
+| `internal/ports` | Narrow consumer-facing interfaces and plain values crossing application boundaries |
 | `internal/artifactwire` | Shared persisted DTOs, format/schema identifiers, path spelling and lexical helpers |
 | `internal/strictjson` | Shared strict-object mechanics for query/report, without destination or semantic policy |
-| `internal/adapters/providercli` | Provider runtime construction and grouping keys, qualification probes, credentials, invocation, neutral reviewer home |
+| `internal/adapters/providercli` | Provider runtime construction and grouping keys, offline route admission, `heartbeat` live probes, credentials, invocation, neutral reviewer home |
 | `internal/adapters/process` | Bounded Darwin process runner, Seatbelt launch boundaries, and `__mulgae_paneexec_v1` trampoline |
 | `internal/adapters/herdr` | Isolated per-run `herdr-core` terminal runtime lifecycle, RPC client, watchdog, and `TerminalSessionRunner` |
-| `internal/adapters/workspace` | Qualification fixtures and descriptor-bound roots |
-| `internal/adapters/filesystem` | Secure project-local storage and publication |
-| `internal/adapters/jsonschema` | Offline Draft 2020-12 validation |
+| `internal/adapters/filesystem` | Same-UID project-local storage and single-manifest atomic publication |
+| `internal/adapters/jsonschema` | Offline Draft 2020-12 validation over the 44 active schemas |
 | `internal/builtin` | Embedded schemas, prompts, examples, and help |
 | `assets` | Repository-root human-authored role document, embedded into the binary |
 | `internal/roles` | Role document schema, parsing, and whole-catalog validation |
 | `internal/app/roleassets` | Single application-layer reader of the role document |
 | `skills` | Optional, source-distributed AI-agent operating guidance; not a runtime authority or embedded binary asset |
 | `internal/testsupport/binaryfixture` | Shared black-box `mulgae` binaries (`SharedBinary`, `BuildIsolatedBinary`), read-only `IntegrationNativeHome`, `DF-029` cleanup, copied (`Nlink == 1`) fake `herdr-zcode`/`hc`/`grok` masters with `.fixture.json` config, and subprocess/MCP/qualification/cockpit harnesses (test-only; excluded from `test/vm` `production_inputs`) |
-| `test/integration/releasefixture` | Exact-binary release-contract scenarios run by both `make test-int` and `make test-release` (`MULGAE_E2E_BINARY`), plus frozen verified-consumer fixtures |
+| `test/integration/releasefixture` | Exact-binary contract scenarios run by both `make test-int` and `make test-binary-fixture` (`MULGAE_E2E_BINARY`), plus frozen verified-consumer fixtures |
 | `test/integration/recovery` | Offline selective-recovery, owned-requirements, raster artist retention, and terminal/coordination integration tests |
 | `test/integration/qualification` | Provider qualification isolation (`50`-subtest matrix), login/heartbeat projection, prior-state continuations, and lock-contention integration tests |
 | `test/integration/cockpit` | Cockpit `--output aquarium-json`, observed review, `runs list`, `context_refs`, and Haepari coordination/attribution integration tests |
@@ -906,18 +903,19 @@ verification. The [specification](../specs/haepari-review-coordination.md) owns
 behavior and the [ADR](../architecture-decision-records/haepari-review-coordination.md)
 owns the decision.
 
-## Planned internal slimming and structural realignment (EPIC-026)
+## Internal slimming and structural realignment (EPIC-026)
 
-Under the accepted
+Delivered in
+[roadmap EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment)
+(`TASK-132` through `TASK-136`) under the accepted
 [runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md),
-[roadmap EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment),
-and the [EPIC-026 execution dossier](../todo/EPIC-026-runtime-slimming-legacy-purge-and-trust-boundary-realignment.md)
-(`TASK-132` through `TASK-136`), Mulgae's internal package graph is scheduled
-for the following structural simplifications without altering external CLI,
-MCP, Gul observation, or Haepari coordination interfaces:
+this section governs the current internal package graph and supersedes earlier
+historical-reader, `P0/P1/P2` journal, pre-review live-probe, and proof-bit
+port sections above without altering external CLI, MCP, Gul observation, or
+Haepari coordination interfaces:
 
-1. **Retired-era package and dead-transport removal (`TASK-132`, `TASK-133`)**:
-   Remove `internal/app/capture`, `internal/app/compositesupport`,
+1. **Retired-era package and dead-transport removal (`TASK-132` `a7f502f1`, `TASK-133` `681176fd`)**:
+   Deleted `internal/app/capture`, `internal/app/compositesupport`,
    `internal/app/recovery`, `internal/app/validation/followup.go`,
    `internal/adapters/gittarget/capture.go`,
    `internal/adapters/process/conversation_darwin.go` (`Runner.Converse`),
@@ -925,18 +923,22 @@ MCP, Gul observation, or Haepari coordination interfaces:
    `internal/builtin/generate_portfolio_contracts.go`, and
    `internal/testsupport/historical`, leaving `zcode` and `grok` on
    `ProviderPacketChannelTerminal` (`internal/adapters/herdr`) as the sole
-   provider execution path.
-2. **Pre-dispatch startup slimming (`TASK-133`)**: Remove pre-launch
+   provider execution path and pruning embedded schemas from `118` to `44`
+   active contracts.
+2. **Pre-dispatch startup slimming (`TASK-133` `681176fd`)**: Removed pre-launch
    `SYS_GETATTRLISTBULK` credential-root directory traversal from
    `internal/adapters/process/live_boundary_darwin.go` (relying on kernel
-   Seatbelt subpaths/sockets) and decouple live synthetic LLM qualification
-   probes from `reviewrun` into `mulgae heartbeat --authorize-live-request`.
-3. **Single-manifest atomic storage and thin `ports` (`TASK-134`, `TASK-135`)**:
-   Replace `PublicationStore` `P0/P1/P2` journals and `store/epochs/` with
+   Seatbelt subpaths/sockets) and decoupled live synthetic LLM qualification
+   probes from `reviewrun` into `mulgae heartbeat --authorize-live-request`
+   while retaining fast offline route admission and zero-attempt
+   `qualification_blocks`.
+3. **Single-manifest atomic storage, thin `ports`, and proportional test alignment (`TASK-134` `4586c82c`, `TASK-135` `0cfb6537`, `TASK-136`)**:
+   Replaced `PublicationStore` `P0/P1/P2` journals and `store/epochs/` with
    single-pass support assembly committed atomically by `manifest.json`
-   installation under `store.lock`, slim `internal/ports` (`15,897 LOC` ->
-   `<= 2,500 LOC`) to plain data types and narrow interfaces without
-   constructor proof bits or atomic counter hooks, and replace multi-pass wire
-   re-validation and `looksLikeImperativeProse` heuristics with single-pass
-   boundary validation. Until `TASK-132` through `TASK-136` land, the sections
-   above remain authoritative for current runtime behavior.
+   installation under `store.lock`, slimmed `internal/ports` (`15,897 LOC` ->
+   `7,843 LOC` across `10` idiomatic files, `-50.7%`) to plain value types and
+   narrow interfaces without constructor proof bits or atomic counter hooks,
+   streamlined `validation` and `prompt/compiler.go` to single-pass boundary
+   validation and UTF-8/byte-length checks, and aligned the repository from
+   `888` Go files (`155,438` production LOC / `200,397` test LOC) to `758` Go
+   files (`131,090` production LOC / `162,845` test LOC).

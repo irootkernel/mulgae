@@ -95,7 +95,7 @@ its original version labels.
 
 Run `make generate` twice after generation changes and confirm the second run
 adds no diff. Use `make test-prepare`, `make test-unit`, `make test-int`, VM
-contract/driver checks and `make test-release` while iterating on this tooling
+contract/driver checks and `make test-binary-fixture` while iterating on this tooling
 surface. Full development and release readiness still need `make test` and
 `make test-deploy` with their live-provider evidence.
 

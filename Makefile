@@ -23,7 +23,7 @@ REQUEST ?=
 .DEFAULT_GOAL := test
 
 .NOTPARALLEL:
-.PHONY: help toolchain-install toolchain-check generate fmt fmt-check vuln-check test-toolchain test test-prepare test-unit test-int test-release test-e2e test-e2e-system test-deploy test-deploy-int test-deploy-e2e test-zcode-extended test-herdr test-grok test-mcp-clients test-mcp-requirements-clients test-vm test-vm-guest test-vm-contract test-vm-driver-compile
+.PHONY: help toolchain-install toolchain-check generate fmt fmt-check vuln-check test-toolchain test test-prepare test-unit test-int test-binary-fixture test-e2e test-e2e-system test-deploy test-deploy-int test-deploy-e2e test-zcode-extended test-herdr test-grok test-mcp-clients test-mcp-requirements-clients test-vm test-vm-guest test-vm-contract test-vm-driver-compile
 
 # These inputs are only for the separately admitted, sealed guest owning targets.
 define validate_installed_test_inputs
@@ -98,8 +98,8 @@ test-int:
 		env $(NO_NETWORK_ENV) $(GO) test -p 1 -parallel 8 -v -timeout $(TEST_TIMEOUT) -race -count=1 -run '^TestIntegration' $$packages
 	@printf '%s\n' '[test-int] completed'
 
-test-release:
-	@test "$$($(GO) env GOOS)/$$($(GO) env GOARCH)" = "darwin/arm64" || { echo "test-release requires darwin/arm64" >&2; exit 1; }
+test-binary-fixture:
+	@test "$$($(GO) env GOOS)/$$($(GO) env GOARCH)" = "darwin/arm64" || { echo "test-binary-fixture requires darwin/arm64" >&2; exit 1; }
 	@release_base="$${TMPDIR:-/tmp}"; \
 	release_base="$$(cd "$$release_base" && pwd -P)" || exit 1; \
 	case "$$release_base" in /*) ;; *) exit 1;; esac; \
@@ -110,15 +110,15 @@ test-release:
 	if test "$$release_base_owner" = "$$release_uid" && test "$$((0$$release_base_mode & 022))" = 0; then :; \
 	elif test "$$release_base_owner" = 0 && test "$$((0$$release_base_mode & 01000))" != 0; then :; \
 	else exit 1; fi; \
-	release_tmp="$$(/usr/bin/mktemp -d "$${release_base%/}/mulgae-release.XXXXXX")" || exit 1; \
+	release_tmp="$$(/usr/bin/mktemp -d "$${release_base%/}/mulgae-binary-fixture.XXXXXX")" || exit 1; \
 	release_tmp="$$(cd "$$release_tmp" && pwd -P)" || exit 1; \
-	case "$$release_tmp" in "$$release_base"/mulgae-release.*) ;; *) exit 1;; esac; \
+	case "$$release_tmp" in "$$release_base"/mulgae-binary-fixture.*) ;; *) exit 1;; esac; \
 	test "$$(dirname "$$release_tmp")" = "$$release_base" || exit 1; \
 	release_tmp_identity="$$(/usr/bin/stat -f '%d:%i:%u' "$$release_tmp")" || exit 1; \
 	release_tmp_mode="$$(/usr/bin/stat -f '%Lp' "$$release_tmp")" || exit 1; \
 	case "$$release_tmp_identity:$$release_tmp_mode" in *:"$$release_uid":700) ;; *) exit 1;; esac; \
 	release_gobin="$$release_tmp/bin"; \
-	release_fixture_binary="$$release_tmp/mulgae-isolated-release-fixture"; \
+	release_fixture_binary="$$release_tmp/mulgae-isolated-binary-fixture"; \
 	release_fixture_home="$$release_fixture_binary.native-home"; \
 	release_gobin_owned=0; release_fixture_binary_owned=0; release_fixture_home_owned=0; \
 	release_tmp_matches() { test "$$(/usr/bin/stat -f '%d:%i:%u' "$$release_tmp" 2>/dev/null)" = "$$release_tmp_identity"; }; \
@@ -152,7 +152,7 @@ test-release:
 	$(GO) build -trimpath -ldflags "$$release_fixture_ldflags" -o "$$release_fixture_binary" . && \
 	MULGAE_E2E_BINARY="$$release_fixture_binary" $(GO) test -parallel 8 -v -count=1 \
 		-run '^(TestIntegrationIsolatedReleaseFixtureLiveSelectors|TestIntegrationIsolatedReleaseFixtureCancelsLiveReviewWithoutReplay|TestIntegrationIsolatedReleaseFixtureProjectContext|TestIntegrationIsolatedReleaseFixtureGuardedAdmission|TestIntegrationIsolatedReleaseFixtureVerifiedContent|TestIntegrationIsolatedReleaseFixtureVerifiedWorkflow|TestIntegrationIsolatedReleaseFixtureRequirements|TestIntegrationSelectiveRecoveryCheckpoint|TestIntegrationSelectiveRecoveryRequirements)$$' ./test/integration/releasefixture
-	@printf '%s\n' '[test-release] completed'
+	@printf '%s\n' '[test-binary-fixture] completed'
 
 test-e2e:
 	@$(validate_installed_test_inputs)
@@ -163,7 +163,7 @@ test-e2e-system:
 	@$(validate_installed_test_inputs)
 	@test "$$($(GO) env GOOS)/$$($(GO) env GOARCH)" = "darwin/arm64" || { echo "test-e2e-system requires darwin/arm64" >&2; exit 1; }
 	@if test -z "$${MULGAE_TEST_INSTALLED_BINARY:-}"; then \
-		$(MAKE) test-release || exit $$?; \
+		$(MAKE) test-binary-fixture || exit $$?; \
 		$(MAKE) test-vm-contract || exit $$?; \
 		$(MAKE) test-vm-driver-compile || exit $$?; \
 	fi
@@ -357,7 +357,7 @@ help:
 	    './dev exec -- command    Run a command with both pinned runtimes' \
 	    'make generate | fmt | fmt-check | vuln-check' \
 	    'make test-toolchain | test-prepare | test-unit | test-int | test-e2e | test-e2e-system' \
-	    'make test-release | test-herdr | test-zcode-extended | test-grok | test-mcp-clients | test-vm-contract | test-vm-driver-compile' \
+	    'make test-binary-fixture | test-herdr | test-zcode-extended | test-grok | test-mcp-clients | test-vm-contract | test-vm-driver-compile' \
 	    'make test                Routine development gate (prepare -> unit -> int -> e2e)' \
 	    'make test-deploy         Closeout & release verification gate (deploy-int -> deploy-e2e)'
 

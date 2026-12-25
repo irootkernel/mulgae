@@ -818,21 +818,22 @@ directory. They need no Haepari state or variable, no provider, and no grant.
 Ambient `AQUARIUM_CONTEXT` is read only by a CLI
 `review` that allocates a run and never reaches a Mulgae child process.
 
-## Planned trust-boundary realignment (EPIC-026)
+## Trust-boundary realignment (EPIC-026)
 
-The accepted
-[runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md)
-and [EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment)
-(`TASK-132` through `TASK-136`) adopt the following planned security boundary
-refinements (not yet active in runtime code until their owning Tasks land):
+Delivered in [EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment)
+(`TASK-132` through `TASK-136`) under the accepted
+[runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md),
+the following security boundaries govern current runtime behavior and supersede
+earlier historical-reader, `OwnedPTY`, and pre-launch hardlink-traversal clauses
+above:
 
 - **Same-UID local filesystem vs. external Seatbelt/model boundaries
-  (`TASK-133`, `TASK-134`)**: Mulgae treats the operator's same-UID local
-  directories (`PATH`, `~/.local`, `~/.mulgae/home`, `.mulgae/`, and installed
-  provider homes) as trusted same-UID storage managed with canonical path
-  resolution, `0700`/`0600` modes, `flock`, and atomic `write-temp -> fsync ->
-  rename`, retiring userspace pre-launch `SYS_GETATTRLISTBULK` credential-root
-  hardlink crawls (`validateLiveRootFileLinksBatch`) and multi-hop parent-FD
+  (`TASK-133` `681176fd`, `TASK-134` `4586c82c`)**: Mulgae treats the operator's
+  same-UID local directories (`PATH`, `~/.local`, `~/.mulgae/home`, `.mulgae/`,
+  and installed provider homes) as same-UID local storage managed with
+  canonical path resolution, owner/mode validation (`0700`/`0600`), `flock`,
+  and atomic `write-temp -> fsync -> rename`, retiring userspace pre-launch
+  `SYS_GETATTRLISTBULK` credential-root hardlink crawls and multi-hop parent-FD
   reopen loops on Mulgae's own local files.
 - **Unweakened kernel Seatbelt, Git-config, and model-output enforcement**:
   Outer macOS Seatbelt confinement (`__mulgae_paneexec_v1`, `PaneTTY` FD
@@ -844,9 +845,10 @@ refinements (not yet active in runtime code until their owning Tasks land):
   `prepare-isolated` single-use auth consumption), closed data-only Git
   configuration allowlisting, closed Mulgae-owned field stripping, source-side
   evidence verification, secret redaction, and `COC-S01`..`COC-S05`
-  context-ref isolation remain mandatory.
+  context-ref isolation remain mandatory and enforced.
 - **Clean-break removal of `OwnedPTY` and historical capture/recovery readers
-  (`TASK-132`, `TASK-133`)**: AGY-only `OwnedPTY` Seatbelt clauses and historical
-  captured-source, composite-support v1, and failed-run recovery readers are
-  scheduled for removal so `PaneTTY`-only managed terminal execution is the sole
-  provider launch boundary.
+  (`TASK-132` `a7f502f1`, `TASK-133` `681176fd`)**: AGY-only `OwnedPTY`
+  Seatbelt clauses, `Runner.Converse`, and historical captured-source,
+  composite-support v1, and failed-run recovery readers are removed so
+  `PaneTTY`-only managed terminal execution is the sole live provider launch
+  boundary.

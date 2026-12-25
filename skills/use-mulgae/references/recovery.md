@@ -136,7 +136,8 @@ verified inspection facts. Read only public supported surfaces; never reconstruc
 or edit recovery inputs from raw logs. Missing historical support is unavailable;
 bound corruption fails closed.
 
-Publication reconciliation remains provider-free and follows native P0/P1/P2
-classification. Await active work before a supported reconciliation, preserve
-exact identities and do not blindly repeat uncertain mutations. Do not describe
-publication recovery as source replay or completed role coverage.
+Publication commits atomically via `manifest.json` installation under
+`store.lock` (with parent-pin settlement for live selective-resume composites).
+Await active work before inspecting terminal state, preserve exact identities,
+and do not blindly repeat uncertain mutations. Do not describe publication
+inspection as source replay or completed role coverage.

@@ -210,15 +210,16 @@ esac
             PYTHON=str(self.python),
             MULGAE_E2E_ZCODE_APP_BUNDLE=str(zcode_app),
         )
-        retired = subprocess.run(
-            ["make", "test-offline"],
-            cwd=self.root,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        self.assertNotEqual(retired.returncode, 0)
+        for forbidden_target in ("test-offline", "test-release"):
+            retired = subprocess.run(
+                ["make", forbidden_target],
+                cwd=self.root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertNotEqual(retired.returncode, 0)
         result = subprocess.run(
             ["make", "test"],
             cwd=self.root,
@@ -232,7 +233,7 @@ esac
             "[test-prepare] completed",
             "[test-unit] completed",
             "[test-int] completed",
-            "[test-release] completed",
+            "[test-binary-fixture] completed",
             "[test-e2e-system] completed",
             "[test-e2e] completed",
             "[test] completed",

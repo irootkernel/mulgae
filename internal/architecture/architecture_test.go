@@ -281,7 +281,7 @@ func TestMakefileContract(t *testing.T) {
 		return lines[start], strings.Join(lines[start+1:end], "\n")
 	}
 	for _, target := range []string{
-		"test", "test-prepare", "test-unit", "test-int", "test-release",
+		"test", "test-prepare", "test-unit", "test-int", "test-binary-fixture",
 		"test-e2e", "test-e2e-system", "test-deploy", "test-deploy-int", "test-deploy-e2e",
 		"test-zcode-extended", "test-grok", "test-mcp-clients", "test-herdr",
 	} {
@@ -297,13 +297,13 @@ func TestMakefileContract(t *testing.T) {
 			t.Errorf("%s must have no prerequisites and validate sealed installed inputs before any workload", target)
 		}
 	}
-	for _, retired := range []string{"test-offline", "test-e2e-opt-in", "test-agy"} {
+	for _, retired := range []string{"test-offline", "test-release", "test-e2e-opt-in", "test-agy"} {
 		if slices.ContainsFunc(lines, func(line string) bool {
 			header, tail, ok := strings.Cut(line, ":")
 			return ok && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(tail, "=") &&
 				!strings.ContainsAny(header, "#=") && slices.Contains(strings.Fields(header), retired)
 		}) || strings.Contains(text, "$(MAKE) "+retired) {
-			t.Errorf("Makefile still defines or calls retired target %s", retired)
+			t.Errorf("Makefile still defines or calls retired or reserved target %s", retired)
 		}
 	}
 
@@ -323,8 +323,9 @@ func TestMakefileContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(gaoriData), "\n  offline:\n") || strings.Contains(string(gaoriData), "test-offline") {
-		t.Fatal(".gaori/tester.yaml still references retired offline target")
+	if strings.Contains(string(gaoriData), "\n  offline:\n") || strings.Contains(string(gaoriData), "test-offline") ||
+		strings.Contains(string(gaoriData), "\n  release:\n") || strings.Contains(string(gaoriData), "test-release") {
+		t.Fatal(".gaori/tester.yaml still references retired or reserved offline/release target")
 	}
 	for _, target := range []string{"test-unit", "test-int", "test-deploy-int"} {
 		_, recipe := rule(target)
@@ -340,14 +341,14 @@ func TestMakefileContract(t *testing.T) {
 		t.Fatal("Makefile does not declare a valid RELEASE_VERSION := v<major>.<minor>.<patch>")
 	}
 	const version = "main.buildVersion=$(RELEASE_VERSION)"
-	_, release := rule("test-release")
+	_, binaryFixture := rule("test-binary-fixture")
 	for _, token := range []string{
 		version, "main.buildRevision=$$release_commit", `-ldflags "$$release_ldflags"`,
 		"-tags=releasecheck", "MULGAE_RELEASE_BINARY", "MULGAE_RELEASE_GOBIN",
 		`MULGAE_RELEASE_VERSION="$(RELEASE_VERSION)"`, "MULGAE_RELEASE_REVISION", "./internal/releasecheck",
 	} {
-		if !strings.Contains(release, token) {
-			t.Errorf("test-release missing installation-contract token %q", token)
+		if !strings.Contains(binaryFixture, token) {
+			t.Errorf("test-binary-fixture missing installation-contract token %q", token)
 		}
 	}
 	for _, tc := range []struct{ name, revision string }{
@@ -503,7 +504,7 @@ case "$FAKE_STAGE_GATE:$1" in
 		exec "$REAL_MAKE" --no-print-directory -f "$MAKEFILE_PATH" "MAKE=$0" "GO=$FAKE_GO" "$1" ;;
 	test:test-prepare|test:test-unit|test:test-int|test:test-e2e-system|\
 	test-e2e:test-e2e-system|\
-	test-e2e-system:test-release|test-e2e-system:test-vm-contract|test-e2e-system:test-vm-driver-compile|\
+	test-e2e-system:test-binary-fixture|test-e2e-system:test-vm-contract|test-e2e-system:test-vm-driver-compile|\
 	test-deploy:test-deploy-int|test-deploy:test-zcode-extended|test-deploy:test-grok|test-deploy:test-mcp-clients|\
 	test-deploy-e2e:test-zcode-extended|test-deploy-e2e:test-grok|test-deploy-e2e:test-mcp-clients|\
 	test-grok:test-herdr)
@@ -567,9 +568,9 @@ printf '%s\n' "$created"
 		{name: "deploy-stages", gate: "test-deploy", trace: "make:test-deploy-int\nmake:test-deploy-e2e\nmake:test-zcode-extended\nmake:test-grok\nmake:test-mcp-clients\n", deployE2ECompleted: true},
 		{name: "deploy-int-failure", gate: "test-deploy", failMake: "test-deploy-int", trace: "make:test-deploy-int\n"},
 		{name: "deploy-grok-failure", gate: "test-deploy", failMake: "test-grok", trace: "make:test-deploy-int\nmake:test-deploy-e2e\nmake:test-zcode-extended\nmake:test-grok\n"},
-		{name: "zcode-system-ordinary-build", gate: "test-e2e-system", trace: "make:test-release\nmake:test-vm-contract\nmake:test-vm-driver-compile\ngo:build\ngo:zcode-workflow\ngo:zcode-capability\n"},
-		{name: "zcode-system-release-failure", gate: "test-e2e-system", failMake: "test-release", trace: "make:test-release\n"},
-		{name: "zcode-system-workflow-failure", gate: "test-e2e-system", failGo: "zcode-workflow", trace: "make:test-release\nmake:test-vm-contract\nmake:test-vm-driver-compile\ngo:build\ngo:zcode-workflow\n"},
+		{name: "zcode-system-ordinary-build", gate: "test-e2e-system", trace: "make:test-binary-fixture\nmake:test-vm-contract\nmake:test-vm-driver-compile\ngo:build\ngo:zcode-workflow\ngo:zcode-capability\n"},
+		{name: "zcode-system-binary-fixture-failure", gate: "test-e2e-system", failMake: "test-binary-fixture", trace: "make:test-binary-fixture\n"},
+		{name: "zcode-system-workflow-failure", gate: "test-e2e-system", failGo: "zcode-workflow", trace: "make:test-binary-fixture\nmake:test-vm-contract\nmake:test-vm-driver-compile\ngo:build\ngo:zcode-workflow\n"},
 		{name: "zcode-system-sealed-binary", gate: "test-e2e-system", sealed: true, trace: "go:zcode-workflow\ngo:zcode-capability\n"},
 		{name: "zcode-extended-ordinary-build", gate: "test-zcode-extended", trace: "go:build\ngo:zcode-extended-workflow\n"},
 		{name: "zcode-extended-workflow-failure", gate: "test-zcode-extended", failGo: "zcode-extended-workflow", trace: "go:build\ngo:zcode-extended-workflow\n"},
@@ -849,7 +850,7 @@ func (inv makeGoInvocation) assertTest(t *testing.T, tags, selector, pkg string)
 func TestMakefileReleaseGateUsesTrustedTemporaryDirectoryCreator(t *testing.T) {
 	root := repositoryRoot(t)
 	base := t.TempDir()
-	preexisting := filepath.Join(base, "mulgae-release.victim")
+	preexisting := filepath.Join(base, "mulgae-binary-fixture.victim")
 	if err := os.Mkdir(preexisting, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -868,20 +869,20 @@ func TestMakefileReleaseGateUsesTrustedTemporaryDirectoryCreator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-release", "GO="+fakeGo)
+	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-binary-fixture", "GO="+fakeGo)
 	command.Dir = root
 	command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "TMPDIR="+base, "FAKE_MKTEMP_RESULT="+preexisting, "FAKE_MKTEMP_MARKER="+shimMarker, "FAKE_GO_LOG="+filepath.Join(base, "go.log"), "FAKE_GO_FAIL_INSTALL=1")
 	if output, err := command.CombinedOutput(); err == nil {
-		t.Fatalf("test-release accepted production install failure:\n%s", output)
+		t.Fatalf("test-binary-fixture accepted production install failure:\n%s", output)
 	}
 	if _, err := os.Stat(shimMarker); !os.IsNotExist(err) {
-		t.Fatalf("test-release used PATH-selected mktemp: %v", err)
+		t.Fatalf("test-binary-fixture used PATH-selected mktemp: %v", err)
 	}
 	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "preserve" {
-		t.Fatalf("test-release cleanup removed pre-existing content: data=%q err=%v", data, err)
+		t.Fatalf("test-binary-fixture cleanup removed pre-existing content: data=%q err=%v", data, err)
 	}
 	if info, err := os.Stat(preexisting); err != nil || !info.IsDir() {
-		t.Fatalf("test-release removed pre-existing directory: info=%v err=%v", info, err)
+		t.Fatalf("test-binary-fixture removed pre-existing directory: info=%v err=%v", info, err)
 	}
 }
 
@@ -894,11 +895,11 @@ func TestMakefileReleaseGateStopsAfterProductionInstallFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-release", "GO="+fakeGo)
+	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-binary-fixture", "GO="+fakeGo)
 	command.Dir = root
 	command.Env = append(os.Environ(), "FAKE_GO_LOG="+logPath, "FAKE_GO_FAIL_INSTALL=1")
 	if output, err := command.CombinedOutput(); err == nil {
-		t.Fatalf("test-release accepted production install failure:\n%s", output)
+		t.Fatalf("test-binary-fixture accepted production install failure:\n%s", output)
 	}
 	log, err := os.ReadFile(logPath)
 	if err != nil {
@@ -918,13 +919,13 @@ func TestMakefileReleaseGatePreservesReplacedTemporaryRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-release", "GO="+fakeGo)
+	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-binary-fixture", "GO="+fakeGo)
 	command.Dir = root
 	command.Env = append(os.Environ(), "TMPDIR="+base, "FAKE_GO_LOG="+filepath.Join(base, "go.log"), "FAKE_GO_REPLACE_RELEASE_ROOT=1")
 	if output, err := command.CombinedOutput(); err == nil {
-		t.Fatalf("test-release accepted replaced temporary root:\n%s", output)
+		t.Fatalf("test-binary-fixture accepted replaced temporary root:\n%s", output)
 	}
-	matches, err := filepath.Glob(filepath.Join(base, "mulgae-release.*", "replacement-sentinel"))
+	matches, err := filepath.Glob(filepath.Join(base, "mulgae-binary-fixture.*", "replacement-sentinel"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -947,14 +948,14 @@ func TestMakefileReleaseGateRejectsUnprotectedTemporaryBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-release", "GO="+fakeGo)
+	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-binary-fixture", "GO="+fakeGo)
 	command.Dir = root
 	command.Env = append(os.Environ(), "TMPDIR="+base, "FAKE_GO_LOG="+logPath)
 	if output, err := command.CombinedOutput(); err == nil {
-		t.Fatalf("test-release accepted an unprotected temporary base:\n%s", output)
+		t.Fatalf("test-binary-fixture accepted an unprotected temporary base:\n%s", output)
 	}
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
-		t.Fatalf("test-release invoked go after rejecting temporary base: %v", err)
+		t.Fatalf("test-binary-fixture invoked go after rejecting temporary base: %v", err)
 	}
 }
 
@@ -967,7 +968,7 @@ func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		base := filepath.Join(parent, "release base")
+		base := filepath.Join(parent, "fixture base")
 		if err := os.Mkdir(base, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -978,13 +979,13 @@ func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
 		}
 		makefile := filepath.Join(root, "Makefile")
 		trace := filepath.Join(parent, "stages")
-		command := exec.Command(makeBinary, "-f", makefile, "test-release", "GO="+fakeGo)
+		command := exec.Command(makeBinary, "-f", makefile, "test-binary-fixture", "GO="+fakeGo)
 		command.Dir = root
 		command.Env = makeTraceEnv("TMPDIR="+base, "FAKE_STAGE_TRACE="+trace)
 		output, runErr := command.CombinedOutput()
 		assertMakeStageTrace(t, trace, "go:install\ngo:releasecheck\ngo:build\ngo:release-fixture\n", output)
 		if runErr != nil {
-			t.Fatalf("test-release rejected a protected temporary base containing spaces: %v\n%s", runErr, output)
+			t.Fatalf("test-binary-fixture rejected a protected temporary base containing spaces: %v\n%s", runErr, output)
 		}
 
 		install := readMakeGoInvocation(t, trace, "install")
@@ -1003,7 +1004,7 @@ func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
 		gobin := install.env["GOBIN"]
 		releaseRoot := filepath.Dir(gobin)
 		if filepath.Base(gobin) != "bin" || filepath.Dir(releaseRoot) != base ||
-			!strings.HasPrefix(filepath.Base(releaseRoot), "mulgae-release.") {
+			!strings.HasPrefix(filepath.Base(releaseRoot), "mulgae-binary-fixture.") {
 			t.Fatalf("GOBIN did not point to the isolated production directory: %q", gobin)
 		}
 		revisionCmd := exec.Command("git", "rev-parse", "HEAD")
@@ -1032,7 +1033,7 @@ func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
 			}
 		}
 
-		fixtureBinary := filepath.Join(releaseRoot, "mulgae-isolated-release-fixture")
+		fixtureBinary := filepath.Join(releaseRoot, "mulgae-isolated-binary-fixture")
 		fixtureFlags := build.argument("-ldflags")
 		if !slices.Equal(build.argv, []string{"build", "-trimpath", "-ldflags", fixtureFlags, "-o", fixtureBinary, "."}) ||
 			fixture.env["MULGAE_E2E_BINARY"] != fixtureBinary || build.env["GOBIN"] != "" {
@@ -1051,11 +1052,11 @@ func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
 
 		if fixture.argv[0] != "test" || !slices.Contains(fixture.argv, "-count=1") || !slices.Contains(fixture.argv, "-v") ||
 			fixture.argv[len(fixture.argv)-1] != "./test/integration/releasefixture" {
-			t.Fatalf("unexpected release fixture test arguments: %q", fixture.argv)
+			t.Fatalf("unexpected binary fixture test arguments: %q", fixture.argv)
 		}
 		selector, err := regexp.Compile(fixture.argument("-run"))
 		if err != nil {
-			t.Fatalf("invalid release fixture selector: %v", err)
+			t.Fatalf("invalid binary fixture selector: %v", err)
 		}
 		for _, name := range []string{
 			"TestIntegrationIsolatedReleaseFixtureLiveSelectors",
@@ -1069,17 +1070,17 @@ func TestMakefileReleaseGateSupportsTemporaryBaseWithSpaces(t *testing.T) {
 			"TestIntegrationSelectiveRecoveryRequirements",
 		} {
 			if !selector.MatchString(name) {
-				t.Errorf("release fixture selector %q omits %s", selector, name)
+				t.Errorf("binary fixture selector %q omits %s", selector, name)
 			}
 		}
 		if selector.MatchString("TestIntegrationSelectiveRecoveryRetainsOwnedRequirements") {
-			t.Errorf("release fixture selector is too broad: %q", selector)
+			t.Errorf("binary fixture selector is too broad: %q", selector)
 		}
 		if _, err := os.Stat(releaseRoot); !os.IsNotExist(err) {
-			t.Fatalf("test-release left its temporary root: %v", err)
+			t.Fatalf("test-binary-fixture left its temporary root: %v", err)
 		}
 		if info, err := os.Stat(base); err != nil || !info.IsDir() {
-			t.Fatalf("test-release did not preserve the temporary base: %v", err)
+			t.Fatalf("test-binary-fixture did not preserve the temporary base: %v", err)
 		}
 	})
 }
@@ -1100,11 +1101,11 @@ func TestMakefileReleaseGateFailsWhenCleanupCannotRemoveTemporaryRoot(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-release", "GO="+fakeGo)
+	command := exec.Command(makeBinary, "-f", filepath.Join(root, "Makefile"), "test-binary-fixture", "GO="+fakeGo)
 	command.Dir = root
 	command.Env = append(os.Environ(), "TMPDIR="+base, "FAKE_GO_LOG="+filepath.Join(base, "go.log"), "FAKE_GO_LEAK_RELEASE_ROOT=1")
 	if output, err := command.CombinedOutput(); err == nil {
-		t.Fatalf("test-release reported success after incomplete cleanup:\n%s", output)
+		t.Fatalf("test-binary-fixture reported success after incomplete cleanup:\n%s", output)
 	}
 }
 

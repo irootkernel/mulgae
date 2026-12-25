@@ -70,8 +70,8 @@ publication.
 New runs retain source selection metadata, verified excerpts, selected
 PNG/JPEG/WebP evidence, findings and role reports, never a full-source archive.
 Raster extension and signature must agree, and binary bodies remain binary.
-Historical capture readers verify stored manifests and blobs without current
-source fallback. Missing historical evidence is distinct from corruption.
+Verified readers check `manifest.json` and indexed support digests without
+current-source fallback.
 
 Reads given `--project-root` never print the root and need only `PATH`.
 

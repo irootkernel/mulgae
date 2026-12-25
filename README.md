@@ -326,10 +326,10 @@ target, roster and requirements. It acquires fresh coordination and runs only
 pending roles on their configured providers. The resulting child has a new
 run ID and can serve as another resume parent if coverage is still incomplete.
 
-Historical artifacts from active providers remain supported by verified readers
-and exports, while artifacts with direct or transitive retired-provider lineage
-(`kimi`, `cursor`, `codex`, `agy`) fail closed on public reads and exports with
-`retired_provider_artifact` (`mulgae clean` remains operational).
+Run directories written by superseded pre-v7/v4 manifest schemas or retired
+providers (`kimi`, `cursor`, `codex`, `agy`) are omitted from `runs list`
+(`omitted_count`), fail closed on direct reads and exports, and remain safely
+removable through `mulgae clean`.
 
 Use `mulgae version --json` and workflow `--output json` for automation.
 `version --json` also lists the observation reads (`read_schemas`) and their
@@ -428,13 +428,9 @@ inspection. Omit `--role` to read the rendered report. Read every chunk until
 For finding pages, follow `next_cursor` with the same command, query selectors,
 and receipt until the cursor is empty. The default `low` severity excludes `info`.
 
-Historical composites retain original finding content, portable source provenance, and
-all copied evidence indices. These reads survive allowed source-run cleanup.
-Historical items can return `evidence_unavailable` or
-`capture_identity_unavailable`; corrupt bound support fails the read. Capability
-support and complete coverage do not establish verification of an unavailable
-item. Legacy resource URIs retain their original continuation behavior and do not gain
-publication receipt binding.
+Live selective-resume composites retain their own copied role reports,
+findings, requirements, and evidence indices so verified result reads survive
+permitted source-run cleanup; missing or corrupt bound support fails closed.
 
 Every call returns the common `mulgae-mcp-tool-result.v1` structured envelope.
 `request_changes` is a completed review outcome, while failures use bounded,
@@ -743,8 +739,8 @@ trap - EXIT
 
 A successful publication creates `.mulgae/{session_id}/{run_id}/` with a v7
 manifest and v6 final review for an ordinary run, or a v4 composite manifest and
-v3 composite review for a live composite. Manifest v6 and composite manifest v3
-stay readable.
+v3 composite review for a live selective-resume composite, committed atomically
+when `manifest.json` is installed under `store.lock`.
 The run directory also contains accepted role reports, attempt and validation
 records, private diagnostics, `source/source.json`, verified excerpts, and
 selected PNG, JPEG, or WebP observations. Requirements requests also retain exact
@@ -752,7 +748,8 @@ input and hash-bound per-item assessment content; absent input is explicit null
 in both the manifest and final review. It creates no source snapshot or
 full-source replay archive. Prompt payloads, reports and complete provider
 streams have no product byte ceiling. Source closure and provider drain are
-separate provenance; atomic publication retains at most one top-level final.
+separate provenance; atomic `manifest.json` installation commits at most one
+top-level final review.
 
 ```bash
 mulgae status --run r_... --output json
@@ -769,15 +766,11 @@ proof of a clean review. An allocated failed run may have no durable status;
 `run_status_unavailable` must not trigger a blind retry. Preserve the exact
 returned identity and verify complete reports and receipt-bound evidence.
 
-Historical ordinary, child, composite, failed and no-change records remain
-unchanged and readable/exportable, except that artifacts with direct or
-transitive retired-provider lineage (`kimi`, `cursor`, `codex`, `agy`) fail
-closed on public reads and exports with `retired_provider_artifact` while
-`mulgae clean` remains operational. Their manifests, complete bound captures,
-blobs, lineage and retained composite support keep fail-closed integrity.
-Provider-free P0/P1/P2 reconciliation and cleanup ancestry protections remain.
-Retained recovery inventory grants no new rerun, compose or source replay
-operation. Any new review requires authority and uses current source state.
+Unrecognized pre-v7/v4 or retired-provider run directories are counted under
+`runs list` `omitted_count`, fail closed on direct reads and exports, and
+remain safely removable via `mulgae clean`. Active, incomplete-active, corrupt,
+and pinned-parent runs remain protected during cleanup. Any new review requires
+authority and uses current source state.
 
 Exports default to `.mulgae/exports/<run-id>.zip` with a `.manifest.json`
 sidecar. An explicit relative `--output-path` selects another project-local

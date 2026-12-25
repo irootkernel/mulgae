@@ -10,14 +10,14 @@ commands:
     tags: [go, test, unit]
     parser: go-test
     timeout_sec: 6000
-  integration:
+  int:
     command: ["make", "test-int"]
-    tags: [go, integration, test]
+    tags: [go, int, test]
     parser: go-test
     timeout_sec: 6000
-  release:
-    command: ["make", "test-release"]
-    tags: [go, release, test]
+  binary-fixture:
+    command: ["make", "test-binary-fixture"]
+    tags: [binary-fixture, go, test]
     parser: generic
     timeout_sec: 1800
   e2e-system:

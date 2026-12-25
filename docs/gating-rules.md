@@ -20,23 +20,24 @@ access.
   diagnostic persistence failures remain artifact failures; private causal
   text never reaches public output.
 - **Procedure:** From the repository root, create a fresh mode-`0700` directory
-  matching `/tmp/mulgae-gate-001.XXXXXX`. Before changing `HOME`, export
+  beneath a non-group-writable per-user parent (`gate="$(mktemp -d "${TMPDIR%/}/g1.XXXXXX")"`
+  and `chmod 0700 "$gate"`). Before changing `HOME`, export
   `MULGAE_GO_EXECUTABLE="$(./dev path go)"` and preserve the existing module cache
   with `GOMODCACHE="$(./dev go env GOMODCACHE)"`. Set `HOME`, `TMPDIR`, and
   `GOCACHE` to directories beneath the gate root, and set `GOPROXY=off` and
   `GOSUMDB=off`. Run these commands in order:
 
   ```sh
-  ./dev go test -count=1 ./internal/app/reviewrun -run '^(TestReviewPreparationFailureClassificationIsClosedAndRedacted|TestReviewPreparationClassificationPreservesCausalTypedAndCancellationFailures|TestReviewPreparationClassificationDefersToDiagnosticPersistenceFailure|TestCoordinatorAdmissionFailureIsClassifiedBeforeRunStart|TestCoordinatorAdmissionClassificationPreservesCancellation|TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity)$'
-  ./dev go test -count=1 ./internal/entrypoint/mulgae -run '^(TestApplicationReviewPreparationFailureIsInternalAndActionable|TestApplicationIndependentCleanupFailureDoesNotSuppressReviewPreparationFailure)$'
-  ./dev go test -count=1 ./internal/entrypoint/mcp -run '^(TestPublicToolErrorProjectsReviewPreparationFailure|TestServeRunReviewPreparationFailurePreservesEnvelopeAndIdentity|TestServeAwaitReviewPreparationFailurePreservesEnvelopeAndIdentity)$'
+  ./dev go test -count=1 ./internal/app/reviewrun -run '^(TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity|TestSharedReviewWorkflowPreservesPreparationAndValidationFailures)$'
+  ./dev go test -count=1 ./internal/app/review -run '^(TestCoordinatorAdmissionFailureEndsWhenRunStartIsRecorded|TestCoordinatorAdmissionFailurePreservesCancellation)$'
+  ./dev go test -count=1 ./internal/entrypoint/mcp -run '^TestProjectDiagnosticRunStatusIsBoundedAndHasNoPublicationAuthority$'
   ```
 
   Remove the disposable directory after recording command output and confirm
   that `git status --porcelain --untracked-files=all` is unchanged.
 - **Disposable outputs:** The gate directory, Go build cache, test binaries,
   temporary files, and captured stdout and stderr remain under the declared
-  `/tmp` root.
+  temporary root.
 - **Pass condition:** Every command exits zero, the named tests all run, no
   external access is attempted, and the source repository status is unchanged.
 - **Revalidation triggers:** Changes to preparation stages, failure precedence,
@@ -44,8 +45,7 @@ access.
   tool-error projection.
 - **Sources:** [`docs/specs/contracts.md`](specs/contracts.md),
   [`docs/architecture/README.md#review-flow`](architecture/README.md#review-flow),
-  `internal/app/reviewrun/preparation_failure.go`, and
-  `internal/app/reviewrun/diagnostics.go`.
+  and `internal/app/reviewrun/diagnostics.go`.
 - **Owner:** [Review flow architecture](architecture/README.md#review-flow).
 
 ## GATE-002: Provider protocol and live-source boundaries
@@ -71,8 +71,8 @@ access.
   `GOSUMDB=off`. On native Apple Silicon macOS, run:
 
   ```sh
-  ./dev go test -v -count=1 ./internal/adapters/providercli -run '^(TestZCodeTerminalDriverOffline|TestZCodeTerminalProjectionBindsAndDrainsIndependentLeases|TestZCodeTerminalRunPreparationInterruptionProjection|TestLiveExecutionGuidePlanAndClosedGrokPermissions|TestGrokCredentialProjectionRejectsNonPrivateAuth|TestGrokRegistryLiveReviewExtractionAndLabelScopedDrain)$'
-  ./dev go test -v -count=1 ./internal/adapters/process -run '^(TestLiveBoundaryDeniesWritesReadsAndAncestorRename|TestLiveBoundaryDeniesCredentialSymlinksToOutsideTargets|TestLiveBoundaryProtectsExoticCredentialPaths|TestLiveBoundaryRejectsSymlinkAndMissingRootsBeforeLaunch|TestLiveBoundaryRejectsPreexistingCredentialHardlink|TestLiveBoundaryDeniesProtectedUnixSockets|TestLiveBoundaryCredentialAdmissionHonorsCancellation|TestLiveBoundaryCredentialAdmissionHonorsDeadline|TestLiveBoundaryRejectsPreexistingWritableHardlink|TestLiveBoundaryRuntimeTempKeepsOverlappingRootsProtected|TestLiveNeutralLaunchRejectsWrongAndReplacedDescriptor|TestLiveBoundaryProtectsMissingOptionalCredentialHomes|TestPaneExecManagedNamespaceIsolation)$'
+  ./dev go test -v -count=1 ./internal/adapters/providercli -run '^(TestZCodeTerminalReceiptRejectsInvalidOrSecretFields|TestZCodeTerminalPreparedFilesRejectUnsafeInputs|TestZCodeTerminalDrainZeroesUnconsumedProjection|TestLiveExecutionGuidePlanAndClosedGrokPermissions|TestGrokCredentialProjectionRejectsNonPrivateAuth|TestGrokRegistryLiveReviewExtractionAndLabelScopedDrain)$'
+  ./dev go test -v -count=1 ./internal/adapters/process -run '^(TestLiveBoundaryDeniesWritesReadsAndAncestorRename|TestLiveBoundaryDeniesCredentialSymlinksToOutsideTargets|TestLiveBoundaryProtectsExoticCredentialPaths|TestLiveBoundaryRejectsSymlinkAndMissingRootsBeforeLaunch|TestLiveBoundaryDeniesProtectedUnixSockets|TestLiveBoundaryCredentialAdmissionHonorsCancellation|TestLiveBoundaryCredentialAdmissionHonorsDeadline|TestLiveBoundaryRuntimeTempKeepsOverlappingRootsProtected|TestLiveNeutralLaunchRejectsWrongAndReplacedDescriptor|TestLiveBoundaryProtectsMissingOptionalCredentialHomes|TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials)$'
   ```
 
   Remove only the task-owned directory after recording results and confirm that

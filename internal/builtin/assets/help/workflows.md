@@ -233,14 +233,16 @@ seconds or slower; `runs list` every 30 seconds or slower, backing off to 60
 seconds; `inspect` and `findings` once after the terminal transition, cached by
 `publication_receipt`, with `findings --limit` at most 100; `read-finding` and
 `read-report` only for a Mac-local view, and never polled. Skip unchanged pages
-by `revision` and `last_seq`. Each read process spends about 1.2 seconds of CPU
-on shared setup, so poll no faster than this cadence, and slower when you can.
+by `revision` and `last_seq`. Each read process still incurs fixed startup CPU
+(~170 ms p50 with lazy per-schema compilation) plus per-row verification cost,
+so poll no faster than this cadence, and slower when you can.
 A `--context-ref` filter that matches nothing reads every run.
 
-Historical ordinary, child, composite, failed and no-change records remain
-verified and unchanged. Query, report, export, cleanup ancestry protection and
-provider-free P0/P1/P2 reconciliation remain supported. They grant no source
-replay or new child/composite execution authority.
+Publication commits atomically via `manifest.json` installation under
+`store.lock`. Pre-v7/v4 or retired-provider run directories are counted under
+`runs list` `omitted_count`, fail closed on direct reads, and grant no source
+replay or new child/composite execution authority; `mulgae clean` remains
+operational.
 
 For a verified partial live Git-backed result, preflight the exact run with
 `review --resume-run <run_id> --preflight`. Execute the same request without
@@ -251,4 +253,4 @@ artist selectors must match the parent.
 Supply the exact original objective when the parent used one. The MCP
 objective limit above also applies when resuming a review started from CLI.
 Each resume acquires a fresh coordination grant. Retained roles make no
-provider calls or qualification probes.
+provider calls or offline admission probes.

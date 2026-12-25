@@ -33,12 +33,12 @@ command labels as recorded history):
 |---|---|
 | Focused Go test or individual Make target | Verifies the affected behavior during a Task. Use an explicit package and anchored test selection when selecting tests. |
 | `make test-prepare`, `make test-unit`, `make test-int` | Read-only static/guardrail checks (`fmt-check`, lint with `--allow-parallel-runners`, default + 10 tagged `go vet` checks, `internal/architecture`) followed by strict zero-network (`NO_NETWORK_ENV`) unit and integration suites. |
-| `make test-release` | Preserves exact installed-binary checks (`internal/releasecheck`) and the 9 isolated release-fixture checks without live providers. |
-| `make test` (`test-prepare -> test-unit -> test-int -> test-e2e` / `test-e2e-system`) | Routine complete development gate. Runs read-only `test-prepare`, hermetic `test-unit` and `test-int`, and `test-e2e-system` (`test-release`, VM contract/driver compile checks, live ZCode capability/coordination probes, and core two-role ZCode live review `TestE2EZCodeGrokReviewAggregation`). |
+| `make test-binary-fixture` | Preserves exact installed-binary checks (`internal/releasecheck`) and the 9 isolated binary-fixture checks without live providers. |
+| `make test` (`test-prepare -> test-unit -> test-int -> test-e2e` / `test-e2e-system`) | Routine complete development gate. Runs read-only `test-prepare`, hermetic `test-unit` and `test-int`, and `test-e2e-system` (`test-binary-fixture`, VM contract/driver compile checks, live ZCode capability/coordination probes, and core two-role ZCode live review `TestE2EZCodeGrokReviewAggregation`). |
 | `make test-deploy` (`test-deploy-int -> test-deploy-e2e`) | Disjoint Epic/Initiative closeout and release verification gate. Runs hermetic `test-deploy-int` (`TestReadCostMeasurement` under `-tags=readcost`) followed by `test-deploy-e2e` (`test-zcode-extended`, `test-grok` with `test-herdr`, and `test-mcp-clients`). |
 
 Gaori wraps these targets through [`.gaori/tester.yaml`](../../.gaori/tester.yaml)
-(`prepare`, `unit`, `integration`, `release`, `e2e-system`, `e2e`, `full`,
+(`prepare`, `unit`, `int`, `binary-fixture`, `e2e-system`, `e2e`, `full`,
 `zcode-extended`, `grok`, `mcp-clients`, `deploy-int`, `deploy-e2e`, `deploy`).
 Gaori remains an optional execution adapter and adds no acceptance step.
 
@@ -115,10 +115,9 @@ each schema lazily at most once via per-schema `sync.Once` on first validation
 without capturing caller context, backed by concurrency-safe `ecmaRegexp`
 (`*regexp2.Regexp`) engines with no mutable validation state on the compiled
 schema graph. The same package-scoped `sync.Once` fixture reuse applies across
-`internal/app/publication`, `internal/composition`, `internal/app/recovery`,
-`internal/app/query`, `internal/app/reviewrun`,
-`internal/adapters/jsonschema` (`pairs_test.go`), `internal/adapters/filesystem`,
-and `internal/adapters/cli`.
+`internal/app/publication`, `internal/composition`, `internal/app/query`,
+`internal/app/reviewrun`, `internal/adapters/jsonschema` (`pairs_test.go`),
+`internal/adapters/filesystem`, and `internal/adapters/cli`.
 
 A shared initializer must use `context.Background()` and return its value or
 error without retaining a caller's `*testing.T`, cancelled context, temporary
@@ -242,9 +241,9 @@ deleting scenarios is not a completion quota.
   owns the release version literal. `TestMakefileContract` verifies that
   `Makefile` declares a valid `RELEASE_VERSION := v<major>.<minor>.<patch>`
   line, passes `MULGAE_RELEASE_VERSION` to `./internal/releasecheck` in
-  `test-release`, and stamps `main.buildVersion=$(RELEASE_VERSION)` in each of
-  the four exact-binary target slices (`test-release`, `test-e2e`,
-  `test-grok`, and `test-mcp-clients`).
+  `test-binary-fixture`, and stamps `main.buildVersion=$(RELEASE_VERSION)` in each of
+  the exact-binary target slices (`test-binary-fixture`, `test-e2e-system`,
+  `test-zcode-extended`, `test-grok`, and `test-mcp-clients`).
   `internal/releasecheck` (`TestInstalledRootModuleContract`)
   and the manual/waiver temporary-`GOBIN` checks verify `mulgae --version`,
   `mulgae version`, and `mulgae version --json` on the installed binary.
@@ -273,14 +272,14 @@ deleting scenarios is not a completion quota.
   exercises `Catalog.List` client-side kind filtering and `Catalog.Read`
   context-cancellation behavior.
 
-### Integration and release scenario overlap assessment (`TASK-073`)
+### Integration and binary-fixture scenario overlap assessment (`TASK-073`)
 
-Since `EPIC-025`, all nine release-fixture scenarios (`LiveSelectors`,
+Since `EPIC-025`, all nine binary-fixture scenarios (`LiveSelectors`,
 `CancelsLiveReviewWithoutReplay`, `ProjectContext`, `GuardedAdmission`,
 `VerifiedContent`, `VerifiedWorkflow`, `Requirements`,
 `SelectiveRecoveryCheckpoint`, and `SelectiveRecoveryRequirements`) live in
 `test/integration/releasefixture` and execute in both `make test-int` and
-`make test-release` under distinct build and artifact conditions:
+`make test-binary-fixture` under distinct build and artifact conditions:
 
 1. **`make test-int` (package-shared unstripped development binary)**: runs the
    Go test binary under `-p 1 -parallel 8 -race` with `MULGAE_E2E_BINARY` unset.
@@ -290,21 +289,21 @@ Since `EPIC-025`, all nine release-fixture scenarios (`LiveSelectors`,
    `main.buildRevision=0123456789abcdef0123456789abcdef01234567`), and binds a
    once-seeded read-only companion `<binary>.native-home` via
    `buildNativeHomeOverride`.
-2. **`make test-release` Step 1 (`./internal/releasecheck` on installed `GOBIN/mulgae`)**:
+2. **`make test-binary-fixture` Step 1 (`./internal/releasecheck` on installed `GOBIN/mulgae`)**:
    installs the unmodified production binary with `$(GO) install -trimpath` and
    real `RELEASE_VERSION` / `HEAD` revision linker flags (without
    `buildNativeHomeOverride`) into an isolated mode-`0700` `GOBIN`, then verifies
    `debug/buildinfo` (`-trimpath=true`, `vcs.revision=HEAD`),
    `mulgae --version`, `mulgae version`, `mulgae version --json`, and help output.
-3. **`make test-release` Step 2 (shared `-trimpath` release-stamped isolated-fixture binary)**:
+3. **`make test-binary-fixture` Step 2 (shared `-trimpath` version-stamped isolated-fixture binary)**:
    builds one shared binary **with** `-trimpath`, real
    `main.buildVersion=$(RELEASE_VERSION)`, real
    `main.buildRevision=$$(git rev-parse HEAD)`, and `buildNativeHomeOverride`
-   inside the guarded mode-`0700` `mulgae-release.*` temporary root, then runs
+   inside the guarded mode-`0700` `mulgae-binary-fixture.*` temporary root, then runs
    all nine scenarios under `-parallel 8` against that single prebuilt binary
    via `MULGAE_E2E_BINARY`.
 
-All nine scenarios are retained in `make test-release`: Step 2 proves that a
+All nine scenarios are retained in `make test-binary-fixture`: Step 2 proves that a
 single `-trimpath` binary stamped with the real `RELEASE_VERSION` and `HEAD`
 commit revision (and injected via `MULGAE_E2E_BINARY`) satisfies
 `buildIdentityFrom` and every end-to-end CLI/MCP live-selector, cancellation,
@@ -313,7 +312,7 @@ requirements, and selective-recovery contract without reading the operator's
 real `HOME`. Neither `make test-int` (no `-trimpath`, synthetic
 version/revision, package-shared build) nor `internal/releasecheck`
 (version/help/buildinfo only) establishes that claim alone. Reusing the single
-`release_fixture_binary` in `make test-release`, the package-shared
+`release_fixture_binary` in `make test-binary-fixture`, the package-shared
 `SharedBinary` and fake-provider masters from `EPIC-025`, and the shared
 compiler cache from `TASK-072` in `make test-int` eliminates redundant
 compilation and linking overhead without reducing scenario coverage.
@@ -408,7 +407,7 @@ candidate runs `20261221T200837` / `20261221T204630`) against the integrated
 | `-tags readcost` (`TestReadCostMeasurement`, exit `0`) | `168.9 / 183.1 ms` fixed CPU p50/p95 | `187.6 / 223.5 ms` fixed CPU p50/p95 | Load avg `8.5`–`15.7`; `runs list --limit 20` A `238.8 / 276.8 ms`, B `327.3 / 412.2 ms` (`N ≈ 2,506`, within `600 ms` budget); `DF-034` lazy compilation intact |
 
 Bounded intra-package `t.Parallel()` rules (`-parallel 8` placed after literal
-`test -p 1 ` in `Makefile` `test-int` and added to `test-release`):
+`test -p 1 ` in `Makefile` `test-int` and added to `test-binary-fixture`):
 
 - Eligible (`24` scenarios plus `50` subtests in
   `TestIntegrationQualificationIsolationCLIAndMCP`): zero `t.Setenv`/`os.Setenv`/
@@ -478,3 +477,17 @@ Bounded intra-package `t.Parallel()` rules (`-parallel 8` placed after literal
 - **No timing or percentage gates**: comparable before/after observations
   document the removed repeated setup without introducing a percentage target,
   percentile threshold, or benchmark service.
+
+## Structural slimming outcomes (`EPIC-026`)
+
+Comparing the `6f188b8` stabilization baseline against the integrated `EPIC-026`
+candidate (`TASK-132` through `TASK-136`) on `darwin/arm64`:
+
+| Metric | Baseline (`6f188b8`) | Post-`EPIC-026` candidate | Outcome |
+|---|---:|---:|---|
+| Go files (`internal` + `test`) | `888` | `758` (`345` prod + `413` test) | `-14.6%` (`130` obsolete/coupled Go files retired) |
+| Production Go (`internal`, non-test) | `155,438 LOC` | `131,090 LOC` | `-15.7%` (`internal/ports` non-test Go cut `-50.7%` from `15,897 LOC` to `7,843 LOC` across `10` idiomatic files) |
+| Test Go (`internal` `*_test.go` + `test/**`) | `200,397 LOC` | `162,845 LOC` | `-18.7%` (plus `301K+` historical corpus/schema lines retired) |
+| Embedded JSON Schemas (`*.schema.json`) | `118` | `44` (`44` paired examples) | `-62.7%` (`74` superseded/captured schema pairs retired) |
+| Pre-launch credential-root hardlink traversal | Recursive `SYS_GETATTRLISTBULK` walk per pane | `0` syscalls (`0ms`) | Enforced directly by kernel Seatbelt `CredentialRoots` / `ControlPlaneRoots` subpaths and sockets |
+| Pre-dispatch live LLM turns per `mulgae review` | `1`–`2` live LLM turns | `0` live LLM turns | Offline route admission on `mulgae review`; live synthetic probing isolated to `mulgae heartbeat --authorize-live-request` |

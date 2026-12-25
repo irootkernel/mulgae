@@ -43,9 +43,13 @@ The first three cite
 whole is normative for current behavior, together with these current
 sections. The roadmap records EPIC-021's completion.
 
-Historical ordinary, child, composite, failed and no-change artifacts retain
-their schemas and integrity rules. Historical sections below describe retained
-wire/read contracts, not supported creation or source replay operations.
+[Legacy contract retirement, offline review admission, and single-manifest publication (EPIC-026)](#legacy-contract-retirement-offline-review-admission-and-single-manifest-publication-epic-026)
+governs current active schema retention (`44` active JSON Schemas), offline
+`mulgae review` route admission (`QualifyCurrent` live synthetic probing
+isolated exclusively to `mulgae heartbeat --authorize-live-request`), and
+single-manifest atomic `manifest.json` commits under `store.lock`, superseding
+earlier historical-reader, pre-review live-probe, and `P0/P1/P2` journal
+clauses below.
 
 ## Versioning
 
@@ -2774,43 +2778,57 @@ it. A separate same-user observer follows §6.8:
 [Cockpit observation read cost](../implementation-tips/README.md#cockpit-observation-read-cost)
 records the results.
 
-## Planned legacy contract retirement and qualification decoupling (EPIC-026)
+## Legacy contract retirement, offline review admission, and single-manifest publication (EPIC-026)
 
-The accepted
-[runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md)
-and [EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment)
-(`TASK-132` through `TASK-136`) adopt the following planned internal and
-catalog changes while keeping all active external CLI (`command-result.v27`,
+Delivered in [EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment)
+(`TASK-132` through `TASK-136`) under the accepted
+[runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md),
+this section is authoritative for current behavior and supersedes historical
+pre-`v7`/`v4` reader, pre-review live-probe, and `P0/P1/P2` journal sections
+above while keeping all active external CLI (`command-result.v27`,
 `doctor-result.v9`, `provider-heartbeat-result.v6`, `review-preflight.v14`),
 MCP (`mcp-tool-result.v1` and 10 tools + `mulgae://` resources), Gul
 (`--output aquarium-json` 7 read documents, `mulgae.error/v1`, and `version
 --json` handshake including its static 14-code `errors[]` table), and Haepari
 (`attribution/v1`) contracts intact:
 
-- **44-schema active catalog (`TASK-132`)**: Retire the 74 superseded and
-  captured-era embedded JSON Schema and example pairs (`command-result.v5..v26`,
-  `review-preflight.v3..v13`, `doctor-result.v2..v8`,
-  `provider-heartbeat-result.v1..v5`, `provider-contract-evidence.v2..v3`,
-  `review-artifact.v1..v5`, `run-manifest.v1..v6`,
-  `composite-review-artifact.v1..v2`, `composite-run-manifest.v1..v3`,
-  `composite-support.v1`, `capture-manifest.v1`, `export-manifest.v1`,
-  `publication-receipt.v1`, `run-support-index.v4`, `runtime-run-status.v4`,
-  `run-recovery.v1`, `provider-followup-output.v1`, `repair-request.v1`,
-  `validation-receipt.v1`, and `validation-result.v1`), retaining the 44 active
-  current-era schemas (including both `mulgae-requirements-read.v1` for ordinary
-  live runs and `mulgae-requirements-read.v2` for live selective-resume
-  composites). `failed_run_recovery` remains populated on the wire with its
-  deterministic live-era unavailable state (`available: false`).
-- **Offline pre-review admission and `heartbeat`-only live probes (`TASK-133`)**:
-  `mulgae review` replaces pre-dispatch live synthetic LLM qualification turns
-  (`QualifyCurrent` -> `probe.json`) with fast offline executable, companion
-  package, version, and credential/account readiness checks (retaining
-  zero-attempt `qualification_blocks` and partial peer publication when a family
-  is blocked offline). Live synthetic LLM readiness probing
-  (`current-qualification-fixture-v4`) runs exclusively via `mulgae heartbeat
-  --provider <zcode|grok> --authorize-live-request`.
-- **Single-manifest atomic publication (`TASK-134`)**: Commit ordinary live
-  (`v6`/`v7`) and selective-resume composite (`v3`/`v4`) publications via atomic
-  `manifest.json` installation under `store.lock`, retiring `P0/P1/P2`
+- **44-schema active catalog (`TASK-132`, `a7f502f1`)**: Retired the 74
+  superseded and captured-era embedded JSON Schema and example pairs
+  (`command-result.v5..v26`, `review-preflight.v3..v13`,
+  `doctor-result.v2..v8`, `provider-heartbeat-result.v1..v5`,
+  `provider-contract-evidence.v2..v3`, `review-artifact.v1..v5`,
+  `run-manifest.v1..v6`, `composite-review-artifact.v1..v2`,
+  `composite-run-manifest.v1..v3`, `composite-support.v1`,
+  `capture-manifest.v1`, `export-manifest.v1`, `publication-receipt.v1`,
+  `run-support-index.v4`, `runtime-run-status.v4`, `run-recovery.v1`,
+  `provider-followup-output.v1`, `repair-request.v1`, `validation-receipt.v1`,
+  and `validation-result.v1`), retaining the exact 44 active current-era
+  schemas (including both `mulgae-requirements-read.v1` for ordinary live runs
+  and `mulgae-requirements-read.v2` for live selective-resume composites).
+  `failed_run_recovery` remains populated on `status`, `inspect`, and `get_run`
+  with its deterministic 7-field live-era unavailable value (`available:
+  false`, `unavailable_reason: "published_review" | "publication_in_progress"
+  | "source_not_retained"`). Unrecognized legacy `.mulgae/` directories count
+  under `runs list` `omitted_count` and remain removable via `mulgae clean`.
+- **Offline pre-review admission and `heartbeat`-only live probes (`TASK-133`, `681176fd`)**:
+  `mulgae review` performs fast offline executable, companion package, version
+  floor, and credential/account readiness admission with zero pre-dispatch live
+  synthetic LLM turns (retaining zero-attempt `qualification_blocks` and
+  partial peer publication when a family is blocked offline). Live synthetic
+  LLM readiness probing (`current-qualification-fixture-v4`) runs exclusively
+  via `mulgae heartbeat --provider <zcode|grok> --authorize-live-request`.
+- **Single-manifest atomic publication (`TASK-134`, `4586c82c`)**: Ordinary
+  live (`v6`/`v7`) and selective-resume composite (`v3`/`v4`) publications
+  commit via atomic `manifest.json` installation under `store.lock` (with
+  parent-pin settlement for live composites), retiring `P0/P1/P2`
   `publication/journal.json`, `validation/final-candidate.json`, and
-  `.mulgae/store/epochs/` without changing committed run or receipt wire shapes.
+  `.mulgae/store/epochs/` without changing committed run or receipt wire
+  shapes.
+- **Single-pass boundary validation and UTF-8 objective bounds (`TASK-135`, `0cfb6537`)**:
+  Provider structured output is schema-validated once at the trust boundary
+  while preserving closed Mulgae-owned field stripping, protected-key
+  `security_violation` precedence, per-item requirement isolation, all-or-nothing
+  findings transcription verification, and exact-evidence repair. Objective
+  admission enforces UTF-8 validity, single-line control-character rejection,
+  and CLI `12,000`-byte / MCP `4,096`-byte bounds without English prose
+  heuristics.

@@ -31,7 +31,7 @@ Each stage and sub-stage handler emits `[<stage>] completed` only after all chec
 | Prepare (`test-prepare`) | Pinned toolchain contract (`test-toolchain`); read-only `make fmt-check` (`gofmt -l`); `go mod verify`; `golangci-lint run --allow-parallel-runners ./...`; default `go vet ./...` plus all 10 build-tagged `go vet` configurations (`liveprovider`, `live_herdr`, `live_e2e`, `live_e2e live_grok`, `releasecheck`, `mcpclientcheck`, `mcpclientcheck requirementsclientcheck`, `vm_qualification`, `haepari_evidence`, `readcost`); `internal/architecture` mechanical guardrails (dependency direction, test-tier naming/placement, `Makefile` <-> `.gaori/tester.yaml` target parity and aggregate timeout hierarchy, embedded-asset `CHECKSUMS.sha256` drift, and Markdown relative-link/`#heading-anchor` integrity) |
 | Unit (`test-unit`) | Strict network-free (`NO_NETWORK_ENV`), package-serialized (`-p 1`), race-enabled, uncached tests across all packages excluding `internal/architecture` and `^TestIntegration` |
 | Integration (`test-int`) | Strict network-free (`NO_NETWORK_ENV`), active-package-filtered, package-serialized (`-p 1 -parallel 8`), race-enabled, uncached `^TestIntegration` suites across 8 internal packages and `./test/integration/{releasefixture,recovery,qualification,cockpit}` using shared immutable schemas and fake-provider binaries |
-| End to end (`test-e2e` -> `test-e2e-system`) | Production binary installation and isolated 9-scenario release-fixture verification (`test-release`), VM host/guest contract and driver compilation checks (`test-vm-contract`, `test-vm-driver-compile`), core live two-role ZCode review (`TestE2EZCodeGrokReviewAggregation`), live Haepari review-coordination controller lifecycle (`TestLiveReviewCoordinationPreparesAndCleansController`), and independent live ZCode capability certification (`TestLiveZCodeCapability` plus failure-evidence screening controls) |
+| End to end (`test-e2e` -> `test-e2e-system`) | Production binary installation and isolated 9-scenario binary-fixture verification (`test-binary-fixture`), VM host/guest contract and driver compilation checks (`test-vm-contract`, `test-vm-driver-compile`), core live two-role ZCode review (`TestE2EZCodeGrokReviewAggregation`), live Haepari review-coordination controller lifecycle (`TestLiveReviewCoordinationPreparesAndCleansController`), and independent live ZCode capability certification (`TestLiveZCodeCapability` plus failure-evidence screening controls) |
 | Deploy integration (`test-deploy-int`) | Strict network-free (`NO_NETWORK_ENV`), scrubbed-ambient-env cockpit read-cost campaign (`TestReadCostMeasurement` under `-tags=readcost` in `./test/e2e`, exercising 1,120+ synthetic runs and 1,000-session lineage hops against `SharedBinary`, `haeparifixture`, and fake ZCode) |
 | Deploy end to end (`test-deploy-e2e`) | Extended live ZCode certification (`test-zcode-extended`: `TestE2EZCodeIndexRequirementsInheritSessionSettings` and `TestE2EZCodeArtistAndSyntheticHeartbeat`), live Grok and isolated `herdr-core` terminal-runtime campaign (`test-grok`, including `test-herdr`, `TestLiveGrokCapability`, and `TestE2EGrokReleaseBinaryReview`), and installed Codex/Claude MCP client registration verification (`test-mcp-clients`) |
 
@@ -53,14 +53,14 @@ Boundary and placement rules:
 
 ## Gaori Mapping
 
-`.gaori/tester.yaml` maps canonical Make targets for bounded evidence compression while preserving each wrapped command's authoritative exit code. `TestGaoriTesterYAMLContractAndTimeoutHierarchy` in `internal/architecture` mechanically verifies target existence and aggregate timeout ceilings (`full >= prepare + unit + integration + e2e`, `e2e >= e2e-system >= release`, `deploy >= deploy-int + deploy-e2e`, and `deploy-e2e >= zcode-extended + grok + mcp-clients`):
+`.gaori/tester.yaml` maps canonical Make targets for bounded evidence compression while preserving each wrapped command's authoritative exit code. `TestGaoriTesterYAMLContractAndTimeoutHierarchy` in `internal/architecture` mechanically verifies target existence and aggregate timeout ceilings (`full >= prepare + unit + int + e2e`, `e2e >= e2e-system >= binary-fixture`, `deploy >= deploy-int + deploy-e2e`, and `deploy-e2e >= zcode-extended + grok + mcp-clients`):
 
 | Command ID | Wrapped command | Parser | Timeout |
 |---|---|---|---:|
 | `prepare` | `make test-prepare` | `generic` | `3,600s` |
 | `unit` | `make test-unit` | `go-test` | `6,000s` |
-| `integration` | `make test-int` | `go-test` | `6,000s` |
-| `release` | `make test-release` | `generic` | `1,800s` |
+| `int` | `make test-int` | `go-test` | `6,000s` |
+| `binary-fixture` | `make test-binary-fixture` | `generic` | `1,800s` |
 | `e2e-system` | `make test-e2e-system` | `generic` | `7,200s` |
 | `e2e` | `make test-e2e` | `generic` | `7,200s` |
 | `full` | `make test` | `generic` | `25,200s` |
@@ -75,7 +75,7 @@ Boundary and placement rules:
 ## E2E and Deploy Environment
 
 - **Platform and toolchains:** Native Apple Silicon macOS (`darwin/arm64`) with the exact Go, historical-rebuild Go, and Python versions declared in `tools/toolchains.env` (see [`docs/implementation-tips/toolchains.md`](docs/implementation-tips/toolchains.md)). Missing runtimes or prerequisites fail closed without silent `.Skip(`.
-- **Host isolation:** `test-release` installs into a guarded mode-`0700` temporary `GOBIN` and runs its 9 black-box fixture scenarios against a `buildNativeHomeOverride`-bound binary so the operator's real `$HOME` is never read. Live ZCode and Grok scenarios allocate isolated mode-`0700` Git repositories, preserve credential- and prose-screened scenario directories on failure (`DF-037`), and leave active user projects and the operator's `default` `herdr-core` daemon untouched.
+- **Host isolation:** `test-binary-fixture` installs into a guarded mode-`0700` temporary `GOBIN` and runs its 9 black-box fixture scenarios against a `buildNativeHomeOverride`-bound binary so the operator's real `$HOME` is never read. Live ZCode and Grok scenarios allocate isolated mode-`0700` Git repositories, preserve credential- and prose-screened scenario directories on failure (`DF-037`), and leave active user projects and the operator's `default` `herdr-core` daemon untouched.
 - **Sealed VM qualification:** Dedicated UTM macOS guest qualification (`make test-vm`, `make test-vm-guest`) remains a separately authorized external harness documented in [`test/vm/README.md`](test/vm/README.md).
 
 ## Legacy Waivers

@@ -144,12 +144,13 @@ contracts, types, or tests, stopping once the intended change and concrete
 regression risks are established rather than exhaustively traversing unrelated
 files.
 
-Guard admission inspects credential and writable-root file metadata through
-directory descriptors, without following symlinks or reading file contents.
-Regular files with existing hardlink aliases fail admission. Links outside the
-writable roots are denied, while ordinary source and Git hardlinks remain
-supported. Cancellation and the request timeout bound admission. This launch
-policy does not contain unrelated processes running as the same user.
+Kernel Seatbelt enforces `(deny file-read* file-write* file-link (subpath ...))`
+and protected Unix-socket denials directly on credential and control-plane
+roots without pre-launch userspace credential-directory hardlink crawls.
+Links outside writable roots are denied, while ordinary source and Git
+hardlinks remain supported. Cancellation and the request timeout bound
+admission. This launch policy does not contain unrelated processes running as
+the same user.
 
 ## Results and compatibility
 
@@ -159,7 +160,7 @@ Keep objective input, selected roles, reports, structured findings, status, insp
 
 Remove `--dirty`, `--patch`, `--stdin`, followup, delta, rerun, recovery-provider replay, and compose execution, including CLI/MCP routes, obsolete configuration, schemas, help, and installed-skill source guidance. Preserve ordinary role routing; remove routing fields used only by retired recovery execution. There is no deprecation release or legacy replay path.
 
-Keep existing artifacts unchanged. Read and export ordinary, child, failed, no-change, and composite historical results with their original schema and integrity rules. Retain only the archive readers needed for historical inspection. Do not advertise removed recovery actions. Preserve atomic publication reconciliation without provider replay. Existing cleanup safety and lineage protection remain in force; do not scan or delete arbitrary legacy temporary directories.
+Current live reviews (`v6`/`v7`) and selective-resume composites (`v3`/`v4`) commit atomically when `manifest.json` is installed under `store.lock` (`EPIC-026` retired pre-`v7`/`v4` historical/captured artifact readers and `P0/P1/P2` journals; unrecognized legacy directories count under `runs list` `omitted_count` and remain safely removable via `mulgae clean`). Do not scan or delete arbitrary legacy temporary directories.
 
 Selective recovery accepts an exact partial live Git-backed run. It compares
 workspace candidate counts, stage inventory and HEAD, or resolved Git

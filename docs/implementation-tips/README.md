@@ -54,7 +54,7 @@ It runs `test-prepare` (strictly read-only on tracked files: `test-toolchain`,
 `make fmt-check`, `go mod verify`, `golangci-lint --allow-parallel-runners`,
 default plus 10 build-tagged `go vet` configurations, and `internal/architecture`
 guardrails), hermetic network-free `test-unit` and `test-int` (`NO_NETWORK_ENV`),
-and `test-e2e` (`test-e2e-system`: `make test-release`, VM contract and driver
+and `test-e2e` (`test-e2e-system`: `make test-binary-fixture`, VM contract and driver
 compilation checks, live Haepari review-coordination check, independent live
 ZCode capability certification, and one core exact-binary two-role live review
 `TestE2EZCodeGrokReviewAggregation` for ZCode). The live review routes `logic`
@@ -140,7 +140,7 @@ Smaller targets are available while iterating:
 make test-prepare
 make test-unit
 make test-int
-make test-release
+make test-binary-fixture
 make test-e2e
 make test-e2e-system
 make test-deploy-int
@@ -151,7 +151,7 @@ make test-grok
 make test-mcp-clients
 ```
 
-`make test-release` first installs the production binary with only the public
+`make test-binary-fixture` first installs the production binary with only the public
 version and revision link flags and checks that exact installed artifact through
 `internal/releasecheck`. It separately builds an isolated live-source
 fixture with the test-only native-home override. The fixture exercises original-source admission, lifecycle and verified reads
@@ -161,11 +161,11 @@ artifact and does not replace the releasecheck evidence.
 
 For guarded-admission changes, run
 `TestIntegrationIsolatedReleaseFixtureGuardedAdmission` in `./test/integration/releasefixture` against
-the isolated release fixture. It checks independent CLI/MCP project binding,
+the isolated binary fixture. It checks independent CLI/MCP project binding,
 provider-free preflight and no-change, guarded foreground and start/await
 execution, distinct repeated starts, rejection of retired selectors/guards
 before providers, and integrity failures after a process restart.
-`make test-release` includes this fixture. It uses a fake provider and does not
+`make test-binary-fixture` includes this fixture. It uses a fake provider and does not
 replace mandatory live gates.
 
 `TestIntegrationSelectiveRecoveryRequirements` uses the same isolated binary to
@@ -283,8 +283,8 @@ defines these commands:
 |---|---|---|---|---:|
 | `prepare` | `make test-prepare` | `generic` | `go`, `prepare`, `static`, `test` | 3,600s |
 | `unit` | `make test-unit` | `go-test` | `go`, `test`, `unit` | 6,000s |
-| `integration` | `make test-int` | `go-test` | `go`, `integration`, `test` | 6,000s |
-| `release` | `make test-release` | `generic` | `go`, `release`, `test` | 1,800s |
+| `int` | `make test-int` | `go-test` | `go`, `int`, `test` | 6,000s |
+| `binary-fixture` | `make test-binary-fixture` | `generic` | `binary-fixture`, `go`, `test` | 1,800s |
 | `e2e-system` | `make test-e2e-system` | `generic` | `e2e`, `go`, `live`, `system`, `test` | 7,200s |
 | `e2e` | `make test-e2e` | `generic` | `e2e`, `go`, `live`, `test` | 7,200s |
 | `full` | `make test` | `generic` | `full`, `go`, `live`, `test` | 25,200s |
@@ -640,7 +640,7 @@ It checks the Haepari build's SHA-256, logs the scenario binary's SHA-256 and
 `go version -m`, and logs each lock document, including the holder grant's
 `max_hold_seconds` and `liveness_seconds`. `MULGAE_E2E_BINARY` selects a
 prebuilt binary, which needs the `<binary>.native-home` directory and the
-release-fixture native-home override that `make test-release` uses; without
+isolated-fixture native-home override that `make test-binary-fixture` uses; without
 it, the test builds one.
 
 ```bash
@@ -750,7 +750,7 @@ extended in another commit.
 | COC-007 | `d7309ee`, `887f33c` | `TestRunsCursorPayloadHoldsNoPathOrRef`, `TestObservationRevision`, `TestIntegrationContextRefsIdentityOrdinary`, `TestIntegrationContextRefsIdentityResume`, `TestIntegrationContextRefsNoChangeRecordsRefs`, `TestIntegrationContextRefsV7WithoutRefsEqualsV6`, `TestIntegrationContextRefsCleanPlanning` |
 | COC-008 | `44bf54a`, `d7309ee`, `1b70ed3` | `TestIntegrationContextRefsBinary`, `TestIntegrationIsolatedReleaseFixtureObservationMode`, `TestIntegrationObservedReviewBinary`. Limitation: the subtest "usage and unavailable roots" of `TestIntegrationIsolatedReleaseFixtureObservationMode` shows exit 10 with `--project-root` from a removed working directory; `TestObservationStartupFromUnavailableDirectory` covers it without the flag |
 | COC-009 | `b5ea848` | Documentation requirement, no test: the contracts "Ref storage, identity exclusions, and polling" polling paragraph; README "Observe runs and attach context refs"; help topic `workflows`; `skills/use-mulgae/SKILL.md` waiting rule; `skills/use-mulgae/references/verified-reads.md` "Observer cadence" |
-| COC-S01 | `d7309ee`, `887f33c` | `TestMCPContextRefsLeakScan`, `TestContextRefFormattingSafety`, `TestAmbientContextFormattingSafety`, `TestContextRefRawAccessIsConfined`, `TestRunsCursorPayloadHoldsNoPathOrRef`, `TestObservationRevision`, `TestIntegrationContextRefsIdentityOrdinary`, `TestIntegrationContextRefsIdentityResume` (packet ref scan), `TestIntegrationContextRefsExportV7WithoutRefsEqualsV6`, `TestIntegrationObservedReviewBinary` |
+| COC-S01 | `d7309ee`, `887f33c` | `TestMCPContextRefsLeakScan`, `TestAmbientContextFormattingSafety`, `TestContextRefRawAccessIsConfined`, `TestRunsCursorPayloadHoldsNoPathOrRef`, `TestObservationRevision`, `TestIntegrationContextRefsIdentityOrdinary`, `TestIntegrationContextRefsIdentityResume` (packet ref scan), `TestIntegrationContextRefsExportV7WithoutRefsEqualsV6`, `TestIntegrationObservedReviewBinary` |
 | COC-S02 | `1b70ed3` | `TestObservationRemoteAllowlist`, `TestObservationSchemaSemantics` |
 | COC-S03 | `1b70ed3` | `TestVersionOutputDoesNotRequireProjectOrReleaseMetadata` (exact handshake bytes, `remote: false` on `read-finding` and `read-report`), `TestObservationRemoteAllowlist` (finding-content and report-content classes) |
 | COC-S04 | `44bf54a`, `d7309ee`, `1b70ed3` | `TestIntegrationContextRefsBinary`, `TestIntegrationIsolatedReleaseFixtureObservationMode`, `TestIntegrationObservedReviewBinary` |
@@ -1231,57 +1231,16 @@ fixtures with `./dev go vet -tags live_e2e ./test/e2e`.
 
 ## Historical compatibility corpus
 
-`internal/testsupport/historical/testdata/corpus.json` records synthetic, fixed
-artifact bytes under `testdata/bytes/`. Each case maps logical store paths to
-content-addressed files and records format versions, operation results and
-integrity bindings. The loader checks every file's length and SHA-256 before a
-consumer sees it. No committed directory is a runtime store or has a `.mulgae`
-path segment. Inputs contain no copied source archive, transcript, credential
-or real review.
-
-| Cases | Preserved behavior |
-|---|---|
-| Ordinary archive v1/v2 | Real-schema reads, reports, exports, exact non-minified v1 bytes and v2 transport reconstruction |
-| No-change and artist | Empty findings/skipped roles; exact Unicode, CRLF brief and binary visual identities |
-| Committed attempts in ordinary and child runs | Fixed IDs, role/provider selectors, prompt/template/stdin identities and exact stdin bytes; missing, tampered, prompt-binding and complete-stdin negatives |
-| Exact/recomposed rerun, delta and four followup resolutions | Historical lineage, outcomes and source/current evidence identities |
-| Ordinary review/manifest v2 | Failed-recovery source identity without an invented source review ID |
-| Legacy composite v1 | Support-index v1 and explicit evidence unavailability |
-| Copied composite v1/v2 | Published and failed-root source receipts, copied evidence, local reads after permitted source cleanup and private-copy export exclusion |
-| Failed recovery and exact failed-rerun lineage | Verified retry inventories, ancestor binding and cleanup protection without P2 report/export authority |
-| Retired Kimi and integrity controls | Retained rejection, missing/tampered support, hash-consistent rebound/cross-run paths and wrong lineage |
-
-Archive v1/v2, ordinary review/manifest v1/v2 and composite v1/v2 are separate
-version axes. A legacy composite without copied support uses support-index v1;
-support-index v2 requires `support/composite.json`. Explicitly unavailable
-evidence remains distinct from a missing bound copy.
-
-The one-time historical provenance (`internal/testsupport/historical`, retired in `EPIC-026`)
-was recorded alongside the former synthetic compatibility corpus.
-Expected report/export digests and reconstructed-archive digests come from
-baseline consumer reads. Tests load these fixed expectations; they have no
-update mode and invoke no historical producer to reconstruct their inputs.
-TASK-061 uses the same bytes for wire/parser changes. TASK-065 replaced the
-producer-backed setup before removing the retired writer halves. Their retained
-properties now run through live owners, fixed historical readers and actual
-recovery. Keep `ports.MarshalCapturedReviewMaterial`: runtime-target reads use it to reconstruct
-v2 archives, so it is a retained reader dependency.
-
-Keep the capture manifest tests in `internal/app/capture`; the former
-`reviewrun` facade is gone. Fresh prompt compilation and its reservation maps
-remain active, while replay issuance methods and the v1 production fixture
-encoder are removed. Legacy query-only synthetic input stays in `_test.go`;
-the corpus supplies independent fixed v1 expectations. Do not regenerate corpus,
-golden files or inline vectors to accommodate a changed implementation.
-
-Run the focused checks with explicit packages:
-
-```sh
-./dev go test -race -count=1 ./internal/testsupport/historical -run '^TestHistoricalCorpus(Records|RejectsChecksumMutation)$'
-./dev go test -race -count=1 ./internal/app/query -run '^TestHistoricalCorpus(Read|Recovery|Attempts)$'
-./dev go test -race -count=1 ./internal/entrypoint/mulgae -run '^TestIntegrationHistoricalCorpus(Consumers|Recovery|Cleanup)$'
-./dev go test -race -count=1 ./internal/architecture -run '^TestTestSupportDependencyDirection$'
-```
+`EPIC-026` (`TASK-132`, `a7f502f1`) retired `internal/testsupport/historical`,
+`internal/app/capture`, `internal/app/compositesupport`, and
+`internal/app/recovery` together with the 74 superseded and captured-era JSON
+Schema pairs under the accepted
+[runtime slimming and same-UID trust-boundary ADR](../architecture-decision-records/runtime-slimming-and-same-uid-trust-boundary.md).
+This section preserves the historical provenance note targeted by earlier
+`EPIC-014` roadmap links; active verification now exercises the 44 current-era
+JSON Schemas, live ordinary (`v6`/`v7`) and selective-resume composite
+(`v3`/`v4`) single-manifest publications, and the frozen verified-consumer
+fixtures in `./test/integration/releasefixture`.
 
 The loader and in-memory checks belong to the unit tier. The filesystem,
 publication reconciliation, report/export and cleanup consumers belong to the
@@ -1334,7 +1293,7 @@ The repository intentionally has no GitHub Actions release workflow:
     release cycle in a separate change by advancing `RELEASE_VERSION` in
     `Makefile` and prepending an empty `Unreleased` changelog section
     (`TestMakefileContract` checks the `RELEASE_VERSION` declaration format and
-    `MULGAE_RELEASE_VERSION` wiring, while `make test-release` verifies the
+    `MULGAE_RELEASE_VERSION` wiring, while `make test-binary-fixture` verifies the
     installed binary version).
 
 During development, record concise user-visible outcomes under `Added`,

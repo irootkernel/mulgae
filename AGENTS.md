@@ -312,7 +312,7 @@ complete format and examples. Reference: https://github.com/tmdgusya/lora
 - Run an exact focused test first when practical. Use an explicit package and
   anchored `-run` expression for a dynamically selected Go test.
 - Use focused Go tests or `make test-prepare`, `make test-unit`, `make test-int`,
-  `make test-release`, `make test-e2e` (`make test-e2e-system`), or
+  `make test-binary-fixture`, `make test-e2e` (`make test-e2e-system`), or
   `make test-deploy` (`make test-deploy-int`, `make test-deploy-e2e`) while
   iterating or when a narrower Task claim is in scope. See `TESTING.md` for the
   `aquarium-test-contract/v1` two-axis stage contract. Preserve valid checks when
@@ -321,7 +321,7 @@ complete format and examples. Reference: https://github.com/tmdgusya/lora
   Task, and refresh broader suites when shared changes or unresolved failures
   invalidate the prior result.
 - Run `make test` (`test-prepare`, `test-unit`, `test-int`, and `test-e2e` ->
-  `test-e2e-system`, which includes `test-release`, VM contract/driver compile
+  `test-e2e-system`, which includes `test-binary-fixture`, VM contract/driver compile
   checks, live ZCode capability/coordination probes, and one core two-role ZCode
   live review) as the routine development gate. `test-prepare` is strictly
   read-only on tracked files (`fmt-check` and asset-checksum drift checks), and
@@ -346,9 +346,9 @@ complete format and examples. Reference: https://github.com/tmdgusya/lora
   `make test-unit`, and `make test-int`, then build the exact commit into an
   isolated temporary `GOBIN` and verify both `mulgae version` and
   `mulgae version --json` report the new version (alongside `internal/releasecheck`
-  when `make test-release` runs). The public version result does
+  when `make test-binary-fixture` runs). The public version result does
   not expose the build revision. Report that Master waived a repeated full gate
-  and that release-binary and live E2E targets were not rerun. If any condition
+  and that binary-fixture and live E2E targets were not rerun. If any condition
   is not satisfied, run `make test`.
 - The retired Codex opt-in target (`make test-e2e-opt-in`) was removed with the
   Codex review provider; the active two-provider release obligation is
@@ -379,8 +379,8 @@ running it through Gaori from the repository root:
 
 - preparation and static checks: `gaori run prepare`
 - unit tests: `gaori run unit`
-- integration tests: `gaori run integration`
-- release-binary checks: `gaori run release`
+- integration tests: `gaori run int`
+- installed-binary and fixture checks: `gaori run binary-fixture`
 - mandatory core ZCode live E2E system checks: `gaori run e2e` (`gaori run e2e-system`)
 - routine complete development gate: `gaori run full`
 - deploy integration read-cost campaign: `gaori run deploy-int`

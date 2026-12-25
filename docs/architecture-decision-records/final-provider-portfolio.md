@@ -49,17 +49,17 @@ contract. Historical Git records preserve the retired implementations and
 planning detail; current documentation describes only the supported portfolio
 and the typed retirement boundary.
 
-## Planned clean-break retirement (EPIC-026)
+## Clean-break retirement (EPIC-026)
 
 Under the accepted
 [runtime slimming and same-UID trust-boundary ADR](runtime-slimming-and-same-uid-trust-boundary.md)
 ([EPIC-026](../roadmap/README.md#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment),
-`TASK-132`), Mulgae will complete a clean-break purge of all retired-provider
-tombstones (`config_provider_retired` special-case configuration branches,
-`query/retirement.go` transitive lineage walks, and retired transport ADRs for
-Cursor, Codex review provider, AGY, and ZCode app-server) alongside the 74
-superseded/captured JSON Schema pairs, leaving `zcode` and `grok` over
-`herdr-core` as the sole review provider representations in code (while keeping
-`codex` in external MCP client verification and preserving the static 14-code
-`version --json` handshake table for Gul consumers). Until `TASK-132` lands,
-the typed retirement boundary above describes the shipped code.
+`TASK-132`, `a7f502f1`), Mulgae completed a clean-break purge of retired-provider
+tombstones (`query/retirement.go` transitive lineage walks, retired-provider
+historical read fixtures, and retired transport ADRs for Cursor, Codex review
+provider, AGY, and ZCode app-server) alongside the 74 superseded/captured JSON
+Schema pairs, leaving `zcode` and `grok` over `herdr-core` as the sole review
+provider representations in code (`Config v5` rejects unknown/retired provider
+keys at YAML/provider admission with exit `2`, `codex` remains supported in
+external MCP client verification, and the static 14-code `version --json`
+handshake table retains `retired_provider_artifact` for Gul compatibility).

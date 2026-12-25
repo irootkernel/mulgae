@@ -17,9 +17,11 @@ mulgae doctor --output json
 ```
 
 Doctor uses fixed offline compatibility commands and starts no terminal daemon.
-Review qualification uses Mulgae-owned synthetic content and creates no durable
-certification.
-A separate heartbeat requires explicit `--authorize-live-request` authority.
+`mulgae review` performs fast offline pre-dispatch route admission (executable,
+companion package, version floor, and credential/account readiness) without a
+pre-review live LLM turn.
+A separate `mulgae heartbeat` requires explicit `--authorize-live-request`
+authority and runs the only synthetic live LLM readiness probe.
 
 Live review and extraction use original source reads from a neutral cwd:
 
