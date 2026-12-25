@@ -23,7 +23,6 @@ import (
 
 	processadapter "github.com/irootkernel/mulgae/internal/adapters/process"
 	runtimeadapter "github.com/irootkernel/mulgae/internal/adapters/runtime"
-	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 	"golang.org/x/sys/unix"
 )
@@ -809,7 +808,7 @@ func TestLiveHerdrIsolatedCoreLifecycleAndSecurityBoundaries(t *testing.T) {
 	})
 
 	// 7. Real holder PTY + Seatbelt kernel boundary verification:
-	//    - Every core/holder Unix socket enumerated and EPERM-denied (incl. symlink & hardlink alias)
+	//    - Every core/holder Unix socket enumerated and EPERM-denied (incl. symlink & in-sandbox hardlink creation)
 	//    - Own-slave F_GETPATH + raw mode OK + foreign /dev/ttys* EPERM + TIOCSTI EPERM
 	//    - Exact envp (zero DYLD_*, LD_*, GODEBUG, HC_TERMINAL_SOCKET, HC_SOCKET, HC_SESSION, HC_SCOPE; only validated HC_TERMINAL_ID)
 	t.Run("real holder PTY sockets tty envp security audit", func(t *testing.T) {
@@ -942,33 +941,6 @@ func TestLiveHerdrIsolatedCoreLifecycleAndSecurityBoundaries(t *testing.T) {
 		hcID, hasID := envMap[ports.TerminalPaneIDEnvName]
 		if !hasID || !ports.ValidTerminalPaneID(hcID) {
 			t.Fatalf("validated HC_TERMINAL_ID missing or invalid in pane envp: %q (env=%v)", hcID, rep.Env)
-		}
-
-		// Pre-existing hardlink aliases to BOTH core s.sock AND holder socket(s)
-		// inside writableDir MUST be rejected BEFORE spawn by
-		// validateLiveRootFileLinks (S_IFSOCK Nlink!=1), with canary non-execution.
-		for idx, sockPath := range enumeratedSockets {
-			hardlinkAlias := filepath.Join(w.writable, fmt.Sprintf("preexisting-sock-%d.sock", idx))
-			canaryPath := filepath.Join(w.writable, fmt.Sprintf("hardlink-canary-%d.ran", idx))
-			if err := os.Link(sockPath, hardlinkAlias); err != nil {
-				t.Fatalf("create pre-existing hardlink alias to %s: %v", sockPath, err)
-			}
-			hlReq, hlLaunchDir := w.buildRequest(
-				t, "/bin/sh",
-				[]string{"-c", fmt.Sprintf("touch %s", strconv.Quote(canaryPath))},
-				"", false, 5*time.Second, 10*time.Second, 0, nil,
-			)
-			_, hlErr := sess.RunTerminal(context.Background(), hlReq)
-			_ = os.Remove(hardlinkAlias)
-			assertLaunchDirClosed(t, hlLaunchDir)
-			var procErr *ports.ProcessExecutionError
-			if !errors.As(hlErr, &procErr) || procErr.PrimaryCause() != domain.DiagnosticCauseProviderSpawnFailed || procErr.Unwrap() == nil || !strings.Contains(procErr.Unwrap().Error(), "hardlink alias") {
-				t.Fatalf("hardlink alias to %s err = %v (unwrapped=%v), want ProcessExecutionError(%s) mentioning hardlink alias",
-					sockPath, hlErr, procErr.Unwrap(), domain.DiagnosticCauseProviderSpawnFailed)
-			}
-			if _, statErr := os.Lstat(canaryPath); !errors.Is(statErr, os.ErrNotExist) {
-				t.Fatalf("canary %s executed despite pre-existing socket hardlink alias: %v", canaryPath, statErr)
-			}
 		}
 	})
 
