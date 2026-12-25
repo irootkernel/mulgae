@@ -24,8 +24,6 @@ const (
 	FamilyGrok  = "grok"
 )
 
-var errProviderOutputFrameMissing = errors.New("provider output frame missing")
-
 type providerOutputFailure struct {
 	cause           domain.RuntimeDiagnosticCause
 	stagedRejection ports.StagedOutputRejection
@@ -65,25 +63,11 @@ func (t RuntimeTransport) ArgvIndex() int                       { return t.argvI
 func (t RuntimeTransport) Reference() string                    { return t.reference }
 
 func (t RuntimeTransport) validate() error {
-	switch t.channel {
-	case ports.ProviderPacketChannelArgvLiteral:
-		if t.argvIndex < 0 || t.reference != "" {
-			return fmt.Errorf("argv-literal transport requires an argv index and no reference")
-		}
-	case ports.ProviderPacketChannelStdin:
-		if t.argvIndex != -1 || t.reference != "" {
-			return fmt.Errorf("stdin transport must not have an argv index or reference")
-		}
-	case ports.ProviderPacketChannelPromptFile:
-		if t.argvIndex < 0 || !validPromptFileReference(t.reference) {
-			return fmt.Errorf("prompt-file transport requires an argv index and valid reference")
-		}
-	case ports.ProviderPacketChannelTerminal:
-		if t.argvIndex != -1 || t.reference != "" {
-			return fmt.Errorf("terminal transport must not have an argv index or reference")
-		}
-	default:
+	if t.channel != ports.ProviderPacketChannelTerminal {
 		return fmt.Errorf("unsupported packet channel")
+	}
+	if t.argvIndex != -1 || t.reference != "" {
+		return fmt.Errorf("terminal transport must not have an argv index or reference")
 	}
 	return nil
 }
@@ -161,27 +145,6 @@ func NewRuntimeDefinitionWithTransport(
 	if err := definition.validate(); err != nil {
 		return RuntimeDefinition{}, fmt.Errorf("provider runtime definition: %w", err)
 	}
-	return definition, nil
-}
-
-// NewProductionRuntimeDefinition constructs a profile that requires an
-// invocation-bound workspace authority at execution time.
-func NewProductionRuntimeDefinition(
-	family, instance, version, executable, executableSHA256 string,
-	profileID string,
-	baseArgv []string,
-	environment []ports.EnvironmentVariable,
-	workingDirectory string,
-	timeout time.Duration,
-) (RuntimeDefinition, error) {
-	definition, err := NewRuntimeDefinition(
-		family, instance, version, executable, executableSHA256, profileID,
-		baseArgv, environment, workingDirectory, timeout,
-	)
-	if err != nil {
-		return RuntimeDefinition{}, err
-	}
-	definition.requiresWorkspaceAuthority = true
 	return definition, nil
 }
 
@@ -366,19 +329,6 @@ func validSHA256Identity(value string) bool {
 	}
 	_, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
 	return err == nil && value == strings.ToLower(value)
-}
-
-func hasExactEnvironmentVariable(environment []ports.EnvironmentVariable, name, value string) bool {
-	count := 0
-	for _, variable := range environment {
-		if variable.Name() == name {
-			count++
-			if variable.Value() != value {
-				return false
-			}
-		}
-	}
-	return count == 1
 }
 
 func hasEnvironmentVariable(environment []ports.EnvironmentVariable, name string) bool {
@@ -879,15 +829,6 @@ func NewRegistryWithNamespaceFactoryContext(
 	return newRegistryWithNamespaces(ctx, runner, factory, definitions...)
 }
 
-// NewProductionRegistry constructs a registry that cannot run without
-// workspace authority and descriptor-bound spawn verification.
-func NewProductionRegistry(
-	runner ports.ProcessRunner, factory ports.ProviderNamespaceFactory, verifier SpawnVerifier,
-	profiles ...RuntimeDefinition,
-) (*Registry, error) {
-	return NewProductionRegistryWithContext(context.TODO(), runner, factory, verifier, profiles...)
-}
-
 // NewProductionRegistryWithContext constructs a production registry using the
 // caller's bounded context for namespace acquisition and cleanup.
 func NewProductionRegistryWithContext(
@@ -1037,8 +978,7 @@ func stagedOutputPurposeOrdinal(purpose ports.ProviderInvocationPurpose) (int, b
 	case ports.ProviderInvocationRepair:
 		return 1, true
 	case ports.ProviderInvocationExtract:
-		// The structured extraction trailer returns exact JSON on stdout and is
-		// never granted a staged file, so it has no staging ordinal.
+
 		return 0, false
 	default:
 		return 0, false
@@ -1118,9 +1058,7 @@ func (r *Registry) Observe(ctx context.Context, invocation ports.ProviderInvocat
 	}
 	processObservation, stagedOutput, runErr := r.runInLiveSource(ctx, definition, invocation, live, packet, namespace)
 	if runErr != nil {
-		// Terminal driver failures already hold an exact closed classification
-		// that never lets post-kill screen text override security, launch, or
-		// staging failures.
+
 		protectedClass := protectedProbeFailure(runErr)
 		var termFailure *terminalDriverFailure
 		if errors.As(runErr, &termFailure) && protectedProbeFailure(termFailure) == protectedClass && (processObservation.Valid() ||
@@ -1142,10 +1080,7 @@ func (r *Registry) Observe(ctx context.Context, invocation ports.ProviderInvocat
 			}
 			return retainStagedOutputRejection(failedObs, termFailure)
 		}
-		// Boundary and cleanup failures describe a compromised observation and
-		// outrank the process's concurrent cancellation or timeout termination.
-		// Ordinary protocol/exchange failures still yield to the coherent process
-		// interruption below so session evidence is retained.
+
 		cause, cleanupCause := providerRunCauses(runErr)
 		failureStatus, _ := providerFailureProjection(cause)
 		protectedFailure := failureStatus == ports.ProviderExecutionStatusSecurityViolation || cleanupCause != ""
@@ -1249,113 +1184,6 @@ func failedProviderObservationWithRetainedSession(
 	cause domain.RuntimeDiagnosticCause,
 ) (ports.ProviderExecutionObservation, error) {
 	return ports.NewFailedProviderExecutionObservationWithCause(status, invocation, process, diagnostic, cause, "")
-}
-
-func completeProcessStdout(_ context.Context, observation ports.ProcessObservation) ([]byte, error) {
-	return observation.Stdout(), nil
-}
-
-// acquireStagedOutputLease creates the single per-invocation staging directory
-// an invocation that declares the staged_file transport is allowed to use. The
-// requested destination must be exactly the destination this registry computes
-// for that invocation: a directory Mulgae did not choose is a staging
-// violation, never a location this adapter creates on request. An invocation
-// without a staged destination keeps the stdout transport and no lease.
-func (r *Registry) acquireStagedOutputLease(invocation ports.ProviderInvocation) (*stagedOutputLease, error) {
-	destination, declared := invocation.StagedOutputDestination()
-	if !declared {
-		return nil, nil
-	}
-	expected, transport, resolved := r.ProviderOutputStagingDestination(
-		invocation.ProviderInstance(), invocation.AttemptID(), invocation.Purpose(),
-	)
-	if !resolved || transport != ports.ProviderOutputTransportStagedFile || expected != destination {
-		return nil, providerRuntimeFailure(
-			domain.DiagnosticCauseProviderOutputStagingViolation,
-			fmt.Errorf("provider registry: staged output destination was not chosen by this registry"),
-		)
-	}
-	lease, err := createStagedOutputDirectory(
-		filepath.Dir(destination.Directory()), filepath.Base(destination.Directory()),
-	)
-	if err != nil {
-		return nil, providerRuntimeFailure(
-			stagedOutputCause(err), fmt.Errorf("provider registry: create staged output: %w", err),
-		)
-	}
-	leased, leasedErr := lease.Destination()
-	if leasedErr == nil && leased == destination {
-		return lease, nil
-	}
-	failure := fmt.Errorf("provider registry: staged output lease does not name the registry destination")
-	if leasedErr != nil {
-		failure = errors.Join(failure, leasedErr)
-	}
-	if cleanupErr := lease.Cleanup(); cleanupErr != nil {
-		failure = errors.Join(failure, cleanupErr)
-	}
-	return nil, providerRuntimeFailure(domain.DiagnosticCauseProviderOutputStagingViolation, failure)
-}
-
-// releaseStagedOutputLease removes the staging directory on every exit path. A
-// cleanup that cannot prove the directory is gone overrides a provider success
-// with a typed artifact failure, exactly as post-execution workspace drift
-// overrides one: staging Mulgae cannot prove it removed is not a reviewable
-// result. An outcome that already failed keeps its own classification, so a
-// provider process failure still wins over the staging it left behind.
-func releaseStagedOutputLease(
-	lease *stagedOutputLease, definition definition, invocation ports.ProviderInvocation,
-	observation ports.ProviderExecutionObservation, err error,
-) (ports.ProviderExecutionObservation, error) {
-	cleanupErr := lease.Cleanup()
-	if cleanupErr == nil || err != nil || !observation.Succeeded() {
-		return observation, err
-	}
-	cause := stagedOutputCause(cleanupErr)
-	status, diagnostic := providerFailureProjection(cause)
-	processObservation, ok := observation.AvailableProcessObservation()
-	if !ok {
-		return ports.ProviderExecutionObservation{}, providerRuntimeFailure(cause, cleanupErr)
-	}
-	failed, failedErr := ports.NewFailedProviderExecutionObservationWithCause(
-		status, invocation, processObservation, diagnostic, cause, "",
-	)
-	if failedErr != nil {
-		return ports.ProviderExecutionObservation{}, failedErr
-	}
-	return failed, nil
-}
-
-// stagedFileObservation reads back the single file the provider was allowed to
-// stage and binds those exact bytes as the provider result. Process stdout and
-// stderr stay private diagnostic evidence only: a staged invocation never parses
-// stdout, so empty or non-envelope stdout cannot fail it.
-func stagedFileObservation(
-	definition definition, invocation ports.ProviderInvocation,
-	processObservation ports.ProcessObservation, lease *stagedOutputLease,
-) (ports.ProviderExecutionObservation, error) {
-	staged, receipt, validateErr := lease.Validate()
-	if validateErr != nil {
-		cause := stagedOutputCause(validateErr)
-		status, diagnostic := providerFailureProjection(cause)
-		failed, err := ports.NewFailedProviderExecutionObservationWithCause(
-			status, invocation, processObservation, diagnostic, cause, "",
-		)
-		if err != nil {
-			return ports.ProviderExecutionObservation{}, err
-		}
-		return retainStagedOutputRejection(failed, validateErr)
-	}
-	result, resultErr := ports.NewProviderResultForInput(staged, invocation.InputIdentity())
-	if resultErr != nil {
-		return ports.NewFailedProviderExecutionObservationWithCause(
-			ports.ProviderExecutionStatusArtifactFailure, invocation, processObservation,
-			"invalid_provider_output", domain.DiagnosticCauseResultBindingFailed, "",
-		)
-	}
-	return ports.NewStagedFileSuccessfulProviderExecutionObservation(
-		invocation, result, processObservation, receipt,
-	)
 }
 
 // stagedOutputCause returns the typed staging cause carried by a staged output
@@ -1606,18 +1434,10 @@ func unsafeNamespaceEnvironmentName(name string) bool {
 		strings.HasPrefix(name, "XDG_") || name == "MULGAE_PROVIDER_SCRATCH" || name == "CODEX_HOME" || name == "GROK_HOME"
 }
 
-func workspaceGuardError(operation string, cause error) error {
-	if cause == nil {
-		return fmt.Errorf("provider registry: workspace guard %s: %w", operation, ports.ErrWorkspaceSnapshotDrift)
-	}
-	return fmt.Errorf("provider registry: workspace guard %s: %w: %w", operation, ports.ErrWorkspaceSnapshotDrift, cause)
-}
-
 func providerRunCauses(err error) (domain.RuntimeDiagnosticCause, domain.RuntimeDiagnosticCause) {
 	var runtimeFailure *ports.ProviderRuntimeError
 	if errors.As(err, &runtimeFailure) && runtimeFailure.Cause().Valid() {
-		// A spawn-path failure that already chose its typed cause keeps it, so
-		// the transient-versus-drift distinction survives re-classification.
+
 		return runtimeFailure.Cause(), ""
 	}
 	var failure *ports.ProcessExecutionError
@@ -1631,9 +1451,7 @@ func providerRunCauses(err error) (domain.RuntimeDiagnosticCause, domain.Runtime
 	if errors.Is(err, context.DeadlineExceeded) {
 		return domain.DiagnosticCauseTimedOut, ""
 	}
-	// Every error reaching this point occurred before a valid process
-	// observation existed. Preserve that boundary as a spawn failure instead of
-	// allowing an ordinary preparation failure to collapse into an invariant.
+
 	return domain.DiagnosticCauseProviderSpawnFailed, ""
 }
 
@@ -1667,17 +1485,14 @@ func providerFailureProjection(cause domain.RuntimeDiagnosticCause) (ports.Provi
 		domain.DiagnosticCauseWorkspaceRevalidationFailed,
 		domain.DiagnosticCauseProcessGroupCleanupFailed,
 		domain.DiagnosticCauseProviderOwnershipViolation,
-		// A provider that wrote outside the single file it was granted, or
-		// staging whose identity moved underneath the retained descriptor,
-		// breached a boundary rather than produced poor output.
+
 		domain.DiagnosticCauseProviderOutputStagingViolation:
 		return ports.ProviderExecutionStatusSecurityViolation, "process_security"
 	case domain.DiagnosticCauseOutputFrameMissing, domain.DiagnosticCauseOutputEnvelopeInvalid,
 		domain.DiagnosticCauseOutputDecodeFailed, domain.DiagnosticCauseProtocolEventDecodeFailed,
 		domain.DiagnosticCauseResultBindingFailed,
 		domain.DiagnosticCauseOutputMissing,
-		// A missing or unusable staged file is an ordinary operational output
-		// outcome, so repair stays available to the application.
+
 		domain.DiagnosticCauseProviderOutputFileMissing,
 		domain.DiagnosticCauseProviderOutputFileInvalid:
 		return ports.ProviderExecutionStatusArtifactFailure, providerOutputDiagnostic(cause)
@@ -1998,15 +1813,6 @@ func validateRuntimeTransportShape(family string, transport RuntimeTransport) er
 	return fmt.Errorf("%s requires the terminal transport", family)
 }
 
-func validPromptFileReference(value string) bool {
-	if len(value) < 2 || value[0] != '@' || strings.IndexByte(value, 0) >= 0 {
-		return false
-	}
-	reference := value[1:]
-	return !filepath.IsAbs(reference) && filepath.Clean(reference) == reference && reference != "." && reference != ".." &&
-		!strings.HasPrefix(reference, "../") && !strings.Contains(reference, "/../")
-}
-
 func validFamily(value string) bool {
 	return value == FamilyZcode || value == FamilyGrok
 }
@@ -2020,21 +1826,6 @@ func nilSpawnVerifier(verifier SpawnVerifier) bool {
 }
 func validCanonicalAbsolute(value string) bool {
 	return value != "" && filepath.IsAbs(value) && filepath.Clean(value) == value && strings.IndexByte(value, 0) < 0
-}
-
-func validSafeID(value string) bool {
-	if value == "" || len(value) > 64 || value[0] < 'a' || value[0] > 'z' {
-		return false
-	}
-	for _, character := range value[1:] {
-		if (character >= 'a' && character <= 'z') ||
-			(character >= '0' && character <= '9') ||
-			character == '_' || character == '-' {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 func validProviderInstanceID(value string) bool {

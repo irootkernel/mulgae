@@ -1,6 +1,5 @@
 //go:build darwin && arm64
 
-// Package process provides Darwin direct-process execution adapters for ports.
 package process
 
 import (
@@ -12,7 +11,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-// Runner executes direct process requests with an injected observation clock.
 type Runner struct {
 	clock         ports.Clock
 	probeInterval time.Duration
@@ -34,8 +32,6 @@ func normalizeProbeInterval(interval time.Duration) time.Duration {
 
 var _ ports.ProcessRunner = (*Runner)(nil)
 
-// NewRunner constructs a direct-process runner. A clock is required because
-// observations carry authoritative start and end timestamps.
 func NewRunner(clock ports.Clock) (*Runner, error) {
 	if nilClock(clock) {
 		return nil, fmt.Errorf("process runner: nil clock")
@@ -68,9 +64,6 @@ func processExecutionFailure(
 	return ports.ProcessObservation{}, failure
 }
 
-// ClockRegressionError reports an observation clock moving backward after a
-// process attempt has started. The runner rejects this fact rather than
-// fabricating an end timestamp.
 type ClockRegressionError struct {
 	StartedAt time.Time
 	EndedAt   time.Time
@@ -141,31 +134,6 @@ func (runner *Runner) observationWithTransport(
 	if err != nil {
 		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", stdout, stderr,
 			fmt.Errorf("process runner: construct observation: %w", err))
-	}
-	return observation, nil
-}
-func (runner *Runner) observationWithLifecycleTransport(
-	stdout, stderr []byte,
-	termination ports.ProcessTermination,
-	stdinWriteReceipt ports.StdinWriteReceipt,
-	transportReceipt ports.ProviderPacketTransportReceipt,
-	lifecycle ports.ProcessLifecycleReceipt,
-	startedAt time.Time,
-) (ports.ProcessObservation, error) {
-	endedAt, err := runner.timestamp()
-	if err != nil {
-		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", stdout, stderr, err)
-	}
-	if endedAt.Before(startedAt) {
-		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", stdout, stderr,
-			&ClockRegressionError{StartedAt: startedAt, EndedAt: endedAt})
-	}
-	observation, err := ports.NewStartedProviderProcessObservation(
-		stdout, stderr, termination, stdinWriteReceipt, transportReceipt, lifecycle, startedAt, endedAt,
-	)
-	if err != nil {
-		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", stdout, stderr,
-			fmt.Errorf("process runner: construct lifecycle observation: %w", err))
 	}
 	return observation, nil
 }

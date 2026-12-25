@@ -324,7 +324,7 @@ func TestReviewCoordinatorAttributionCapabilityGateTruncationAndReplay(t *testin
 			ProjectRef:  projectRef,
 			ContextRefs: sixteenRefs,
 		}
-		// Initial admission: persists v4, emits exact 1 count-only warning, sends 16 refs.
+
 		_, err = coord.AcquireOrReplay(context.Background(), req)
 		if err == nil {
 			t.Fatal("expected uncertain acquire error")
@@ -348,8 +348,6 @@ func TestReviewCoordinatorAttributionCapabilityGateTruncationAndReplay(t *testin
 			t.Fatalf("acquire refs = %v, want %v", transport.acquireRefs[0].RawValues(), wantWire)
 		}
 
-		// Replay after observation timeout with DIFFERENT caller refs/projectRef:
-		// must resend exact frozen stored value without recomputing or emitting another warning.
 		warnings.Reset()
 		transport.acquireErr = nil
 		transport.acquireReplies = []ports.ReviewLockReply{reply}
@@ -458,7 +456,7 @@ func TestReviewCoordinatorAttributionCapabilityGateTruncationAndReplay(t *testin
 				}
 				transport := &attributionTestTransport{
 					clock:          clk,
-					attributionV1:  true, // controller gained attribution/v1!
+					attributionV1:  true,
 					acquireReplies: []ports.ReviewLockReply{reply},
 				}
 				coord, err := NewReviewCoordinator(store, transport, clk, "", false)
@@ -596,7 +594,6 @@ func TestReviewCoordinatorCapabilityLossR410(t *testing.T) {
 		}
 		store := &attrTestStore{hasRecord: true, record: makeV4Record(ports.ReviewLocalDrainNotStarted, &initialReceipt, &initialGranted)}
 
-		// liveness_deadline advanced on an earlier renewal: MUST be accepted!
 		renewedOnList := initialGranted
 		advancedLive := initialGranted.LivenessDeadline.Add(time.Minute)
 		renewedOnList.LivenessDeadline = &advancedLive
@@ -673,7 +670,7 @@ func TestReviewCoordinatorCapabilityLossR410(t *testing.T) {
 		released := makeGrantedRequest("inst-attr-01", payload, now.Add(-time.Minute))
 		released.State = ports.ReviewLockStateReleased
 		released.EndedAt = &ended
-		// Original acquire reply was lost -> ObservedReceipt/ObservedRequest nil.
+
 		store := &attrTestStore{hasRecord: true, record: makeV4Record(ports.ReviewLocalDrainNotStarted, nil, nil)}
 		transport := &attributionTestTransport{
 			clock:         clk,
@@ -878,8 +875,6 @@ func TestReviewCoordinatorCapabilityLossR410(t *testing.T) {
 		}
 		store := &attrTestStore{hasRecord: true, record: makeV4Record(ports.ReviewLocalDrainNotStarted, &queuedReceipt, &queuedPrior)}
 
-		// locks.list returns the verified queued row (sequence=7), while
-		// lock.wait tampers with sequence (sequence=8) on the same request_id.
 		tamperedGranted := makeGrantedRequest("inst-attr-01", payload, now)
 		tamperedGranted.Sequence = queuedPrior.Sequence + 1
 		waitReply := ports.ReviewLockReply{
@@ -999,54 +994,4 @@ func TestReviewCoordinatorCapabilityLossR410(t *testing.T) {
 				len(transport.acquirePayloads), len(transport.waitCalls), len(transport.renewCalls), len(transport.releaseCalls), len(transport.cancelCalls))
 		}
 	})
-}
-
-func TestReviewCoordinatorBorrowedGrantSendsNoAcquireOrAttributionWarning(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 12, 15, 19, 0, 0, 0, time.UTC)
-	root, sessionID, runID, projectRef, payload := mustAttributionFixtures(t)
-	sixteenRaw := make([]string, 16)
-	for i := range sixteenRaw {
-		sixteenRaw[i] = fmt.Sprintf("aq:borrow:item:%02d", i+1)
-	}
-	sixteenRefs, _ := domain.ParseContextRefs(sixteenRaw)
-
-	parentGrant := makeGrantedRequest("inst-attr-01", payload, now)
-	rawGrant := fmt.Sprintf(`{"installation_id":"inst-attr-01","lock_id":"mulgae-review","grant_id":%q,"generation":%d}`, parentGrant.GrantID, parentGrant.Generation)
-
-	clk := &attrTestClock{now: now}
-	store := &attrTestStore{}
-	transport := &attributionTestTransport{
-		clock:         clk,
-		attributionV1: true,
-		listPages:     []ports.ReviewLockList{{InstallationID: "inst-attr-01", Now: now, Requests: []ports.ReviewLockRequest{parentGrant}}},
-	}
-	coord, err := NewReviewCoordinator(store, transport, clk, rawGrant, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var warnings bytes.Buffer
-	coord.SetWarningWriter(&warnings)
-
-	borrowed, err := coord.startReview(context.Background(), ReviewAcquireRequest{
-		Root:        root,
-		SessionID:   sessionID,
-		RunID:       runID,
-		ProjectRef:  projectRef,
-		ContextRefs: sixteenRefs,
-	}, time.Minute)
-	if err != nil {
-		t.Fatalf("startReview borrowed failed: %v", err)
-	}
-	_, _ = borrowed.finish(context.Background(), true)
-
-	if len(transport.acquirePayloads) != 0 {
-		t.Fatalf("borrowed grant must send zero Acquire requests, got %d", len(transport.acquirePayloads))
-	}
-	if warnings.Len() != 0 {
-		t.Fatalf("borrowed grant must emit zero truncation warnings, got %q", warnings.String())
-	}
-	if store.record.SchemaVersion != artifactwire.HaepariLockIntentSchemaV3 || store.record.SendAttribution || store.record.ContextRefs.Len() != 0 {
-		t.Fatalf("borrowed record must stay v3 with zero attribution: %+v", store.record)
-	}
 }

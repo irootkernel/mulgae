@@ -132,35 +132,6 @@ func candidateIsNotP2Committed(err error) bool {
 		failure.Reason() == "committed review is unavailable without P2 authority"
 }
 
-// ResolvePublicationRun resolves an explicit canonical run within this
-// resolver's artifact root. It shares the resolver's P2 query authority and
-// deliberately does not enumerate the run namespace.
-func (resolver *G008RequestResolver) ResolvePublicationRun(ctx context.Context, root ports.AnchoredRoot, runID domain.RunID) (ports.PublicationRun, error) {
-	if err := resolver.preflight(ctx); err != nil {
-		return ports.PublicationRun{}, err
-	}
-	if root != resolver.artifactRoot {
-		return ports.PublicationRun{}, fmt.Errorf("resolve publication run: root does not match resolver")
-	}
-	run, err := resolver.queries.ResolveRun(ctx, root, runID)
-	if err != nil {
-		return ports.PublicationRun{}, fmt.Errorf("resolve publication run: %w", err)
-	}
-	if !run.Valid() || run.Root() != root || run.RunID() != runID {
-		return ports.PublicationRun{}, fmt.Errorf("resolve publication run: query returned an invalid run scope")
-	}
-	return run, nil
-}
-
-// ResolveAttempt delegates exact role/provider uniqueness to query.Service.
-
-// CaptureTarget reads the injected stdin exactly once, freezes the successful
-// bytes behind an invocation-scoped opaque token, and returns that token on
-// every call. The token contains no review input bytes or input-derived data.
-
-// TakeCapturedStdin transfers a defensive copy of a captured stdin value once.
-// It removes and zeroes the resolver-owned input before returning.
-
 // Diagnostics returns a defensive copy of deterministic latest-selection
 // exclusions from the most recent latest resolution.
 func (resolver *G008RequestResolver) Diagnostics() []string {

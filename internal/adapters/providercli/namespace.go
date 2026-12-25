@@ -271,14 +271,6 @@ func (lease *namespaceLease) RetryConstructionCleanup() error {
 	return nil
 }
 
-func safeNamespaceRootInfo(root string) (os.FileInfo, error) {
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 {
-		return nil, fmt.Errorf("unsafe namespace root")
-	}
-	return info, nil
-}
-
 type namespaceCleanupStage uint8
 
 const (
@@ -473,36 +465,6 @@ func newNamespaceLease(instance, generation, root, rootName string, parentDirect
 	return lease, nil
 }
 
-func mkdirNamespaceDirectory(lease *namespaceLease, rootFD int, name string) error {
-	current := rootFD
-	for _, part := range strings.Split(name, "/") {
-		if err := unix.Mkdirat(current, part, 0700); err != nil && err != unix.EEXIST {
-			return err
-		}
-		next, err := unix.Openat(current, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return err
-		}
-		lease.pendingDescriptors = append(lease.pendingDescriptors, os.NewFile(uintptr(next), "provider namespace construction directory"))
-		current = next
-	}
-	return nil
-}
-
-func namespaceDirectoryInfo(lease *namespaceLease, rootFD int, name string) (os.FileInfo, error) {
-	fd, err := unix.Openat(rootFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	file := os.NewFile(uintptr(fd), "provider namespace directory")
-	lease.pendingDescriptors = append(lease.pendingDescriptors, file)
-	info, err := file.Stat()
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.Join(err, fmt.Errorf("unsafe directory"))
-	}
-	return info, nil
-}
-
 func namespaceGeneration() (string, error) {
 	bytes := make([]byte, 16)
 	if _, err := rand.Read(bytes); err != nil {
@@ -537,30 +499,6 @@ func (lease *namespaceLease) ProviderInstance() string { return lease.instance }
 func (lease *namespaceLease) Generation() string       { return lease.generation }
 func (lease *namespaceLease) Environment() []ports.EnvironmentVariable {
 	return append([]ports.EnvironmentVariable(nil), lease.environment...)
-}
-
-func (lease *namespaceLease) bindRuntimeHome(home string, homeInfo os.FileInfo, launchAuthority ports.NativeHomeLaunchAuthority) error {
-	if lease == nil || home != launchAuthority.Path() || !launchAuthority.Valid() || homeInfo == nil {
-		return fmt.Errorf("provider namespace: invalid runtime home")
-	}
-	if lease.nativeHome != "" || lease.policy.identity != "" {
-		return fmt.Errorf("provider namespace: runtime home already bound")
-	}
-	for index, variable := range lease.environment {
-		if variable.Name() != "HOME" {
-			continue
-		}
-		replacement, err := ports.NewEnvironmentVariable("HOME", home)
-		if err != nil {
-			return fmt.Errorf("provider namespace: runtime home")
-		}
-		lease.environment[index] = replacement
-		lease.nativeHome = home
-		lease.nativeHomeInfo = homeInfo
-		lease.nativeHomeLaunchAuthority = launchAuthority
-		return nil
-	}
-	return fmt.Errorf("provider namespace: missing home environment")
 }
 
 func (lease *namespaceLease) NativeHomeLaunchAuthority() (ports.NativeHomeLaunchAuthority, bool) {
@@ -725,38 +663,6 @@ func (lease *namespaceLease) drainTerminalEffects(ctx context.Context) error {
 	}
 	lease.drained = true
 	return nil
-}
-
-func openNamespaceDescriptors(root string, rootInfo os.FileInfo) (*os.File, *os.File, string, error) {
-	parentPath, rootName := filepath.Dir(root), filepath.Base(root)
-	parentFD, err := unix.Open(parentPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	parent := os.NewFile(uintptr(parentFD), "provider namespace parent")
-	rootFD, err := openNamespaceRootDescriptor(parentFD, rootName, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		if closeErr := closeNamespaceDescriptor(parent); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("provider namespace: close parent descriptor: %w", closeErr))
-		}
-		return nil, nil, "", err
-	}
-	directory := os.NewFile(uintptr(rootFD), "provider namespace root")
-	info, err := directory.Stat()
-	if err != nil || !os.SameFile(rootInfo, info) {
-		identityErr := fmt.Errorf("root identity drift")
-		if err != nil {
-			identityErr = fmt.Errorf("root identity drift: %w", err)
-		}
-		if closeErr := closeNamespaceDescriptor(directory); closeErr != nil {
-			identityErr = errors.Join(identityErr, fmt.Errorf("provider namespace: close root descriptor: %w", closeErr))
-		}
-		if closeErr := closeNamespaceDescriptor(parent); closeErr != nil {
-			identityErr = errors.Join(identityErr, fmt.Errorf("provider namespace: close parent descriptor: %w", closeErr))
-		}
-		return nil, nil, "", identityErr
-	}
-	return parent, directory, rootName, nil
 }
 
 func (lease *namespaceLease) closePendingDescriptors() error {
@@ -938,7 +844,7 @@ func (lease *namespaceLease) removeNamespaceRoot() error {
 			hookErr = lease.afterUnlinkHook(lease)
 		}
 		if err := verifyDescriptorDetached(rootFD, expectedDevice, expectedInode); err != nil {
-			// Keep final identity state so retry scans the pinned parent for this inode.
+
 			return errors.Join(hookErr, fmt.Errorf("provider namespace: root descriptor remains linked: %w", err))
 		}
 		lease.cleanupStage = namespaceCleanupDetached
@@ -1083,9 +989,7 @@ func newNamespaceTraversal(rootFD int) (*namespaceTraversal, error) {
 	names, pending, err := namespaceDirectoryNames(fd)
 	root := &namespaceTraversalFrame{fd: fd, device: info.Dev, inode: info.Ino, names: names}
 	if err != nil {
-		// A failed or partial root listing must be re-read on retry: an
-		// empty listing would otherwise report the namespace as drained
-		// without removing anything.
+
 		root.refreshPending = true
 	}
 	traversal := &namespaceTraversal{frames: []*namespaceTraversalFrame{root}}
@@ -1148,9 +1052,7 @@ func (traversal *namespaceTraversal) advance() error {
 				parentFD: frame.fd, name: name, fd: childFD, device: info.Dev, inode: info.Ino, names: names,
 			}
 			if err != nil {
-				// A failed or partial listing must be re-read on retry: the
-				// frame would otherwise pop while entries remain and the
-				// directory removal would fail permanently with ENOTEMPTY.
+
 				child.refreshPending = true
 			}
 			traversal.frames = append(traversal.frames, child)
@@ -1182,7 +1084,7 @@ func (traversal *namespaceTraversal) advance() error {
 				return err
 			}
 			if err := verifyDescriptorDetached(frame.fd, frame.device, frame.inode); err != nil {
-				// The retained child FD and parent FD let retry find the inode by identity.
+
 				return fmt.Errorf("provider namespace: child descriptor remains linked: %w", err)
 			}
 			frame.detached = true

@@ -208,18 +208,6 @@ func (commit requirementsCommit) apply(outcome AttemptOutcome) {
 	}
 }
 
-func (runtime *ProviderInvocationRuntime) invokeRequirements(
-	ctx context.Context,
-	job InvocationJob,
-	candidate, primary, stdout, stderr []byte,
-	transport ports.ProviderOutputTransport,
-	scope validation.ReviewValidationScope,
-) (AttemptOutcome, domain.ParseState, domain.ValidationState) {
-	outcome, parseState, validationState, commit := runtime.invokeRequirementsDeferred(ctx, job, candidate, primary, stdout, stderr, transport, scope)
-	commit.apply(outcome)
-	return outcome, parseState, validationState
-}
-
 func (runtime *ProviderInvocationRuntime) invokeRequirementsDeferred(
 	ctx context.Context,
 	job InvocationJob,
@@ -265,9 +253,7 @@ func (runtime *ProviderInvocationRuntime) invokeRequirementsDeferred(
 		if !ok {
 			return outcome, invParseState, invValidationState, requirementsCommit{}
 		}
-		// A structurally valid section with no invalid items owns its omissions.
-		// Absent, section-invalid, or partial-invalid initial sections remain
-		// eligible for the shared extraction slot under coordinator policy.
+
 		output.assessmentPending = runtime.ownsRequirements(job.Role()) && job.Purpose() == domain.InvocationInitial && (!state.present || state.sectionInvalid || len(state.invalidIDs) > 0)
 
 		var (
@@ -334,8 +320,7 @@ func (runtime *ProviderInvocationRuntime) invokeRequirementsDeferred(
 			if err := runtime.capture(ctx, job, captureCandidate, stdout, stderr, false); err != nil {
 				return runtimePersistenceOutcome(job, err), invParseState, invValidationState, requirementsCommit{}
 			}
-			// Ordinary peer failure retains both the accepted report and any already
-			// verified findings. Assessment state remains independent of that output.
+
 			copied := prior.clone()
 			copied.assessmentPending = false
 			outcome, _ := NewAttemptOutcome(job, &copied, nil)
@@ -349,7 +334,7 @@ func (runtime *ProviderInvocationRuntime) invokeRequirementsDeferred(
 			return runtimeCondition(job, AttemptConditionArtifactFailure), invParseState, invValidationState, requirementsCommit{}
 		}
 		if !outcome.Succeeded() {
-			// acceptFreeFormReport already executed runtime.capture.
+
 			return outcome, invParseState, invValidationState, requirementsCommit{}
 		}
 		return finalizeAccepted(outcome, nil)
@@ -357,8 +342,6 @@ func (runtime *ProviderInvocationRuntime) invokeRequirementsDeferred(
 
 	state.spent = state.spent || job.Purpose() == domain.InvocationRetry || repaired
 
-	// Pure prose skips structured parsing and validation diagnostics entirely,
-	// retaining ParseNotStarted / ValidationNotStarted on this invocation.
 	if len(candidate) == 0 {
 		reportParse, reportValidation := domain.ParseNotStarted, domain.ValidationNotStarted
 		if repaired {
@@ -385,13 +368,10 @@ func (runtime *ProviderInvocationRuntime) invokeRequirementsDeferred(
 		if err := runtime.emitValidationDiagnostics(ctx, job, parseErr, repaired); err != nil {
 			return runtimePersistenceOutcome(job, err), invParseState, invValidationState, requirementsCommit{}
 		}
-		// Retry/repair already owns the shared additional slot. An extraction launch
-		// itself is eligible transcription, not an unavailable-allowance condition.
+
 		if job.Purpose() == domain.InvocationInitial {
 			if plan := validation.RequirementsReformatPlan(candidate); plan != nil {
-				// Structured candidate artifacts are bounded at 8 MiB while
-				// requirements-bearing raw responses are unbounded in stdout.raw;
-				// malformed responses have no bounded findings projection.
+
 				if err := runtime.capture(ctx, job, nil, stdout, stderr, false); err != nil {
 					return runtimePersistenceOutcome(job, err), invParseState, invValidationState, requirementsCommit{}
 				}
@@ -423,11 +403,6 @@ func (runtime *ProviderInvocationRuntime) invokeRequirementsDeferred(
 		return runtimePersistenceOutcome(job, err), invParseState, invValidationState, requirementsCommit{}
 	}
 
-	// Candidate artifacts (candidate.*.json) remain bounded structured
-	// publication members (ports.PublicationStructuredMemberMaxBytes), so omit
-	// the structured candidate member when findings exceeds that bound while
-	// preserving full unbounded output in stdout.raw and normalized
-	// requirements/items/*.json.
 	protectedReturn := func(condition AttemptCondition, cause domain.RuntimeDiagnosticCause, err error) (AttemptOutcome, domain.ParseState, domain.ValidationState, requirementsCommit) {
 		invValidationState = domain.ValidationInvalid
 		if repaired {
@@ -496,9 +471,7 @@ func (runtime *ProviderInvocationRuntime) invokeRequirementsDeferred(
 	}
 	if !outcome.Succeeded() {
 		if job.Purpose() == domain.InvocationInitial {
-			// Requirements mode converts bounded findings/evidence failures to
-			// reports-only fallback instead of scheduling evidence repair, and
-			// protected failures terminate the attempt without repair.
+
 			runtime.mu.Lock()
 			delete(runtime.pending, job.AttemptID())
 			runtime.mu.Unlock()

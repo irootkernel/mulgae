@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && (liveprovider || live_zcode_herdr)
+//go:build darwin && arm64 && liveprovider
 
 package providercli_test
 

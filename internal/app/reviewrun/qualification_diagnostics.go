@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/irootkernel/mulgae/internal/app/review"
 	"github.com/irootkernel/mulgae/internal/domain"
@@ -117,81 +116,4 @@ func (observer *qualificationDiagnostics) ObserveQualificationProbe(ctx context.
 	}
 	_, err = lifecycle.emit(ctx, base)
 	return err
-}
-
-// PreparedRunDiagnostics owns the pre-execution child identity until the child
-// executor takes over the same sink. It never creates publication authority.
-type PreparedRunDiagnostics struct {
-	lifecycle *runtimeDiagnosticLifecycle
-	taken     bool
-}
-
-type preparedDiagnosticsKey struct{}
-
-func PrepareChildRunDiagnostics(ctx context.Context, factory ports.RuntimeDiagnosticSinkFactory, root ports.AnchoredRoot, session domain.SessionID, roles []domain.Role, clock ports.Clock, ids review.IdentityGenerator) (*PreparedRunDiagnostics, context.Context, error) {
-	if nilInterface(factory) || nilInterface(clock) || nilInterface(ids) {
-		return nil, ctx, fmt.Errorf("child qualification diagnostics dependencies required")
-	}
-	now := clock.Now().UTC()
-	run, err := ids.NewRunID(now)
-	if err != nil {
-		return nil, ctx, err
-	}
-	lifecycle, err := openRuntimeDiagnosticLifecycle(ctx, factory, root, rootRunIdentity{sessionID: session, runID: run, startedAt: now}, roles, clock, ports.UnknownRunAdmission())
-	if err != nil {
-		return nil, ctx, NewAllocatedRunIdentityError(session, run, err)
-	}
-	prepared := &PreparedRunDiagnostics{lifecycle: lifecycle}
-	ctx = context.WithValue(qualificationDiagnosticContext(ctx, lifecycle, ids), preparedDiagnosticsKey{}, prepared)
-	return prepared, ctx, nil
-}
-
-func (prepared *PreparedRunDiagnostics) RunID() domain.RunID {
-	return prepared.lifecycle.identity.runID
-}
-
-func TakePreparedRunDiagnostics(ctx context.Context, session domain.SessionID, run domain.RunID) (ports.RuntimeDiagnosticSink, time.Time, uint64, bool, error) {
-	prepared, ok := ctx.Value(preparedDiagnosticsKey{}).(*PreparedRunDiagnostics)
-	if !ok {
-		return nil, time.Time{}, 0, false, nil
-	}
-	lifecycle := prepared.lifecycle
-	if prepared.taken || session != lifecycle.identity.sessionID || run != lifecycle.identity.runID {
-		return nil, time.Time{}, 0, true, fmt.Errorf("child diagnostic handoff identity mismatch")
-	}
-	prepared.taken = true
-	return lifecycle.sink, lifecycle.identity.startedAt, lifecycle.lastSeq, true, nil
-}
-
-func (prepared *PreparedRunDiagnostics) Finish(ctx context.Context, terminalErr error) error {
-	if prepared.taken {
-		return terminalErr
-	}
-	if terminalErr == nil {
-		terminalErr = fmt.Errorf("child executor did not consume prepared diagnostics")
-	}
-	lifecycle := prepared.lifecycle
-	for _, observation := range qualificationObservationsFromError(terminalErr) {
-		if err := lifecycle.observeQualificationCandidate(context.WithoutCancel(ctx), observation); err != nil {
-			terminalErr = errors.Join(err, terminalErr)
-		}
-	}
-	state, cause, phase := runtimeDiagnosticTerminalDecision(ctx, Result{}, terminalErr)
-	for _, code := range []domain.RuntimeDiagnosticEventCode{domain.DiagnosticRunStopped, domain.DiagnosticRuntimeClosed} {
-		level := domain.RuntimeDiagnosticInfo
-		if code == domain.DiagnosticRunStopped {
-			level = domain.RuntimeDiagnosticError
-		}
-		_, err := lifecycle.emit(context.WithoutCancel(ctx), domain.RuntimeDiagnosticEventInput{Level: level, Event: code, Component: "qualification", Operation: "finalize", SessionID: lifecycle.identity.sessionID, RunID: lifecycle.identity.runID, Cause: cause})
-		if err != nil {
-			terminalErr = errors.Join(err, terminalErr)
-		}
-	}
-	final, err := lifecycle.finalize(ctx, state, cause, phase, ports.SafeRelativePath{}, review.CoordinatorResult{}, nil)
-	if err != nil {
-		terminalErr = errors.Join(err, terminalErr)
-	} else {
-		terminalErr = NewRuntimeDiagnosticReferenceError(final.URI(), terminalErr)
-	}
-	return NewAllocatedRunIdentityError(lifecycle.identity.sessionID, lifecycle.identity.runID, terminalErr)
 }

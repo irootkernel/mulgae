@@ -21,9 +21,6 @@ type CoordinatorIDIssuer interface {
 	NewAttemptID(time.Time) (domain.AttemptID, error)
 }
 
-// CoordinatorIdentityIssuer is an explicit alias for CoordinatorIDIssuer.
-type CoordinatorIdentityIssuer = CoordinatorIDIssuer
-
 type coordinatorRunContextFactory func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 
 // Coordinator owns one review run's mutable domain aggregates. Provider invocations
@@ -457,9 +454,6 @@ func (result CoordinatorResult) Trace() []CoordinatorTraceEvent {
 	return append([]CoordinatorTraceEvent(nil), result.trace...)
 }
 
-// TraceEvents is an explicit alias for Trace.
-func (result CoordinatorResult) TraceEvents() []CoordinatorTraceEvent { return result.Trace() }
-
 // ProviderUnusable reports whether any role failed in a way that proved its
 // provider unusable.
 func (result CoordinatorResult) ProviderUnusable() bool { return result.providerUnusable }
@@ -836,9 +830,7 @@ func (coordinator *Coordinator) execute(
 		result = aborted
 		err = errors.Join(err, finalizationErr)
 	}()
-	// Mark the initiating error before abort joins independent finalization
-	// failures around it. Application policy can then classify only the causal
-	// admission branch while preserving cleanup evidence as siblings.
+
 	defer func() {
 		err = markCoordinatorAdmissionFailure(err, runStartRecorded)
 	}()
@@ -860,8 +852,6 @@ func (coordinator *Coordinator) execute(
 		initial = append(initial, job)
 	}
 
-	// Freeze all initial inputs before any provider can run. A queued role may
-	// be cancelled by another role and must still retain its original input.
 	if preparer, ok := coordinator.runtime.(interface {
 		PrepareInitial(context.Context, []InvocationJob) error
 	}); ok {
@@ -909,8 +899,7 @@ func (coordinator *Coordinator) execute(
 	if execution.coordinator.beforeWorkersCloseLinearizationHook != nil {
 		execution.coordinator.beforeWorkersCloseLinearizationHook()
 	}
-	// This context sample is the worker-close linearization point. A cancellation
-	// observed after authorization belongs after this coordinator execution.
+
 	if execution.contextDone() {
 		if err := execution.cancelAll(scheduler, execution.contextCondition(), ""); err != nil {
 			return CoordinatorResult{}, err
@@ -1253,9 +1242,7 @@ func (execution *coordinatorExecution) runEventLoop(
 		}
 		*batch = append(*batch, job)
 		outcomes[ord] = normalized
-		// A bounded extraction failure cannot stop the run: its role report is
-		// already accepted, so the failure has no authority over any peer role.
-		// A protected failure keeps its authority and falls through.
+
 		if extractionOutcomeIsBounded(job, coordinatorOutcomeCondition(normalized)) {
 			if execution.coordinator.resultCollectedHook != nil {
 				execution.coordinator.resultCollectedHook(job)
@@ -1305,7 +1292,6 @@ func (execution *coordinatorExecution) runEventLoop(
 		stopDrain := false
 		stopTriggered := false
 
-		// Step A: Block for the first event, watching both runContext and callerCtx.
 		if execution.contextDone() {
 			stopDrain = true
 		} else {
@@ -1321,7 +1307,6 @@ func (execution *coordinatorExecution) runEventLoop(
 			}
 		}
 
-		// Step B: Drain all immediately ready completions without waiting for peers.
 	readyDrain:
 		for len(outstanding) > 0 && !stopDrain && !stopTriggered && !execution.contextDone() {
 			select {
@@ -1334,8 +1319,6 @@ func (execution *coordinatorExecution) runEventLoop(
 			}
 		}
 
-		// Step C: Drain all remaining in-flight invocations before committing any
-		// stop or context termination so cancelAll never races live workers.
 		if stopDrain || stopTriggered || execution.contextDone() {
 			stopDrain = true
 			if err := drainAllOutstanding(&batch, outcomes, &stopTriggered); err != nil {
@@ -1343,7 +1326,6 @@ func (execution *coordinatorExecution) runEventLoop(
 			}
 		}
 
-		// Step D: Commit the batch in canonical role order.
 		next, needsDrain, err := execution.commitBatch(
 			scheduler,
 			batch,
@@ -1364,7 +1346,6 @@ func (execution *coordinatorExecution) runEventLoop(
 			}
 		}
 
-		// Step E: Post-commit stop/deadline drain before admitting any follow-up.
 		if stopDrain || stopTriggered || execution.stopping || execution.dispatchStopRecorded || execution.contextDone() {
 			if len(outstanding) > 0 {
 				drainBatch := make([]InvocationJob, 0, len(outstanding))
@@ -1386,7 +1367,6 @@ func (execution *coordinatorExecution) runEventLoop(
 			break
 		}
 
-		// Step F: Admit generated follow-up jobs immediately in FIFO order.
 		for _, job := range next {
 			if execution.contextDone() || execution.stopping || execution.dispatchStopRecorded {
 				execution.cancelSchedulerDispatch(scheduler)
@@ -1507,18 +1487,14 @@ func (execution *coordinatorExecution) commitBatch(
 			return nil, false, err
 		}
 		outcomes[job.Ordinal()] = normalized
-		// A bounded extraction trailer contributes no condition to the batch. Its
-		// role report is already accepted, so an ordinary transcription failure
-		// must never reduce into a verdict that stops or degrades the run. A
-		// protected failure still reduces normally.
+
 		if extractionOutcomeIsBounded(job, coordinatorOutcomeCondition(normalized)) {
 			continue
 		}
 		conditions = append(conditions, coordinatorOutcomeCondition(normalized))
 	}
 	if len(conditions) == 0 {
-		// A batch of extraction trailers only. ReduceAttemptConditions rejects an
-		// empty input, so seed the neutral valid verdict explicitly.
+
 		conditions = append(conditions, AttemptConditionValidReview)
 	}
 	condition, err := ReduceAttemptConditions(conditions...)
@@ -1548,9 +1524,7 @@ func (execution *coordinatorExecution) commitBatch(
 				execution.coordinator.beforeOutcomeCommitHook(job)
 			}
 			if extractionOutcomeIsBounded(job, coordinatorOutcomeCondition(outcomes[job.Ordinal()])) {
-				// A peer role stopping the run must not discard this role's
-				// already accepted report. Commit the trailer on its own observed
-				// condition; the accepted output is retained either way.
+
 				if _, err := execution.commitOutcome(
 					job,
 					outcomes[job.Ordinal()],
@@ -1586,10 +1560,7 @@ func (execution *coordinatorExecution) commitBatch(
 	}
 
 	next := make([]InvocationJob, 0, len(ordered))
-	// Commit extraction trailers first and on their own observed condition. Their
-	// role reports are already accepted, so a peer role that stops the run later
-	// in this batch must not leave them uncommitted, and prepareOutcomeCommit must
-	// not upgrade them with run-level cancellation or timeout facts.
+
 	for _, job := range ordered {
 		if !extractionOutcomeIsBounded(job, coordinatorOutcomeCondition(outcomes[job.Ordinal()])) {
 			continue
@@ -1781,8 +1752,7 @@ func (execution *coordinatorExecution) commitOutcome(
 	cancellationObserved bool,
 	suppressFollowup bool,
 ) ([]InvocationJob, error) {
-	// Only a bounded trailer failure is absorbed. A protected failure follows the
-	// ordinary commit path so it fails the role and denies publication.
+
 	if extractionOutcomeIsBounded(job, condition) {
 		return execution.commitExtractionOutcome(job, outcome, condition)
 	}
@@ -1918,9 +1888,7 @@ func (execution *coordinatorExecution) commitOutcome(
 		}
 		copied := output.clone()
 		state.output = &copied
-		// Only structured repaired_valid acceptance marks the role repaired.
-		// A failed repair accepted reports-only keeps validation_state=
-		// repair_exhausted and must leave final validation.status=valid.
+
 		state.repaired = output.ValidationState() == domain.ValidationRepairedValid
 		attempt.parseState = output.ParseState()
 		attempt.validationState = output.ValidationState()
@@ -2579,7 +2547,7 @@ func coordinatorOutputDegraded(output *ValidatedRoleOutput) bool {
 	if output == nil {
 		return false
 	}
-	// Free-form Markdown role reports are normal success, not degraded coverage.
+
 	if output.ReportsOnly() {
 		return false
 	}

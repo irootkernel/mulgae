@@ -194,17 +194,6 @@ func (scheduler *invocationScheduler) admit(job InvocationJob) (func(), bool) {
 	}, true
 }
 
-// submit is the immediate-admission helper for direct scheduler tests. The
-// coordinator uses admit so its trace always precedes runtime execution.
-func (scheduler *invocationScheduler) submit(job InvocationJob) bool {
-	start, accepted := scheduler.admit(job)
-	if !accepted {
-		return false
-	}
-	start()
-	return true
-}
-
 func (scheduler *invocationScheduler) runWorker() {
 	defer scheduler.workers.Done()
 	for queued := range scheduler.jobs {
@@ -223,9 +212,6 @@ func (scheduler *invocationScheduler) runJob(job InvocationJob) {
 		return
 	}
 
-	// Capacity acquisition is bounded by the enclosing run context. It does not
-	// consume the provider's configured process timeout; InvocationRuntime starts
-	// that timeout at the provider execution boundary.
 	if scheduler.ctx.Err() != nil {
 		scheduler.send(job, scheduler.contextOutcome(job, scheduler.ctx))
 		return
@@ -241,9 +227,6 @@ func (scheduler *invocationScheduler) runJob(job InvocationJob) {
 		return
 	}
 
-	// Capacity contention belongs to the enclosing run budget. If it leaves less than a
-	// complete provider window, fail before entering the runtime so the parent
-	// deadline cannot masquerade as or truncate a provider timeout.
 	if !contextCanRunFor(scheduler.ctx, job.Limits().Timeout()) {
 		scheduler.send(job, scheduler.conditionOutcome(job, AttemptConditionTimeout))
 		return
@@ -285,9 +268,7 @@ func (scheduler *invocationScheduler) reduceOutcome(
 	if err != nil {
 		return scheduler.conditionOutcome(job, AttemptConditionInternalInvariant)
 	}
-	// The process layer cannot distinguish a provider-owned invocation timeout
-	// from termination caused by the enclosing run context: both arrive as a
-	// typed timed-out observation. Parent deadline provenance is authoritative.
+
 	if condition == AttemptConditionProviderTimeout && errors.Is(scheduler.ctx.Err(), context.DeadlineExceeded) {
 		condition = AttemptConditionTimeout
 	}
@@ -318,8 +299,7 @@ func (scheduler *invocationScheduler) conditionOutcome(job InvocationJob, condit
 }
 
 func (scheduler *invocationScheduler) send(job InvocationJob, outcome AttemptOutcome) {
-	// The receipt caps the number of possible jobs, and results has that exact
-	// capacity. Workers never close this shared channel.
+
 	scheduler.results <- workerResult{job: job, outcome: outcome}
 }
 

@@ -500,9 +500,7 @@ func (application *Application) run(ctx context.Context, argv []string, canonica
 		}
 		return result
 	}
-	// From here a non-preflight review owns the ambient context: it merges
-	// the ambient refs after its explicit refs, and every result it returns
-	// carries the one diagnostic line a fault produces.
+
 	if line := application.mergeAmbientContext(&invocation); line != "" {
 		defer func() { final = withLeadingDiagnostic(final, line) }()
 	}
@@ -1300,16 +1298,16 @@ func providerExecutionFailureCode(failure reviewrun.TerminalProviderFailure) str
 func providerFailureHint(condition review.AttemptCondition) string {
 	switch {
 	case condition == review.AttemptConditionProviderPermissionDenied:
-		// Permission is configuration, not provider health.
+
 		return "mulgae config --mode effective"
 	case review.ConditionProviderUnusable(condition):
-		// Log in, restore quota, or install the provider before rerunning.
+
 		return "mulgae doctor"
 	case review.ConditionProviderFault(condition):
-		// The provider failed this once. Run the role again, here or elsewhere.
+
 		return "mulgae help workflows"
 	default:
-		// Not the provider's fault; doctor stays the conservative entry point.
+
 		return "mulgae doctor"
 	}
 }
@@ -1438,14 +1436,6 @@ func newResult(stdout, stderr []byte, exit app.ExitCode) Result {
 		stdout: cloneApplicationBytes(stdout),
 		stderr: cloneApplicationBytes(stderr),
 		exit:   exit,
-	}
-}
-func isG008Command(command app.CommandName) bool {
-	switch command {
-	case app.CommandClean, app.CommandExport:
-		return true
-	default:
-		return false
 	}
 }
 

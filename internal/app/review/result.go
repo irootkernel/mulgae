@@ -147,27 +147,6 @@ func (templates TemplateSet) Repair() prompt.TrustedLayer { return templates.rep
 // Extract returns a caller-owned copy of the structured extraction trusted layer.
 func (templates TemplateSet) Extract() prompt.TrustedLayer { return templates.extract.trustedLayer() }
 
-// ComposeRootReview composes the fixed-order trusted template for role.
-func (templates TemplateSet) ComposeRootReview(role domain.Role, objective *prompt.Objective) (prompt.TrustedTemplate, error) {
-	roleLayer, ok := templates.RoleTemplate(role)
-	if !ok {
-		return prompt.TrustedTemplate{}, fmt.Errorf("review templates: missing role %q", role)
-	}
-	layers := []prompt.TrustedLayer{templates.Common(), templates.ReviewRun(), roleLayer}
-	if objective != nil {
-		if err := objective.Lint().Err(); err != nil {
-			return prompt.TrustedTemplate{}, fmt.Errorf("review templates: objective: %w", err)
-		}
-		layer, err := objectiveTrustedLayer(objective.Bytes())
-		if err != nil {
-			return prompt.TrustedTemplate{}, fmt.Errorf("review templates: objective: %w", err)
-		}
-		layers = append(layers, layer)
-	}
-	layers = append(layers, templates.JSONOutput())
-	return prompt.ComposeTrustedTemplate("builtin:template/root-review/"+string(role), "1", layers...)
-}
-
 func objectiveTrustedLayer(raw []byte) (prompt.TrustedLayer, error) {
 	return prompt.NewTrustedLayer("review:objective", "1", raw)
 }
@@ -266,29 +245,6 @@ func ComposeRootReviewOutputDestination(
 	)
 }
 
-// RebindRootReviewOutputDestination replaces the final Mulgae-owned staged
-// output layer while preserving every preceding trusted layer and the template
-// identity. It rejects templates that were not already staged so exact replay
-// cannot introduce a transport contract absent from the source attempt.
-func RebindRootReviewOutputDestination(
-	original prompt.TrustedTemplate,
-	destination ports.StagedOutputDestination,
-) (prompt.TrustedTemplate, error) {
-	layers, err := trustedLayersForRepair(original)
-	if err != nil {
-		return prompt.TrustedTemplate{}, fmt.Errorf("review templates: rebind output destination base: %w", err)
-	}
-	if len(layers) == 0 || layers[len(layers)-1].ID() != OutputDestinationTrustedLayerID {
-		return prompt.TrustedTemplate{}, fmt.Errorf("review templates: source template has no final output destination layer")
-	}
-	destinationLayer, err := OutputDestinationTrustedLayer(destination)
-	if err != nil {
-		return prompt.TrustedTemplate{}, err
-	}
-	layers[len(layers)-1] = destinationLayer
-	return prompt.ComposeTrustedTemplate(original.ID(), original.Version(), layers...)
-}
-
 // OutputDestinationTrustedLayer builds the exact trusted layer that instructs a
 // provider to write its complete role report to the one staged file Mulgae
 // granted it. Callers that resolve a destination and callers that verify one
@@ -360,15 +316,6 @@ func (templates TemplateSet) RoleTemplate(role domain.Role) (prompt.TrustedLayer
 		return prompt.TrustedLayer{}, false
 	}
 	return layer.trustedLayer(), true
-}
-
-// RoleTemplates returns a caller-owned map and caller-owned layer values.
-func (templates TemplateSet) RoleTemplates() map[domain.Role]prompt.TrustedLayer {
-	copied := make(map[domain.Role]prompt.TrustedLayer, len(templates.roleLayers))
-	for role, layer := range templates.roleLayers {
-		copied[role] = layer.trustedLayer()
-	}
-	return copied
 }
 
 func copyPromptLayer(layer prompt.TrustedLayer) (promptLayer, error) {

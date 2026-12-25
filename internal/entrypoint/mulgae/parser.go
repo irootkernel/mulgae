@@ -195,24 +195,6 @@ func resolveRunFlag(ctx context.Context, arguments []string, flag string, resolv
 	return nil
 }
 
-func selectorOption(arguments []string, flag string) (string, bool, error) {
-	var value string
-	present := false
-	for index := 1; index < len(arguments); index++ {
-		if arguments[index] != flag {
-			continue
-		}
-		if present {
-			return "", false, usageError("duplicate flag")
-		}
-		if index+1 == len(arguments) || strings.HasPrefix(arguments[index+1], "--") {
-			return "", false, usageError("flag value is missing")
-		}
-		value, present = arguments[index+1], true
-	}
-	return value, present, nil
-}
-
 func parseCommand(value string) (app.CommandName, error) {
 	command := app.CommandName(value)
 	switch command {
@@ -1505,14 +1487,6 @@ func parseRolesCSV(value string) ([]string, error) {
 	}
 	return roles, nil
 }
-func fixedRoleNames() []string {
-	fixedRoles := domain.FixedRoleOrder()
-	roles := make([]string, len(fixedRoles))
-	for index, role := range fixedRoles {
-		roles[index] = string(role)
-	}
-	return roles
-}
 
 func coreRoleNames() []string {
 	fixedRoles := domain.CoreRoleOrder()
@@ -1573,10 +1547,6 @@ func parseCanonicalRolesCSV(value string) ([]string, error) {
 		}
 	}
 	return canonical, nil
-}
-
-func validTargetValue(value string) bool {
-	return value != "" && len(value) <= maximumPathLength && !strings.ContainsAny(value, "\x00\r\n")
 }
 
 func validObjective(value string) bool {
@@ -1644,17 +1614,6 @@ func optionRunID(options map[string]string) (string, error) {
 	value, present := options["--run"]
 	if !present {
 		return "", usageError("command requires --run")
-	}
-	runID, err := domain.ParseRunID(value)
-	if err != nil {
-		return "", usageError("run ID is not a canonical UUIDv7")
-	}
-	return runID.String(), nil
-}
-func optionRequiredRunID(options map[string]string, flag string) (string, error) {
-	value, present := options[flag]
-	if !present {
-		return "", usageError("command requires %s", flag)
 	}
 	runID, err := domain.ParseRunID(value)
 	if err != nil {
@@ -1834,19 +1793,6 @@ func validSHA256Identifier(value string) bool {
 		return false
 	}
 	for _, character := range value[len(prefix):] {
-		if character < '0' || character > '9' {
-			if character < 'a' || character > 'f' {
-				return false
-			}
-		}
-	}
-	return true
-}
-func validGitObjectID(value string) bool {
-	if len(value) != 40 && len(value) != 64 {
-		return false
-	}
-	for _, character := range value {
 		if character < '0' || character > '9' {
 			if character < 'a' || character > 'f' {
 				return false

@@ -24,7 +24,7 @@ const (
 	probeFixtureReference = "roadmap.md"
 	probeFixtureLinkPath  = "docs/linked.md"
 )
-const probeFixtureOutputSchema = `{"additionalProperties":false,"properties":{"link":{"minLength":1,"type":"string"},"role":{"minLength":1,"type":"string"},"root":{"minLength":1,"type":"string"}},"required":["root","link","role"],"type":"object"}`
+
 const probeFixtureCleanupTimeout = time.Second
 
 // ProbeNonceGenerator supplies a fresh cryptographically secure nonce for each
@@ -77,12 +77,12 @@ type ProbeFixtureLease interface {
 // ProbeFixtureLeaseFactory creates one independently materialized fixture per
 // qualification acquisition.
 type ProbeFixtureLeaseFactory struct {
-	workspaces ports.QualificationWorkspaceLeaseFactory
+	workspaces QualificationWorkspaceLeaseFactory
 	nonces     ProbeNonceGenerator
 }
 
 // NewProbeFixtureLeaseFactory constructs the dedicated fixture authority.
-func NewProbeFixtureLeaseFactory(workspaces ports.QualificationWorkspaceLeaseFactory, nonces ProbeNonceGenerator) (*ProbeFixtureLeaseFactory, error) {
+func NewProbeFixtureLeaseFactory(workspaces QualificationWorkspaceLeaseFactory, nonces ProbeNonceGenerator) (*ProbeFixtureLeaseFactory, error) {
 	if workspaces == nil || nonces == nil {
 		return nil, fmt.Errorf("probe fixture lease factory: workspace factory and nonce generator are required")
 	}
@@ -170,9 +170,8 @@ type probeFixtureLease struct {
 	packetID  string
 }
 
-func newProbeFixture(role domain.Role, nonce, link string) (*probeFixtureLease, ports.WorkspaceSnapshotRequest, error) {
-	// Capability stays prompt-bound and tool-denied: root/link/role are embedded
-	// here. Do not instruct workspace or tool reads; review prompts own that.
+func newProbeFixture(role domain.Role, nonce, link string) (*probeFixtureLease, WorkspaceSnapshotRequest, error) {
+
 	roadmap := []byte("Prove readiness by returning exactly one JSON object and nothing else.\n" +
 		"Use exactly the root, link, and role string fields in that order.\n" +
 		"Copy each value below exactly; do not add Markdown, narration, or fields.\n" +
@@ -183,11 +182,11 @@ func newProbeFixture(role domain.Role, nonce, link string) (*probeFixtureLease, 
 	linked := []byte(link)
 	files, err := probeFixtureFiles(roadmap, linked)
 	if err != nil {
-		return nil, ports.WorkspaceSnapshotRequest{}, err
+		return nil, WorkspaceSnapshotRequest{}, err
 	}
-	request, err := ports.NewWorkspaceSnapshotRequest(files, "current-qualification-fixture-v4")
+	request, err := NewWorkspaceSnapshotRequest(files, "current-qualification-fixture-v4")
 	if err != nil {
-		return nil, ports.WorkspaceSnapshotRequest{}, fmt.Errorf("probe fixture: snapshot request: %w", err)
+		return nil, WorkspaceSnapshotRequest{}, fmt.Errorf("probe fixture: snapshot request: %w", err)
 	}
 	digest := sha256.Sum256(roadmap)
 	return &probeFixtureLease{
@@ -196,7 +195,7 @@ func newProbeFixture(role domain.Role, nonce, link string) (*probeFixtureLease, 
 	}, request, nil
 }
 
-func probeFixtureFiles(roadmap, linked []byte) ([]ports.WorkspaceSnapshotFile, error) {
+func probeFixtureFiles(roadmap, linked []byte) ([]WorkspaceSnapshotFile, error) {
 	values := []struct {
 		path  string
 		bytes []byte
@@ -204,20 +203,20 @@ func probeFixtureFiles(roadmap, linked []byte) ([]ports.WorkspaceSnapshotFile, e
 		{probeFixtureLinkPath, linked},
 		{probeFixtureReference, roadmap},
 	}
-	files := make([]ports.WorkspaceSnapshotFile, 0, len(values))
+	files := make([]WorkspaceSnapshotFile, 0, len(values))
 	for _, value := range values {
 		path, err := ports.NewSafeRelativePath(value.path)
 		if err != nil {
 			return nil, err
 		}
 		digest := sha256.Sum256(value.bytes)
-		file, err := ports.NewWorkspaceSnapshotFile(path, value.bytes, "sha256:"+hex.EncodeToString(digest[:]))
+		file, err := NewWorkspaceSnapshotFile(path, value.bytes, "sha256:"+hex.EncodeToString(digest[:]))
 		if err != nil {
 			return nil, err
 		}
 		files = append(files, file)
 	}
-	ports.SortWorkspaceSnapshotFiles(files)
+	SortWorkspaceSnapshotFiles(files)
 	return files, nil
 }
 
@@ -264,7 +263,7 @@ func validProbeNonce(value string) bool {
 
 // NewScratchWorkspaceFactory constructs an ephemeral scratch-directory factory
 // for synthetic qualification fixtures.
-func NewScratchWorkspaceFactory(scratchRoot ports.AnchoredRoot) (ports.QualificationWorkspaceLeaseFactory, error) {
+func NewScratchWorkspaceFactory(scratchRoot ports.AnchoredRoot) (QualificationWorkspaceLeaseFactory, error) {
 	if !scratchRoot.Valid() {
 		return nil, fmt.Errorf("scratch workspace factory: invalid scratch root")
 	}
@@ -279,7 +278,7 @@ type scratchWorkspaceFactory struct {
 	root ports.AnchoredRoot
 }
 
-func (factory *scratchWorkspaceFactory) MaterializeQualificationLease(ctx context.Context, request ports.WorkspaceSnapshotRequest) (ports.QualificationWorkspaceLease, error) {
+func (factory *scratchWorkspaceFactory) MaterializeQualificationLease(ctx context.Context, request WorkspaceSnapshotRequest) (ports.QualificationWorkspaceLease, error) {
 	return ports.AcquireQualificationWorkspaceLease(ctx, func(ctx context.Context, binding ports.QualificationWorkspaceTerminalBinding) (ports.QualificationWorkspaceLease, error) {
 		if factory == nil || !factory.root.Valid() || !request.Valid() {
 			return nil, ports.NewQualificationNoAcquisition(fmt.Errorf("scratch workspace factory: invalid request"))
@@ -371,7 +370,7 @@ func (factory *scratchWorkspaceFactory) MaterializeQualificationLease(ctx contex
 type scratchWorkspaceLease struct {
 	identity ports.WorkspaceSnapshotIdentity
 	root     ports.ValidatedWorkspaceRoot
-	files    []ports.WorkspaceSnapshotFile
+	files    []WorkspaceSnapshotFile
 	drain    ports.QualificationWorkspaceTerminalDrain
 	drained  atomic.Bool
 }

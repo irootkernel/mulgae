@@ -96,8 +96,6 @@ func classifiedPublicationStoreError(err error) error {
 	return err
 }
 
-// IssueReviewID has no filesystem effect. Construction of the request proves
-// the candidate's canonical SHA-256 before this method asks the generator.
 func (store *PublicationStore) IssueReviewID(ctx context.Context, request ports.IssueReviewIDRequest) (ports.IssuedReviewID, error) {
 	if ctx == nil {
 		return ports.IssuedReviewID{}, fmt.Errorf("issue review ID: nil context")
@@ -122,8 +120,6 @@ func (store *PublicationStore) IssueReviewID(ctx context.Context, request ports.
 	return result, nil
 }
 
-// ResolveRun locates exactly one manifest-backed run without trusting directory
-// ordering, names alone, or modification times.
 func (store *PublicationStore) ResolveRun(ctx context.Context, request ports.ResolvePublicationRunRequest) (ports.PublicationRun, error) {
 	if ctx == nil {
 		return ports.PublicationRun{}, fmt.Errorf("resolve publication run: nil context")
@@ -365,8 +361,6 @@ func readPublicationAuxiliary(request ports.ReadAuxiliaryArtifactRequest) (ports
 	return ports.NewImmutablePublicationArtifact(request.Path(), file.sha256, file.bytes)
 }
 
-// InstallFinalReview atomically writes the schema-validated final review
-// artifact to its canonical immutable destination before manifest commit.
 func (store *PublicationStore) InstallFinalReview(ctx context.Context, run ports.PublicationRun, final ports.FinalReviewArtifact) (ports.SecureWriteReceipt, error) {
 	if ctx == nil {
 		return ports.SecureWriteReceipt{}, fmt.Errorf("install final review: nil context")
@@ -431,9 +425,6 @@ func (store *PublicationStore) InstallFinalReview(ctx context.Context, run ports
 	return receipt, nil
 }
 
-// CommitPublication establishes P2 authority in one atomic rename of
-// manifest.json after verifying the installed final review, support inventory,
-// resume-pin invariants, and monotonic store/epoch counter.
 func (store *PublicationStore) CommitPublication(ctx context.Context, request ports.CommitCompositeRequest) (ports.SecureWriteReceipt, error) {
 	if ctx == nil {
 		return ports.SecureWriteReceipt{}, fmt.Errorf("commit publication: nil context")
@@ -567,8 +558,6 @@ func (store *PublicationStore) valid() error {
 	return nil
 }
 
-// WithNextPublicationEpoch serializes epoch selection and publication for one
-// root. Store operations called by publish reuse this transaction's lock.
 func (store *PublicationStore) WithNextPublicationEpoch(
 	ctx context.Context,
 	root ports.AnchoredRoot,
@@ -1555,14 +1544,6 @@ func publicationFinalNames(run ports.PublicationRun) ([]string, error) {
 
 func publicationRunDirectory(run ports.PublicationRun) ports.SafeRelativePath {
 	return mustPublicationSafePath(run.SessionID().String() + "/" + run.RunID().String())
-}
-
-func publicationJournalPath(run ports.PublicationRun) ports.SafeRelativePath {
-	return mustPublicationSafePath(artifactwire.RunPath(run.SessionID().String(), run.RunID().String(), artifactwire.JournalPath))
-}
-
-func publicationStatusPath(run ports.PublicationRun) ports.SafeRelativePath {
-	return mustPublicationSafePath(artifactwire.RunPath(run.SessionID().String(), run.RunID().String(), artifactwire.StatusPath))
 }
 
 func publicationManifestPath(run ports.PublicationRun) ports.SafeRelativePath {

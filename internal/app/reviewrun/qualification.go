@@ -51,7 +51,7 @@ type VersionGuidance struct {
 }
 
 var guidance = [...]VersionGuidance{
-	// ZCode launcher protocol guidance is independent from the app version.
+
 	{Family: FamilyZCode, Minimum: "0.2.0", VerifiedLatest: "0.2.0"},
 	{Family: FamilyGrok, Minimum: "1.0.89", VerifiedLatest: "1.0.89"},
 }
@@ -143,12 +143,6 @@ func observeExecutableIdentity(
 	return inspector.ObserveExecutableIdentity(ctx, name)
 }
 
-// DiscoverProviderProfile discovers one allowlisted family without observing
-// any other provider. ZCode uses isolated companion diagnostics.
-func DiscoverProviderProfile(ctx context.Context, inspector ports.EnvironmentInspector, family Family) (DiscoveredProviderProfile, error) {
-	return DiscoverProviderProfileWithOverride(ctx, inspector, family, "")
-}
-
 // DiscoverProviderProfileWithOverride observes one effective provider tuple.
 // For ZCode the override is an application bundle; for direct providers it is
 // an executable. An empty override selects the family-owned default.
@@ -231,21 +225,6 @@ func classifyZCodeCompanionDesktop(observation ports.ZCodeCompanionObservation) 
 func validVersionText(value string) bool {
 	_, ok := parseVersion(value)
 	return ok
-}
-
-// DiscoverProviderProfiles discovers every allowlisted family in canonical
-// order. Callers that select a subset must use DiscoverProviderProfile so an
-// unselected provider cannot influence discovery.
-func DiscoverProviderProfiles(ctx context.Context, inspector ports.EnvironmentInspector) ([]DiscoveredProviderProfile, error) {
-	profiles := make([]DiscoveredProviderProfile, 0, len(families))
-	for _, family := range families {
-		profile, err := DiscoverProviderProfile(ctx, inspector, family)
-		if err != nil {
-			return nil, err
-		}
-		profiles = append(profiles, profile)
-	}
-	return profiles, nil
 }
 
 // DiscoverConfiguredProviderProfiles observes only the exact app-bundle or
@@ -504,12 +483,9 @@ func ReceiptKinds() []ReceiptKind { return append([]ReceiptKind(nil), receiptKin
 type ReceiptState string
 
 const (
-	ReceiptPass         ReceiptState = "pass"
-	ReceiptMissing      ReceiptState = "missing"
-	ReceiptStale        ReceiptState = "stale"
-	ReceiptSkipped      ReceiptState = "skipped"
-	ReceiptInconclusive ReceiptState = "inconclusive"
-	ReceiptFailed       ReceiptState = "failed"
+	ReceiptPass ReceiptState = "pass"
+
+	ReceiptStale ReceiptState = "stale"
 )
 
 // Identity is the full current binding that every qualification receipt must share.

@@ -52,7 +52,7 @@ func NewStagedOutputDestination(directory, filename string) (StagedOutputDestina
 	return StagedOutputDestination{directory: directory, filename: filename}, nil
 }
 func (destination StagedOutputDestination) Directory() string { return destination.directory }
-func (destination StagedOutputDestination) Filename() string  { return destination.filename }
+
 func (destination StagedOutputDestination) AbsolutePath() string {
 	return filepath.Join(destination.directory, destination.filename)
 }
@@ -715,11 +715,7 @@ func (observation ProviderExecutionObservation) Validate() error {
 		if result.InputIdentity() != canonicalInvocation.InputIdentity() {
 			return fmt.Errorf("provider execution observation: result input identity does not match invocation")
 		}
-		if hasTransport {
-			if transport.Channel() == ProviderPacketChannelStdin && !canonicalProcess.StdinWriteReceipt().Complete() {
-				return fmt.Errorf("provider execution observation: successful status requires complete packet transport")
-			}
-		} else if !canonicalProcess.StdinWriteReceipt().Complete() {
+		if !hasTransport && !canonicalProcess.StdinWriteReceipt().Complete() {
 			return fmt.Errorf("provider execution observation: successful legacy stdin transport must be complete")
 		}
 		if !observation.resultIsolated && !bytes.Equal(result.stdout, canonicalProcess.stdout) {
@@ -899,27 +895,14 @@ func validateProviderExecutionStdinReceipt(invocation ProviderInvocation, proces
 	if transport.PacketIdentity() != invocation.InputIdentity() {
 		return fmt.Errorf("transport packet identity does not match invocation")
 	}
-	switch transport.Channel() {
-	case ProviderPacketChannelStdin:
-		if receipt.IntendedByteLength() != int64(invocation.InputIdentity().ByteLength()) {
-			return fmt.Errorf("stdin receipt intended length does not match packet")
-		}
-		writtenByteCount := receipt.WrittenByteCount()
-		packet := invocation.packet.bytes
-		if receipt.SHA256() != providerPacketDigest(packet[:int(writtenByteCount)]) {
-			return fmt.Errorf("stdin receipt digest does not match written packet prefix")
-		}
-	case ProviderPacketChannelTerminal:
-		if !transport.PreStartIdentity().Valid() || !transport.PostTerminationIdentity().Valid() || transport.PreStartIdentity() != transport.PostTerminationIdentity() {
-			return fmt.Errorf("terminal transport receipt requires matching pre-start and post-teardown prompt digests")
-		}
-		if receipt.IntendedByteLength() != 0 || receipt.WrittenByteCount() != 0 || !receipt.Complete() || receipt.SHA256() != providerPacketDigest(nil) {
-			return fmt.Errorf("terminal packet transport must have a complete empty stdin receipt")
-		}
-	default:
-		if receipt.IntendedByteLength() != 0 || receipt.WrittenByteCount() != 0 || !receipt.Complete() || receipt.SHA256() != providerPacketDigest(nil) {
-			return fmt.Errorf("non-stdin packet transport must have a complete empty stdin receipt")
-		}
+	if transport.Channel() != ProviderPacketChannelTerminal {
+		return fmt.Errorf("unsupported packet transport channel")
+	}
+	if !transport.PreStartIdentity().Valid() || !transport.PostTerminationIdentity().Valid() || transport.PreStartIdentity() != transport.PostTerminationIdentity() {
+		return fmt.Errorf("terminal transport receipt requires matching pre-start and post-teardown prompt digests")
+	}
+	if receipt.IntendedByteLength() != 0 || receipt.WrittenByteCount() != 0 || !receipt.Complete() || receipt.SHA256() != providerPacketDigest(nil) {
+		return fmt.Errorf("terminal packet transport must have a complete empty stdin receipt")
 	}
 	return nil
 }
@@ -1165,12 +1148,7 @@ func NewQualificationAcquisitionRollback(cause error, namespace ProviderNamespac
 func NewQualificationWorkspaceRollback(cause error, workspace QualificationWorkspaceTerminalReceipt) error {
 	return &QualificationAcquisitionError{cause: cause, workspace: workspace, cleaned: true}
 }
-func (failure *QualificationAcquisitionError) NoAcquisition() bool {
-	return !failure.cleaned && !failure.Retained()
-}
-func (failure *QualificationAcquisitionError) WorkspaceReceipt() (QualificationWorkspaceTerminalReceipt, bool) {
-	return failure.workspace, failure.workspace.Valid()
-}
+
 func NewRetainedQualificationAcquisition(cause, rollback error, retry func(context.Context) (ProviderNamespaceTerminalReceipt, error)) error {
 	return newRetainedQualificationAcquisition(cause, rollback, retry)
 }

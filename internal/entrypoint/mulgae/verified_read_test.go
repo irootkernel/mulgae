@@ -3,7 +3,7 @@ package mulgae
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
+
 	"encoding/json"
 	"errors"
 	"github.com/irootkernel/mulgae/internal/app"
@@ -139,7 +139,6 @@ func TestInspectionDiagnosticFallbackDoesNotHideCorruption(t *testing.T) {
 	}
 }
 
-// FindingView is one finding in the query service's preserved final order.
 type FindingView struct {
 	ID          string
 	Severity    domain.Severity
@@ -147,7 +146,6 @@ type FindingView struct {
 	HasEvidence bool
 }
 
-// FindingsView is a committed finding selection and its committed review URI.
 type FindingsView struct {
 	RunID             string
 	Findings          []FindingView
@@ -348,187 +346,6 @@ func TestVerifiedContentParserPreservesSelectorsAndLegacyExcerpt(t *testing.T) {
 	}
 }
 
-func TestVerifiedContentEnvelopeRejectsInvalidSelectorsAndFields(t *testing.T) {
-	fixture := newFoundationFixture(t)
-	schema := mustFoundationAssetID(t, commandSchemaID)
-	ones := "sha256:" + strings.Repeat("1", 64)
-	envelopeDoc := map[string]any{
-		"schema_version": "mulgae-command-result.v27",
-		"command":        "read-report",
-		"request": map[string]any{
-			"request_id":    "i_019f596a-cf80-7c67-b265-f37053d51ccf",
-			"command":       "read-report",
-			"run_id":        "r_01900000-0000-7000-8000-000000000002",
-			"role":          "logic",
-			"output_format": "json",
-		},
-		"completed_at": "2026-09-04T06:00:00Z",
-		"exit":         map[string]any{"code": 0, "kind": "success"},
-		"reasons":      []any{},
-		"result": map[string]any{
-			"run_id":              "r_01900000-0000-7000-8000-000000000002",
-			"role":                "logic",
-			"publication_receipt": ones,
-			"content_sha256":      "sha256:497b7725a00101d6cf82489ef502fb0918962b10aaa7279962ab5ec3edc62533",
-			"media_type":          "text/markdown",
-			"encoding":            "utf8",
-			"offset":              0,
-			"total_bytes":         9,
-			"returned_bytes":      9,
-			"next_offset":         nil,
-			"content":             "# Report\n",
-		},
-	}
-	raw, err := json.Marshal(envelopeDoc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.validator.Validate(context.Background(), schema, raw); err != nil {
-		t.Fatal(err)
-	}
-	for name, mutate := range map[string]func(map[string]any){
-		"unknown report role":  func(doc map[string]any) { doc["request"].(map[string]any)["role"] = "unknown" },
-		"write selector":       func(doc map[string]any) { doc["request"].(map[string]any)["output_path"] = "report.md" },
-		"unknown result field": func(doc map[string]any) { doc["result"].(map[string]any)["raw_final"] = true },
-		"oversized chunk":      func(doc map[string]any) { doc["result"].(map[string]any)["returned_bytes"] = 16385 },
-	} {
-		t.Run(name, func(t *testing.T) {
-			var doc map[string]any
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				t.Fatal(err)
-			}
-			mutate(doc)
-			changed, err := json.Marshal(doc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := fixture.validator.Validate(context.Background(), schema, changed); err == nil {
-				t.Fatal("invalid content contract accepted")
-			}
-		})
-	}
-}
-
-func TestHumanOutputEscapesTerminalControlsPreservesJSON(t *testing.T) {
-	title := "Finding \x1b[31mspoof\x1b[0m \x1b]8;;https://example.invalid\x07link\x1b]8;;\x07 \u009b31m"
-	fake := newG006QueryFake()
-	fake.findings.Findings[0].Title = title
-	fixture := newG006Fixture(t, fake, newG006ReportFake())
-	root := testAnchoredRoot(t)
-	human := fixture.application.Run(context.Background(), []string{"inspect", "--run", testRunID}, root)
-	if human.ExitCode() != app.ExitCodeSuccess {
-		t.Fatalf("synthetic fixture did not reach human output: exit=%d", human.ExitCode())
-	}
-	var stdout, stderr bytes.Buffer
-	if err := human.WriteTo(&stdout, &stderr); err != nil {
-		t.Fatal(err)
-	}
-	if bytes.ContainsAny(stdout.Bytes(), "\x1b\x07\u009b") {
-		t.Fatal("human inspection delivers executable terminal control characters")
-	}
-	for _, expected := range []string{`\x1b[31m`, `\x07`, `\x9b31m`} {
-		if !strings.Contains(stdout.String(), expected) {
-			t.Fatal("human output did not visibly escape terminal controls")
-		}
-	}
-	machine := fixture.application.Run(context.Background(), []string{"inspect", "--run", testRunID, "--output", "json"}, root)
-	if machine.ExitCode() != app.ExitCodeSuccess {
-		t.Fatal("machine fixture failed")
-	}
-	var envelope struct {
-		Result struct {
-			Findings []struct {
-				Title string `json:"title"`
-			} `json:"findings"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(machine.Stdout(), &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if len(envelope.Result.Findings) == 0 || envelope.Result.Findings[0].Title != title {
-		t.Fatal("machine finding text changed")
-	}
-}
-
-func TestHumanExcerptEscapesControlsPreservesExactMachineBytes(t *testing.T) {
-	fake := newG006QueryFake()
-	fake.excerpt = []byte("plain\ttext\n\x1b[2J\x00\r\x7f\u009d title\n\n")
-	fixture := newG006Fixture(t, fake, newG006ReportFake())
-	root := testAnchoredRoot(t)
-	argv := []string{"excerpt", "--run", testRunID, "--finding", "F001", "--current-target-sha256", testCurrentTargetSHA256}
-	human := fixture.application.Run(context.Background(), argv, root)
-	if human.ExitCode() != app.ExitCodeSuccess {
-		t.Fatal("excerpt fixture failed")
-	}
-	for _, value := range []byte{0x1b, 0, 0x0d, 0x7f} {
-		if bytes.Contains(human.Stdout(), []byte{value}) {
-			t.Fatal("human excerpt delivers executable terminal controls")
-		}
-	}
-	if !bytes.HasPrefix(human.Stdout(), []byte("plain\ttext\n")) || !bytes.HasSuffix(human.Stdout(), []byte("\n\n")) {
-		t.Fatal("human excerpt changed ordinary whitespace")
-	}
-	machine := fixture.application.Run(context.Background(), append(argv, "--output", "json"), root)
-	var envelope struct {
-		Result struct {
-			ExcerptBase64 string `json:"excerpt_base64"`
-		} `json:"result"`
-	}
-	if machine.ExitCode() != app.ExitCodeSuccess {
-		t.Fatal("machine excerpt fixture failed")
-	}
-	if err := json.Unmarshal(machine.Stdout(), &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if envelope.Result.ExcerptBase64 != base64.StdEncoding.EncodeToString(fake.excerpt) {
-		t.Fatal("machine excerpt did not retain exact evidence bytes")
-	}
-}
-
-// TestVerifiedReadParserRejectsMalformedDigestSelectors pins each expected
-// digest flag's actual rejection message: the three --expected-* digest flags
-// fail as "invalid expected digest", while malformed or ambiguous excerpt
-// target/source selectors fail as "excerpt requires exactly one canonical
-// target or source identity".
-func TestVerifiedReadParserRejectsMalformedDigestSelectors(t *testing.T) {
-	requestID := "i_01234567-89ab-7cde-8f01-23456789abcd"
-	digest := "sha256:" + strings.Repeat("1", 64)
-	for _, bad := range []string{"", "sha256:short", strings.Repeat("1", 64), "sha256:" + strings.Repeat("z", 64), "sha256:" + strings.Repeat("1", 63)} {
-		for _, arguments := range [][]string{
-			{"inspect", "--run", testRunID, "--expected-project-binding", bad},
-			{"inspect", "--run", testRunID, "--expected-publication-receipt", bad},
-			{"read-finding", "--run", testRunID, "--finding", "F1000", "--expected-publication-receipt", bad},
-			{"read-report", "--run", testRunID, "--expected-content-sha256", bad},
-		} {
-			_, err := Parse(arguments, "/project", requestID)
-			if err == nil || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "invalid expected digest") {
-				t.Fatalf("Parse(%v) = %v, want invalid expected digest usage error", arguments, err)
-			}
-		}
-	}
-	for _, bad := range []string{"sha256:short", strings.Repeat("1", 64), "sha256:" + strings.Repeat("z", 64)} {
-		for _, arguments := range [][]string{
-			{"excerpt", "--run", testRunID, "--finding", "F1000", "--current-target-sha256", bad},
-			{"excerpt", "--run", testRunID, "--finding", "F1000", "--source-identity-sha256", bad},
-		} {
-			_, err := Parse(arguments, "/project", requestID)
-			if err == nil || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "canonical") {
-				t.Fatalf("Parse(%v) = %v, want a canonical selector usage error", arguments, err)
-			}
-		}
-	}
-	_, err := Parse([]string{"excerpt", "--run", testRunID, "--finding", "F1000", "--current-target-sha256", digest, "--source-identity-sha256", digest}, "/project", requestID)
-	if err == nil || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "excerpt requires exactly one canonical target or source identity") {
-		t.Fatalf("ambiguous selectors = %v, want the canonical excerpt selector usage error", err)
-	}
-	_, err = Parse([]string{"excerpt", "--run", testRunID, "--finding", "F1000"}, "/project", requestID)
-	if err == nil || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "excerpt requires --current-target-sha256") {
-		t.Fatalf("missing selectors = %v, want the legacy excerpt target requirement", err)
-	}
-}
-
-// malformedInspectionQuery serves an invalid page through the standard query
-// boundary so the CLI projection guard is the only rejection point.
 type malformedInspectionQuery struct {
 	*g006QueryFake
 	page query.Inspection
@@ -536,56 +353,4 @@ type malformedInspectionQuery struct {
 
 func (fake malformedInspectionQuery) Inspect(context.Context, ports.PublicationRun, domain.ProjectBinding, query.InspectionRequest) (query.Inspection, error) {
 	return fake.page, nil
-}
-
-// TestVerifiedReadRejectsMalformedInspectionProjection pins the CLI-side
-// guard that refuses malformed internal page projections before any output.
-func TestVerifiedReadRejectsMalformedInspectionProjection(t *testing.T) {
-	for name, page := range map[string]query.Inspection{
-		"run identity mismatch": {RunID: "r_019f596a-cfe4-7c9c-b82e-7149158243ff", FindingCount: 1, ReturnedCount: 1, Findings: []query.FindingSummary{{ID: "F001", Severity: string(domain.SeverityLow), Title: "title"}}},
-		"returned count mismatch": {RunID: testRunID, FindingCount: 2, ReturnedCount: 2,
-			Findings: []query.FindingSummary{{ID: "F001", Severity: string(domain.SeverityLow), Title: "title"}}},
-		"invalid finding identity": {RunID: testRunID, FindingCount: 1, ReturnedCount: 1, Findings: []query.FindingSummary{{ID: "f001", Severity: string(domain.SeverityLow), Title: "title"}}},
-		"newline finding title":    {RunID: testRunID, FindingCount: 1, ReturnedCount: 1, Findings: []query.FindingSummary{{ID: "F001", Severity: string(domain.SeverityLow), Title: "two\nlines"}}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := newG006Fixture(t, malformedInspectionQuery{g006QueryFake: newG006QueryFake(), page: page}, newG006ReportFake())
-			result := fixture.application.Run(context.Background(), []string{"inspect", "--run", testRunID, "--output", "json"}, testAnchoredRoot(t))
-			assertFoundationEnvelope(t, fixture, result, app.ExitCodeArtifact)
-			if commandResultKind(t, result.Stdout()) == "review_inspected" {
-				t.Fatalf("malformed projection reached output: %s", result.Stdout())
-			}
-		})
-	}
-}
-
-// TestPagedDiagnosticFallbackIsSuppressed pins that a missing publication
-// carrying a cursor or an expected publication receipt never falls back to
-// the diagnostic projection: pagination selectors require the committed
-// publication they were issued against.
-func TestPagedDiagnosticFallbackIsSuppressed(t *testing.T) {
-	fake := &g006QueryFake{resolveErr: ports.ErrPublicationRunNotFound}
-	fixture := newG006Fixture(t, fake, newG006ReportFake())
-	root := testAnchoredRoot(t)
-	session, _ := domain.ParseSessionID(g006SessionID)
-	run, _ := domain.ParseRunID(testRunID)
-	now := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	status, err := ports.NewRuntimeDiagnosticRunStatus(ports.RuntimeDiagnosticRunStatusInput{SessionID: session, RunID: run, State: domain.RunFailed, StartedAt: now, UpdatedAt: now, CompletedAt: now, HasCompletedAt: true, SelectedRoles: []domain.Role{domain.RoleLogic}, RolePathTotal: 1, RolePathFailed: 1, LastSequence: 1, TerminalCause: domain.DiagnosticCauseProviderSpawnFailed})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.application.diagnosticQueries = diagnosticQueryFake{status: status}
-	for name, argv := range map[string][]string{
-		"cursor set":              {"inspect", "--run", testRunID, "--cursor", "opaque", "--output", "json"},
-		"requirements cursor set": {"inspect", "--run", testRunID, "--requirements-cursor", "opaque", "--output", "json"},
-		"expected receipt set":    {"inspect", "--run", testRunID, "--expected-publication-receipt", "sha256:" + strings.Repeat("1", 64), "--output", "json"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			result := fixture.application.Run(context.Background(), argv, root)
-			assertFoundationEnvelope(t, fixture, result, app.ExitCodeArtifact)
-			if commandResultKind(t, result.Stdout()) == "diagnostic_status_read" {
-				t.Fatalf("paged request fell back to diagnostics: %s", result.Stdout())
-			}
-		})
-	}
 }

@@ -47,8 +47,7 @@ func (lifecycle *runtimeDiagnosticLifecycle) ObservePublicationLifecycle(ctx con
 		if diagnostic, ok := observation.FailureDiagnostic(); ok {
 			operation = string(diagnostic.Phase())
 			cause = diagnostic.Cause()
-			// The log accepts closed tokens. Failure and mitigation prose
-			// belongs to the publication error shown to the caller.
+
 		}
 	default:
 		return diagnosticArtifactFailure("reviewrun.diagnostics.publication", fmt.Errorf("unknown publication lifecycle event %q", event))
@@ -483,19 +482,6 @@ func (err *RuntimeDiagnosticReferenceError) Error() string {
 }
 
 func (err *RuntimeDiagnosticReferenceError) Unwrap() error { return err.cause }
-
-func runtimeDiagnosticReferenceError(uri ports.SafeRelativePath, cause error) error {
-	return NewRuntimeDiagnosticReferenceError(uri, cause)
-}
-
-// NewRuntimeDiagnosticReferenceError attaches an installed runtime diagnostic
-// URI to a terminal error without exposing any diagnostic contents.
-func NewRuntimeDiagnosticReferenceError(uri ports.SafeRelativePath, cause error) error {
-	if cause == nil || !uri.Valid() {
-		return cause
-	}
-	return &RuntimeDiagnosticReferenceError{uri: uri, cause: cause}
-}
 
 // NewRuntimeDiagnosticReferenceErrorWithIdentity attaches an installed runtime
 // diagnostic URI and the already allocated run identity to a terminal error.

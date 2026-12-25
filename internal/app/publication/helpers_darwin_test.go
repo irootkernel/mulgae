@@ -6,17 +6,51 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"strings"
-	"testing"
-	"time"
-
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"os"
+	"strings"
+	"testing"
+	"time"
 )
+
+type publicationIssueCountingStore struct {
+	*filesystem.PublicationStore
+	issueCalls int
+}
+
+func (store *publicationIssueCountingStore) IssueReviewID(ctx context.Context, request ports.IssueReviewIDRequest) (ports.IssuedReviewID, error) {
+	store.issueCalls++
+	return store.PublicationStore.IssueReviewID(ctx, request)
+}
+
+type publicationCountingSchemaValidator struct {
+	inner publicationTestValidator
+	calls int
+}
+
+func (validator *publicationCountingSchemaValidator) Validate(ctx context.Context, id ports.AssetID, value []byte) error {
+	validator.calls++
+	return validator.inner.Validate(ctx, id, value)
+}
+
+type publicationSchemaRejectingValidator struct {
+	rejectFinal    bool
+	rejectManifest bool
+}
+
+func (validator publicationSchemaRejectingValidator) Validate(_ context.Context, id ports.AssetID, _ []byte) error {
+	if validator.rejectFinal && strings.Contains(id.String(), "review-artifact") {
+		return errors.New("schema rejected final review")
+	}
+	if validator.rejectManifest && strings.Contains(id.String(), "run-manifest") {
+		return errors.New("schema rejected run manifest")
+	}
+	return nil
+}
 
 type compositeTestIDs struct{ reviewID domain.ReviewID }
 

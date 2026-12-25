@@ -98,8 +98,6 @@ type reportEvidenceDTO struct {
 
 type reportVisualEvidenceDTO = artifactwire.VisualEvidence
 
-type reportVisualBBoxDTO = artifactwire.VisualBoundingBox
-
 type reportSourceEvidenceDTO struct {
 	SessionID           string `json:"session_id"`
 	RunID               string `json:"run_id"`
@@ -144,7 +142,7 @@ func reportFinalFromCommitted(review query.CommittedReview) (reportFinalDTO, err
 	}
 	final := reportFinalDTO{CreatedAt: metadata.CreatedAt, SchemaVersion: metadata.SchemaVersion, SessionID: review.SessionID().String(), RunID: review.RunID().String(), ReviewID: review.ReviewID().String(), RunType: string(review.RunType()), Target: reportTargetDTO{ContentSHA256: review.TargetSHA256(), ManifestPath: "target/target-manifest.json"}, ImmutableLineage: reportLineageDTO{LineageEdgePath: review.LineageEdgePath().String(), LineageEdgeSHA256: review.LineageEdgeSHA256()}, ContentVerdict: string(review.ContentVerdict()), CoverageStatus: string(review.CoverageStatus()), StructuredExtractionStatus: string(review.StructuredExtractionStatus()), PublicationStatus: string(review.PublicationStatus()), CIDecision: string(review.CIDecision()), CIReasonCodes: metadata.CIReasonCodes, SeverityThreshold: reportSeverityDTO{RequestChangesAtOrAbove: string(review.RequestChangesThreshold()), PolicySource: "root_review"}, RoleOutcomes: []reportRoleDTO{}, Findings: []reportFindingDTO{}, Limitations: []string{}, Provenance: reportProvenanceDTO{ManifestPath: "manifest.json"}}
 	if review.SourceIdentitySHA256() != "" {
-		// Query has already verified the live final and its indexed source support.
+
 		final.Mulgae = metadata.Mulgae
 		final.Target = metadata.Target
 		final.Validation = metadata.Validation
@@ -192,7 +190,6 @@ func reportFinalFromCommitted(review query.CommittedReview) (reportFinalDTO, err
 }
 
 type reportProductionProvenanceDTO = artifactwire.ProductionProvenance
-type reportProductionProviderDTO = artifactwire.ProductionProvider
 
 func decodeReportFinal(raw []byte) (reportFinalDTO, error) {
 	var value reportFinalDTO
@@ -279,8 +276,7 @@ func (final reportFinalDTO) consistentWith(review query.CommittedReview) error {
 			continue
 		}
 		if review.RunType() == domain.RunTypeComposite && len(value.Evidence) == 0 {
-			// Composite finals retain their original evidence-free format. Query
-			// binds copied claims separately to the immutable support index.
+
 			for _, claim := range evidence {
 				if claim.CopiedAvailability() != "verified" && claim.CopiedAvailability() != "evidence_unavailable" {
 					return fmt.Errorf("finding %d composite evidence is not bound to copied support", index)

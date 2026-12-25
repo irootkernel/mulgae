@@ -805,13 +805,12 @@ type FramedSection struct {
 	frame         []byte
 }
 
-func (section FramedSection) Scope() FrameScope      { return section.scope }
-func (section FramedSection) ID() string             { return section.id }
-func (section FramedSection) Kind() SectionKind      { return section.kind }
-func (section FramedSection) Payload() []byte        { return cloneBytes(section.payload) }
-func (section FramedSection) PayloadSHA256() string  { return section.payloadSHA256 }
-func (section FramedSection) FrameBytes() []byte     { return cloneBytes(section.frame) }
-func (section FramedSection) PayloadByteLength() int { return len(section.payload) }
+func (section FramedSection) Scope() FrameScope     { return section.scope }
+func (section FramedSection) ID() string            { return section.id }
+func (section FramedSection) Kind() SectionKind     { return section.kind }
+func (section FramedSection) Payload() []byte       { return cloneBytes(section.payload) }
+func (section FramedSection) PayloadSHA256() string { return section.payloadSHA256 }
+func (section FramedSection) FrameBytes() []byte    { return cloneBytes(section.frame) }
 
 // CompiledPrompt is an immutable provider-stdin packet. It does not contain a
 // provider, result, outcome, or any publication authority.
@@ -835,13 +834,6 @@ func (prompt CompiledPrompt) CompleteStdinSHA256() string  { return prompt.diges
 func (prompt CompiledPrompt) WireIdentity() string         { return prompt.digest }
 func (prompt CompiledPrompt) CompleteStdinByteLength() int { return len(prompt.stdin) }
 func (prompt CompiledPrompt) ExactReplay() bool            { return prompt.exactReplay }
-
-func (prompt CompiledPrompt) ReplayedSourceInvocationID() (SourceInvocationID, bool) {
-	if !prompt.exactReplay {
-		return SourceInvocationID{}, false
-	}
-	return prompt.replayedSourceInvoked, true
-}
 
 func (prompt CompiledPrompt) Sections() []FramedSection { return cloneSections(prompt.sections) }
 

@@ -96,32 +96,6 @@ func (result PublicationResult) PersistedRunSupportArtifacts() []RunSupportArtif
 	return append([]RunSupportArtifactIdentity(nil), result.supportArtifacts...)
 }
 
-// PromptManifestArtifact returns the exact persisted prompt-manifest identity
-// for one attempt invocation.
-func (result PublicationResult) PromptManifestArtifact(
-	attemptID domain.AttemptID,
-	invocationSequence uint64,
-) (RunSupportArtifactIdentity, bool) {
-	if result.decision.Authority() != domain.PublicationAuthorityP2 || invocationSequence == 0 {
-		return RunSupportArtifactIdentity{}, false
-	}
-	var match RunSupportArtifactIdentity
-	for _, identity := range result.supportArtifacts {
-		artifactAttemptID, artifactSequence, ok := identity.promptManifestBinding()
-		if !ok || artifactAttemptID != attemptID || artifactSequence != invocationSequence {
-			continue
-		}
-		if match.valid() {
-			return RunSupportArtifactIdentity{}, false
-		}
-		match = identity
-	}
-	if !match.valid() {
-		return RunSupportArtifactIdentity{}, false
-	}
-	return match, true
-}
-
 // NewService constructs a publication service.
 func NewService(
 	store ports.PublicationStore,

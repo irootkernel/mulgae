@@ -12,7 +12,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/adapters/fakeprovider"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/prompt"
-	"github.com/irootkernel/mulgae/internal/app/review"
+
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -219,17 +219,4 @@ func expectedE2ECall(provider string, role domain.Role, attemptID domain.Attempt
 		Stdin:                 compiled.Stdin(),
 		Result:                fakeprovider.Result{Stdout: stdout},
 	}
-}
-
-func e2eAssignment(t *testing.T, role domain.Role, provider string) review.Assignment {
-	t.Helper()
-	route, err := ports.NewProviderRoute(provider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assignment, err := review.NewScheduledAssignment(role, false, route)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return assignment
 }

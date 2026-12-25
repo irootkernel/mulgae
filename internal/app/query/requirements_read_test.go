@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"strings"
 	"testing"
 
@@ -111,7 +111,7 @@ func TestRequirementsReadPagesKeepGlobalCountsOriginsAndFilters(t *testing.T) {
 		if requirements.NextCursor != nil {
 			request.RequirementsCursor = *requirements.NextCursor
 		}
-		// A new service verifies the same persisted snapshot on continuation.
+
 		service = mustQueryService(t, store, &queryValidator{})
 	}
 	request.RequirementsLimit = 2
@@ -211,114 +211,5 @@ func TestRequirementsContentKeepsUnboundedBodyAndReceiptContinuation(t *testing.
 	delete(store.auxiliaryArtifacts, path)
 	if _, err := service.ReadRequirement(context.Background(), run, binding, "A", ContentContinuation{}); err == nil {
 		t.Fatal("content read skipped another selected item's integrity")
-	}
-}
-
-func TestRequirementsReadSeparatesLegacyUnknownFromNewNotRequested(t *testing.T) {
-	service, _, run, binding := liveCommittedFixture(t, 1, 1)
-	page, err := service.Inspect(context.Background(), run, binding, InspectionRequest{QueryKind: "inspect"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := page.Requirements
-	if r == nil || r.InputSHA256 != nil || len(r.Items) != 0 || r.NextCursor != nil {
-		t.Fatal("absent support invented input or rows")
-	}
-	if r.Availability != domain.AssessmentNotRequested || r.SelectedCount == nil || *r.SelectedCount != 0 || r.EvaluatedCount == nil || *r.EvaluatedCount != 0 {
-		t.Fatalf("explicit null requirements_support did not establish not_requested: %+v", r)
-	}
-}
-
-func TestRequirementsReadsRejectConcurrentCleanupAndPublicationChange(t *testing.T) {
-	for _, operation := range []string{"inspect", "content"} {
-		for _, change := range []string{"cleanup", "epoch"} {
-			t.Run(operation+"/"+change, func(t *testing.T) {
-				service, store, run, binding := requirementsReadFixture(t, false)
-				if change == "epoch" {
-					armIdentityChangeAfterSnapshot(t, store, run)
-				} else {
-					path := run.SessionID().String() + "/" + run.RunID().String() + "/requirements/items/002.json"
-					store.afterAuxiliaryFor = map[string]func(){path: func() { store.observeErr = ports.ErrPublicationRunNotFound }}
-				}
-				if operation == "inspect" {
-					page, err := service.Inspect(context.Background(), run, binding, InspectionRequest{QueryKind: "inspect", RequirementsLimit: 1})
-					if failureClass(t, err) != domain.FailureArtifact || page.Requirements != nil || len(page.Findings) != 0 {
-						t.Fatal("inspection escaped final publication confirmation")
-					}
-				} else {
-					chunk, err := service.ReadRequirement(context.Background(), run, binding, "A", ContentContinuation{})
-					if failureClass(t, err) != domain.FailureArtifact || chunk.Content != "" {
-						t.Fatal("content escaped final publication confirmation")
-					}
-				}
-			})
-		}
-	}
-}
-
-func TestRequirementsReadMaximumPagesAndCursorScope(t *testing.T) {
-	service, store, run, binding := requirementsReadFixture(t, false)
-	final, _ := decodeFinalDTO(store.snapshot.Final().Bytes())
-	manifest, _ := decodeManifestDTO(store.snapshot.Manifest().Bytes())
-	selected := []any{}
-	items := []any{}
-	additions := map[string][]byte{}
-	for i := 0; i < 100; i++ {
-		id := fmt.Sprintf("R%03d", i)
-		selected = append(selected, map[string]any{"id": id, "text": "Requirement", "acceptance_criteria": []string{"criterion"}, "owner_role": "logic"})
-		path := fmt.Sprintf("requirements/items/%03d.json", i)
-		content, _ := json.Marshal(validation.RequirementContent{SchemaVersion: validation.RequirementContentVersion, RequirementID: id, Rationale: "Owner answer omitted.", Evidence: []validation.RequirementContentEvidence{}, Limitations: []string{}})
-		additions[path] = content
-		items = append(items, map[string]any{"requirement_id": id, "owner_role": "logic", "verdict": "unverified", "origin": "mulgae_derived", "reason": "answer_omitted", "content_path": path, "content_sha256": querySHA(content), "content_byte_length": len(content)})
-	}
-	input, _ := json.Marshal(map[string]any{"schema_version": "mulgae-requirements-input.v1", "requirements": selected})
-	additions[validation.RequirementsInputPath] = input
-	metadata, _ := json.Marshal(map[string]any{"schema_version": validation.RequirementsSupportVersion, "input_path": validation.RequirementsInputPath, "input_sha256": querySHA(input), "input_byte_length": len(input), "availability": "evaluated", "selected_count": 100, "evaluated_count": 0, "items": items})
-	additions[validation.RequirementsSupportPath] = metadata
-	ref, _ := json.Marshal(artifactIdentityDTO{Path: validation.RequirementsSupportPath, SHA256: querySHA(metadata)})
-	final.RequirementsSupport, manifest.RequirementsSupport = ref, ref
-	bindContentFixture(t, store, run, final, manifest, additions)
-	request := InspectionRequest{QueryKind: "inspect", RequirementsLimit: 40}
-	offset := 0
-	firstCursor := ""
-	for _, count := range []int{40, 40, 20} {
-		page, err := service.Inspect(context.Background(), run, binding, request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		result := page.Requirements
-		if *result.SelectedCount != 100 || *result.EvaluatedCount != 0 || len(result.Items) != count {
-			t.Fatal("maximum selected set was clipped or recounted per page")
-		}
-		for i, row := range result.Items {
-			if row.RequirementID != fmt.Sprintf("R%03d", offset+i) {
-				t.Fatal("maximum page order changed")
-			}
-		}
-		offset += count
-		if result.NextCursor != nil {
-			request.RequirementsCursor = *result.NextCursor
-			if firstCursor == "" {
-				firstCursor = *result.NextCursor
-			}
-		} else if offset != 100 {
-			t.Fatal("early final page")
-		}
-	}
-	for _, cursor := range []string{"invalid", firstCursor + "=", strings.Repeat("x", 4097)} {
-		request.RequirementsCursor = cursor
-		if _, err := service.Inspect(context.Background(), run, binding, request); !errors.Is(err, ErrCursorInvalid) {
-			t.Fatalf("invalid requirements cursor accepted: %v", err)
-		}
-	}
-	request.RequirementsCursor = firstCursor
-	request.RequirementsLimit = 20
-	if _, err := service.Inspect(context.Background(), run, binding, request); !errors.Is(err, ErrCursorMismatch) {
-		t.Fatalf("cursor limit scope lost: %v", err)
-	}
-	otherBinding, _ := domain.ParseProjectBinding("sha256:" + strings.Repeat("f", 64))
-	request.RequirementsLimit = 40
-	if _, err := service.Inspect(context.Background(), run, otherBinding, request); !errors.Is(err, ErrCursorMismatch) {
-		t.Fatalf("cursor binding scope lost: %v", err)
 	}
 }

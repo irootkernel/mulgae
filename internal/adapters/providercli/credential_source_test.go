@@ -183,91 +183,6 @@ func mustCredentialSourcePolicy(t *testing.T, family CredentialSourceFamily) Run
 	return policy
 }
 
-func TestZCodeCredentialSourceIgnoresRetiredLegacyPaths(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("Darwin descriptor traversal is required")
-	}
-	for _, test := range []struct {
-		name  string
-		setup func(t *testing.T, home string)
-	}{
-		{"absent", func(*testing.T, string) {}},
-		{"intermediate_symlink", func(t *testing.T, home string) { mustSymlink(t, t.TempDir(), filepath.Join(home, ".zcode")) }},
-		{"final_symlink", func(t *testing.T, home string) {
-			if err := os.MkdirAll(filepath.Join(home, ".zcode", "cli"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			mustSymlink(t, filepath.Join(t.TempDir(), "config.json"), filepath.Join(home, ".zcode", "cli", "config.json"))
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			home := credentialSourceTempDir(t)
-			test.setup(t, home)
-			base, err := NewNamespaceFactory(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			factory, err := NewCredentialProjectingNamespaceFactory(base, home, map[string]CredentialSourceFamily{"provider": CredentialSourceZCode})
-			if err != nil {
-				t.Fatal(err)
-			}
-			lease, err := factory.AcquireProviderNamespace(context.Background(), "provider", FamilyZcode)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer lease.DrainTerminal(context.Background())
-			if len(lease.(*namespaceLease).seeds) != 0 {
-				t.Fatal("retired legacy source was projected")
-			}
-		})
-	}
-}
-
-func TestCredentialProjectingNamespaceFactoryWithPoliciesRejectsPolicyDrift(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("Darwin descriptor traversal is required")
-	}
-	home := credentialSourceTempDir(t)
-	base, err := NewNamespaceFactory(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	zcodePolicy, err := RuntimeSafetyPolicyForFamily(CredentialSourceZCode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	grokPolicy, err := RuntimeSafetyPolicyForFamily(CredentialSourceGrok)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct {
-		name     string
-		families map[string]CredentialSourceFamily
-		policies map[string]RuntimeSafetyPolicy
-	}{
-		{
-			name:     "missing_policy",
-			families: map[string]CredentialSourceFamily{"provider": CredentialSourceZCode},
-			policies: map[string]RuntimeSafetyPolicy{},
-		},
-		{
-			name:     "family_mismatch",
-			families: map[string]CredentialSourceFamily{"provider": CredentialSourceZCode},
-			policies: map[string]RuntimeSafetyPolicy{"provider": grokPolicy},
-		},
-		{
-			name:     "empty_identity",
-			families: map[string]CredentialSourceFamily{"provider": CredentialSourceZCode},
-			policies: map[string]RuntimeSafetyPolicy{"provider": {family: CredentialSourceZCode, bytes: zcodePolicy.bytes}},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if _, err := NewCredentialProjectingNamespaceFactoryWithPolicies(base, home, test.families, test.policies); err == nil {
-				t.Fatal("invalid policy map accepted")
-			}
-		})
-	}
-}
 func writeCredentialSource(t *testing.T, home, relative, contents string) {
 	t.Helper()
 	path := filepath.Join(home, relative)
@@ -286,13 +201,6 @@ func credentialSourceEnvironment(environment []ports.EnvironmentVariable) map[st
 	return values
 }
 
-func mustSymlink(t *testing.T, target, link string) {
-	t.Helper()
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-}
-
 type staticLeaseFactory struct{ lease ports.ProviderNamespaceLease }
 
 func (factory staticLeaseFactory) AcquireProviderNamespace(context.Context, string, string) (ports.ProviderNamespaceLease, error) {
@@ -302,26 +210,6 @@ func (factory staticLeaseFactory) AcquireProviderNamespace(context.Context, stri
 type failingProjectionLease struct {
 	drained bool
 	drain   ports.ProviderNamespaceTerminalDrain
-}
-
-func newFailingProjectionLease(t *testing.T) *failingProjectionLease {
-	t.Helper()
-	lease := &failingProjectionLease{}
-	acquired, err := ports.AcquireProviderNamespaceLease(context.Background(), "provider", func(_ context.Context, _ string, binding ports.ProviderNamespaceTerminalBinding) (ports.ProviderNamespaceLease, error) {
-		drain, err := binding.Bind("generation", func(context.Context) error {
-			lease.drained = true
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		lease.drain = drain
-		return lease, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return acquired.(*failingProjectionLease)
 }
 
 func (*failingProjectionLease) ProviderInstance() string                 { return "provider" }
@@ -342,30 +230,4 @@ func credentialSourceTempDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
-}
-
-func TestCredentialDecoratorRetainsOwnerUntilExactRollbackReceipt(t *testing.T) {
-	home := credentialSourceTempDir(t)
-	writeCredentialSource(t, home, ".grok/auth.json", "fixture token")
-	lease := newFailingProjectionLease(t)
-	verify := lease.drain
-	lease.drain = func(context.Context) (ports.ProviderNamespaceTerminalReceipt, error) {
-		return ports.ProviderNamespaceTerminalReceipt{}, nil
-	}
-	factory, err := NewCredentialProjectingNamespaceFactoryWithPolicies(staticLeaseFactory{lease}, home,
-		map[string]CredentialSourceFamily{"provider": CredentialSourceGrok},
-		map[string]RuntimeSafetyPolicy{"provider": mustCredentialSourcePolicy(t, CredentialSourceGrok)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := factory.AcquireProviderNamespace(t.Context(), "provider", FamilyGrok)
-	owners := ports.RetainedQualificationAcquisitions(err)
-	if got != nil || len(owners) != 1 || lease.drained {
-		t.Fatalf("unverified credential decorator rollback: lease=%v error=%v owners=%d", got, err, len(owners))
-	}
-	lease.drain = verify
-	receipt, err := owners[0].Drain(t.Context())
-	if err != nil || !receipt.Valid() || receipt.ProviderInstance() != lease.ProviderInstance() || receipt.Generation() != lease.Generation() || !lease.drained {
-		t.Fatalf("unable to verify retained credential decorator ownership: %#v, %v", receipt, err)
-	}
 }

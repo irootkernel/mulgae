@@ -117,31 +117,3 @@ func TestContentDetectorReturnsRedactedErrorsAndCleanInput(t *testing.T) {
 		})
 	}
 }
-
-func TestContentDetectorMapsWorkspaceDetectorPort(t *testing.T) {
-	detector := NewContentDetector()
-	for _, test := range []struct {
-		name string
-		path string
-		data string
-		want ports.WorkspaceContentVerdict
-	}{
-		{"clean", "src/main.go", "package main", ports.WorkspaceContentClean},
-		{"credential fixture", "src/redaction_test.go", "Authorization: Bearer token\npassword=development-only", ports.WorkspaceContentClean},
-		{"instruction", ".github/copilot-instructions.md", "clean", ports.WorkspaceContentDangerousProviderInstruction},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			path, err := ports.NewSafeRelativePath(test.path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := detector.DetectWorkspaceContent(context.Background(), path, []byte(test.data))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != test.want {
-				t.Fatalf("verdict = %q, want %q", got, test.want)
-			}
-		})
-	}
-}

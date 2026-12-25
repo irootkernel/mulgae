@@ -79,9 +79,6 @@ func (route QualifiedRoute) SupportedRoles() []domain.Role {
 // BaseRole returns the role whose current base-role receipt was passed.
 func (route QualifiedRoute) BaseRole() domain.Role { return route.baseRole }
 
-// FamilyOrdinal returns the canonical allowlist ordinal used for deterministic planning.
-func (route QualifiedRoute) FamilyOrdinal() int { return route.familyOrdinal }
-
 // Supports reports whether this route has passing authority for role.
 func (route QualifiedRoute) Supports(role domain.Role) bool {
 	for _, supported := range route.supportedRoles {
@@ -252,9 +249,7 @@ func (planner *qualifiedPlanner) configuredRoute(role domain.Role, assignment Ro
 		matched = &copy
 	}
 	if matched == nil {
-		// Production qualification is already restricted to candidates assigned
-		// to the selected roles. Preserve every rejection from that selection so
-		// one unroutable family cannot hide another required prerequisite.
+
 		if len(planner.qualificationFailures) != 0 {
 			return QualifiedRoute{}, providerQualificationReadinessError(planner.qualificationFailures)
 		}

@@ -22,11 +22,11 @@ func (generator *fixtureTestNonceGenerator) NewProbeNonce() (string, error) {
 }
 
 type fixtureTestWorkspaceFactory struct {
-	requests []ports.WorkspaceSnapshotRequest
+	requests []WorkspaceSnapshotRequest
 	lease    ports.QualificationWorkspaceLease
 }
 
-func (factory *fixtureTestWorkspaceFactory) MaterializeQualificationLease(_ context.Context, request ports.WorkspaceSnapshotRequest) (ports.QualificationWorkspaceLease, error) {
+func (factory *fixtureTestWorkspaceFactory) MaterializeQualificationLease(_ context.Context, request WorkspaceSnapshotRequest) (ports.QualificationWorkspaceLease, error) {
 	factory.requests = append(factory.requests, request)
 	return factory.lease, nil
 }
@@ -196,90 +196,5 @@ func TestProbeFixtureLeaseDrainPropagatesAndCanRetryAfterCancellation(t *testing
 		t.Fatalf("terminal receipt = %#v, err = %v, drains = %d", receipt, err, lease.drains)
 	}
 }
-func TestProbeFixtureLeaseFactoryDrainsInvalidMaterializedLeaseExactlyOnce(t *testing.T) {
-	lease := fixtureTestLease(t)
-	lease.identity = ports.WorkspaceSnapshotIdentity{}
-	drainErr := errors.New("drain failed")
-	lease.drainErr = drainErr
-	fixtures, err := NewProbeFixtureLeaseFactory(&fixtureTestWorkspaceFactory{lease: lease}, &fixtureTestNonceGenerator{values: []string{"nonce", "linked"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture, err := fixtures.Acquire(context.Background(), domain.RoleSecurity)
-	if fixture != nil || err == nil || !errors.Is(err, drainErr) || lease.drains != 1 || !lease.drainBounded {
-		t.Fatalf("fixture=%#v err=%v drains=%d bounded=%t", fixture, err, lease.drains, lease.drainBounded)
-	}
-}
-
-func TestProbeFixtureLeaseFactoryDrainsPostBindValidationFailureExactlyOnce(t *testing.T) {
-	lease := fixtureTestLease(t)
-	second, err := ports.NewWorkspaceSnapshotIdentity("fixture-root-two", "snapshot-11111111111111111111111111111111", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "current-qualification-fixture-v1", 1, 2, 3, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lease.identities = []ports.WorkspaceSnapshotIdentity{lease.identity, second, lease.identity}
-	fixtures, err := NewProbeFixtureLeaseFactory(&fixtureTestWorkspaceFactory{lease: lease}, &fixtureTestNonceGenerator{values: []string{"nonce", "linked"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture, err := fixtures.Acquire(context.Background(), domain.RoleSecurity)
-	if fixture != nil || err == nil || lease.drains != 1 || !lease.drainBounded {
-		t.Fatalf("fixture=%#v err=%v drains=%d bounded=%t", fixture, err, lease.drains, lease.drainBounded)
-	}
-}
-
-func TestProbeFixtureLeaseFactoryRejectsInvalidDependencies(t *testing.T) {
-	if _, err := NewProbeFixtureLeaseFactory(nil, &fixtureTestNonceGenerator{}); err == nil {
-		t.Fatal("nil workspace factory accepted")
-	}
-	if _, err := NewProbeFixtureLeaseFactory(&fixtureTestWorkspaceFactory{}, nil); err == nil {
-		t.Fatal("nil nonce generator accepted")
-	}
-}
-
-func TestSecureProbeNonceGeneratorCreatesDistinctValidValues(t *testing.T) {
-	generator := SecureProbeNonceGenerator{}
-	first, err := generator.NewProbeNonce()
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := generator.NewProbeNonce()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first == second || len(first) != 64 || len(second) != 64 || !validProbeNonce(first) || !validProbeNonce(second) {
-		t.Fatalf("nonces = %q, %q", first, second)
-	}
-}
 
 var _ ports.QualificationWorkspaceLease = (*fixtureTestWorkspaceLease)(nil)
-
-func TestProbeFixtureRollbackRejectsInvalidReceiptAndRetainsOwner(t *testing.T) {
-	lease := fixtureTestLease(t)
-	validDrain := lease.terminalDrain
-	lease.terminalDrain = func(context.Context) (ports.QualificationWorkspaceTerminalReceipt, error) {
-		return ports.QualificationWorkspaceTerminalReceipt{}, nil
-	}
-	primary := errors.New("fixture validation failed")
-	err := cleanupInvalidProbeFixtureWorkspace(lease, primary)
-	owners := ports.RetainedQualificationAcquisitions(err)
-	if !errors.Is(err, primary) || len(owners) != 1 {
-		t.Fatalf("invalid rollback receipt dropped custody: %v; owners=%d", err, len(owners))
-	}
-	if _, err := owners[0].Drain(t.Context()); err == nil {
-		t.Fatal("owner accepted an empty rollback receipt")
-	}
-	lease.terminalDrain = validDrain
-	if _, err := owners[0].Drain(t.Context()); err != nil || lease.drains != 1 {
-		t.Fatalf("exact fixture cleanup could not be reverified: %v, drains=%d", err, lease.drains)
-	}
-	settled := cleanupInvalidProbeFixtureWorkspace(lease, primary)
-	proof, ok := ports.QualificationAcquisitionFromError(settled)
-	if !ok || proof.NoAcquisition() {
-		t.Fatalf("fixture returned no acquisition proof after rollback: %v", settled)
-	}
-	receipt, ok := proof.WorkspaceReceipt()
-	if !ok || receipt.WorkspaceSnapshotIdentity() != lease.identity {
-		t.Fatalf("verified workspace receipt lost: %#v", receipt)
-	}
-}

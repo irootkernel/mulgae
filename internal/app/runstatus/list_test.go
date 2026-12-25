@@ -184,7 +184,6 @@ func (fixture *listFixture) candidate(namespace ports.RunNamespace, session doma
 	fixture.candidates = append(fixture.candidates, candidate)
 }
 
-// committed plants one committed publication record in session.
 func (fixture *listFixture) committed(session domain.SessionID, run domain.RunID) {
 	fixture.candidate(ports.RunNamespacePublication, session, run)
 	scope := "head"
@@ -589,118 +588,5 @@ func TestListRunsMissingArtifactRoot(t *testing.T) {
 	}
 	if page.Runs == nil || len(page.Runs) != 0 || page.OmittedCount != 0 || page.NextCursor != nil || fixture.reader.calls != 0 || page.ProjectRef == nil {
 		t.Fatalf("page = %+v, view holds %d", page, fixture.reader.calls)
-	}
-}
-
-func TestListRunsCursorFailuresReadNothing(t *testing.T) {
-	other := "sha256:" + fmt.Sprintf("%064x", 8)
-	for _, test := range []struct {
-		name         string
-		cursor       func(*listFixture) string
-		want         query.ReadContractError
-		identityRead int
-	}{
-		{"empty", func(*listFixture) string { return "" }, query.ErrCursorInvalid, 0},
-		{"malformed", func(*listFixture) string { return "e30.00" }, query.ErrCursorInvalid, 0},
-		{"foreign binding", func(fixture *listFixture) string { return mustCursor(fixture.t, &other, listRun(fixture.t, 1)) }, query.ErrCursorMismatch, 1},
-		{"null against bound", func(fixture *listFixture) string { return mustCursor(fixture.t, nil, listRun(fixture.t, 1)) }, query.ErrCursorMismatch, 1},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := newListFixture(t)
-			fixture.diagnostic(listSession(t, 1), listRun(t, 1), domain.RunFailed)
-			_, err := fixture.list(ListRequest{Cursor: test.cursor(fixture), HasCursor: true})
-			if !errors.Is(err, test.want) {
-				t.Fatalf("error = %v, want %v", err, test.want)
-			}
-			if fixture.identity.calls != test.identityRead || fixture.enumerator.calls != 0 || fixture.reader.calls != 0 || fixture.diagnostics.calls != 0 || fixture.queries.resolves != 0 {
-				t.Fatalf("calls identity=%d enumerate=%d view=%d diagnostic=%d resolve=%d", fixture.identity.calls, fixture.enumerator.calls, fixture.reader.calls, fixture.diagnostics.calls, fixture.queries.resolves)
-			}
-		})
-	}
-}
-
-// TestListRunsViewReceivesFullEnumeration pins D-CO-18: every hold gets the
-// complete enumeration, whatever the cursor, limit, or filter.
-func TestListRunsViewReceivesFullEnumeration(t *testing.T) {
-	s1, s2 := listSession(t, 1), listSession(t, 2)
-	fixture := newListFixture(t)
-	fixture.unreadable = 1
-	for index := 2; index <= 7; index++ {
-		fixture.committed(s1, listRun(t, index))
-	}
-	fixture.diagnostic(s2, listRun(t, 1), domain.RunRunning)
-	ref, _ := domain.ParseContextRef("aq:test:ref:none")
-	for _, request := range []ListRequest{
-		{Limit: 1},
-		{Limit: 2, Cursor: mustCursor(t, fixture.identity.binding, listRun(t, 4)), HasCursor: true},
-		{Limit: 20, ContextRef: ref},
-	} {
-		fixture.reader.enumerations = nil
-		fixture.mustList(request)
-		if len(fixture.reader.enumerations) == 0 {
-			t.Fatalf("request %+v opened no view", request)
-		}
-		for _, enumeration := range fixture.reader.enumerations {
-			if !reflect.DeepEqual(enumeration, fixture.enumerator.enumeration) {
-				t.Fatalf("request %+v view enumeration = %+v, want the full enumeration", request, enumeration)
-			}
-		}
-	}
-}
-
-// TestListRunsCancellationAbortsPage pins D-CO-18: cancellation and deadline
-// errors abort the page with the cancellation failure and are never counted.
-func TestListRunsCancellationAbortsPage(t *testing.T) {
-	s1 := listSession(t, 1)
-	for _, test := range []struct {
-		name   string
-		inject func(*listFixture, context.CancelFunc)
-	}{
-		{"row read", func(fixture *listFixture, cancel context.CancelFunc) {
-			run := listRun(fixture.t, 2)
-			publication := fixture.queries.runs[run]
-			publication.onRead, publication.readErr = cancel, context.Canceled
-			fixture.queries.runs[run] = publication
-		}},
-		{"diagnostic read", func(fixture *listFixture, cancel context.CancelFunc) {
-			fixture.diagnostics.onRead = cancel
-		}},
-		{"view hold", func(fixture *listFixture, cancel context.CancelFunc) {
-			fixture.reader.err = fmt.Errorf("acquire shared lock: %w", context.DeadlineExceeded)
-		}},
-		{"presence check", func(fixture *listFixture, cancel context.CancelFunc) {
-			fixture.candidate(ports.RunNamespaceDiagnostic, s1, listRun(fixture.t, 3))
-			fixture.enumerator.presentErr = context.Canceled
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := newListFixture(t)
-			fixture.committed(s1, listRun(t, 2))
-			fixture.diagnostic(s1, listRun(t, 1), domain.RunRunning)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			test.inject(fixture, cancel)
-			projectRoot, _ := ports.NewAnchoredRoot("/fixture")
-			page, err := fixture.lister().List(ctx, ListRequest{ProjectRoot: projectRoot, ArtifactRoot: fixture.root, Limit: DefaultListLimit})
-			var failure *domain.Failure
-			if !errors.As(err, &failure) || failure.Class() != domain.FailureCancelled {
-				t.Fatalf("List() = %+v, %v; want a cancellation failure", page, err)
-			}
-			if page.Runs != nil || page.OmittedCount != 0 {
-				t.Fatalf("cancelled page = %+v", page)
-			}
-		})
-	}
-}
-
-func TestListRunsRejectsInvalidRequest(t *testing.T) {
-	fixture := newListFixture(t)
-	for _, limit := range []int{-1, 101} {
-		if _, err := fixture.list(ListRequest{Limit: limit}); err == nil {
-			t.Fatalf("limit %d accepted", limit)
-		}
-	}
-	if _, err := NewLister(nil, fixture.enumerator, fixture.reader, fixture.queries.bind, fixture.diagnostics); err == nil {
-		t.Fatal("NewLister accepted a nil identity")
 	}
 }

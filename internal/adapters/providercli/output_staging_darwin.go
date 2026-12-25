@@ -19,21 +19,14 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-// stagedOutputFilename is the default single base name a review staged_file
-// invocation may write. Mulgae owns the name: provider output never selects it.
 const (
 	stagedOutputFilename           = "role-report.md"
 	stagedExtractionOutputFilename = "extraction.json"
 	stagedProbeOutputFilename      = "probe.json"
 )
 
-// defaultStagedStabilityWindow is the bounded post-teardown settle window used
-// by B-1 Control 5 to verify that staged file mtime/ctime do not advance after
-// verified process-group and session teardown.
 const defaultStagedStabilityWindow = 25 * time.Millisecond
 
-// stagedOutputValidateOptions configures optional post-teardown B-1 Control 5
-// stability and survivor checks on a stagedOutputLease.
 type stagedOutputValidateOptions struct {
 	requireStabilityCheck bool
 	stabilityWindow       time.Duration
@@ -42,12 +35,8 @@ type stagedOutputValidateOptions struct {
 	afterFirstStatHook    func()
 }
 
-// maxStagedOutputDirectoryName bounds the per-invocation directory name.
 const maxStagedOutputDirectoryName = 96
 
-// stagedOutputIdentity is the exact descriptor identity of the per-invocation
-// staging directory recorded at creation. Validation and cleanup compare
-// against these values instead of re-resolving the staging path.
 type stagedOutputIdentity struct {
 	device int32
 	inode  uint64
@@ -55,83 +44,22 @@ type stagedOutputIdentity struct {
 	uid    uint32
 }
 
-// stagedOutputLease owns one per-invocation staging directory for its complete
-// lifetime. It retains the directory descriptor opened at creation plus the
-// parent descriptor that names it, so no later step resolves the staging path
-// through a namespace the provider process can write.
 type stagedOutputLease struct {
 	parentDirectory *os.File
 	directory       *os.File
 	identity        stagedOutputIdentity
-	// ownerUID is the effective UID Mulgae requires to own the staging
-	// directory and the staged file. It is recorded once at creation so
-	// validation compares against the identity that created the lease.
+
 	ownerUID        uint32
 	path            string
 	name            string
 	filename        string
 	writeAuthorized bool
-	// released records a completed cleanup. The later wiring attempts cleanup
-	// on every path, so a repeated call must be a no-op success.
+
 	released bool
-	// pendingDescriptors retains descriptors whose close failed so a later
-	// cleanup retries them instead of leaking them silently.
+
 	pendingDescriptors []*os.File
 }
 
-// AuthorizeWriteOnce proves that the provider-visible path still resolves to
-// this lease's exact empty directory and consumes its sole write grant.
-func (lease *stagedOutputLease) AuthorizeWriteOnce(candidate string) error {
-	if lease == nil || lease.directory == nil || lease.released || lease.writeAuthorized {
-		return stagedOutputViolation("staged output write authority is unavailable")
-	}
-	destination, err := lease.Destination()
-	if err != nil || candidate != destination.AbsolutePath() || !validCanonicalAbsolute(candidate) {
-		return stagedOutputViolation("staged output write destination mismatch")
-	}
-	directoryFD := int(lease.directory.Fd())
-	if err := lease.verifyDirectoryIdentity(directoryFD); err != nil {
-		return err
-	}
-	resolvedFD, err := unix.Open(lease.path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return stagedOutputViolation("resolve staged output directory: %w", err)
-	}
-	var resolved unix.Stat_t
-	statErr := unix.Fstat(resolvedFD, &resolved)
-	closeErr := unix.Close(resolvedFD)
-	if statErr != nil {
-		return stagedOutputViolation("inspect resolved staged output directory: %w", statErr)
-	}
-	if closeErr != nil {
-		return stagedOutputViolation("close resolved staged output directory: %w", closeErr)
-	}
-	if resolved.Dev != lease.identity.device || resolved.Ino != lease.identity.inode {
-		return stagedOutputViolation("staged output directory path identity drift")
-	}
-	names, err := lease.entryNames()
-	if err != nil {
-		return err
-	}
-	if len(names) != 0 {
-		return stagedOutputViolation("staged output destination was pre-populated")
-	}
-	lease.writeAuthorized = true
-	return nil
-}
-
-// createStagedOutputDirectory creates one fresh per-invocation staging
-// directory beneath parent and retains its descriptor identity. parent is
-// created with owner-only permissions when absent, but the per-invocation
-// directory itself must not already exist: a colliding or stale directory could
-// carry entries written by an earlier, unrelated provider process.
-func createStagedOutputDirectory(parent string, invocationDir string) (*stagedOutputLease, error) {
-	return createStagedOutputDirectoryWithFilename(parent, invocationDir, stagedOutputFilename)
-}
-
-// createStagedOutputDirectoryWithFilename creates one fresh per-invocation
-// staging directory beneath parent parameterized by Mulgae-owned output base
-// name (for example role-report.md, extraction.json, or probe.json).
 func createStagedOutputDirectoryWithFilename(parent string, invocationDir string, filename string) (*stagedOutputLease, error) {
 	if !validCanonicalAbsolute(parent) || parent == string(filepath.Separator) {
 		return nil, stagedOutputViolation("invalid staging parent")
@@ -175,10 +103,6 @@ func createStagedOutputDirectoryWithFilename(parent string, invocationDir string
 	return lease, nil
 }
 
-// recordIdentity pins the created directory through its own descriptor. A fresh
-// staging directory must be owner-only, owned by the creating identity, and
-// empty: anything else means the directory Mulgae opened is not the directory
-// Mulgae just created.
 func (lease *stagedOutputLease) recordIdentity() error {
 	var identity unix.Stat_t
 	if err := unix.Fstat(int(lease.directory.Fd()), &identity); err != nil {
@@ -206,9 +130,6 @@ func (lease *stagedOutputLease) recordIdentity() error {
 	return nil
 }
 
-// Destination returns the exact absolute path Mulgae instructs the provider to
-// write. It is the only staging value that leaves the adapter, and it is never
-// carried by a receipt.
 func (lease *stagedOutputLease) Destination() (ports.StagedOutputDestination, error) {
 	if lease == nil || lease.directory == nil || lease.released {
 		return ports.StagedOutputDestination{}, stagedOutputViolation("staged output lease is not open")
@@ -220,18 +141,10 @@ func (lease *stagedOutputLease) Destination() (ports.StagedOutputDestination, er
 	return destination, nil
 }
 
-// Validate reads back the single file the provider was allowed to stage and
-// returns its exact bytes with their path-free receipt. It must be called only
-// after the provider process has fully terminated: a live process can still
-// mutate the staging directory, so an earlier call proves nothing about the
-// bytes it returns. The bytes remain untrusted provider output.
 func (lease *stagedOutputLease) Validate() ([]byte, ports.StagedOutputReceipt, error) {
 	return lease.ValidateWithOptions(stagedOutputValidateOptions{})
 }
 
-// ValidateWithOptions validates the staged file and optionally enforces B-1
-// Control 5 (profile-sentinel survivor check plus mtime/ctime stability across
-// a post-teardown settle window).
 func (lease *stagedOutputLease) ValidateWithOptions(opts stagedOutputValidateOptions) ([]byte, ports.StagedOutputReceipt, error) {
 	if lease == nil || lease.directory == nil || lease.released {
 		return nil, ports.StagedOutputReceipt{}, stagedOutputViolation("staged output lease is not open")
@@ -243,8 +156,7 @@ func (lease *stagedOutputLease) ValidateWithOptions(opts stagedOutputValidateOpt
 	if err := lease.verifyStagedEntries(); err != nil {
 		return nil, ports.StagedOutputReceipt{}, err
 	}
-	// O_NONBLOCK keeps a provider-planted FIFO or device node from blocking the
-	// adapter inside open(2); the file type is rejected immediately afterwards.
+
 	fileFD, err := unix.Openat(
 		directoryFD, lease.filename, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0,
 	)
@@ -268,8 +180,6 @@ func (lease *stagedOutputLease) ValidateWithOptions(opts stagedOutputValidateOpt
 	return content, receipt, nil
 }
 
-// verifyDirectoryIdentity proves the retained descriptor still names the exact
-// directory recorded at creation and still excludes every non-owner.
 func (lease *stagedOutputLease) verifyDirectoryIdentity(directoryFD int) error {
 	var identity unix.Stat_t
 	if err := unix.Fstat(directoryFD, &identity); err != nil {
@@ -285,9 +195,6 @@ func (lease *stagedOutputLease) verifyDirectoryIdentity(directoryFD int) error {
 	return nil
 }
 
-// verifyStagedEntries requires exactly the one entry Mulgae named. An empty
-// staging directory is an ordinary missing report; anything else present is a
-// provider that wrote outside the single file it was granted.
 func (lease *stagedOutputLease) verifyStagedEntries() error {
 	names, err := lease.entryNames()
 	if err != nil {
@@ -299,15 +206,13 @@ func (lease *stagedOutputLease) verifyStagedEntries() error {
 	if len(names) > 1 {
 		return stagedOutputViolation("staging directory holds %d entries", len(names))
 	}
-	// The unexpected name is provider-controlled and stays out of diagnostics.
+
 	if names[0] != lease.filename {
 		return stagedOutputViolation("staging directory holds an unexpected entry")
 	}
 	return nil
 }
 
-// verifyOptionalStagedFile checks staging integrity after a blocked invocation.
-// A blocked invocation may leave the staging directory empty.
 func (lease *stagedOutputLease) verifyOptionalStagedFile() (bool, error) {
 	directoryFD := int(lease.directory.Fd())
 	if err := lease.verifyDirectoryIdentity(directoryFD); err != nil {
@@ -331,7 +236,7 @@ func (lease *stagedOutputLease) verifyStagedFileIdentity(staged *unix.Stat_t) er
 	case staged.Mode&unix.S_IFMT != unix.S_IFREG:
 		return stagedOutputViolation("staged file is not a regular file")
 	case staged.Nlink != 1:
-		// A second link leaves the inode mutable from a name Mulgae never authorized.
+
 		return stagedOutputViolation("staged file has %d links", staged.Nlink)
 	case staged.Dev != lease.identity.device:
 		return stagedOutputViolation("staged file is on another device")
@@ -341,13 +246,6 @@ func (lease *stagedOutputLease) verifyStagedFileIdentity(staged *unix.Stat_t) er
 		return stagedOutputViolation("staged file permits non-owner writes")
 	}
 	return nil
-}
-
-// readStagedFile validates the opened descriptor and reads exactly the bytes it
-// reported. Every rule is descriptor-bound: the staged path is never consulted
-// again once the file is open.
-func (lease *stagedOutputLease) readStagedFile(fileFD int) ([]byte, ports.StagedOutputReceipt, error) {
-	return lease.readStagedFileWithOptions(fileFD, stagedOutputValidateOptions{})
 }
 
 func (lease *stagedOutputLease) readStagedFileWithOptions(fileFD int, opts stagedOutputValidateOptions) ([]byte, ports.StagedOutputReceipt, error) {
@@ -427,10 +325,6 @@ func (lease *stagedOutputLease) checkProfileSurvivors(sentinel string, check fun
 	return checkSameUIDProfileSentinelSurvivors(sentinel, lease.path)
 }
 
-// checkSameUIDProfileSentinelSurvivors scans same-UID Darwin processes via
-// kern.proc.uid and kern.procargs2 and fails closed if any other live process
-// carries the invocation's unique profile sentinel (envp/argv on non-SIP
-// binaries) or any optional staging-path needle (argv even on Apple SIP shells).
 func checkSameUIDProfileSentinelSurvivors(sentinel string, extraNeedles ...string) error {
 	if sentinel == "" {
 		return fmt.Errorf("empty profile sentinel")
@@ -466,10 +360,6 @@ func checkSameUIDProfileSentinelSurvivors(sentinel string, extraNeedles ...strin
 	return nil
 }
 
-// readStagedOutputBytes reads exactly len(content) bytes through the descriptor
-// that was identity-checked and then proves the file holds no more. A short
-// read means the file shrank, an extra byte means it grew: either way the bytes
-// are not the bytes that were measured.
 func readStagedOutputBytes(fileFD int, content []byte) error {
 	for offset := 0; offset < len(content); {
 		read, err := unix.Pread(fileFD, content[offset:], int64(offset))
@@ -495,8 +385,6 @@ func readStagedOutputBytes(fileFD int, content []byte) error {
 	return nil
 }
 
-// validateStagedOutputContent applies the content rules Mulgae requires of an
-// untrusted staged Markdown body before any consumer observes it.
 func validateStagedOutputContent(content []byte) error {
 	if bytes.IndexByte(content, 0) >= 0 {
 		return stagedOutputFileInvalid(ports.StagedOutputInvalidText, "staged file contains a NUL byte")
@@ -510,10 +398,6 @@ func validateStagedOutputContent(content []byte) error {
 	return nil
 }
 
-// Cleanup removes the staging directory and releases its descriptors. The later
-// wiring attempts it on every path, so a completed cleanup is a no-op success
-// on repeat. A failure keeps the lease intact, descriptors included, so a retry
-// still owns the exact identity it must remove.
 func (lease *stagedOutputLease) Cleanup() error {
 	if lease == nil {
 		return stagedOutputCleanupFailure("invalid staged output lease")
@@ -533,9 +417,7 @@ func (lease *stagedOutputLease) Cleanup() error {
 		return stagedOutputCleanupFailure("list staging directory: %w", err)
 	}
 	for _, name := range names {
-		// Staging may hold at most the one staged file. Anything else - a
-		// subdirectory in particular - fails closed rather than authorizing
-		// this lease to delete a tree Mulgae never created.
+
 		if err := unix.Unlinkat(directoryFD, name, 0); err != nil {
 			return stagedOutputCleanupFailure("remove staged entry: %w", err)
 		}
@@ -556,9 +438,6 @@ func (lease *stagedOutputLease) Cleanup() error {
 	return nil
 }
 
-// entryNames lists the staging directory through the retained descriptor. The
-// staging path is never re-resolved, so a replaced directory entry cannot
-// redirect the listing to another directory.
 func (lease *stagedOutputLease) entryNames() ([]string, error) {
 	names, pending, err := namespaceDirectoryNames(int(lease.directory.Fd()))
 	if pending != nil {
@@ -606,9 +485,6 @@ func (lease *stagedOutputLease) closeDescriptors() error {
 	return nil
 }
 
-// stagedOutputCreationFailure rolls back a staging directory that could never
-// be handed to a caller. The construction cause stays outermost, so the later
-// wiring classifies the refusal rather than the rollback.
 func stagedOutputCreationFailure(parent, directory *os.File, name string, cause error) error {
 	var errs []error
 	if directory != nil {
@@ -632,8 +508,6 @@ func stagedOutputCreationFailure(parent, directory *os.File, name string, cause 
 	return errors.Join(cause, errors.Join(errs...))
 }
 
-// validStagedOutputDirectoryName accepts exactly one safe, traversal-free base
-// name for the per-invocation staging directory.
 func validStagedOutputDirectoryName(value string) bool {
 	if value == "" || len(value) > maxStagedOutputDirectoryName || value[0] == '.' {
 		return false
@@ -649,17 +523,12 @@ func validStagedOutputDirectoryName(value string) bool {
 	return true
 }
 
-// stagedOutputViolation reports a staging boundary breach: the provider wrote
-// something Mulgae never authorized, or the staging identity moved underneath
-// the retained descriptor.
 func stagedOutputViolation(format string, args ...any) error {
 	return newProviderOutputFailure(
 		domain.DiagnosticCauseProviderOutputStagingViolation, fmt.Errorf("provider staged output: "+format, args...),
 	)
 }
 
-// stagedOutputFileMissing reports the ordinary operational outcome of a
-// provider that staged no file at all.
 func stagedOutputFileMissing(format string, args ...any) error {
 	return &providerOutputFailure{
 		cause: domain.DiagnosticCauseProviderOutputFileMissing, stagedRejection: ports.StagedOutputMissing,
@@ -667,8 +536,6 @@ func stagedOutputFileMissing(format string, args ...any) error {
 	}
 }
 
-// stagedOutputFileInvalid reports a staged file that exists inside the
-// authorized boundary but cannot be a role report body.
 func stagedOutputFileInvalid(reason ports.StagedOutputRejection, format string, args ...any) error {
 	return &providerOutputFailure{
 		cause: domain.DiagnosticCauseProviderOutputFileInvalid, stagedRejection: reason,
@@ -676,7 +543,6 @@ func stagedOutputFileInvalid(reason ports.StagedOutputRejection, format string, 
 	}
 }
 
-// stagedOutputCleanupFailure reports staging that could not be proven removed.
 func stagedOutputCleanupFailure(format string, args ...any) error {
 	return newProviderOutputFailure(
 		domain.DiagnosticCauseProviderOutputStagingCleanupFailed,

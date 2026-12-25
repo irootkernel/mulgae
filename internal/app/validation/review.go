@@ -32,11 +32,9 @@ const (
 	// ProviderReviewSchemaID validates the normalized v1 envelope after trusted
 	// target identity and claimed verification have been injected.
 	ProviderReviewSchemaID = "https://mulgae.local/schemas/mulgae-provider-review-output.v1.schema.json"
-	// LiveProviderReviewSchemaID preserves the provider wire while naming the
-	// injected selection identity separately from captured-content identity.
-	LiveProviderReviewSchemaID = "https://mulgae.local/schemas/mulgae-provider-review-output.v2.schema.json"
-	repairPatchSchemaID        = "https://mulgae.local/schemas/mulgae-repair-patch.v1.schema.json"
-	maxRepairOperations        = 100
+
+	repairPatchSchemaID = "https://mulgae.local/schemas/mulgae-repair-patch.v1.schema.json"
+	maxRepairOperations = 100
 )
 
 // SchemaValidator is owned by this consumer boundary. The JSON Schema adapter
@@ -1244,10 +1242,7 @@ func materialScopeUnreadable(limitation string) bool {
 		if (word == "unreadable" || word == "inaccessible") && nearbyWordIndex(scopeIndexes, index, relationWindow) {
 			return true
 		}
-		// In phrases such as "the review target does not include callers",
-		// review is a noun modifier rather than an access verb. Only treat the
-		// bare form as a verb when the negation precedes it; inflected forms
-		// (reviewed/reviewing) remain covered by reviewAccessVerb below.
+
 		if word == "review" && !followedByScopeNoun(words, index) &&
 			nearbyWordIndex(scopeIndexes, index, relationWindow) &&
 			nearbyPrecedingWordIndex(negationIndexes, index, relationWindow) {
@@ -1524,12 +1519,6 @@ func validateUniqueFindingIdentities(findings []normalizedFindingEvidence) error
 		}
 	}
 	return nil
-}
-
-func sortCurrentEvidenceClaims(claims []CurrentEvidenceClaim) {
-	sort.Slice(claims, func(left, right int) bool {
-		return CompareCurrentEvidenceClaims(claims[left], claims[right]) < 0
-	})
 }
 
 func evidenceKey(claim CurrentEvidenceClaim) string {

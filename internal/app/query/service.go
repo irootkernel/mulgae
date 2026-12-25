@@ -523,9 +523,7 @@ func (service *Service) buildSnapshotReview(
 	if err != nil {
 		return CommittedReview{}, typedFailure(stage, domain.FailureArtifact, "committed publication semantic validation failed", err)
 	}
-	// Verify retained capture support before the caller's final confirmation.
-	// Older publications without a support reference retain their historical
-	// read path.
+
 	if manifestRecord.CompositeIdentity.SupportIndex != nil {
 		if _, err := context.supportIndex(ctx, node, review); err != nil {
 			return CommittedReview{}, err
@@ -1199,9 +1197,7 @@ func validateManifestRoleAttemptBindings(attempts []manifestAttemptDTO, roles []
 			return fmt.Errorf("manifest attempt identity is duplicated")
 		}
 		roleAttempts := attemptsByRole[role]
-		// Reading, not writing. A role is now bound to one provider, so new runs
-		// record exactly one primary attempt. Runs recorded before that rule can
-		// carry a second attempt on a fallback route, and stay readable.
+
 		switch len(roleAttempts) {
 		case 0:
 			if attempt.SelectedAs != "primary" {
@@ -1359,20 +1355,6 @@ func terminalManifestAttemptState(state domain.AttemptState) bool {
 	default:
 		return false
 	}
-}
-
-func buildFindings(
-	values []finalFindingDTO,
-	sessionID domain.SessionID,
-	runID domain.RunID,
-	reviewID domain.ReviewID,
-	targetSHA256 string,
-	runType domain.RunType,
-	lineage lineageDTO,
-	expectedRoleFindingIDs map[domain.Role][]string,
-	roles []Role,
-) ([]Finding, error) {
-	return buildFindingsForSource(values, sessionID, runID, reviewID, targetSHA256, runType, lineage, expectedRoleFindingIDs, roles, evidence.LiveSourceIdentity{})
 }
 
 func buildFindingsForSource(values []finalFindingDTO, sessionID domain.SessionID, runID domain.RunID, reviewID domain.ReviewID, targetSHA256 string, runType domain.RunType, lineage lineageDTO, expectedRoleFindingIDs map[domain.Role][]string, roles []Role, live evidence.LiveSourceIdentity, composition ...*artifactwire.LiveComposition) ([]Finding, error) {

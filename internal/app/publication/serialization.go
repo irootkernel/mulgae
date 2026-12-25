@@ -345,8 +345,7 @@ func (builder *livePublicationBuilder) bind(
 	epoch uint64,
 ) (PublicationBundle, error) {
 	candidate := builder.candidate
-	// The prologue mirrors Build's prologue check for check and in the same
-	// order; TestLiveFirstBindingProloguePrecedenceMatchesBuild pins the parity.
+
 	if ctx == nil {
 		return PublicationBundle{}, fmt.Errorf("publication build: context is required")
 	}
@@ -401,7 +400,7 @@ func (builder *livePublicationBuilder) bind(
 		if err != nil {
 			return PublicationBundle{}, buildFailure(domain.DiagnosticPhasePublicationPersistence, domain.DiagnosticCausePublicationSerializationFailed, err)
 		}
-		// Live support receives exactly the list Build assembles before it.
+
 		input := make([]ports.ImmutablePublicationArtifact, 0, len(leading)+len(normalized)+len(attemptArtifacts)+len(roleReports))
 		input = append(input, leading...)
 		input = append(input, normalized...)
@@ -527,10 +526,6 @@ func (candidate PreparedCandidate) buildNormalizedFindingExcerpts(excerptsDir st
 }
 
 type runSupportIndexWire = artifactwire.SupportIndex
-
-func buildRunSupportIndex(path ports.SafeRelativePath, artifacts []ports.ImmutablePublicationArtifact) (ports.ImmutablePublicationArtifact, error) {
-	return buildRunSupportIndexWithVersion(path, artifacts, "")
-}
 
 func buildRunSupportIndexWithVersion(path ports.SafeRelativePath, artifacts []ports.ImmutablePublicationArtifact, format string) (ports.ImmutablePublicationArtifact, error) {
 	identities := make([]artifactIdentityWire, 0, len(artifacts))

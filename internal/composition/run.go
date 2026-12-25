@@ -31,7 +31,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/app/runstatus"
 	"github.com/irootkernel/mulgae/internal/builtin"
-	"github.com/irootkernel/mulgae/internal/domain"
+
 	mcpentry "github.com/irootkernel/mulgae/internal/entrypoint/mcp"
 	"github.com/irootkernel/mulgae/internal/entrypoint/mulgae"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -42,16 +42,11 @@ const (
 	modulePath  = "github.com/irootkernel/mulgae"
 )
 
-// BuildOverrides carries release metadata injected into the executable by the
-// release build.
 type BuildOverrides struct {
 	Version  string
 	Revision string
 }
 
-// captureAmbientContext reads and unsets the ambient caller context before any
-// other work, so no child process, hidden mode or later lookup can see it. Only
-// a review invocation keeps the value; every other command drops it.
 func captureAmbientContext(argv []string) mulgae.AmbientContext {
 	raw, present := os.LookupEnv(mulgae.AmbientContextVariable)
 	_ = os.Unsetenv(mulgae.AmbientContextVariable)
@@ -61,8 +56,6 @@ func captureAmbientContext(argv []string) mulgae.AmbientContext {
 	return mulgae.NewAmbientContext(raw, present)
 }
 
-// Run composes and executes the production command, returning its process exit
-// code to the thin package-main wrapper.
 func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, overrides BuildOverrides) (exitCode int) {
 	return runWithSeams(argv, stdin, stdout, stderr, overrides, runtimeSeams{})
 }
@@ -95,8 +88,7 @@ func runWithSeams(argv []string, stdin io.Reader, stdout, stderr io.Writer, over
 		}
 		return 0
 	}
-	// Observation output is selected by an argv scan before any startup work.
-	// The hidden launch and watchdog modes above never take this path.
+
 	observation, read := mulgae.ObservationRequest(arguments)
 	if observation && !read {
 		return deliverResult(stdout, stderr, mulgae.ObservationRejection(version.Version), arguments)
@@ -283,9 +275,7 @@ func runWithSeams(argv []string, stdin io.Reader, stdout, stderr io.Writer, over
 		ProviderVersionObserver: providerVersions,
 		TerminalRuntimeObserver: terminalObserver,
 		Heartbeats:              heartbeats,
-		// SOT defines no canonical non-hidden production evidence source. Doctor
-		// reports that absence without blocking readiness; every review still
-		// performs its own fail-closed live qualification.
+
 		EvidenceReader:     nil,
 		ReviewRuns:         reviewRuns,
 		PublicationQueries: publicationQueries,
@@ -307,8 +297,7 @@ func runWithSeams(argv []string, stdin io.Reader, stdout, stderr io.Writer, over
 		backend.projectContexts = projectContexts
 		backend.contextLease, backend.contextError = projectContexts.Open(ctx, root)
 		if backend.contextLease == nil {
-			// Git binding stays unavailable. Only an independently pinned non-Git
-			// directory may serve unguarded workspace reviews for this server.
+
 			if lease, err := gittarget.OpenUnboundWorkspaceRoot(ctx, root); err == nil {
 				backend.workspaceLease = lease
 				defer func() {
@@ -363,10 +352,6 @@ func runMCP(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, conf
 	return 0
 }
 
-// observationStartupFailure keeps the native stderr line of a startup failure.
-// For an observation read it also writes one error document: request_cancelled
-// when SIGINT or SIGTERM arrived, internal_failure otherwise. A failed stdout
-// write leaves the native exit.
 func observationStartupFailure(ctx context.Context, stdout, stderr io.Writer, observation bool, toolVersion, line string) int {
 	if !observation {
 		writeDiagnostic(stderr, line)
@@ -396,15 +381,6 @@ func (w *synchronizedWriter) Write(p []byte) (int, error) {
 	return w.inner.Write(p)
 }
 
-type productionChildRunResolver struct{ queries *appquery.Service }
-
-func (resolver productionChildRunResolver) ResolvePublicationRun(ctx context.Context, root ports.AnchoredRoot, runID domain.RunID) (ports.PublicationRun, error) {
-	if resolver.queries == nil {
-		return ports.PublicationRun{}, fmt.Errorf("production child run resolver: query service is required")
-	}
-	return resolver.queries.ResolveRun(ctx, root, runID)
-}
-
 func publicationArtifactRoot(projectRoot ports.AnchoredRoot) (ports.AnchoredRoot, error) {
 	if !projectRoot.Valid() {
 		return ports.AnchoredRoot{}, fmt.Errorf("publication artifact root: invalid project root")
@@ -425,21 +401,6 @@ func deliverResult(stdout, stderr io.Writer, result mulgae.Result, argv []string
 		return 10
 	}
 	return int(result.ExitCode())
-}
-
-func deliverOutput(stdout, stderr io.Writer, output, diagnostic []byte, exitCode int, argv []string) int {
-	if written, err := stdout.Write(output); err != nil || written != len(output) {
-		if len(argv) > 0 && argv[0] == "init" && exitCode == 0 {
-			_, _ = io.WriteString(stderr, "mulgae: init committed .mulgae/config.yaml; result delivery failed\n")
-			return 7
-		}
-		_, _ = io.WriteString(stderr, "mulgae: standard output write failed\n")
-		return 10
-	}
-	if _, err := stderr.Write(diagnostic); err != nil {
-		return 10
-	}
-	return exitCode
 }
 
 func currentRoot() (ports.AnchoredRoot, error) {

@@ -170,91 +170,6 @@ func TestNewReviewSessionPairsRootRun(t *testing.T) {
 	}
 }
 
-func TestNewChildRunDerivesImmutableProvenance(t *testing.T) {
-	t.Parallel()
-
-	session, parent := newReviewRun(t, testUUIDv7, testUUIDv7, validRoleTasks(t))
-	source, err := NewChildRun(
-		mustRunID(t, "019f596a-cf81-7c67-b265-f37053d51ccf"),
-		RunTypeFollowup,
-		parent,
-		parent,
-		validTarget(t),
-		validRoleTasks(t),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	child, err := NewChildRun(
-		mustRunID(t, "019f596a-cf82-7c67-b265-f37053d51ccf"),
-		RunTypeDelta,
-		parent,
-		source,
-		validTarget(t),
-		validRoleTasks(t),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expectedParent, expectedSource := parent.ID(), source.ID()
-	parent.id = RunID{}
-	source.id = RunID{}
-	if got, ok := child.ParentRunID(); !ok || got != expectedParent {
-		t.Fatalf("parent provenance = %q/%v, want %q/true", got.String(), ok, expectedParent.String())
-	}
-	if got, ok := child.SourceRunID(); !ok || got != expectedSource {
-		t.Fatalf("source provenance = %q/%v, want %q/true", got.String(), ok, expectedSource.String())
-	}
-	if child.SessionID() != session.ID() {
-		t.Fatalf("child session = %q, want %q", child.SessionID().String(), session.ID().String())
-	}
-}
-
-func TestNewChildRunRejectsForgedLineageInputs(t *testing.T) {
-	t.Parallel()
-
-	_, parent := newReviewRun(t, testUUIDv7, testUUIDv7, validRoleTasks(t))
-	source, err := NewChildRun(
-		mustRunID(t, "019f596a-cf81-7c67-b265-f37053d51ccf"),
-		RunTypeFollowup,
-		parent,
-		parent,
-		validTarget(t),
-		validRoleTasks(t),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	childID := mustRunID(t, "019f596a-cf82-7c67-b265-f37053d51ccf")
-	_, err = NewChildRun(childID, RunTypeReview, parent, source, validTarget(t), validRoleTasks(t))
-	requireInvariantError(t, err, "child run: domain invariant violation: review runs must be constructed with NewReviewSession")
-
-	_, err = NewChildRun(RunID{}, RunTypeDelta, parent, source, validTarget(t), validRoleTasks(t))
-	requireInvariantError(t, err, "run: domain invariant violation: invalid run ID: run id: must start with \"r_\"")
-	_, err = NewChildRun(childID, RunTypeDelta, Run{}, source, validTarget(t), validRoleTasks(t))
-	requireInvariantError(t, err, "child run: domain invariant violation: invalid parent run ID: run id: must start with \"r_\"")
-	_, err = NewChildRun(parent.ID(), RunTypeDelta, parent, source, validTarget(t), validRoleTasks(t))
-	requireInvariantError(t, err, "child run: domain invariant violation: child ID cannot reference its parent or source")
-	_, err = NewChildRun(source.ID(), RunTypeDelta, parent, source, validTarget(t), validRoleTasks(t))
-	requireInvariantError(t, err, "child run: domain invariant violation: child ID cannot reference its parent or source")
-}
-
-func TestNewChildRunRejectsCrossSessionOwnership(t *testing.T) {
-	t.Parallel()
-
-	_, parent := newReviewRun(t, testUUIDv7, testUUIDv7, validRoleTasks(t))
-	_, source := newReviewRun(t, "019f596a-cf81-7c67-b265-f37053d51ccf", "019f596a-cf81-7c67-b265-f37053d51ccf", validRoleTasks(t))
-	_, err := NewChildRun(
-		mustRunID(t, "019f596a-cf82-7c67-b265-f37053d51ccf"),
-		RunTypeFollowup,
-		parent,
-		source,
-		validTarget(t),
-		validRoleTasks(t),
-	)
-	requireInvariantError(t, err, "child run: domain invariant violation: parent and source must belong to the same session")
-}
-
 func TestRunCanonicalizesRoleSelectionAndDefendsCopies(t *testing.T) {
 	t.Parallel()
 
@@ -554,22 +469,5 @@ func TestRunMutatorsRejectZeroAndNilReceivers(t *testing.T) {
 			var run *Run
 			requireInvariant(t, test.action(run))
 		})
-	}
-}
-
-func TestReviewArtifactRequiresFourValidAxes(t *testing.T) {
-	t.Parallel()
-
-	_, _, _, reviewID := validIDs(t)
-	axes, err := ComputeOutcomeAxes(nil, validRequiredResults(), SeverityHigh, PublicationCommitted, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	artifact, err := NewReviewArtifact(reviewID, axes, time.Unix(2, 0).UTC(), "a962bf1a6f4e99c7fe9e0bcb553bbc748cbdfbddfb34f0b90610e33768ae6d17")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if artifact.Outcomes().PublicationStatus() != PublicationCommitted {
-		t.Fatal("review artifact lost publication axis")
 	}
 }

@@ -287,12 +287,6 @@ func diagnosticCauseForCondition(condition AttemptCondition) domain.RuntimeDiagn
 	}
 }
 
-// DiagnosticCauseForCondition projects one closed attempt condition to the
-// safe runtime cause shared by review and specialized child-run diagnostics.
-func DiagnosticCauseForCondition(condition AttemptCondition) domain.RuntimeDiagnosticCause {
-	return diagnosticCauseForCondition(condition)
-}
-
 func coordinatorDiagnosticFailure(cause error) error {
 	failure, err := domain.NewFailure("review.coordinator.diagnostics", domain.FailureArtifact, "runtime diagnostics persistence failed", cause)
 	if err != nil {

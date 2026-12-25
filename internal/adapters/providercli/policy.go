@@ -36,16 +36,6 @@ func RuntimeSafetyPolicyForFamily(family CredentialSourceFamily) (RuntimeSafetyP
 	return cloneRuntimeSafetyPolicy(policy), nil
 }
 
-// RuntimeSafetyPolicyForFamilyAndWorkspaceRoot is retained for production
-// composition callers while their workspace-bound construction is migrated. The
-// workspace root is deliberately not authority for the retained policy.
-//
-// Deprecated: use RuntimeSafetyPolicyForFamily. The workspace root is validated
-// only to reject malformed legacy callers and never contributes authority.
-func RuntimeSafetyPolicyForFamilyAndWorkspaceRoot(family CredentialSourceFamily, workspaceRoot string) (RuntimeSafetyPolicy, error) {
-	return RuntimeSafetyPolicyForFamily(family)
-}
-
 // RuntimeSafetyPolicyForGrokTerminal binds the verified isolated herdr-core
 // binary path, SHA-256 digest, and hello version into Grok's immutable runtime
 // safety policy identity once the isolated terminal runtime is active.

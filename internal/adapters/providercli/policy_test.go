@@ -74,11 +74,11 @@ func TestScratchWorkspaceFactoryMaterializesDetectsDriftAndDrains(t *testing.T) 
 	}
 	body := []byte("synthetic-fixture-body")
 	sum := sha256.Sum256(body)
-	file, err := ports.NewWorkspaceSnapshotFile(rel, body, "sha256:"+hex.EncodeToString(sum[:]))
+	file, err := NewWorkspaceSnapshotFile(rel, body, "sha256:"+hex.EncodeToString(sum[:]))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := ports.NewWorkspaceSnapshotRequest([]ports.WorkspaceSnapshotFile{file}, "scratch-test-v1")
+	req, err := NewWorkspaceSnapshotRequest([]WorkspaceSnapshotFile{file}, "scratch-test-v1")
 	if err != nil {
 		t.Fatal(err)
 	}

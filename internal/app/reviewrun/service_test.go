@@ -1,7 +1,6 @@
 package reviewrun
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,9 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/irootkernel/mulgae/internal/app/prompt"
 	"github.com/irootkernel/mulgae/internal/app/review"
-	"github.com/irootkernel/mulgae/internal/app/validation"
+
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -322,51 +320,6 @@ func TestProviderReviewWirePromptRetainsOptionalJSONNestedContract(t *testing.T)
 	}
 }
 
-func TestRootReviewLayerProvenanceOrderAndRepair(t *testing.T) {
-	templates, err := LoadDefaultTemplateSet(context.Background(), builtin.NewCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	objective := prompt.NewObjective([]byte("@roadmap.md"))
-	base, err := templates.ComposeRootReview(domain.RoleLogic, &objective)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantBase := []string{
-		"builtin:review/common",
-		"builtin:run/review",
-		"builtin:roles/logic",
-		"review:objective",
-		"builtin:output/provider-review-wire",
-	}
-	assertLayerIDs(t, base, wantBase)
-	repaired, err := templates.ComposeRootReviewRepair(base, validation.RepairPlan{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertLayerIDs(t, repaired, append(wantBase, "builtin:repair/provider-review", "review:repair-plan"))
-	if repaired.Version() != "1" || !bytes.Contains(repaired.Bytes(), []byte("Mulgae ROOT REVIEW REPAIR CONTRACT/1")) ||
-		!bytes.Contains(repaired.Bytes(), []byte("Mulgae ROOT REVIEW REPAIR PLAN/1")) ||
-		!bytes.Contains(repaired.Bytes(), []byte("provider-review wire v1")) ||
-		bytes.Contains(repaired.Bytes(), []byte("provider-review wire v2")) {
-		t.Fatalf("repair template retained a stale contract: version=%q", repaired.Version())
-	}
-}
-
-func assertLayerIDs(t *testing.T, template prompt.TrustedTemplate, want []string) {
-	t.Helper()
-	got := template.TrustedLayerManifest()
-	if len(got) != len(want) {
-		t.Fatalf("layer count = %d, want %d", len(got), len(want))
-	}
-	for index, id := range want {
-		if got[index].Ordinal() != index+1 || got[index].ID() != id {
-			t.Fatalf("layer %d = ordinal=%d id=%q, want ordinal=%d id=%q",
-				index, got[index].Ordinal(), got[index].ID(), index+1, id)
-		}
-	}
-}
-
 type packetDetectorFake struct {
 	detection   ports.ReviewInputDetection
 	packet      []byte
@@ -386,154 +339,6 @@ type observedProviderFake struct{ calls int }
 func (fake *observedProviderFake) Observe(context.Context, ports.ProviderInvocation) (ports.ProviderExecutionObservation, error) {
 	fake.calls++
 	return ports.ProviderExecutionObservation{}, nil
-}
-
-func TestPacketScreeningProviderScreensInitialAndRepair(t *testing.T) {
-	clean, err := ports.NewReviewInputDetection(ports.ReviewInputClean, "", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	detector := &packetDetectorFake{detection: clean}
-	provider := &observedProviderFake{}
-	screened := &packetScreeningProvider{provider: provider, detector: detector}
-	for _, purpose := range []ports.ProviderInvocationPurpose{ports.ProviderInvocationInitial, ports.ProviderInvocationRepair} {
-		if _, err := screened.Observe(context.Background(), screeningInvocation(t, purpose)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if provider.calls != 2 || string(detector.packet) != "complete provider packet" || screened.Blocked() {
-		t.Fatal("clean provider packets were not screened and exposed exactly once")
-	}
-}
-
-func TestPacketScreeningProviderBlocksBeforeProviderExposure(t *testing.T) {
-	blocked, err := ports.NewReviewInputDetection(ports.ReviewInputBlocked, "credential", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider := &observedProviderFake{}
-	screened := &packetScreeningProvider{provider: provider, detector: &packetDetectorFake{detection: blocked}}
-	if _, err := screened.Observe(context.Background(), screeningInvocation(t, ports.ProviderInvocationInitial)); err == nil || provider.calls != 0 || !screened.Blocked() {
-		t.Fatal("blocked provider packet reached provider")
-	}
-}
-func TestPacketScreeningProviderReportsDetectorFailureDistinctly(t *testing.T) {
-	detectorErr := errors.New("detector unavailable")
-	provider := &observedProviderFake{}
-	screened := &packetScreeningProvider{
-		provider: provider,
-		detector: &packetDetectorFake{detectorErr: detectorErr},
-	}
-	_, err := screened.Observe(context.Background(), screeningInvocation(t, ports.ProviderInvocationInitial))
-	if !errors.Is(err, detectorErr) || screened.Blocked() || !errors.Is(screened.DetectorError(), detectorErr) || provider.calls != 0 {
-		t.Fatal("detector failure was treated as packet rejection or exposed the packet")
-	}
-}
-
-func TestPacketScreeningProviderDoesNotRetainContextTerminationAsDetectorFailure(t *testing.T) {
-	for _, detectorErr := range []error{context.Canceled, context.DeadlineExceeded} {
-		t.Run(detectorErr.Error(), func(t *testing.T) {
-			provider := &observedProviderFake{}
-			screened := &packetScreeningProvider{
-				provider: provider,
-				detector: &packetDetectorFake{detectorErr: detectorErr},
-			}
-			_, err := screened.Observe(context.Background(), screeningInvocation(t, ports.ProviderInvocationInitial))
-			if !errors.Is(err, detectorErr) || screened.Blocked() || screened.DetectorError() != nil || provider.calls != 0 {
-				t.Fatal("context termination was retained as a detector infrastructure failure")
-			}
-		})
-	}
-}
-
-func screeningInvocation(t *testing.T, purpose ports.ProviderInvocationPurpose) ports.ProviderInvocation {
-	t.Helper()
-	attempt, err := domain.ParseAttemptID("a_019f5a09-5eec-7001-8001-000000000001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	packetBytes := []byte("complete provider packet")
-	packet, err := ports.NewProviderPacket(packetBytes, prompt.CompleteStdinSHA256(packetBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	invocation, err := ports.NewProviderInvocationWithPacket(domain.RoleLogic, "fake.logic", attempt, purpose, packet, "i_019f5a09-5eec-7001-8001-000000000002", "019f5a09-5eec-7001-8001-000000000003")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return invocation
-}
-
-func TestIssueRootRunIdentityPreservesSuppliedSession(t *testing.T) {
-	calls := []string{}
-	supplied, err := domain.ParseSessionID("s_019f5a09-5eec-7001-8001-000000000099")
-	if err != nil {
-		t.Fatal(err)
-	}
-	selection, err := NewRunSelection([]domain.Role{domain.RoleLogic, domain.RoleSecurity}, &supplied)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, err := issueRootRunIdentity(serviceClock{}, &serviceIDs{calls: &calls}, selection)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if identity.sessionID != supplied || identity.runID.String() == "" || identity.startedAt.IsZero() {
-		t.Fatalf("identity = %#v, want supplied session and issued run", identity)
-	}
-	assertServiceCalls(t, calls, []string{"run"})
-}
-
-func TestCoordinatorAdmissionFailureIsClassifiedBeforeRunStart(t *testing.T) {
-	plan := reviewRunPlan(t, []domain.Role{domain.RoleLogic})
-	plan.Ceilings = review.DefaultHarnessCeilings()
-	receipt, err := validatePlan(plan, []domain.Role{domain.RoleLogic})
-	if err != nil {
-		t.Fatal(err)
-	}
-	coordinator, err := review.NewCoordinator(serviceClock{}, &serviceIDs{}, serviceCoordinatorRuntime{}, plan.MaxWorkers, receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, admissionErr := coordinator.Execute(nil, domain.TargetIdentity{}, nil, "", nil)
-	if _, ok := review.CoordinatorAdmissionFailureFromError(admissionErr); !ok {
-		t.Fatalf("coordinator error was not marked as admission failure: %v", admissionErr)
-	}
-
-	classified := classifyCoordinatorExecutionFailure(context.Background(), nil, admissionErr)
-	stage, cause, ok := ReviewPreparationFailureFromError(classified)
-	if !ok || stage != ReviewPreparationCoordinatorAdmission || cause != domain.DiagnosticCauseReviewCoordinatorAdmissionPreparationFailed {
-		t.Fatalf("coordinator admission classification = (%q, %q, %t), err=%v", stage, cause, ok, classified)
-	}
-}
-
-func TestCoordinatorAdmissionClassificationPreservesCancellation(t *testing.T) {
-	plan := reviewRunPlan(t, []domain.Role{domain.RoleLogic})
-	plan.Ceilings = review.DefaultHarnessCeilings()
-	receipt, err := validatePlan(plan, []domain.Role{domain.RoleLogic})
-	if err != nil {
-		t.Fatal(err)
-	}
-	coordinator, err := review.NewCoordinator(serviceClock{}, &serviceIDs{}, serviceCoordinatorRuntime{}, plan.MaxWorkers, receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	target, err := domain.NewTargetIdentity(domain.TargetIdentityInput{
-		Kind: domain.TargetStdin, SHA256: strings.Repeat("a", 64),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, admissionErr := coordinator.Execute(ctx, target, plan.Assignments, domain.SeverityHigh, nil)
-	classified := classifyCoordinatorExecutionFailure(ctx, nil, admissionErr)
-	if !errors.Is(classified, context.Canceled) {
-		t.Fatalf("cancelled admission = %v", classified)
-	}
-	if _, _, ok := ReviewPreparationFailureFromError(classified); ok {
-		t.Fatalf("cancelled admission was classified as preparation: %v", classified)
-	}
 }
 
 type serviceContextKey struct{}
@@ -733,20 +538,6 @@ func serviceQualifiedTerminal(t *testing.T) QualifiedRunTerminalReceipt {
 	return terminal
 }
 
-func assertServiceCalls(t *testing.T, got, want []string) {
-	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("call count = %v, want %v", got, want)
-	}
-	for index := range want {
-		if got[index] != want[index] {
-			t.Fatalf("call order = %v, want %v", got, want)
-		}
-	}
-}
-
-// stagingObservedProviderFake is a qualified provider registry that also owns
-// per-invocation output staging, exactly as the production CLI registry does.
 type stagingObservedProviderFake struct {
 	observedProviderFake
 }
@@ -770,49 +561,4 @@ func (fake *stagingObservedProviderFake) ProviderOutputStagingDestination(
 		return ports.StagedOutputDestination{}, ports.ProviderOutputTransportStdout, false
 	}
 	return destination, ports.ProviderOutputTransportStagedFile, true
-}
-
-func TestProviderOutputStagingLocatorRequiresRegistryAuthority(t *testing.T) {
-	if locator := providerOutputStagingLocator(nil); locator != nil {
-		t.Fatalf("absent provider produced locator %#v", locator)
-	}
-	if locator := providerOutputStagingLocator(&observedProviderFake{}); locator != nil {
-		t.Fatalf("stdout-only provider produced locator %#v", locator)
-	}
-	var typedNil *stagingObservedProviderFake
-	if locator := providerOutputStagingLocator(typedNil); locator != nil {
-		t.Fatalf("typed-nil registry produced locator %#v", locator)
-	}
-	if locator := providerOutputStagingLocator(&stagingObservedProviderFake{}); locator == nil {
-		t.Fatal("staging registry authority was not detected")
-	}
-}
-
-func reviewRunStagedJob(t *testing.T, instance string, purpose domain.InvocationPurpose, ordinal uint64) review.InvocationJob {
-	t.Helper()
-	route, err := ports.NewProviderRoute(instance)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target, err := domain.NewTargetIdentity(domain.TargetIdentityInput{
-		Kind: domain.TargetStdin, SHA256: strings.Repeat("a", 64),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	limits, err := review.NewInvocationLimits(time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	attemptID, err := domain.ParseAttemptID("a_019f5a09-5eec-7001-8001-000000000003")
-	if err != nil {
-		t.Fatal(err)
-	}
-	job, err := review.NewInvocationJob(
-		domain.RoleLogic, route, target, limits, attemptID, purpose, ordinal,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return job
 }

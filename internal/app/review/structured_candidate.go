@@ -26,16 +26,6 @@ const (
 	assistantContentStructured     = AssistantContentStructured
 )
 
-// ClassifyAssistantContent separates free-form prose from structured or
-// structured-like candidates before validation. Trusted structured content is
-// exactly one JSON object (unique fence payload or whole body). Structured-like
-// content is a unique fence payload or whole `{...` attempt that may be
-// malformed and therefore repair-eligible. Ambiguous multi-fence and trailing
-// JSON values stay free-form/untrusted.
-func ClassifyAssistantContent(content []byte) (AssistantContentClass, []byte) {
-	return classifyAssistantContent(content)
-}
-
 func classifyAssistantContent(content []byte) (assistantContentClass, []byte) {
 	trimmed := bytes.TrimSpace(content)
 	if len(trimmed) == 0 {
@@ -61,16 +51,6 @@ func classifyAssistantContent(content []byte) (assistantContentClass, []byte) {
 		return assistantContentFreeForm, nil
 	}
 	return assistantContentStructuredLike, append([]byte(nil), trimmed...)
-}
-
-// extractStructuredReviewCandidate returns a trusted structured JSON object
-// candidate when classification succeeds as structured.
-func extractStructuredReviewCandidate(content []byte) ([]byte, bool) {
-	class, candidate := classifyAssistantContent(content)
-	if class != assistantContentStructured {
-		return nil, false
-	}
-	return candidate, true
 }
 
 func extractUniqueJSONFencePayload(output []byte) ([]byte, error) {

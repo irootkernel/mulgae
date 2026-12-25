@@ -231,13 +231,6 @@ func PartialProviderRunTerminalReceiptFromError(err error) (ports.ProviderRunTer
 	return retained.PartialProviderRunTerminalReceipt(), true
 }
 
-// DrainRunAuthorityTerminal retries one partial or failed terminal drain with a
-// fresh bounded context. Root and child workflows must use the same cleanup
-// proof policy so a transient first drain cannot change command semantics.
-func DrainRunAuthorityTerminal(parent context.Context, qualified RunAuthority) (QualifiedRunTerminalReceipt, error) {
-	return drainRunAuthorityTerminal(context.WithoutCancel(parent), qualified)
-}
-
 func drainRunAuthorityTerminal(parent context.Context, qualified RunAuthority) (QualifiedRunTerminalReceipt, error) {
 	var (
 		lastErr  error
@@ -408,19 +401,4 @@ func (issuer invocationIDs) NewExecutionInvocationID() (prompt.ExecutionInvocati
 		return prompt.ExecutionInvocationID{}, err
 	}
 	return prompt.ParseExecutionInvocationID(value)
-}
-
-// providerOutputStagingLocator returns the adapter-owned staging authority when
-// the qualified provider registry implements it. A provider without that
-// authority resolves no destination, so every launch keeps the stdout transport
-// and legacy or fake providers are unaffected.
-func providerOutputStagingLocator(provider ports.ObservedReviewProvider) ports.ProviderOutputStagingLocator {
-	if nilInterface(provider) {
-		return nil
-	}
-	locator, ok := provider.(ports.ProviderOutputStagingLocator)
-	if !ok || nilInterface(locator) {
-		return nil
-	}
-	return locator
 }

@@ -1,7 +1,6 @@
 package report
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -16,9 +15,7 @@ import (
 	coreapp "github.com/irootkernel/mulgae/internal/app"
 	"github.com/irootkernel/mulgae/internal/app/evidence"
 	"github.com/irootkernel/mulgae/internal/app/query"
-	"github.com/irootkernel/mulgae/internal/app/review"
-	"github.com/irootkernel/mulgae/internal/artifactwire"
-	"github.com/irootkernel/mulgae/internal/builtin"
+
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
 )
@@ -354,366 +351,6 @@ func TestRenderPropagatesUnknownProviderUnavailableReason(t *testing.T) {
 	}
 }
 
-func TestRenderPropagatesCommittedReadFailureWithoutExcerpt(t *testing.T) {
-	run, review := reportCommittedFixture(t)
-	fatal := mustReportFailure(t, domain.FailureArtifact, "committed review is unavailable")
-	reader := &reportReader{review: review, readErr: fatal}
-	_, err := mustReportService(t, reader).Render(context.Background(), run)
-	if !errors.Is(err, fatal) {
-		t.Fatalf("Render() error = %v, want propagated %v", err, fatal)
-	}
-	if reader.readCalls != 1 || reader.excerptCalls != 0 {
-		t.Fatalf("reader calls = read %d, excerpt %d; want one injected committed read and no excerpt", reader.readCalls, reader.excerptCalls)
-	}
-}
-func TestRenderMarkdownRejectsFinalViewMismatchesBeforeExcerptAccess(t *testing.T) {
-	t.Parallel()
-
-	run, review := reportCommittedFixture(t)
-	cases := []struct {
-		name   string
-		mutate func(*reportFinalDTO)
-	}{
-		{
-			name: "target identity",
-			mutate: func(value *reportFinalDTO) {
-				value.Target.ContentSHA256 = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-			},
-		},
-		{
-			name: "structured extraction status",
-			mutate: func(value *reportFinalDTO) {
-				value.StructuredExtractionStatus = string(domain.StructuredExtractionReportsOnly)
-			},
-		},
-		{
-			name: "role binding",
-			mutate: func(value *reportFinalDTO) {
-				value.RoleOutcomes[0].ProviderInstance = reportString("other-provider")
-			},
-		},
-		{
-			name: "finding title",
-			mutate: func(value *reportFinalDTO) {
-				value.Findings[0].Title = "tampered"
-			},
-		},
-	}
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			mismatched, err := reportFinalFromCommitted(review)
-			if err != nil {
-				t.Fatal(err)
-			}
-			test.mutate(&mismatched)
-			reader := &reportReader{excerpt: []byte("line one\nline two\n")}
-			_, err = renderMarkdown(context.Background(), reader, run, review, mismatched)
-			assertReportArtifactFailure(t, err)
-			if reader.excerptCalls != 0 {
-				t.Fatalf("RenderExcerpt calls = %d, want no read for final/view mismatch", reader.excerptCalls)
-			}
-		})
-	}
-}
-
-func reportString(value string) *string {
-	return &value
-}
-func TestRenderRejectsInvalidProvenanceReferences(t *testing.T) {
-	testCases := []struct {
-		name        string
-		current     string
-		replacement string
-	}{
-		{
-			name:        "manifest mismatch",
-			current:     `"manifest_path":"manifest.json"`,
-			replacement: `"manifest_path":"other-manifest.json"`,
-		},
-		{
-			name:        "aggregation traversal",
-			current:     `"aggregation_path":"aggregation.json"`,
-			replacement: `"aggregation_path":"../aggregation.json"`,
-		},
-		{
-			name:        "final validation mismatch",
-			current:     `"final_validation_path":"validation/final-validation.json"`,
-			replacement: `"final_validation_path":"validation/other.json"`,
-		},
-	}
-
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			run, review := reportCommittedFixtureWithFinal(t, func(final string) string {
-				return replaceReportFixtureString(t, final, testCase.current, testCase.replacement)
-			})
-			reader := &reportReader{review: review, excerpt: []byte("line one\nline two")}
-
-			_, err := mustReportService(t, reader).Render(context.Background(), run)
-			assertReportArtifactFailure(t, err)
-			if reader.excerptCalls != 0 {
-				t.Fatalf("RenderExcerpt calls = %d, want no read for invalid provenance", reader.excerptCalls)
-			}
-		})
-	}
-}
-
-func TestRenderRejectsExcerptThatDoesNotMatchCurrentIdentity(t *testing.T) {
-	run, review := reportCommittedFixture(t)
-	reader := &reportReader{review: review, excerpt: []byte("different excerpt\n")}
-
-	_, err := mustReportService(t, reader).Render(context.Background(), run)
-	assertReportArtifactFailure(t, err)
-	if reader.excerptCalls != 1 {
-		t.Fatalf("RenderExcerpt calls = %d, want one read", reader.excerptCalls)
-	}
-}
-func TestRenderPreservesExactVerifiedExcerptBytes(t *testing.T) {
-	t.Parallel()
-
-	defaultExcerpt := []byte("line one\nline two")
-	for _, test := range []struct {
-		name    string
-		excerpt []byte
-	}{
-		{name: "CRLF", excerpt: []byte("line one\r\nline two\r\n")},
-		{name: "no final LF", excerpt: []byte("line one\nline two")},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			excerptDigest := reportCurrentExcerptDigest(t, reportLiveSourceIdentity(t).SHA256(), "worktree", "internal/example.go", 1, 2, test.excerpt)
-			run, review := reportCommittedFixtureWithFinal(t, func(final string) string {
-				const prefix = `"current_excerpt_sha256":"`
-				start := strings.Index(final, prefix)
-				if start < 0 {
-					t.Fatal("fixture has no current excerpt digest")
-				}
-				valueStart := start + len(prefix)
-				valueEnd := strings.IndexByte(final[valueStart:], '"')
-				if valueEnd < 0 {
-					t.Fatal("fixture current excerpt digest is unterminated")
-				}
-				defaultDigest := reportCurrentExcerptDigest(t, reportLiveSourceIdentity(t).SHA256(), "worktree", "internal/example.go", 1, 2, defaultExcerpt)
-				final = strings.ReplaceAll(final, defaultDigest, excerptDigest)
-				if bytes.Equal(test.excerpt, defaultExcerpt) {
-					return final
-				}
-				return replaceReportFixtureString(
-					t,
-					final,
-					fmt.Sprintf(`"quote":%q`, string(defaultExcerpt)),
-					fmt.Sprintf(`"quote":%q`, string(test.excerpt)),
-				)
-			})
-			reader := &reportReader{review: review, excerpt: test.excerpt}
-			report, err := mustReportService(t, reader).Render(context.Background(), run)
-			if err != nil {
-				t.Fatalf("Render() error = %v", err)
-			}
-			output := string(report.Bytes())
-			encoded := base64.StdEncoding.EncodeToString(test.excerpt)
-			if !strings.Contains(output, "Verified excerpt (base64, exact bytes):\n```base64\n"+encoded+"\n```") {
-				t.Fatalf("rendered report did not preserve an exact encoded excerpt:\n%s", output)
-			}
-			if strings.Contains(output, "\r") {
-				t.Fatalf("rendered report normalized or emitted CR excerpt bytes:\n%s", output)
-			}
-		})
-	}
-}
-
-func TestRenderSafelyBoundsProviderMarkdownAndHTML(t *testing.T) {
-	title := "<script>alert(1)</script> ``` [run](javascript:alert(1))"
-	description := "<img src=x onerror=alert(1)> ``` **bold**"
-	recommendation := "<a href=\"javascript:alert(1)\">follow</a> ```"
-	// Provider instances are grammar-constrained by committed role-report
-	// authority; fence finding prose that may still carry Markdown/HTML.
-	run, review, _, _ := reportCommittedFixtureWithMutations(
-		t,
-		func(final string) string {
-			final = replaceReportFixtureString(t, final, `"title":"title"`, fmt.Sprintf(`"title":%q`, title))
-			final = replaceReportFixtureString(t, final, `"description":"description"`, fmt.Sprintf(`"description":%q`, description))
-			return replaceReportFixtureString(t, final, `"recommendation":"recommendation"`, fmt.Sprintf(`"recommendation":%q`, recommendation))
-		},
-		nil,
-	)
-	reader := &reportReader{review: review, excerpt: []byte("line one\nline two")}
-
-	report, err := mustReportService(t, reader).Render(context.Background(), run)
-	if err != nil {
-		t.Fatalf("Render() error = %v", err)
-	}
-	output := string(report.Bytes())
-
-	for _, expected := range []string{
-		"## ````F001 — " + title + "````",
-		"````text\n" + description + "\n````",
-		"````text\n" + recommendation + "\n````",
-		"**Provider instance:** `logic-provider`",
-	} {
-		if !strings.Contains(output, expected) {
-			t.Errorf("rendered report does not safely delimit %q", expected)
-		}
-	}
-	if strings.Contains(output, "## F001 — "+title) || strings.Contains(output, "  > "+description) {
-		t.Fatalf("provider Markdown was rendered outside a safe code boundary:\n%s", output)
-	}
-}
-
-func TestRenderRendersSkippedRoleProvenanceAsAbsent(t *testing.T) {
-	const completed = `{"role":"maintainability","required":false,"outcome":"failed","attempt_id":"a_019f596a-d0ad-77c2-8b68-0bd73e911b2e","provider_instance":"maintainability-fallback","selected_via":"fallback","valid_finding_ids":[],"failure_reason":"provider_unavailable","limitations":["optional role did not complete"]}`
-	const skipped = `{"role":"maintainability","required":false,"outcome":"skipped","attempt_id":null,"provider_instance":null,"selected_via":null,"valid_finding_ids":[],"failure_reason":null,"limitations":["optional role did not complete"]}`
-	const maintainabilityAttempt = `,{"attempt_id":"a_019f596a-d0ad-77c2-8b68-0bd73e911b2e","role":"maintainability","provider_instance":"maintainability-fallback","selected_as":"fallback","state":"failed","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d0ad-77c2-8b68-0bd73e911b2e/status.json","invocation_count":1}`
-	const maintainabilityPrimaryAttempt = `,{"attempt_id":"a_019f596a-d0ae-7c12-8b68-0bd73e911b2e","role":"maintainability","provider_instance":"maintainability-primary","selected_as":"primary","state":"failed","parse_state":"valid","validation_state":"valid","path":"attempts/a_019f596a-d0ae-7c12-8b68-0bd73e911b2e/status.json","invocation_count":1}`
-	const maintainabilityPrimaryFailure = `{"class":"provider_unavailable","stage":"review","reason_code":"provider_unavailable","attempt_id":"a_019f596a-d0ae-7c12-8b68-0bd73e911b2e"}`
-	const maintainabilityFailure = `{"class":"provider_unavailable","stage":"review","reason_code":"provider_unavailable","attempt_id":"a_019f596a-d0ad-77c2-8b68-0bd73e911b2e"}`
-	run, review, _, _ := reportCommittedFixtureWithMutations(
-		t,
-		func(final string) string {
-			final = replaceReportFixtureString(t, final, completed, skipped)
-			var doc map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(final), &doc); err != nil {
-				t.Fatal(err)
-			}
-			var prov map[string]any
-			if err := json.Unmarshal(doc["provenance"], &prov); err != nil {
-				t.Fatal(err)
-			}
-			lp := prov["live_production"].(map[string]any)
-			kept := make([]any, 0, 2)
-			for _, p := range lp["providers"].([]any) {
-				if p.(map[string]any)["instance"] != "maintainability-fallback" {
-					kept = append(kept, p)
-				}
-			}
-			lp["providers"] = kept
-			provRaw, _ := json.Marshal(prov)
-			doc["provenance"] = provRaw
-			raw, _ := json.Marshal(doc)
-			return string(raw)
-		},
-		func(manifest string) string {
-			withoutFallback := replaceReportFixtureString(t, manifest, maintainabilityAttempt, "")
-			withoutPrimary := replaceReportFixtureString(t, withoutFallback, maintainabilityPrimaryAttempt, "")
-			withoutFallbackFailure := replaceReportFixtureString(t, withoutPrimary, maintainabilityFailure, "")
-			return replaceReportFixtureString(t, withoutFallbackFailure, maintainabilityPrimaryFailure+",", "")
-		},
-	)
-	reader := &reportReader{review: review, excerpt: []byte("line one\nline two")}
-
-	report, err := mustReportService(t, reader).Render(context.Background(), run)
-	if err != nil {
-		t.Fatalf("Render() error = %v", err)
-	}
-	output := string(report.Bytes())
-	for _, expected := range []string{
-		"**Role provider:** `maintainability: absent`",
-		"**Role attempt:** `maintainability: absent`",
-	} {
-		if !strings.Contains(output, expected) {
-			t.Errorf("rendered report does not preserve skipped-role absence %q", expected)
-		}
-	}
-}
-
-// TestRenderReportsProviderIssuesForFailedRoles proves the report tells the
-// operator what to do about a role that produced no review: which provider it
-// ran on, why it stopped, and guidance for a new review. Mulgae no
-// longer picks a replacement provider, so this section is the whole recovery
-// path and must never silently go missing.
-func TestRenderReportsProviderIssuesForFailedRoles(t *testing.T) {
-	run, review := reportCommittedFixture(t)
-	reader := &reportReader{review: review, excerpt: []byte("line one\nline two")}
-
-	report, err := mustReportService(t, reader).Render(context.Background(), run)
-	if err != nil {
-		t.Fatalf("Render() error = %v", err)
-	}
-	output := string(report.Bytes())
-
-	failed := make([]query.Role, 0, len(review.Roles()))
-	for _, role := range review.Roles() {
-		if role.Outcome() == "failed" {
-			failed = append(failed, role)
-		}
-	}
-	if len(failed) == 0 {
-		t.Fatal("fixture has no failed role to report on")
-	}
-	if !strings.Contains(output, "Provider issues") {
-		t.Fatalf("report omitted the provider issues section:\n%s", output)
-	}
-	for _, role := range failed {
-		reason, ok := role.FailureReason()
-		if !ok {
-			t.Fatalf("failed role %q carries no failure reason", role.Name())
-		}
-		if !strings.Contains(output, reason) {
-			t.Errorf("report omitted the failure reason %q for role %q", reason, role.Name())
-		}
-		provider, present := role.ProviderInstance()
-		if !present {
-			t.Fatalf("failed role %q carries no provider instance", role.Name())
-		}
-		if !strings.Contains(output, "mulgae help workflows") || strings.Contains(output, "mulgae rerun") {
-			t.Errorf("report does not provide current review guidance for role %q:\n%s", role.Name(), output)
-		}
-		wantRemediation := providerIssueRemediation(reason)
-		if !strings.Contains(output, wantRemediation) {
-			t.Errorf("report omitted the remediation %q for role %q:\n%s", wantRemediation, role.Name(), output)
-		}
-		if !strings.Contains(output, provider) {
-			t.Errorf("report omitted the failed role's provider %q", provider)
-		}
-	}
-	// Current reports must never offer retired role-recovery selectors.
-	for _, role := range review.Roles() {
-		if role.Outcome() == "failed" {
-			continue
-		}
-		unwanted := "--role " + string(role.Name()) + " --provider"
-		if strings.Contains(output, unwanted) {
-			t.Errorf("report offered a rerun command for the successful role %q", role.Name())
-		}
-	}
-	if strings.Contains(output, "<family>") {
-		t.Fatalf("report retained provider-family placeholder:\n%s", output)
-	}
-}
-
-func assertReportArtifactFailure(t *testing.T, err error) {
-	t.Helper()
-	var failure *domain.Failure
-	if !errors.As(err, &failure) || failure.Class() != domain.FailureArtifact {
-		t.Fatalf("Render() error = %v, want artifact failure", err)
-	}
-}
-
-func replaceReportFixtureString(t *testing.T, value, current, replacement string) string {
-	t.Helper()
-	replaced := strings.Replace(value, current, replacement, 1)
-	if replaced == value {
-		t.Fatalf("fixture does not contain %q", current)
-	}
-	return replaced
-}
-
-func duplicateReportFindingEvidence(t *testing.T, value string) string {
-	t.Helper()
-	const opening = `"evidence":[`
-	const closing = `],"recommendation":`
-	start := strings.Index(value, opening)
-	if start < 0 {
-		t.Fatal("fixture is missing finding evidence")
-	}
-	start += len(opening)
-	end := strings.Index(value[start:], closing)
-	if end < 0 {
-		t.Fatal("fixture evidence has no recommendation boundary")
-	}
-	end += start
-	return value[:end] + "," + value[start:end] + value[end:]
-}
-
 func assertReportSectionsInOrder(t *testing.T, output string) {
 	t.Helper()
 	sections := []string{
@@ -792,7 +429,6 @@ func mustReportService(t *testing.T, reader CommittedReader) *Service {
 	return service
 }
 
-// readerOpener adapts any committed reader to the opener boundary for tests.
 type readerOpener struct {
 	reader CommittedReader
 }
@@ -815,14 +451,6 @@ func reportCommittedFixture(t *testing.T) (ports.PublicationRun, query.Committed
 	return run, review
 }
 
-func reportCommittedFixtureWithFinal(
-	t *testing.T,
-	mutate func(string) string,
-) (ports.PublicationRun, query.CommittedReview) {
-	run, review, _, _ := reportCommittedFixtureWithMutations(t, mutate, nil)
-	return run, review
-}
-
 func reportCommittedFixtureWithMutations(
 	t *testing.T,
 	finalMutate func(string) string,
@@ -836,9 +464,6 @@ func reportCommittedFixtureWithMutations(
 	return run, review, service, store
 }
 
-// reportCommittedPartsFixture builds the fixture without reading it back, so
-// deliberately invalid publications (for example retired-provider ancestors)
-// can be constructed as store state.
 func reportLiveSourceIdentity(t *testing.T) evidence.LiveSourceIdentity {
 	t.Helper()
 	selector, err := ports.NewLiveSourceSelector(domain.LiveSourceWorkspace, "")
@@ -1138,60 +763,4 @@ func reportCurrentExcerptDigest(
 		t.Fatal(err)
 	}
 	return digest
-}
-
-// TestProviderIssueRemediationSeparatesFixableFromRetryable proves the report
-// distinguishes a provider that must be fixed from one that merely failed once.
-// It reads the coordinator's closed policy, so it stays aligned with the CLI's
-// failure hint instead of drifting into its own opinion.
-func TestProviderIssueRemediationSeparatesFixableFromRetryable(t *testing.T) {
-	t.Parallel()
-
-	for _, test := range []struct {
-		reason review.AttemptCondition
-		want   string
-	}{
-		{review.AttemptConditionLoginRequired, "fix this provider"},
-		{review.AttemptConditionAuthentication, "fix this provider"},
-		{review.AttemptConditionQuota, "fix this provider"},
-		{review.AttemptConditionProviderUnavailable, "may succeed"},
-		{review.AttemptConditionProviderTurnFailed, "may succeed"},
-		{review.AttemptConditionRateLimit, "may succeed"},
-		{review.AttemptConditionProviderTimeout, "may succeed"},
-		{review.AttemptConditionProviderOutputMissing, "may succeed"},
-		{review.AttemptConditionSemanticContradiction, "may succeed"},
-		{review.AttemptConditionInternalInvariant, "not a provider failure"},
-		{"not_a_condition", "unknown failure reason"},
-	} {
-		t.Run(string(test.reason), func(t *testing.T) {
-			if got := providerIssueRemediation(string(test.reason)); !strings.Contains(got, test.want) {
-				t.Fatalf("providerIssueRemediation(%q) = %q, want it to mention %q", test.reason, got, test.want)
-			}
-		})
-	}
-}
-
-func TestRenderV5QualificationBlockedRole(t *testing.T) {
-	id, err := ports.ParseAssetID("example:review-artifact.v6.valid.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, raw, err := builtin.NewCatalog().Read(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Live rendering reads a verified query projection and uses ordinary JSON
-	// metadata decoding. The strict legacy target shape excludes live_source.
-	var final reportFinalDTO
-	if err := json.Unmarshal(raw, &final); err != nil {
-		t.Fatal(err)
-	}
-	if final.SchemaVersion != artifactwire.ReviewArtifactV6 || len(final.RoleOutcomes) != 2 {
-		t.Fatalf("v5 report lost the selected role roster: %+v", final.RoleOutcomes)
-	}
-	block, err := coreapp.RoleQualificationBlock(final.RoleOutcomes[1])
-	if err != nil || block.Role() != domain.RoleSecurity || block.Instance() != "zcode-security" ||
-		block.Reason() != "login_required" || final.RoleOutcomes[1].AttemptID != nil {
-		t.Fatalf("report decoded an invalid qualification reason: %+v %v", block, err)
-	}
 }

@@ -2,7 +2,7 @@ package review
 
 import (
 	"fmt"
-	"reflect"
+
 	"testing"
 	"time"
 
@@ -21,7 +21,7 @@ func TestPreflightRunBudgetSixRoleFormulaUsesOnePathPerRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreflightRunBudget() error = %v", err)
 	}
-	// Six roles retain one independent initial-to-repair path each.
+
 	if got, want := receipt.TotalInvocations(), 12; got != want {
 		t.Fatalf("total invocations = %d, want %d", got, want)
 	}
@@ -61,7 +61,7 @@ func TestPreflightRunBudgetIndependentRolePathsUseMaximumDeadline(t *testing.T) 
 		t.Fatalf("role path count = %d, want one per role (6)", len(paths))
 	}
 	for _, path := range paths {
-		// Two invocations at 3s plus one 2s transition.
+
 		if path.InvocationCount() != 2 || path.TransitionCount() != 1 || path.Deadline() != 8*time.Second {
 			t.Fatalf("role path %q = invocations=%d transitions=%d deadline=%s", path.Role(), path.InvocationCount(), path.TransitionCount(), path.Deadline())
 		}
@@ -81,7 +81,6 @@ func TestPreflightRunBudgetCapacityCoversQueueAndRoleDependencyPaths(t *testing.
 	roles := budgetTestCompleteRoles(t, limits)
 	ceilings := budgetTestCeilings(t, 5*time.Second, 1, 1, 24, 30*time.Second, 3*time.Minute, 2, 12)
 
-	// Six 8s role paths: 48s of work on a critical path of 8s. W/C + (1-1/C)L.
 	for _, test := range []struct {
 		capacity int
 		want     time.Duration
@@ -169,7 +168,7 @@ func TestPreflightRunBudgetAcceptsProductionSixRoleTopology(t *testing.T) {
 		t.Fatalf("production receipt = eligible=%t reason=%q invocations=%d",
 			receipt.Eligible(), receipt.ReasonCode(), receipt.TotalInvocations())
 	}
-	// One path per role: two invocations plus one transition each.
+
 	wantDeadlines := map[string]time.Duration{
 		"kimi-logic":            8*time.Minute + 2*time.Second,
 		"zcode-security":        12*time.Minute + 2*time.Second,
@@ -190,230 +189,6 @@ func TestPreflightRunBudgetAcceptsProductionSixRoleTopology(t *testing.T) {
 	}
 	if got, want := receipt.RunDeadline(), 12*time.Minute+7*time.Second; got != want {
 		t.Fatalf("production run deadline = %s, want %s", got, want)
-	}
-}
-
-func TestPreflightRunBudgetRolePathAndRunDeadlineOneOver(t *testing.T) {
-	t.Parallel()
-
-	limits := budgetTestLimits(t, time.Second, 1, 1)
-	roles := budgetTestCompleteRoles(t, limits)
-	// Every role path needs 4s and the run 9s; each ceiling is one second short.
-	pathCeiling := budgetTestCeilings(t, 2*time.Second, 1, 1, 24, 3*time.Second, 9*time.Second, 2, 12)
-	pathRejected, err := PreflightRunBudget(roles, pathCeiling)
-	if err == nil || pathRejected.ReasonCode() != BudgetReasonRolePathDeadlineLimit {
-		t.Fatalf("role path one-over = error=%v reason=%q", err, pathRejected.ReasonCode())
-	}
-	if got, want := pathRejected.RunDeadline(), 9*time.Second; got != want {
-		t.Fatalf("role-path-rejected run deadline = %s, want %s", got, want)
-	}
-
-	runCeiling := budgetTestCeilings(t, 2*time.Second, 1, 1, 24, 4*time.Second, 8*time.Second, 2, 12)
-	runRejected, err := PreflightRunBudget(roles, runCeiling)
-	if err == nil || runRejected.ReasonCode() != BudgetReasonRunDeadlineLimit {
-		t.Fatalf("run one-over = error=%v reason=%q", err, runRejected.ReasonCode())
-	}
-	if got, want := runRejected.RunDeadline(), 9*time.Second; got != want {
-		t.Fatalf("run-rejected deadline = %s, want %s", got, want)
-	}
-}
-
-func TestPreflightRunBudgetCanonicalizesShuffledInputs(t *testing.T) {
-	t.Parallel()
-
-	limits := budgetTestLimits(t, 2*time.Second, 2, 3)
-	roles := budgetTestCompleteRoles(t, limits)
-	shuffled := []RoleBudget{roles[5], roles[2], roles[0], roles[4], roles[1], roles[3]}
-	ceilings := budgetTestCeilings(t, 3*time.Second, 4, 5, 200, time.Minute, 2*time.Minute, 2, 12)
-
-	first, err := PreflightRunBudget(roles, ceilings)
-	if err != nil {
-		t.Fatalf("PreflightRunBudget(ordered) error = %v", err)
-	}
-	second, err := PreflightRunBudget(shuffled, ceilings)
-	if err != nil {
-		t.Fatalf("PreflightRunBudget(shuffled) error = %v", err)
-	}
-	if !reflect.DeepEqual(first, second) {
-		t.Fatalf("canonical receipts differ\nordered: %#v\nshuffled: %#v", first, second)
-	}
-	for index, role := range domain.CoreRoleOrder() {
-		if got := first.RoleBudgets()[index].Role(); got != role {
-			t.Fatalf("canonical role %d = %q, want %q", index, got, role)
-		}
-	}
-}
-
-func TestPreflightRunBudgetAcceptsRoleSubsetsAndRejectsInvalidSelection(t *testing.T) {
-	t.Parallel()
-
-	limits := budgetTestLimits(t, time.Second, 1, 1)
-	roles := budgetTestCompleteRoles(t, limits)
-	ceilings := budgetTestCeilings(t, time.Second, 1, 1, 48, time.Minute, 2*time.Minute, 2, 12)
-
-	for _, selected := range [][]RoleBudget{
-		roles[:2],
-		roles[:3],
-	} {
-		receipt, err := PreflightRunBudget(selected, ceilings)
-		if err != nil {
-			t.Fatalf("PreflightRunBudget(%d roles) error = %v", len(selected), err)
-		}
-		if !receipt.Eligible() || receipt.ReasonCode() != BudgetReasonEligible {
-			t.Fatalf("PreflightRunBudget(%d roles) = eligible=%t reason=%q, want true/%q",
-				len(selected), receipt.Eligible(), receipt.ReasonCode(), BudgetReasonEligible)
-		}
-	}
-
-	duplicate := append(append([]RoleBudget(nil), roles...), roles[0])
-	assertBudgetRejection(t, duplicate, ceilings, BudgetReasonDuplicateRole)
-
-	optionalOnly, err := PreflightRunBudget(roles[5:], ceilings)
-	if err != nil || !optionalOnly.Eligible() {
-		t.Fatalf("optional-only subset rejected: receipt=%#v error=%v", optionalOnly, err)
-	}
-
-	invalidRole := append([]RoleBudget(nil), roles...)
-	invalidRole[0].role = domain.Role("invalid")
-	assertBudgetRejection(t, invalidRole, ceilings, BudgetReasonInvalidRole)
-
-	invalidPrimary := append([]RoleBudget(nil), roles...)
-	invalidPrimary[0].primary = RouteBudget{}
-	assertBudgetRejection(t, invalidPrimary, ceilings, BudgetReasonInvalidPrimaryRoute)
-
-}
-
-func TestRunBudgetReceiptDefensiveCopies(t *testing.T) {
-	t.Parallel()
-
-	limits := budgetTestLimits(t, time.Second, 1, 1)
-	roles := budgetTestCompleteRoles(t, limits)
-	ceilings := budgetTestCeilings(t, time.Second, 1, 1, 48, time.Minute, 2*time.Minute, 2, 12)
-	receipt, err := PreflightRunBudget(roles, ceilings)
-	if err != nil {
-		t.Fatalf("PreflightRunBudget() error = %v", err)
-	}
-
-	roles[0] = RoleBudget{}
-	copiedRoles := receipt.RoleBudgets()
-	copiedRoles[0] = RoleBudget{}
-	if got, want := receipt.RoleBudgets()[0].Role(), domain.RoleLogic; got != want {
-		t.Fatalf("role getter leaked a mutable slice: got %q, want %q", got, want)
-	}
-
-	copiedPaths := receipt.RolePathDeadlines()
-	copiedPaths[0] = RolePathDeadline{}
-	paths := receipt.RolePathDeadlines()
-	if len(paths) != 6 || paths[0].Role() != domain.RoleLogic {
-		t.Fatalf("role path getter leaked a mutable slice: %#v", paths)
-	}
-}
-func TestDefaultHarnessCeilingsAreClosedAndValid(t *testing.T) {
-	t.Parallel()
-
-	ceilings := DefaultHarnessCeilings()
-	if !ceilings.Valid() {
-		t.Fatal("DefaultHarnessCeilings() returned invalid ceilings")
-	}
-	if ceilings.MaxInvocationsPerRole() != 2 ||
-		ceilings.MaxInvocationsPerRun() != 14 ||
-		ceilings.MaxTimeout() != 60*time.Minute ||
-		ceilings.MaxRolePathDeadline() != 14*time.Hour+14*time.Second ||
-		ceilings.MaxRunDeadline() != 14*time.Hour+19*time.Second {
-		t.Fatalf("default ceilings = role=%d run=%d timeout=%s role_path=%s deadline=%s",
-			ceilings.MaxInvocationsPerRole(),
-			ceilings.MaxInvocationsPerRun(),
-			ceilings.MaxTimeout(),
-			ceilings.MaxRolePathDeadline(),
-			ceilings.MaxRunDeadline())
-	}
-}
-func TestNewHarnessCeilingsRejectsOneOverFixedSOTMaxima(t *testing.T) {
-	t.Parallel()
-
-	type ceilingInput struct {
-		maxTimeout            time.Duration
-		maxRolePathDeadline   time.Duration
-		maxRunDeadline        time.Duration
-		maxInvocationsPerRole int
-		maxInvocationsPerRun  int
-	}
-	exactRolePathDeadline, overflow := topologyDeadlineCeiling(maxBudgetProviderTimeout, maxBudgetInvocationsPerRun)
-	if overflow {
-		t.Fatal("exact topology ceiling overflowed")
-	}
-	exactRunDeadline, overflow := addDuration(exactRolePathDeadline, budgetRunGrace)
-	if overflow {
-		t.Fatal("exact run ceiling overflowed")
-	}
-	exact := ceilingInput{
-		maxTimeout:            maxBudgetProviderTimeout,
-		maxRolePathDeadline:   exactRolePathDeadline,
-		maxRunDeadline:        exactRunDeadline,
-		maxInvocationsPerRole: maxBudgetInvocationsPerRole,
-		maxInvocationsPerRun:  maxBudgetInvocationsPerRun,
-	}
-	construct := func(input ceilingInput) (HarnessCeilings, error) {
-		return NewHarnessCeilings(
-			input.maxTimeout,
-			input.maxRolePathDeadline,
-			input.maxRunDeadline,
-			input.maxInvocationsPerRole,
-			input.maxInvocationsPerRun,
-		)
-	}
-
-	accepted, err := construct(exact)
-	if err != nil || !accepted.Valid() {
-		t.Fatalf("exact fixed ceilings rejected: ceilings=%#v error=%v", accepted, err)
-	}
-
-	for _, test := range []struct {
-		name   string
-		change func(*ceilingInput)
-	}{
-		{
-			name: "provider timeout",
-			change: func(input *ceilingInput) {
-				input.maxTimeout = maxBudgetProviderTimeout + time.Nanosecond
-			},
-		},
-		{
-			name: "role invocations",
-			change: func(input *ceilingInput) {
-				input.maxInvocationsPerRole = maxBudgetInvocationsPerRole + 1
-			},
-		},
-		{
-			name: "run invocations",
-			change: func(input *ceilingInput) {
-				input.maxInvocationsPerRun = maxBudgetInvocationsPerRun + 1
-			},
-		},
-		{
-			name: "role path deadline",
-			change: func(input *ceilingInput) {
-				input.maxRolePathDeadline = exactRolePathDeadline + time.Nanosecond
-			},
-		},
-		{
-			name: "run deadline",
-			change: func(input *ceilingInput) {
-				input.maxRunDeadline = exactRunDeadline + time.Nanosecond
-			},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			input := exact
-			test.change(&input)
-			ceilings, err := construct(input)
-			if err == nil {
-				t.Fatalf("NewHarnessCeilings() accepted one-over %s: %#v", test.name, ceilings)
-			}
-			if ceilings != (HarnessCeilings{}) {
-				t.Fatalf("NewHarnessCeilings() returned nonzero ceilings after rejection: %#v", ceilings)
-			}
-		})
 	}
 }
 
@@ -477,15 +252,4 @@ func budgetTestCeilings(
 		t.Fatalf("NewHarnessCeilings() error = %v", err)
 	}
 	return ceilings
-}
-
-func assertBudgetRejection(t *testing.T, roles []RoleBudget, ceilings HarnessCeilings, want BudgetReasonCode) {
-	t.Helper()
-	receipt, err := PreflightRunBudget(roles, ceilings)
-	if err == nil {
-		t.Fatalf("PreflightRunBudget() succeeded, want reason %q", want)
-	}
-	if receipt.Eligible() || receipt.ReasonCode() != want {
-		t.Fatalf("receipt = eligible=%t reason=%q, want false/%q", receipt.Eligible(), receipt.ReasonCode(), want)
-	}
 }

@@ -18,10 +18,7 @@ const dangerousProviderInstructionCode = "dangerous_provider_instruction"
 // not an admission-policy signal. Live workspace selection follows .gitignore.
 type ContentDetector struct{}
 
-var (
-	_ ports.ReviewInputContentDetector = (*ContentDetector)(nil)
-	_ ports.WorkspaceContentDetector   = (*ContentDetector)(nil)
-)
+var _ ports.ReviewInputContentDetector = (*ContentDetector)(nil)
 
 // NewContentDetector constructs the fixed production content admission policy.
 func NewContentDetector() *ContentDetector { return &ContentDetector{} }
@@ -46,24 +43,6 @@ func (detector *ContentDetector) DetectReviewInput(ctx context.Context, channel 
 		return blockedReviewInput(dangerousProviderInstructionCode)
 	}
 	return ports.NewReviewInputDetection(ports.ReviewInputClean, "", 0)
-}
-
-// DetectWorkspaceContent maps the review-input policy onto the existing
-// workspace detector port without exposing source paths or content in errors.
-func (detector *ContentDetector) DetectWorkspaceContent(ctx context.Context, path ports.SafeRelativePath, _ []byte) (ports.WorkspaceContentVerdict, error) {
-	if ctx == nil {
-		return "", fmt.Errorf("workspace content detector: invalid context")
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if detector == nil || !path.Valid() {
-		return "", fmt.Errorf("workspace content detector: invalid input")
-	}
-	if dangerousProviderInstructionPath(path.String()) {
-		return ports.WorkspaceContentDangerousProviderInstruction, nil
-	}
-	return ports.WorkspaceContentClean, nil
 }
 
 func blockedReviewInput(code string) (ports.ReviewInputDetection, error) {

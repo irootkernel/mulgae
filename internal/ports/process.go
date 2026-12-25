@@ -1,7 +1,6 @@
 package ports
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -442,12 +441,6 @@ type CredentialProjectionRequest struct {
 	authority                                CredentialSourceAuthority
 }
 
-func NewCredentialProjectionRequest(providerInstance, generation, sourcePath string, source *os.File, sha256 string, size int64, mode os.FileMode, destination CredentialProjectionDestination) (CredentialProjectionRequest, error) {
-	if !validProviderInstanceID(providerInstance) || generation == "" || !filepath.IsAbs(sourcePath) || filepath.Clean(sourcePath) != sourcePath || source == nil || validateRawSHA256(sha256) != nil || size < 0 || mode&os.ModeType != 0 || !destination.Valid() {
-		return CredentialProjectionRequest{}, fmt.Errorf("credential projection: invalid request")
-	}
-	return newCredentialProjectionRequest(providerInstance, generation, sourcePath, source, sha256, size, mode, destination, nil)
-}
 func NewCredentialProjectionRequestWithAuthority(providerInstance, generation, sourcePath string, source *os.File, sha256 string, size int64, mode os.FileMode, destination CredentialProjectionDestination, authority CredentialSourceAuthority) (CredentialProjectionRequest, error) {
 	if authority == nil {
 		return CredentialProjectionRequest{}, fmt.Errorf("credential projection: invalid authority")
@@ -721,73 +714,27 @@ func (receipt ProviderRunTerminalReceipt) Equal(other ProviderRunTerminalReceipt
 
 type ProviderPacketChannel string
 
-const (
-	ProviderPacketChannelArgvLiteral ProviderPacketChannel = "argv_literal"
-	ProviderPacketChannelStdin       ProviderPacketChannel = "stdin"
-	ProviderPacketChannelPromptFile  ProviderPacketChannel = "prompt_file"
-	ProviderPacketChannelTerminal    ProviderPacketChannel = "terminal"
-)
+const ProviderPacketChannelTerminal ProviderPacketChannel = "terminal"
 
 func (channel ProviderPacketChannel) Valid() bool {
-	return channel == ProviderPacketChannelArgvLiteral || channel == ProviderPacketChannelStdin || channel == ProviderPacketChannelPromptFile || channel == ProviderPacketChannelTerminal
+	return channel == ProviderPacketChannelTerminal
 }
 
 type ProviderPacketBinding struct {
-	channel                 ProviderPacketChannel
-	packet                  ProviderPacket
-	argvIndex               int
-	promptFile, snapshotCWD string
+	channel ProviderPacketChannel
+	packet  ProviderPacket
 }
 
-func NewArgvLiteralProviderPacketBinding(packet ProviderPacket, argvIndex int) (ProviderPacketBinding, error) {
-	if !packet.Valid() || argvIndex < 0 {
-		return ProviderPacketBinding{}, fmt.Errorf("provider packet binding: invalid packet or argv index")
-	}
-	if strings.ContainsRune(string(packet.Bytes()), 0) {
-		return ProviderPacketBinding{}, fmt.Errorf("provider packet binding: argv packet must not contain NUL")
-	}
-	return ProviderPacketBinding{channel: ProviderPacketChannelArgvLiteral, packet: packet, argvIndex: argvIndex}, nil
-}
-func NewStdinProviderPacketBinding(packet ProviderPacket) (ProviderPacketBinding, error) {
-	if !packet.Valid() {
-		return ProviderPacketBinding{}, fmt.Errorf("provider packet binding: invalid packet")
-	}
-	return ProviderPacketBinding{channel: ProviderPacketChannelStdin, packet: packet, argvIndex: -1}, nil
-}
-func NewPromptFileProviderPacketBinding(packet ProviderPacket, argvIndex int, reference, snapshotCWD string) (ProviderPacketBinding, error) {
-	if !packet.Valid() || argvIndex < 0 || !validPromptFileReference(reference) || !validCanonicalSnapshotCWD(snapshotCWD) {
-		return ProviderPacketBinding{}, fmt.Errorf("provider packet binding: invalid packet, prompt file reference, snapshot CWD, or argv index")
-	}
-	return ProviderPacketBinding{channel: ProviderPacketChannelPromptFile, packet: packet, argvIndex: argvIndex, promptFile: reference, snapshotCWD: snapshotCWD}, nil
-}
 func NewTerminalProviderPacketBinding(packet ProviderPacket) (ProviderPacketBinding, error) {
 	if !packet.Valid() {
 		return ProviderPacketBinding{}, fmt.Errorf("provider packet binding: invalid packet")
 	}
-	return ProviderPacketBinding{channel: ProviderPacketChannelTerminal, packet: packet, argvIndex: -1}, nil
+	return ProviderPacketBinding{channel: ProviderPacketChannelTerminal, packet: packet}, nil
 }
 func (binding ProviderPacketBinding) Channel() ProviderPacketChannel { return binding.channel }
 func (binding ProviderPacketBinding) Packet() ProviderPacket         { return binding.packet }
-func (binding ProviderPacketBinding) ArgvIndex() int                 { return binding.argvIndex }
-func (binding ProviderPacketBinding) PromptFileReference() string    { return binding.promptFile }
-func (binding ProviderPacketBinding) SnapshotCWD() string            { return binding.snapshotCWD }
 func (binding ProviderPacketBinding) Valid() bool {
-	switch binding.channel {
-	case ProviderPacketChannelArgvLiteral:
-		_, err := NewArgvLiteralProviderPacketBinding(binding.packet, binding.argvIndex)
-		return err == nil
-	case ProviderPacketChannelStdin:
-		_, err := NewStdinProviderPacketBinding(binding.packet)
-		return err == nil
-	case ProviderPacketChannelPromptFile:
-		_, err := NewPromptFileProviderPacketBinding(binding.packet, binding.argvIndex, binding.promptFile, binding.snapshotCWD)
-		return err == nil
-	case ProviderPacketChannelTerminal:
-		_, err := NewTerminalProviderPacketBinding(binding.packet)
-		return err == nil
-	default:
-		return false
-	}
+	return binding.channel == ProviderPacketChannelTerminal && binding.packet.Valid()
 }
 
 type ProcessRequest struct {
@@ -835,22 +782,6 @@ func NewProcessRequest(executable string, argv []string, environment []Environme
 	}
 	return request, nil
 }
-func NewProviderProcessRequest(executable string, argv []string, environment []EnvironmentVariable, workingDirectory string, binding ProviderPacketBinding, timeout time.Duration) (ProcessRequest, error) {
-	var stdin []byte
-	if binding.Channel() == ProviderPacketChannelStdin {
-		stdin = binding.packet.bytes
-	}
-	request, err := NewProcessRequest(executable, argv, environment, workingDirectory, stdin, timeout)
-	if err != nil {
-		return ProcessRequest{}, err
-	}
-	if err := validateProviderPacketRequestBinding(request, binding); err != nil {
-		return ProcessRequest{}, fmt.Errorf("provider process request: %w", err)
-	}
-	request.providerPacketBinding = binding
-	request.hasProviderPacketBinding = true
-	return request, nil
-}
 func NewProviderTerminalProcessRequest(executable string, argv []string, environment []EnvironmentVariable, workingDirectory string, binding ProviderPacketBinding, timeout time.Duration) (ProcessRequest, error) {
 	if binding.Channel() != ProviderPacketChannelTerminal {
 		return ProcessRequest{}, fmt.Errorf("provider terminal process request: terminal packet binding is required")
@@ -866,70 +797,19 @@ func NewProviderTerminalProcessRequest(executable string, argv []string, environ
 	request.hasProviderPacketBinding = true
 	return request, nil
 }
-func NewBoundProcessRequest(request ProcessRequest, root ValidatedWorkspaceRoot, launchDirectory *os.File) (ProcessRequest, error) {
-	if !request.Valid() || !root.Valid() || request.WorkingDirectory() != root.Path() || launchDirectory == nil || launchDirectory.Fd() == ^uintptr(0) {
-		return ProcessRequest{}, fmt.Errorf("bound process request: invalid request, workspace root, or launch directory")
-	}
-	request.boundLaunchDirectory = launchDirectory
-	request.boundWorkspaceRoot = root
-	request.hasBoundLaunchDirectory = true
-	if err := validateProcessRequest(request); err != nil {
-		return ProcessRequest{}, fmt.Errorf("bound process request: %w", err)
-	}
-	return request, nil
-}
+
 func validateProviderPacketRequestBinding(request ProcessRequest, binding ProviderPacketBinding) error {
 	if !binding.Valid() {
 		return fmt.Errorf("invalid packet binding")
 	}
-	packetBytes := binding.packet.bytes
-	packet := string(packetBytes)
-	packetOccurrences := 0
+	if len(request.stdin) != 0 {
+		return fmt.Errorf("terminal packet transport must start with empty stdin")
+	}
+	packet := string(binding.packet.bytes)
 	for _, argument := range request.argv {
 		if argument == packet {
-			packetOccurrences++
-		}
-	}
-	switch binding.Channel() {
-	case ProviderPacketChannelArgvLiteral:
-		if len(request.stdin) != 0 {
-			return fmt.Errorf("argv packet transport must have empty stdin")
-		}
-		if binding.ArgvIndex() >= len(request.argv) || request.argv[binding.ArgvIndex()] != packet || packetOccurrences != 1 {
-			return fmt.Errorf("packet must occur exactly once at argv binding index")
-		}
-	case ProviderPacketChannelStdin:
-		if packetOccurrences != 0 || !bytes.Equal(request.stdin, packetBytes) {
-			return fmt.Errorf("stdin packet must occur exactly once on stdin")
-		}
-	case ProviderPacketChannelTerminal:
-		if len(request.stdin) != 0 {
-			return fmt.Errorf("terminal packet transport must start with empty stdin")
-		}
-		if packetOccurrences != 0 {
 			return fmt.Errorf("terminal packet must not occur in argv")
 		}
-	case ProviderPacketChannelPromptFile:
-		if len(request.stdin) != 0 {
-			return fmt.Errorf("prompt-file packet transport must have empty stdin")
-		}
-		if request.workingDirectory != binding.SnapshotCWD() {
-			return fmt.Errorf("prompt-file working directory must equal snapshot CWD")
-		}
-		if binding.ArgvIndex() >= len(request.argv) || request.argv[binding.ArgvIndex()] != binding.PromptFileReference() {
-			return fmt.Errorf("prompt-file reference must occur at argv binding index")
-		}
-		references := 0
-		for _, argument := range request.argv {
-			if argument == binding.PromptFileReference() {
-				references++
-			}
-		}
-		if references != 1 || packetOccurrences != 0 {
-			return fmt.Errorf("prompt-file packet binding is duplicated or has literal packet")
-		}
-	default:
-		return fmt.Errorf("unsupported packet channel")
 	}
 	return nil
 }
@@ -1138,12 +1018,14 @@ func (receipt StdinWriteReceipt) Valid() bool               { return validateStd
 type ProviderPacketTransportReceipt struct {
 	channel                                   ProviderPacketChannel
 	packetIdentity                            ProviderPacketIdentity
-	promptFileReference, snapshotCWD          string
 	preStartIdentity, postTerminationIdentity ProviderPacketIdentity
 }
 
 func NewProviderPacketTransportReceipt(channel ProviderPacketChannel, packetIdentity ProviderPacketIdentity, promptFileReference, snapshotCWD string, preStartIdentity, postTerminationIdentity ProviderPacketIdentity) (ProviderPacketTransportReceipt, error) {
-	receipt := ProviderPacketTransportReceipt{channel: channel, packetIdentity: packetIdentity, promptFileReference: promptFileReference, snapshotCWD: snapshotCWD, preStartIdentity: preStartIdentity, postTerminationIdentity: postTerminationIdentity}
+	if promptFileReference != "" || snapshotCWD != "" {
+		return ProviderPacketTransportReceipt{}, fmt.Errorf("provider packet transport receipt: prompt-file transport is retired")
+	}
+	receipt := ProviderPacketTransportReceipt{channel: channel, packetIdentity: packetIdentity, preStartIdentity: preStartIdentity, postTerminationIdentity: postTerminationIdentity}
 	if !receipt.Valid() {
 		return ProviderPacketTransportReceipt{}, fmt.Errorf("provider packet transport receipt: invalid channel evidence")
 	}
@@ -1153,10 +1035,6 @@ func NewTerminalProviderPacketTransportReceipt(packetIdentity, preStartIdentity,
 	return NewProviderPacketTransportReceipt(ProviderPacketChannelTerminal, packetIdentity, "", "", preStartIdentity, postTerminationIdentity)
 }
 func (receipt ProviderPacketTransportReceipt) Channel() ProviderPacketChannel { return receipt.channel }
-func (receipt ProviderPacketTransportReceipt) PromptFileReference() string {
-	return receipt.promptFileReference
-}
-func (receipt ProviderPacketTransportReceipt) SnapshotCWD() string { return receipt.snapshotCWD }
 func (receipt ProviderPacketTransportReceipt) PreStartIdentity() ProviderPacketIdentity {
 	return receipt.preStartIdentity
 }
@@ -1164,19 +1042,12 @@ func (receipt ProviderPacketTransportReceipt) PostTerminationIdentity() Provider
 	return receipt.postTerminationIdentity
 }
 func (receipt ProviderPacketTransportReceipt) Valid() bool {
-	if !receipt.channel.Valid() || !receipt.packetIdentity.Valid() {
-		return false
-	}
-	switch receipt.channel {
-	case ProviderPacketChannelArgvLiteral, ProviderPacketChannelStdin:
-		return receipt.promptFileReference == "" && receipt.snapshotCWD == "" && !receipt.preStartIdentity.Valid() && !receipt.postTerminationIdentity.Valid()
-	case ProviderPacketChannelPromptFile:
-		return validPromptFileReference(receipt.promptFileReference) && validCanonicalSnapshotCWD(receipt.snapshotCWD) && receipt.preStartIdentity == receipt.packetIdentity && receipt.postTerminationIdentity == receipt.packetIdentity
-	case ProviderPacketChannelTerminal:
-		return receipt.promptFileReference == "" && receipt.snapshotCWD == "" && receipt.preStartIdentity.Valid() && receipt.postTerminationIdentity.Valid() && receipt.preStartIdentity == receipt.postTerminationIdentity && (receipt.preStartIdentity == receipt.packetIdentity || receipt.preStartIdentity.ByteLength() > receipt.packetIdentity.ByteLength())
-	default:
-		return false
-	}
+	return receipt.channel == ProviderPacketChannelTerminal &&
+		receipt.packetIdentity.Valid() &&
+		receipt.preStartIdentity.Valid() &&
+		receipt.postTerminationIdentity.Valid() &&
+		receipt.preStartIdentity == receipt.postTerminationIdentity &&
+		(receipt.preStartIdentity == receipt.packetIdentity || receipt.preStartIdentity.ByteLength() > receipt.packetIdentity.ByteLength())
 }
 
 type ProcessObservation struct {
@@ -1300,8 +1171,19 @@ func (observation ProcessObservation) Succeeded() bool {
 	return ok && observation.hasExitCode && observation.exitCode == exitCode && exitCode == 0
 }
 func (observation ProcessObservation) Valid() bool {
-	if observation.hasLifecycleReceipt && !observation.lifecycleReceipt.Valid() {
-		return false
+	if observation.hasLifecycleReceipt {
+		if !observation.lifecycleReceipt.Valid() || !observation.termination.Valid() ||
+			!observation.stdinWriteReceipt.Valid() || observation.startedAt.IsZero() ||
+			observation.endedAt.IsZero() || observation.startedAt.Location() != time.UTC ||
+			observation.endedAt.Location() != time.UTC || observation.endedAt.Before(observation.startedAt) {
+			return false
+		}
+		final := observation.lifecycleReceipt.FinalTermination()
+		if code, ok := final.ExitCode(); ok {
+			return observation.hasExitCode && observation.exitCode == code && !observation.hasSignal
+		}
+		signal, _ := final.Signal()
+		return observation.hasSignal && observation.signal == signal && !observation.hasExitCode
 	}
 	var exitCode *int
 	if observation.hasExitCode {
@@ -1404,16 +1286,6 @@ func validateAbsoluteWorkingDirectory(value string) error {
 		return fmt.Errorf("must be absolute")
 	}
 	return nil
-}
-func validPromptFileReference(reference string) bool {
-	if len(reference) <= 1 || reference[0] != '@' || strings.ContainsRune(reference, 0) {
-		return false
-	}
-	path := reference[1:]
-	return !filepath.IsAbs(path) && filepath.Clean(path) == path && path != "." && path != ".." && !strings.HasPrefix(path, ".."+string(filepath.Separator))
-}
-func validCanonicalSnapshotCWD(value string) bool {
-	return validateAbsoluteWorkingDirectory(value) == nil && filepath.Clean(value) == value
 }
 func validateProcessRequest(request ProcessRequest) error {
 	if err := validateAnchoredRoot(request.executable); err != nil {
@@ -1530,15 +1402,12 @@ func validateProviderPacketTransportReceipt(termination ProcessTermination, stdi
 	if !receipt.Valid() {
 		return fmt.Errorf("invalid transport receipt")
 	}
-	if receipt.Channel() == ProviderPacketChannelStdin {
-		return nil
-	}
 	if stdin.IntendedByteLength() != 0 || stdin.WrittenByteCount() != 0 || !stdin.Complete() || stdin.SHA256() != providerPacketDigest(nil) {
-		return fmt.Errorf("argv, prompt-file, or terminal transport requires complete zero-byte stdin receipt")
+		return fmt.Errorf("terminal transport requires complete zero-byte stdin receipt")
 	}
 	switch termination {
 	case ProcessTerminationStartFailed, ProcessTerminationStartUnavailable, ProcessTerminationStartConfiguration, ProcessTerminationStartSecurity:
-		return fmt.Errorf("start failure cannot claim argv, prompt-file, or terminal delivery")
+		return fmt.Errorf("start failure cannot claim terminal delivery")
 	}
 	return nil
 }

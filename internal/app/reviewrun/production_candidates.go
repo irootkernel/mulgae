@@ -41,24 +41,6 @@ type ProductionQualifiedRunCandidateSource struct {
 	builder   ports.ProviderRuntimeBuilder
 }
 
-// NewProductionQualifiedRunCandidateSource constructs the production candidate
-// source from the identity-only profiles captured at startup. Profiles are
-// retained by value; their caller-owned argv slices are cloned.
-func NewProductionQualifiedRunCandidateSource(builder ports.ProviderRuntimeBuilder, profiles []DiscoveredProviderProfile) (*ProductionQualifiedRunCandidateSource, error) {
-	identities, err := defaultProductionPolicyIdentities(builder)
-	if err != nil {
-		return nil, fmt.Errorf("review run: default production policy identities: %w", err)
-	}
-	return NewProductionQualifiedRunCandidateSourceWithPolicyIdentities(builder, profiles, identities)
-}
-
-// NewProductionQualifiedRunCandidateSourceWithPolicyIdentities constructs the
-// production candidate source using the exact policies installed into provider
-// credential namespaces for this composition.
-func NewProductionQualifiedRunCandidateSourceWithPolicyIdentities(builder ports.ProviderRuntimeBuilder, profiles []DiscoveredProviderProfile, identities map[Family]string) (*ProductionQualifiedRunCandidateSource, error) {
-	return NewProductionQualifiedRunCandidateSourceWithPolicyIdentitiesAndProviderSettingsAndTimeouts(builder, profiles, identities, "", "", "", "", defaultProductionProviderTimeouts())
-}
-
 // NewProductionQualifiedRunCandidateSourceWithPolicyIdentitiesAndProviderSettingsAndTimeouts
 // binds independently optional ZCode and Grok settings and per-family timeouts.
 func NewProductionQualifiedRunCandidateSourceWithPolicyIdentitiesAndProviderSettingsAndTimeouts(builder ports.ProviderRuntimeBuilder, profiles []DiscoveredProviderProfile, identities map[Family]string, zcodeModel, zcodeReasoningEffort, grokModel, grokReasoningEffort string, providerTimeouts map[Family]time.Duration) (*ProductionQualifiedRunCandidateSource, error) {
@@ -168,14 +150,6 @@ func (template productionCandidateTemplate) definition(builder ports.ProviderRun
 	})
 }
 
-func trustedProductionCandidateTemplates(builder ports.ProviderRuntimeBuilder) ([]productionCandidateTemplate, error) {
-	identities, err := defaultProductionPolicyIdentities(builder)
-	if err != nil {
-		return nil, err
-	}
-	return productionCandidateTemplates(identities)
-}
-
 func defaultProductionPolicyIdentities(builder ports.ProviderRuntimeBuilder) (map[Family]string, error) {
 	if nilInterface(builder) {
 		return nil, fmt.Errorf("provider runtime builder is required")
@@ -189,10 +163,6 @@ func defaultProductionPolicyIdentities(builder ports.ProviderRuntimeBuilder) (ma
 		identities[family] = identity
 	}
 	return identities, nil
-}
-
-func productionCandidateTemplates(identities map[Family]string) ([]productionCandidateTemplate, error) {
-	return productionCandidateTemplatesWithProviderSettingsAndTimeouts(identities, "", "", "", "", defaultProductionProviderTimeouts())
 }
 
 func productionCandidateTemplatesWithProviderSettingsAndTimeouts(identities map[Family]string, zcodeModel, zcodeReasoningEffort, grokModel, grokReasoningEffort string, providerTimeouts map[Family]time.Duration) ([]productionCandidateTemplate, error) {
@@ -229,10 +199,6 @@ func productionCandidateTemplatesWithProviderSettingsAndTimeouts(identities map[
 		return nil, err
 	}
 	return templates, nil
-}
-
-func productionRouteAndLimits(family Family, role domain.Role, providerTimeouts map[Family]time.Duration) (ports.ProviderRoute, review.InvocationLimits, error) {
-	return productionRouteAndLimitsForInstance(family, role, string(family)+"-"+string(role), providerTimeouts)
 }
 
 func productionRouteAndLimitsForInstance(family Family, role domain.Role, instance string, providerTimeouts map[Family]time.Duration) (ports.ProviderRoute, review.InvocationLimits, error) {
@@ -343,14 +309,6 @@ func productionTemplateCount() int {
 		}
 	}
 	return count
-}
-
-// SupportedProductionRoles returns the closed role capability matrix for one family.
-func SupportedProductionRoles(family Family) []domain.Role {
-	if !family.Valid() {
-		return nil
-	}
-	return productionRolesForFamily(family)
 }
 
 func intersectCanonicalRoles(left, right []domain.Role) []domain.Role {

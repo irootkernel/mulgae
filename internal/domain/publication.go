@@ -220,11 +220,6 @@ func NewPublicationClassifierInput(
 	return input, nil
 }
 
-// JournalState returns the persisted journal hint.
-func (input PublicationClassifierInput) JournalState() PersistedJournalState {
-	return input.journalState
-}
-
 // Observation returns the normalized durable observation class.
 func (input PublicationClassifierInput) Observation() DurableObservationClass {
 	return input.observation

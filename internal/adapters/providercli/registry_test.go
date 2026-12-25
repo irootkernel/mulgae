@@ -5,8 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"os"
+
 	"sort"
 	"sync"
 	"testing"
@@ -145,10 +144,7 @@ func testProcessObservation(t *testing.T, stdout, stderr []byte, termination por
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := ports.NewProviderPacketTransportReceipt(
-		ports.ProviderPacketChannelArgvLiteral, packetIdentity, "", "",
-		ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{},
-	)
+	transport, err := ports.NewTerminalProviderPacketTransportReceipt(packetIdentity, packetIdentity, packetIdentity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,23 +195,6 @@ func equalStrings(got, want []string) bool {
 	}
 	return true
 }
-func packetOccurrences(argv []string, packet string) int {
-	occurrences := 0
-	for _, argument := range argv {
-		if argument == packet {
-			occurrences++
-		}
-	}
-	return occurrences
-}
-
-func providerRuntimeCause(err error) domain.RuntimeDiagnosticCause {
-	var failure *ports.ProviderRuntimeError
-	if !errors.As(err, &failure) {
-		return ""
-	}
-	return failure.Cause()
-}
 
 func TestProviderFailureProjectionKeepsTransportLifecycleSubtypesSecurityClosed(t *testing.T) {
 	for _, cause := range []domain.RuntimeDiagnosticCause{
@@ -248,13 +227,6 @@ type barrierRunner struct {
 	directories []string
 }
 
-func newBarrierRunner() *barrierRunner {
-	return &barrierRunner{
-		started: make(chan struct{}, 4),
-		release: make(chan struct{}),
-	}
-}
-
 func (runner *barrierRunner) Run(_ context.Context, request ports.ProcessRequest) (ports.ProcessObservation, error) {
 	runner.mu.Lock()
 	runner.active++
@@ -278,10 +250,7 @@ func (runner *barrierRunner) Run(_ context.Context, request ports.ProcessRequest
 	if err != nil {
 		return ports.ProcessObservation{}, err
 	}
-	transport, err := ports.NewProviderPacketTransportReceipt(
-		ports.ProviderPacketChannelArgvLiteral, packetIdentity, "", "",
-		ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{},
-	)
+	transport, err := ports.NewTerminalProviderPacketTransportReceipt(packetIdentity, packetIdentity, packetIdentity)
 	if err != nil {
 		return ports.ProcessObservation{}, err
 	}
@@ -332,15 +301,6 @@ func testProfile(t *testing.T, family, instance, version, executableSHA256 strin
 		t.Fatal(err)
 	}
 	return profile
-}
-func newTestProfileWithTransport(
-	t *testing.T, family, instance string, baseArgv []string, transport RuntimeTransport,
-) (RuntimeDefinition, error) {
-	t.Helper()
-	return NewRuntimeDefinitionWithTransport(
-		family, instance, "", "/private/bin/"+family, "", instance,
-		baseArgv, transport, nil, "/private/work", time.Second)
-
 }
 
 func testDefinition(t *testing.T, family, instance string) definition {
@@ -457,28 +417,6 @@ type testSpawnVerifier struct{}
 
 func (testSpawnVerifier) VerifyProviderSpawn(context.Context, RuntimeDefinition) error { return nil }
 
-func testProductionSafetyProfile(t *testing.T, family, policyIdentity string) RuntimeDefinition {
-	t.Helper()
-	transport, err := defaultRuntimeTransport(family)
-	if err != nil {
-		t.Fatal(err)
-	}
-	executable := "/private/bin/" + family
-	profile, err := NewProductionRuntimeDefinitionWithTransportAndSafetyPolicy(
-		family, family+"_production", "", executable, "executable-sha256", executable, "executable-sha256",
-		"", "",
-		family+"_production", "generation-1", policyIdentity, []string{executable}, transport, nil,
-		"/private/work", time.Second)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	return profile
-}
-
-// stagedOutputRunnerFake stages provider-written files at exactly the moment a
-// real provider process would: the staging lease already exists, and the
-// process has not terminated yet.
 func TestNewRuntimeDefinitionAllowsOptionalProvenance(t *testing.T) {
 	for _, provenance := range []struct {
 		name      string
@@ -547,294 +485,6 @@ func TestNewRegistryPreservesProfileAndDefensiveCopies(t *testing.T) {
 	}
 }
 
-func TestRegistryAcceptsDistinctInstancesOfSameFamilyAndRejectsDuplicateInstance(t *testing.T) {
-	first := testDefinition(t, FamilyZcode, "zcode-logic")
-	second := testDefinition(t, FamilyZcode, "zcode-security")
-	registry, err := newRegistry(t.Context(), &countingRunner{}, first, second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(registry.definitions) != 2 {
-		t.Fatal("registry lost distinct instances")
-	}
-	if _, err := registry.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := newRegistry(t.Context(), &countingRunner{}, first, first); err == nil {
-		t.Fatal("registry accepted duplicate instance")
-	}
-}
-
-func TestRegistryRejectsUnregisteredProviderBeforeRunnerCall(t *testing.T) {
-	runner := newBarrierRunner()
-	grok := testDefinition(t, FamilyGrok, "grok_default")
-	registry, err := newRegistry(context.Background(), runner, grok)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := registry.Observe(context.Background(), testInvocation(t, "zcode_default")); err == nil {
-		t.Fatal("unregistered provider was accepted")
-	}
-	select {
-	case <-runner.started:
-		t.Fatal("runner called for unregistered provider")
-	default:
-	}
-}
-
-func TestNativeProviderOutcomeDoesNotClassifyReviewProseAsTransient(t *testing.T) {
-	reviewProse := []byte("the service is overloaded and running at capacity, returning 503 to callers")
-	if status, diagnostic, cause, ok := nativeProviderOutcome(FamilyGrok, reviewProse, nil); ok {
-		t.Fatalf("review prose classified as native outcome: status = %q, diagnostic = %q, cause = %q", status, diagnostic, cause)
-	}
-	argvEcho := []byte("Error: unknown flag --print-timeout\n")
-	status, diagnostic, _, ok := nativeProviderOutcome(FamilyGrok, nil, argvEcho)
-	if ok || status == ports.ProviderExecutionStatusTimedOut || diagnostic == "provider_timeout" {
-		t.Fatalf("argv echo classified as native timeout: status = %q, diagnostic = %q, ok = %t", status, diagnostic, ok)
-	}
-	for _, stderr := range [][]byte{
-		[]byte("request completed in 1502ms"),
-		[]byte("trace a429b503c504d"),
-		[]byte("panic at src/session.rs:429:12"),
-		[]byte("zcode 0.502.0"),
-		[]byte("trace req-429-7"),
-		[]byte("http 4290"),
-		[]byte("http 429-extra"),
-	} {
-		if status, diagnostic, cause, ok := nativeProviderOutcome(FamilyZcode, nil, stderr); ok {
-			t.Fatalf("ZCode unrelated numeric stderr classified as native outcome: status = %q, diagnostic = %q, cause = %q", status, diagnostic, cause)
-		}
-	}
-	status, diagnostic, cause, ok := nativeProviderOutcome(FamilyZcode, nil, []byte("request failed with status 429"))
-	if !ok || status != ports.ProviderExecutionStatusRateLimit || diagnostic != "provider_rate_limit" || cause != domain.DiagnosticCauseRateLimited {
-		t.Fatalf("ZCode standalone HTTP status was not classified: status = %q, diagnostic = %q, cause = %q, ok = %t", status, diagnostic, cause, ok)
-	}
-	grokQuotaStderr := []byte("ERROR responses API error status=402 Payment Required error_message=Grok Build usage balance exhausted")
-	status, diagnostic, cause, ok = nativeProviderOutcome(FamilyGrok, nil, grokQuotaStderr)
-	if !ok || status != ports.ProviderExecutionStatusQuota || diagnostic != "provider_quota" || cause != domain.DiagnosticCauseQuotaExceeded {
-		t.Fatalf("Grok usage balance exhaustion was not classified as quota: status = %q, diagnostic = %q, cause = %q, ok = %t", status, diagnostic, cause, ok)
-	}
-}
-
-func TestNativeProviderOutcomeRequiresExactHTTPStatusToken(t *testing.T) {
-	for _, family := range []string{FamilyGrok, FamilyZcode} {
-		t.Run(family, func(t *testing.T) {
-			for _, stderr := range []string{"http 4290", "http 429-extra"} {
-				if _, _, _, ok := nativeProviderOutcome(family, nil, []byte(stderr)); ok {
-					t.Fatalf("classified malformed status %q", stderr)
-				}
-			}
-			status, _, _, ok := nativeProviderOutcome(family, nil, []byte("HTTP 429"))
-			if !ok || status != ports.ProviderExecutionStatusRateLimit {
-				t.Fatal("did not classify exact HTTP 429")
-			}
-		})
-	}
-}
-
-func TestRegistryObserveStrictDefinitionRejectsMissingWorkspaceAuthority(t *testing.T) {
-	profile, err := NewProductionRuntimeDefinition(
-		FamilyGrok, "grok_default", "", "/private/bin/grok", "", "grok_default",
-		[]string{"/private/bin/grok"}, nil, "/private/work", time.Second)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	runner := &countingRunner{}
-	factory, err := NewNamespaceFactory(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	registry, err := NewRegistryWithNamespaceFactory(runner, factory, profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := registry.Observe(context.Background(), testInvocation(t, "grok_default")); providerRuntimeCause(err) != domain.DiagnosticCauseProviderSpawnFailed {
-		t.Fatal("strict definition accepted authority-free invocation")
-	}
-	if runner.calls != 0 {
-		t.Fatalf("runner calls = %d, want 0", runner.calls)
-	}
-}
-
-func TestNewProductionRegistryBindsAcquiredRuntimeSafetyPolicyIdentity(t *testing.T) {
-	profile := testProductionSafetyProfile(t, FamilyGrok, "policy-expected")
-
-	for _, test := range []struct {
-		name   string
-		policy string
-		wantOK bool
-	}{
-		{name: "missing actual identity"},
-		{name: "mismatched actual identity", policy: "policy-other"},
-		{name: "matching actual identity", policy: "policy-expected", wantOK: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			lease := &scriptedNamespace{
-				instance: profile.Instance(), generation: "generation-1", runtimeSafetyPolicyIdentity: test.policy,
-			}
-			registry, err := NewProductionRegistry(&countingRunner{}, scriptedNamespaceFactory{
-				leases: map[string]*scriptedNamespace{profile.Instance(): lease},
-			}, testSpawnVerifier{}, profile)
-			if test.wantOK {
-				if err != nil || registry == nil {
-					t.Fatalf("registry=%v err=%v", registry, err)
-				}
-				namespace, ok := registry.QualificationNamespace(profile.Instance())
-				if !ok || namespace.RuntimeSafetyPolicyIdentity() != test.policy {
-					t.Fatalf("qualification namespace policy = %q, ok=%t", namespace.RuntimeSafetyPolicyIdentity(), ok)
-				}
-				if _, exposesWorkingDirectory := namespace.(interface{ WorkingDirectory() string }); exposesWorkingDirectory {
-					t.Fatal("qualification namespace exposed working-directory authority")
-				}
-				return
-			}
-			if err == nil || registry != nil {
-				t.Fatalf("registry=%v err=%v", registry, err)
-			}
-			if lease.drainCalls != 1 {
-				t.Fatalf("drain calls = %d, want 1", lease.drainCalls)
-			}
-		})
-	}
-}
-
-func TestNewProductionRegistryConstructionUsesCallerContextForAcquireAndCleanup(t *testing.T) {
-	profile := testProductionSafetyProfile(t, FamilyGrok, "policy-expected")
-	type contextKey struct{}
-	key := contextKey{}
-	deadline := time.Now().Add(time.Minute)
-	ctx, cancel := context.WithDeadline(context.WithValue(context.Background(), key, "caller-value"), deadline)
-	defer cancel()
-
-	var acquisitionContext, cleanupContext context.Context
-	lease := &scriptedNamespace{
-		instance: profile.Instance(), generation: "generation-1", validateErr: errors.New("invalid namespace"),
-		drainContext: func(ctx context.Context) { cleanupContext = ctx },
-	}
-	_, err := NewProductionRegistryWithContext(ctx, &countingRunner{}, scriptedNamespaceFactory{
-		leases:  map[string]*scriptedNamespace{profile.Instance(): lease},
-		capture: func(ctx context.Context, _ string) { acquisitionContext = ctx },
-	}, testSpawnVerifier{}, profile)
-	if err == nil {
-		t.Fatal("malformed namespace construction succeeded")
-	}
-	for name, captured := range map[string]context.Context{"acquisition": acquisitionContext, "cleanup": cleanupContext} {
-		if captured == nil || captured.Value(key) != "caller-value" {
-			t.Fatalf("%s context value = %#v", name, captured)
-		}
-		gotDeadline, ok := captured.Deadline()
-		if !ok || name == "acquisition" && !gotDeadline.Equal(deadline) ||
-			name == "cleanup" && (captured.Err() == nil || gotDeadline.After(time.Now().Add(time.Minute))) {
-			t.Fatalf("%s deadline = %v, present=%t; caller deadline %v", name, gotDeadline, ok, deadline)
-		}
-	}
-}
-
-func TestNewProductionRegistryPolicyCleanupFailureRetainsPartialRegistry(t *testing.T) {
-	first := testProductionSafetyProfile(t, FamilyGrok, "policy-grok")
-	second := testProductionSafetyProfile(t, FamilyGrok, "policy-zcode")
-	second.instance = "grok_secondary"
-	firstLease := &scriptedNamespace{
-		instance: first.Instance(), generation: "generation-1", runtimeSafetyPolicyIdentity: "policy-grok",
-	}
-	secondLease := &scriptedNamespace{
-		instance: second.Instance(), generation: "generation-1", runtimeSafetyPolicyIdentity: "wrong-policy", failCalls: 2,
-	}
-	registry, err := NewProductionRegistryWithContext(context.Background(), &countingRunner{}, scriptedNamespaceFactory{
-		leases: map[string]*scriptedNamespace{first.Instance(): firstLease, second.Instance(): secondLease},
-	}, testSpawnVerifier{}, first, second)
-	if registry != nil || err == nil {
-		t.Fatalf("registry=%v err=%v", registry, err)
-	}
-	owner, ok := RegistryFromConstructionError(err)
-	if !ok || owner == nil {
-		t.Fatalf("construction cleanup owner = %#v, present=%t", owner, ok)
-	}
-	if firstLease.drainCalls != 1 || secondLease.drainCalls != 1 {
-		t.Fatalf("initial drains = first:%d second:%d", firstLease.drainCalls, secondLease.drainCalls)
-	}
-	secondLease.failCalls = 0
-	receipt, closeErr := owner.Close(context.Background())
-	if closeErr != nil || !receipt.Valid() {
-		t.Fatalf("retry receipt=%#v err=%v", receipt, closeErr)
-	}
-	if firstLease.drainCalls != 1 || secondLease.drainCalls != 2 {
-		t.Fatalf("retry drains = first:%d second:%d", firstLease.drainCalls, secondLease.drainCalls)
-	}
-}
-
-func TestRegistryQualificationNamespaceIsNarrowRetainedLease(t *testing.T) {
-	profile := testProfile(t, FamilyGrok, "grok_default", "", "")
-	lease := &scriptedNamespace{instance: "grok_default", generation: "generation-1"}
-	registry, err := NewRegistryWithNamespaceFactory(&countingRunner{}, scriptedNamespaceFactory{
-		leases: map[string]*scriptedNamespace{"grok_default": lease},
-	}, profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	namespace, ok := registry.QualificationNamespace("grok_default")
-	if !ok || namespace == nil || namespace.ProviderInstance() != lease.instance ||
-		namespace.Generation() != lease.generation || namespace.ValidateForSpawn() != nil {
-		t.Fatalf("qualification namespace = %#v, ok=%t", namespace, ok)
-	}
-	if _, isLease := namespace.(ports.ProviderNamespaceLease); isLease {
-		t.Fatal("qualification namespace exposed drain or credential authority")
-	}
-	if _, exposesWorkingDirectory := namespace.(interface{ WorkingDirectory() string }); exposesWorkingDirectory {
-		t.Fatal("qualification namespace exposed working-directory authority")
-	}
-}
-
-func TestRegistryCloseRetriesOnlyUndrainedNamespaces(t *testing.T) {
-	first := testDefinition(t, FamilyGrok, "grok_primary")
-	second := testDefinition(t, FamilyGrok, "grok_secondary")
-	primary := &scriptedNamespace{instance: "grok_primary", generation: "generation-primary"}
-	secondary := &scriptedNamespace{instance: "grok_secondary", generation: "generation-secondary", failCalls: 1}
-	registry, err := newRegistryWithNamespaces(context.Background(), &countingRunner{}, scriptedNamespaceFactory{leases: map[string]*scriptedNamespace{
-		"grok_primary": primary, "grok_secondary": secondary,
-	}}, first, second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if receipt, err := registry.Close(context.Background()); err == nil || receipt.Valid() {
-		t.Fatalf("partial close = %#v, %v", receipt, err)
-	}
-	if primary.drainCalls != 1 || secondary.drainCalls != 1 {
-		t.Fatalf("first drain calls = primary %d secondary %d", primary.drainCalls, secondary.drainCalls)
-	}
-	receipt, err := registry.Close(context.Background())
-	if err != nil || !receipt.Valid() || len(receipt.NamespaceReceipts()) != 2 {
-		t.Fatalf("retry receipt = %#v, %v", receipt, err)
-	}
-	if primary.drainCalls != 1 || secondary.drainCalls != 2 {
-		t.Fatalf("retry drain calls = primary %d secondary %d", primary.drainCalls, secondary.drainCalls)
-	}
-}
-
-func TestRegistryCloseRetriesAfterCancellation(t *testing.T) {
-	definition := testDefinition(t, FamilyGrok, "grok_default")
-	lease := &scriptedNamespace{instance: "grok_default", generation: "generation-1"}
-	registry, err := newRegistryWithNamespaces(context.Background(), &countingRunner{}, scriptedNamespaceFactory{
-		leases: map[string]*scriptedNamespace{"grok_default": lease},
-	}, definition)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if receipt, err := registry.Close(cancelled); err == nil || receipt.Valid() {
-		t.Fatalf("cancelled close = %#v, %v", receipt, err)
-	}
-	if _, err := registry.Close(context.Background()); err != nil {
-		t.Fatalf("retry close: %v", err)
-	}
-	if lease.drainCalls != 1 {
-		t.Fatalf("drain calls = %d, want 1 after pre-drain cancellation", lease.drainCalls)
-	}
-}
-
 func cloneRuntimeDefinition(profile RuntimeDefinition) RuntimeDefinition {
 	profile.baseArgv = append([]string(nil), profile.baseArgv...)
 	profile.environment = append([]ports.EnvironmentVariable(nil), profile.environment...)
@@ -848,10 +498,7 @@ func protocolTeardownObservationWithStderr(t *testing.T, stdout, stderr []byte) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := ports.NewProviderPacketTransportReceipt(
-		ports.ProviderPacketChannelArgvLiteral, packetIdentity, "", "",
-		ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{},
-	)
+	transport, err := ports.NewTerminalProviderPacketTransportReceipt(packetIdentity, packetIdentity, packetIdentity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -883,132 +530,4 @@ func protocolTeardownObservationWithStderr(t *testing.T, stdout, stderr []byte) 
 		t.Fatal(err)
 	}
 	return observation
-}
-
-func protocolInterruptedObservation(t *testing.T, termination ports.ProcessTermination) ports.ProcessObservation {
-	t.Helper()
-	packet := []byte("review bytes")
-	packetIdentity, err := ports.NewProviderPacketIdentity(len(packet), testStdinDigest(packet))
-	if err != nil {
-		t.Fatal(err)
-	}
-	transport, err := ports.NewProviderPacketTransportReceipt(ports.ProviderPacketChannelArgvLiteral, packetIdentity, "", "", ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdin, err := ports.NewStdinWriteReceipt(0, 0, testStdinDigest(nil), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signal, err := ports.NewProcessSignal(9, "SIGKILL")
-	if err != nil {
-		t.Fatal(err)
-	}
-	reason := ports.ProcessGroupSignalRequestCancellation
-	if termination == ports.ProcessTerminationTimedOut {
-		reason = ports.ProcessGroupSignalRequestTimeout
-	}
-	request, err := ports.NewAcceptedProcessGroupSignalRequestReceipt(reason, signal)
-	if err != nil {
-		t.Fatal(err)
-	}
-	final, err := ports.NewSignaledProcessFinalTermination(signal)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lifecycle, err := ports.NewProcessLifecycleReceipt(final, true, []ports.ProcessGroupSignalRequestReceipt{request})
-	if err != nil {
-		t.Fatal(err)
-	}
-	observation, err := ports.NewStartedProviderProcessObservation(nil, nil, termination, stdin, transport, lifecycle, time.Unix(0, 0).UTC(), time.Unix(1, 0).UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return observation
-}
-
-func TestRegistryRollbackSettlesEachGeneration(t *testing.T) {
-	for _, failures := range []int{0, 1} {
-		t.Run(fmt.Sprint(failures), func(t *testing.T) {
-			def := testDefinition(t, FamilyGrok, "grok_default")
-			earlier := &scriptedNamespace{instance: def.instance, generation: "generation-1"}
-			returned := &scriptedNamespace{instance: def.instance, generation: "generation-2", failCalls: failures}
-			initial := scriptedNamespaceFactory{leases: map[string]*scriptedNamespace{def.instance: earlier}}
-			if _, err := initial.AcquireProviderNamespace(t.Context(), def.instance, FamilyGrok); err != nil {
-				t.Fatal(err)
-			}
-			cause := errors.New("fixture acquisition failed")
-			factory := scriptedNamespaceFactory{
-				leases:           map[string]*scriptedNamespace{def.instance: returned},
-				acquisitionError: ports.NewRetainedQualificationAcquisition(cause, errors.New("earlier rollback pending"), earlier.DrainTerminal),
-			}
-			registry, err := newRegistryWithNamespaces(t.Context(), &countingRunner{}, factory, def)
-			owner, ok := RegistryFromConstructionError(err)
-			if registry != nil || !errors.Is(err, cause) || !ok || earlier.drainCalls != 1 || returned.drainCalls != 1 {
-				t.Fatalf("rollback custody or initial drains lost: owner=%v earlier=%d returned=%d err=%v", ok, earlier.drainCalls, returned.drainCalls, err)
-			}
-			receipt, err := owner.Close(t.Context())
-			rows := receipt.NamespaceReceipts()
-			if err != nil || !receipt.Valid() || len(rows) != 2 || rows[0].Generation() != earlier.generation || rows[1].Generation() != returned.generation ||
-				rows[0].ProviderInstance() != def.instance || rows[1].ProviderInstance() != def.instance || earlier.drainCalls != 1 || returned.drainCalls != 1+failures {
-				t.Fatalf("aggregate rollback receipts=%v earlier=%d returned=%d err=%v", rows, earlier.drainCalls, returned.drainCalls, err)
-			}
-		})
-	}
-}
-
-func TestRegistrySettlesRetainedPreBindingDescriptorRollback(t *testing.T) {
-	parent, err := os.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = parent.Close() })
-	closeAttempts := 0
-	closeFailed := errors.New("fixture descriptor close failed")
-	owner := &namespaceLease{
-		parentDirectory: parent,
-		cleanupStage:    namespaceCleanupDetached,
-		closeParentDirectory: func(file *os.File) error {
-			closeAttempts++
-			if closeAttempts == 1 {
-				return closeFailed
-			}
-			return file.Close()
-		},
-	}
-	cause := securityProbeFailure("namespace", "fixture acquisition refused", nil)
-	acquisition := ports.NewRetainedPreBindingNamespaceRollback(cause, closeFailed, func(context.Context) error {
-		return owner.RetryConstructionCleanup()
-	})
-	def := testDefinition(t, FamilyGrok, "grok_default")
-	registry, err := newRegistryWithNamespaces(t.Context(), &countingRunner{}, scriptedNamespaceFactory{acquisitionError: acquisition}, def)
-	retained, ok := RegistryFromConstructionError(err)
-	if registry != nil || !ok || !errors.Is(err, cause) || !errors.Is(err, closeFailed) ||
-		closeAttempts != 1 || len(retained.acquisitionCleanup) != 1 {
-		t.Fatalf("unsettled descriptor did not retain custody and failure: %v", err)
-	}
-	receipt, err := retained.Close(t.Context())
-	if err != nil || !receipt.NoNamespaces() || closeAttempts != 2 || len(retained.acquisitionCleanup) != 0 ||
-		owner.parentDirectory != nil || owner.cleanupStage != namespaceCleanupDescriptorsClosed {
-		t.Fatalf("pre-binding rollback did not settle: receipt=%+v, close attempts=%d, err=%v", receipt, closeAttempts, err)
-	}
-	if _, err := retained.Close(t.Context()); err != nil || closeAttempts != 2 {
-		t.Fatalf("settled descriptor was retried: calls=%d, err=%v", closeAttempts, err)
-	}
-}
-
-func TestRegistryRejectsEmptyGenerationRollbackReceipt(t *testing.T) {
-	cause := errors.New("fixture generation acquisition failed")
-	acquisition := ports.NewRetainedQualificationAcquisition(cause, cause, func(context.Context) (ports.ProviderNamespaceTerminalReceipt, error) {
-		return ports.ProviderNamespaceTerminalReceipt{}, nil
-	})
-	def := testDefinition(t, FamilyGrok, "grok_default")
-	_, err := newRegistryWithNamespaces(t.Context(), &countingRunner{}, scriptedNamespaceFactory{acquisitionError: acquisition}, def)
-	owner, ok := RegistryFromConstructionError(err)
-	if !ok || !errors.Is(err, cause) {
-		t.Fatalf("invalid receipt lost cleanup custody: %v", err)
-	}
-	if receipt, err := owner.Close(t.Context()); err == nil || receipt.Valid() || len(owner.acquisitionCleanup) != 1 {
-		t.Fatalf("empty generation receipt settled an acquired lease: %+v, %v", receipt, err)
-	}
 }

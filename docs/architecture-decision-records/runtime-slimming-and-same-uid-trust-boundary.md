@@ -237,10 +237,11 @@ CLI, MCP, Gul cockpit observation, and Haepari coordination contracts**:
   to sub-second offline route admission before parallel role pane launch, with
   live synthetic probing isolated to `mulgae heartbeat --authorize-live-request`.
 - **Across `TASK-132` through `TASK-136`**, Go files across `internal` and `test`
-  dropped from `888` to `758` (`345` production + `413` test), production Go
-  dropped from `155,438 LOC` to `131,090 LOC` (`internal/ports` non-test Go cut
-  by `50.7%` from `15,897 LOC` to `7,843 LOC` across `10` idiomatic files), test
-  Go dropped from `200,397 LOC` to `162,845 LOC`, and embedded JSON Schemas
+  dropped from `888` to `679` (`344` production + `335` test), production Go
+  dropped from `155,438 LOC` to `128,467 LOC` (`internal/ports` non-test Go cut
+  by `52.3%` from `15,897 LOC` to `7,575 LOC` across `10` idiomatic files), test
+  Go dropped by `49.7%` from `200,397 LOC` to `100,845 LOC` (`99,552 LOC` of
+  obsolete and white-box coupled Go tests retired), and embedded JSON Schemas
   dropped by ~63% (`118 -> 44` active schemas and `44` paired examples).
 - Pre-`EPIC-026` `.mulgae/` run directories written with older manifest/artifact
   versions (`run-manifest.v1..v6`, `review-artifact.v1..v5`,

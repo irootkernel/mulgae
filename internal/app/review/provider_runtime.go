@@ -72,7 +72,7 @@ func (inventory RuntimeArtifactInventory) Stdin() []byte {
 func (inventory RuntimeArtifactInventory) StdinSHA256() string     { return inventory.stdinSHA256 }
 func (inventory RuntimeArtifactInventory) TemplateID() string      { return inventory.templateID }
 func (inventory RuntimeArtifactInventory) TemplateVersion() string { return inventory.templateVersion }
-func (inventory RuntimeArtifactInventory) TemplateSHA256() string  { return inventory.templateSHA256 }
+
 func (inventory RuntimeArtifactInventory) SourceInvocationID() string {
 	return inventory.sourceInvocationID
 }
@@ -203,22 +203,6 @@ func (runtime *ProviderInvocationRuntime) BindRuntimeDiagnostics(resolver Runtim
 		return fmt.Errorf("provider invocation runtime: diagnostics must be bound before execution")
 	}
 	runtime.diagnostics = resolver
-	return nil
-}
-
-// BindProviderOutputStaging installs the adapter-owned staging locator before
-// the runtime executes its first invocation. It is intentionally one-shot: the
-// destination of every launch must be resolved by exactly one authority.
-func (runtime *ProviderInvocationRuntime) BindProviderOutputStaging(locator ports.ProviderOutputStagingLocator) error {
-	if runtime == nil || nilInterface(locator) || runtime.liveIdentity.Valid() {
-		return fmt.Errorf("provider invocation runtime: invalid provider output staging locator")
-	}
-	runtime.mu.Lock()
-	defer runtime.mu.Unlock()
-	if !nilInterface(runtime.staging) || len(runtime.inventory) != 0 || len(runtime.captures) != 0 {
-		return fmt.Errorf("provider invocation runtime: staging locator must be bound before execution")
-	}
-	runtime.staging = locator
 	return nil
 }
 
@@ -443,42 +427,9 @@ func (runtime *ProviderInvocationRuntime) DrainCaptures() []AttemptCapture {
 	return result
 }
 
-// Capture returns one defensive receipt by coordinator attempt and invocation sequence.
-func (runtime *ProviderInvocationRuntime) Capture(attemptID domain.AttemptID, sequence uint64) (AttemptCapture, bool) {
-	if runtime == nil || sequence == 0 {
-		return AttemptCapture{}, false
-	}
-	runtime.mu.Lock()
-	defer runtime.mu.Unlock()
-	capture, ok := runtime.captures[captureKey{attemptID: attemptID, sequence: sequence}]
-	return cloneAttemptCapture(capture), ok
-}
-
 func cloneAttemptCapture(capture AttemptCapture) AttemptCapture {
 	capture.artifacts = append([]ports.CapturedAttemptArtifact(nil), capture.artifacts...)
 	return capture
-}
-
-// RuntimeArtifacts returns defensive source snapshots in attempt then invocation
-// order. Provider output remains limited to the captured attempt streams.
-func (runtime *ProviderInvocationRuntime) RuntimeArtifacts() []RuntimeArtifactInventory {
-	if runtime == nil {
-		return nil
-	}
-	runtime.mu.Lock()
-	defer runtime.mu.Unlock()
-	return runtime.runtimeArtifacts(false)
-}
-
-// DrainRuntimeArtifacts returns source snapshots and removes them from this
-// runtime. The snapshot is keyed by run, attempt, and invocation sequence.
-func (runtime *ProviderInvocationRuntime) DrainRuntimeArtifacts() []RuntimeArtifactInventory {
-	if runtime == nil {
-		return nil
-	}
-	runtime.mu.Lock()
-	defer runtime.mu.Unlock()
-	return runtime.runtimeArtifacts(true)
 }
 
 // DrainRuntimeArtifactsForRun returns and removes only source snapshots owned by
@@ -501,26 +452,6 @@ func (runtime *ProviderInvocationRuntime) DrainRuntimeArtifactsForRun(runID doma
 		delete(runtime.inventory, key)
 	}
 	sort.Slice(result, func(left, right int) bool {
-		if result[left].attemptID != result[right].attemptID {
-			return result[left].attemptID.String() < result[right].attemptID.String()
-		}
-		return result[left].sequence < result[right].sequence
-	})
-	return result
-}
-
-func (runtime *ProviderInvocationRuntime) runtimeArtifacts(drain bool) []RuntimeArtifactInventory {
-	result := make([]RuntimeArtifactInventory, 0, len(runtime.inventory))
-	for key, inventory := range runtime.inventory {
-		result = append(result, cloneRuntimeArtifactInventory(inventory))
-		if drain {
-			delete(runtime.inventory, key)
-		}
-	}
-	sort.Slice(result, func(left, right int) bool {
-		if result[left].runID != result[right].runID {
-			return result[left].runID.String() < result[right].runID.String()
-		}
 		if result[left].attemptID != result[right].attemptID {
 			return result[left].attemptID.String() < result[right].attemptID.String()
 		}
@@ -565,9 +496,7 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 	if ctx == nil {
 		return runtimeCondition(job, AttemptConditionConfigurationViolation)
 	}
-	// Prompt construction and local validation are bounded by the enclosing run
-	// budget, but do not consume the configured provider process window. The
-	// exact provider timeout starts immediately before Observe/Invoke below.
+
 	invocationCtx := ctx
 	if err := invocationCtx.Err(); err != nil {
 		return runtimeCondition(job, runtimeContextCondition(err))
@@ -600,8 +529,7 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 		err      error
 	)
 	if extraction != nil {
-		// A source that cannot compose the extraction contract must not fall
-		// back to a prompt that asks for a fresh review.
+
 		extractionSource, ok := runtime.source.(ExtractionInvocationPromptSource)
 		if !ok {
 			return runtimeCondition(job, AttemptConditionConfigurationViolation)
@@ -624,9 +552,7 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 		sha256Identifier(material.Target) != "sha256:"+targetSHA256 {
 		return runtimeCondition(job, AttemptConditionConfigurationViolation)
 	}
-	// A staged launch must state its own resolved absolute path to the provider.
-	// The prompt authority appends that layer last; a prompt that does not carry
-	// it would leave the provider writing nowhere Mulgae accepts.
+
 	if destination, staged := runtime.stagedOutputDestination(job); staged &&
 		!promptDeclaresStagedOutputDestination(material.Prompt, destination) {
 		return runtimeCondition(job, AttemptConditionConfigurationViolation)
@@ -651,18 +577,14 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 	if err := runtime.emitInvocationDiagnostic(invocationCtx, job, domain.RuntimeDiagnosticInfo, domain.DiagnosticInvocationPrepared, "", string(domain.InvocationQueued), "", "", 0, false, "", 0); err != nil {
 		return runtimePersistenceOutcome(job, err)
 	}
-	// Never start a provider with an enclosing deadline that would truncate its
-	// configured process window. Capacity waiting and prompt preparation may use
-	// the run budget, but their delay is reported as an execution timeout.
+
 	providerCtx, cancelProvider, fullWindow := newProviderExecutionContext(invocationCtx, job.Limits().Timeout())
 	if !fullWindow {
 		return runtimeCondition(job, AttemptConditionTimeout)
 	}
 	defer cancelProvider()
 	var stdout, rawStdout, stderr []byte
-	// Legacy provider results are always carried by process stdout. A staged_file
-	// observation substitutes the staged bytes into its isolated result, so the
-	// assistant content below is the same value in both transports.
+
 	transport := ports.ProviderOutputTransportStdout
 	if runtime.observed != nil {
 		providerStarted := time.Now()
@@ -770,17 +692,14 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 		return outcome
 	}
 	if job.Purpose() == domain.InvocationExtract {
-		// The role report is already accepted and committed to the outcome the
-		// coordinator retained. Every failure below is bounded to this trailer:
-		// it never replaces, degrades, or withdraws that accepted report.
+
 		defer func() {
 			runtime.mu.Lock()
 			delete(runtime.pendingExtraction, job.AttemptID())
 			runtime.mu.Unlock()
 		}()
 		if contentClass == assistantContentFreeForm {
-			// Prose is not a transcription. Capture the streams and stop here;
-			// the trailer never enters Validate and never mints a repair plan.
+
 			if err := runtime.capture(invocationCtx, job, nil, rawStdout, stderr, false); err != nil {
 				return runtimePersistenceOutcome(job, err)
 			}
@@ -792,8 +711,7 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 		if err := runtime.emitInvocationDiagnostic(invocationCtx, job, domain.RuntimeDiagnosticInfo, domain.DiagnosticValidationStarted, "", "", "", "", 0, false, "", 0); err != nil {
 			return runtimePersistenceOutcome(job, err)
 		}
-		// The repair plan a decode failure may mint is deliberately discarded:
-		// the trailer owns no invocation slot of its own to repair into.
+
 		validated, _, validationErr := runtime.validator.Validate(invocationCtx, validateBytes, scope)
 		parseState = diagnosticParseState(validationErr, validateBytes)
 		if validationErr == nil {
@@ -825,9 +743,7 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 	}
 	if job.Purpose() == domain.InvocationInitial || job.Purpose() == domain.InvocationRetry {
 		if contentClass == assistantContentFreeForm {
-			// Pure prose must not enter Validate: decode failures always mint
-			// RepairModeReformatOnly and would incorrectly schedule repair.
-			// Capture streams only — never persist prose as an initial candidate.
+
 			if outcome, ok := runtime.acceptFreeFormReport(
 				invocationCtx, job, assistantContent, nil, rawStdout, stderr,
 				domain.ParseNotStarted, domain.ValidationNotStarted, transport,
@@ -885,8 +801,7 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 				runtime.mu.Unlock()
 				return runtimeCondition(job, initialValidationFailureCondition(plan, validationErr))
 			}
-			// Structured/structured-like validation failure accepted as
-			// reports-only retains validateBytes as the initial candidate.
+
 			if outcome, ok := runtime.acceptFreeFormReport(
 				invocationCtx, job, assistantContent, validateBytes, rawStdout, stderr,
 				parseState, domain.ValidationInvalid, transport,
@@ -905,9 +820,7 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 		return runtime.captureOutcome(invocationCtx, job, validateBytes, rawStdout, stderr, outcome)
 	}
 	if contentClass == assistantContentFreeForm {
-		// Repair responses without a structured/structured-like candidate cannot
-		// satisfy ApplyRepairCandidate; keep the original primary report and
-		// never store it as a repaired candidate.
+
 		if outcome, ok := runtime.acceptFreeFormReport(
 			invocationCtx, job, repair.primaryReport, nil, rawStdout, stderr,
 			repair.parseState, domain.ValidationRepairExhausted, transport,
@@ -953,8 +866,7 @@ func (runtime *ProviderInvocationRuntime) Invoke(ctx context.Context, job Invoca
 			runtime.mu.Unlock()
 			return runtimeConditionWithCause(job, AttemptConditionSecurityViolation, securityCause)
 		}
-		// Repair responses must not replace the original primary report and
-		// must not persist that report as a repaired candidate.
+
 		if outcome, ok := runtime.acceptFreeFormReport(
 			invocationCtx, job, repair.primaryReport, nil, rawStdout, stderr,
 			parseState, domain.ValidationRepairExhausted, transport,
@@ -1095,26 +1007,20 @@ func (runtime *ProviderInvocationRuntime) acceptExtraction(
 	if err != nil {
 		return runtimeCondition(job, AttemptConditionUnrepairableEvidence)
 	}
-	// Full verification is required here, not merely the configured severity
-	// policy. On the direct structured path a partially verified finding still
-	// carries the provider's own review claim; a transcribed finding carries
-	// neither that authority nor a target Mulgae could confirm.
+
 	for _, finding := range reduced {
 		if finding.EvidenceState() != domain.EvidenceVerified {
 			return runtimeCondition(job, AttemptConditionUnrepairableEvidence)
 		}
 	}
-	// Coverage was decided when Mulgae accepted the report. A transcription pass
-	// must not be able to mark the role degraded through its own self-assessment,
-	// so completeness and limitations are Mulgae-owned for this stage.
+
 	output, err := NewEvidenceValidatedRoleOutput(
 		job.Role(), job.Route().ProviderInstance(), job.Target(), validated.Findings(), "complete", nil, verified,
 	)
 	if err != nil {
 		return runtimeCondition(job, AttemptConditionInvalidEvidenceClaim)
 	}
-	// The published role report stays the accepted Markdown byte for byte and
-	// keeps the transport that actually carried it.
+
 	if err := output.bindReportMarkdown(acceptedReport, false); err != nil {
 		return runtimeCondition(job, AttemptConditionInternalInvariant)
 	}
@@ -1132,13 +1038,11 @@ func (runtime *ProviderInvocationRuntime) acceptExtraction(
 }
 
 func bindStructuredPrimaryReport(role domain.Role, validated validation.ValidatedReview, primaryReport []byte) ([]byte, error) {
-	// Production primary report is always the full adapter-extracted assistant
-	// content, including pure structured JSON and mixed Markdown+JSON.
+
 	if len(bytes.TrimSpace(primaryReport)) > 0 {
 		return normalizeRoleReportMarkdown(primaryReport)
 	}
-	// Prefer exact provider raw when callers omit primaryReport (tests / repair
-	// bridges). Synthetic derive is only the last backward fallback.
+
 	if original := validated.OriginalRaw(); len(bytes.TrimSpace(original)) > 0 {
 		return normalizeRoleReportMarkdown(original)
 	}
@@ -1171,10 +1075,7 @@ func (runtime *ProviderInvocationRuntime) acceptFreeFormReport(
 	if err := runtime.capture(ctx, job, candidate, rawStdout, stderr, false); err != nil {
 		return runtimePersistenceOutcome(job, err), true
 	}
-	// Retain the accepted report so the coordinator may schedule the structured
-	// extraction trailer. Only an initial invocation leaves the second slot free,
-	// so no other purpose can start one. In requirements mode, finalizeAccepted's
-	// deferred commit closure is the sole transactional writer of pendingExtraction.
+
 	if job.Purpose() == domain.InvocationInitial && runtime.requirements == nil {
 		runtime.mu.Lock()
 		runtime.pendingExtraction[job.AttemptID()] = InvocationExtractionInput{
@@ -1578,10 +1479,6 @@ func runtimeConditionWithCause(job InvocationJob, condition AttemptCondition, ca
 	return outcome
 }
 
-func runtimeObservedCondition(job InvocationJob, condition AttemptCondition, observation ports.ProviderExecutionObservation, measuredElapsed time.Duration) AttemptOutcome {
-	return runtimeObservedConditionWithCause(job, condition, "", observation, measuredElapsed)
-}
-
 func runtimeObservedConditionWithCause(job InvocationJob, condition AttemptCondition, cause domain.RuntimeDiagnosticCause, observation ports.ProviderExecutionObservation, measuredElapsed time.Duration) AttemptOutcome {
 	if condition != AttemptConditionProviderTimeout || observation.Validate() != nil {
 		return runtimeConditionWithCause(job, condition, cause)
@@ -1595,10 +1492,6 @@ func runtimeObservedConditionWithCause(job InvocationJob, condition AttemptCondi
 		elapsed = 0
 	}
 	return runtimeProviderConditionWithCause(job, condition, cause, elapsed)
-}
-
-func runtimeProviderCondition(job InvocationJob, condition AttemptCondition, elapsed time.Duration) AttemptOutcome {
-	return runtimeProviderConditionWithCause(job, condition, "", elapsed)
 }
 
 func runtimeProviderConditionWithCause(job InvocationJob, condition AttemptCondition, cause domain.RuntimeDiagnosticCause, elapsed time.Duration) AttemptOutcome {
@@ -1770,9 +1663,7 @@ func newProviderExecutionContext(parent context.Context, duration time.Duration)
 	providerCtx, cancel := context.WithTimeout(parent, duration)
 	if hasParentDeadline {
 		providerDeadline, hasProviderDeadline := providerCtx.Deadline()
-		// Equality means context.WithTimeout inherited the parent's earlier
-		// deadline. Only a strictly earlier child deadline proves that the full
-		// configured provider window owns this context.
+
 		if !hasProviderDeadline || !providerDeadline.Before(parentDeadline) {
 			cancel()
 			return nil, nil, false
@@ -1829,11 +1720,6 @@ func validationSecurityCause(err error) domain.RuntimeDiagnosticCause {
 func sha256Identifier(bytes []byte) string {
 	sum := sha256.Sum256(bytes)
 	return fmt.Sprintf("sha256:%x", sum)
-}
-
-func runtimeProviderErrorCondition(ctx context.Context, err error) AttemptCondition {
-	condition, _ := runtimeProviderErrorConditionAndCause(ctx, err)
-	return condition
 }
 
 func runtimeProviderErrorConditionAndCause(ctx context.Context, err error) (AttemptCondition, domain.RuntimeDiagnosticCause) {
@@ -1937,28 +1823,24 @@ func runtimeCauseCondition(cause domain.RuntimeDiagnosticCause) AttemptCondition
 		domain.DiagnosticCauseLiveSourceUnsafe,
 		domain.DiagnosticCauseProviderPacketSecurityRejected,
 		domain.DiagnosticCauseDiagnosticSecurityRejected,
-		// A provider that wrote outside the single staged file it was granted
-		// breached a boundary, so staging violations fail the run closed.
+
 		domain.DiagnosticCauseProviderOutputStagingViolation:
 		return AttemptConditionSecurityViolation
 	case domain.DiagnosticCauseOutputMissing,
-		// A staged file the provider never wrote is missing output, exactly like
-		// an empty stdout transport: operational, and repair stays available.
+
 		domain.DiagnosticCauseProviderOutputFileMissing:
 		return AttemptConditionProviderOutputMissing
 	case domain.DiagnosticCauseOutputFrameMissing,
 		domain.DiagnosticCauseOutputEnvelopeInvalid,
 		domain.DiagnosticCauseOutputDecodeFailed,
 		domain.DiagnosticCauseResultBindingFailed,
-		// Staged bytes Mulgae could not read back as usable output are an
-		// ordinary decode failure rather than a boundary breach.
+
 		domain.DiagnosticCauseProviderOutputFileInvalid:
 		return AttemptConditionProviderOutputDecodeFailed
 	case domain.DiagnosticCauseProtocolEventDecodeFailed:
 		return AttemptConditionProtocolEventDecodeFailed
 	case domain.DiagnosticCauseProviderOutputStagingCleanupFailed:
-		// Staging Mulgae cannot prove it removed is an artifact fact: fail closed
-		// rather than reuse the attempt through repair.
+
 		return AttemptConditionArtifactFailure
 	case domain.DiagnosticCauseCandidateValidationFailed,
 		domain.DiagnosticCauseCandidateRepairPlanInvalid:

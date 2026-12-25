@@ -108,11 +108,6 @@ func (policy EvidencePolicy) Requires(severity domain.Severity) bool {
 	return false
 }
 
-// RequiredSeverities returns the canonical required severity set.
-func (policy EvidencePolicy) RequiredSeverities() []domain.Severity {
-	return append([]domain.Severity(nil), policy.required...)
-}
-
 func (policy EvidencePolicy) valid() bool {
 	if policy.structural {
 		return len(policy.required) == 0

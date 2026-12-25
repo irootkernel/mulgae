@@ -22,13 +22,6 @@ type CurrentQualifier interface {
 	QualifyCurrent(context.Context, CurrentQualificationRequest) (CurrentQualificationResult, error)
 }
 
-// CurrentQualifierFunc adapts a function for injection in tests and composition.
-type CurrentQualifierFunc func(context.Context, CurrentQualificationRequest) (CurrentQualificationResult, error)
-
-func (function CurrentQualifierFunc) QualifyCurrent(ctx context.Context, request CurrentQualificationRequest) (CurrentQualificationResult, error) {
-	return function(ctx, request)
-}
-
 // CurrentQualificationRequest is the complete immutable probe boundary. The
 // definition is production-only and the identity is shared by every receipt.
 type CurrentQualificationRequest struct {
@@ -270,11 +263,7 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 		generations:   make(map[string]string, len(group.candidates)),
 		closedReceipt: make(map[string]ports.ProviderRunTerminalReceipt, len(group.candidates)),
 	}
-	// A panic anywhere below must not leak the namespaces this group already
-	// acquired: recover here, where the partial admission is still owned, and
-	// convert the panic into one payload-free typed internal failure. The
-	// partial admission is returned so every recorded acquisition still reaches
-	// closeAdmitted.
+
 	defer func() {
 		if panicValue := recover(); panicValue != nil {
 			failure, failureErr := domain.NewFailure("reviewrun.qualification", domain.FailureInternal, "qualification worker failed", nil)
@@ -424,8 +413,7 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 		}
 		return admission, nil
 	}
-	// Attempt-1 rejections survive a successful bounded retry so runtime
-	// diagnostics still record the transient probe failure.
+
 	for _, observation := range familyResult.Observations {
 		if observation.Outcome() == qualificationOutcomeRejected {
 			admission.observations = append(admission.observations, observation)
@@ -483,8 +471,7 @@ func (factory *QualifiedRunFactory) admitFamilyQualificationGroup(ctx context.Co
 		}
 		admission.routes = append(admission.routes, qualified)
 		admission.evidence = append(admission.evidence, evidence)
-		// Emit one candidate-checked observation per admitted route, including
-		// siblings that inherit readiness from a shared family probe.
+
 		admission.observations = append(admission.observations, qualifiedQualificationObservation(definition.Instance()))
 	}
 	return admission, nil
@@ -679,19 +666,6 @@ func (err *qualifiedRunConstructionError) ProviderRunTerminalReceipt() ports.Pro
 	return err.receipt
 }
 
-// QualifiedRunRegistryFromError exposes the acquisition-owned cleanup authority
-// when construction cleanup exhausted its bounded retries.
-func QualifiedRunRegistryFromError(err error) (QualifiedRunRegistry, bool) {
-	var retained interface {
-		QualifiedRunRegistry() QualifiedRunRegistry
-	}
-	if !errors.As(err, &retained) {
-		return nil, false
-	}
-	registry := retained.QualifiedRunRegistry()
-	return registry, !nilInterface(registry)
-}
-
 func (err *qualifiedRunConstructionError) QualifiedRunRegistry() QualifiedRunRegistry {
 	return err.registry
 }
@@ -723,20 +697,6 @@ func protectedQualificationError(err error) error {
 	}
 	failure, _ := domain.NewFailure("reviewrun.qualification", domain.FailureInternal, "qualification boundary could not be verified", err)
 	return failure
-}
-
-func qualificationReasonCode(err error, fallback string) string {
-	var failure *domain.Failure
-	if errors.As(err, &failure) && failure != nil && failure.Class().Valid() {
-		return string(failure.Class())
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return string(domain.FailureTimeout)
-	}
-	if errors.Is(err, context.Canceled) {
-		return string(domain.FailureCancelled)
-	}
-	return fallback
 }
 
 func closeQualifiedRunRegistry(ctx context.Context, registry QualifiedRunRegistry, instance, generation string) (ports.ProviderRunTerminalReceipt, error) {
@@ -915,14 +875,6 @@ type QualifiedRunTerminalReceipt struct {
 	receipt     ports.ProviderRunTerminalReceipt
 	providers   []QualifiedProviderTerminalEvidence
 	cleanupOnly bool
-}
-
-func (receipt QualifiedRunTerminalReceipt) Instances() []string {
-	instances := make([]string, len(receipt.providers))
-	for index, provider := range receipt.providers {
-		instances[index] = provider.Identity().Instance
-	}
-	return instances
 }
 
 func (receipt QualifiedRunTerminalReceipt) Drained() bool {

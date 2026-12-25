@@ -31,14 +31,6 @@ func (adapter *Adapter) Revalidate(ctx context.Context, request ports.ConfigLoca
 	return (&GitLocalityAttestor{adapter: adapter}).Revalidate(ctx, request, expected)
 }
 
-func NewGitLocalityAttestor(runner Runner) (*GitLocalityAttestor, error) {
-	adapter, err := New(runner)
-	if err != nil {
-		return nil, err
-	}
-	return &GitLocalityAttestor{adapter: adapter}, nil
-}
-
 func (attestor *GitLocalityAttestor) Attest(ctx context.Context, request ports.ConfigLocalityRequest) (result ports.ConfigLocalityContext, attestErr error) {
 	if attestor == nil || attestor.adapter == nil || ctx == nil || !request.Root().Valid() {
 		return ports.ConfigLocalityContext{}, fmt.Errorf("config locality: invalid request")
@@ -57,7 +49,7 @@ func (attestor *GitLocalityAttestor) Attest(ctx context.Context, request ports.C
 	defer finalizeCanonicalCleanup(cleanup, "config locality", &attestErr, func() { result = ports.ConfigLocalityContext{} })
 	head, err := attestor.adapter.resolveCommit(ctx, repository, "HEAD")
 	if err != nil {
-		// Admit an absent HEAD only when its branch is verifiably unborn.
+
 		branch, branchErr := attestor.adapter.run(ctx, repository.command("symbolic-ref", "--quiet", "HEAD"))
 		ref := strings.TrimSpace(string(branch.Stdout))
 		if branchErr != nil || !strings.HasPrefix(ref, "refs/heads/") || strings.ContainsAny(ref, "\x00\r\n") {
@@ -307,8 +299,6 @@ var (
 	similarityMetadata = regexp.MustCompile(`^(similarity|dissimilarity) index (0|[1-9][0-9]?|100)%$`)
 )
 
-// parseUnifiedDiffPrivatePathFree returns parsed=false for prose and every
-// malformed patch-like input, so no substring mention can become authority.
 func parseUnifiedDiffPrivatePathFree(data []byte) (bool, bool) {
 	if len(data) == 0 || data[len(data)-1] != '\n' {
 		return false, true

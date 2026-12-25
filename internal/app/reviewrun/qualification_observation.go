@@ -57,18 +57,6 @@ func newQualificationObservation(provider, outcome, failure, mitigation string, 
 	return observation, nil
 }
 
-func loginMitigatedQualificationObservations(observations []ProviderQualificationObservation) []ProviderQualificationObservation {
-	result := append([]ProviderQualificationObservation(nil), observations...)
-	if len(result) == 0 {
-		return result
-	}
-	last := &result[len(result)-1]
-	if last.outcome == qualificationOutcomeRejected {
-		last.mitigation = qualificationMitigationLogin
-	}
-	return result
-}
-
 type qualificationObservationError struct {
 	observations []ProviderQualificationObservation
 	cause        error

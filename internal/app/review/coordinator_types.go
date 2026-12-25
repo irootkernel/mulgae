@@ -593,9 +593,6 @@ func NewProviderTimeoutAttemptOutcome(job InvocationJob, elapsed time.Duration) 
 	return outcome, nil
 }
 
-// Job returns a defensive value copy of the invocation job this outcome answers.
-func (outcome AttemptOutcome) Job() InvocationJob { return outcome.job.clone() }
-
 // Succeeded reports whether this outcome contains validated role output.
 func (outcome AttemptOutcome) Succeeded() bool { return outcome.hasOutput }
 

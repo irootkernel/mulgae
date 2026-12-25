@@ -190,10 +190,6 @@ type QualificationRegistryFactory struct {
 	verifierFactory func(context.Context) (SpawnVerifier, error)
 }
 
-func NewQualificationRegistryFactory(runner ports.ProcessRunner, namespaces ports.ProviderNamespaceFactory, verifier SpawnVerifier, verifierFactory func(context.Context) (SpawnVerifier, error)) (*QualificationRegistryFactory, error) {
-	return NewQualificationRegistryFactoryWithTerminalRunner(runner, nil, namespaces, verifier, verifierFactory)
-}
-
 // NewQualificationRegistryFactoryWithTerminalRunner binds a borrowed
 // graph-owned TerminalSessionRunner into every production registry created by
 // the factory. Registries never own terminalRunner.Close().

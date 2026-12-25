@@ -31,7 +31,6 @@ const (
 	finalReviewSchemaAsset = artifactwire.ReviewArtifactV6Schema
 	runManifestSchemaAsset = artifactwire.RunManifestV7Schema
 
-	targetManifestPath   = "target/target-manifest.json"
 	aggregationPath      = "aggregation.json"
 	finalValidationPath  = "validation/final-validation.json"
 	publicationJournalV1 = artifactwire.PublicationJournalV1
@@ -567,38 +566,6 @@ func (identity RunSupportArtifactIdentity) valid() bool {
 
 func runSupportArtifactIdentity(artifact ports.ImmutablePublicationArtifact) RunSupportArtifactIdentity {
 	return RunSupportArtifactIdentity{path: artifact.Path(), sha256: artifact.SHA256()}
-}
-
-func (identity RunSupportArtifactIdentity) promptManifestBinding() (domain.AttemptID, uint64, bool) {
-	if !identity.valid() {
-		return domain.AttemptID{}, 0, false
-	}
-	parts := strings.Split(identity.path.String(), "/")
-	if len(parts) != 5 || parts[2] != "prompts" {
-		return domain.AttemptID{}, 0, false
-	}
-	attemptID, err := domain.ParseAttemptID(parts[3])
-	if err != nil {
-		return domain.AttemptID{}, 0, false
-	}
-	sequence, suffix, ok := strings.Cut(parts[4], "-")
-	if !ok || (suffix != "initial.manifest.json" && suffix != "retry.manifest.json" &&
-		suffix != "repair.manifest.json" && suffix != "extract.manifest.json") {
-		return domain.AttemptID{}, 0, false
-	}
-	if len(sequence) < 3 {
-		return domain.AttemptID{}, 0, false
-	}
-	for _, digit := range sequence {
-		if digit < '0' || digit > '9' {
-			return domain.AttemptID{}, 0, false
-		}
-	}
-	value, err := strconv.ParseUint(sequence, 10, 64)
-	if err != nil || value == 0 {
-		return domain.AttemptID{}, 0, false
-	}
-	return attemptID, value, true
 }
 
 // PublicationBundle is the defensive publication payload for one P2 composite.
@@ -1320,15 +1287,6 @@ func prepareRoles(summaries []review.CoordinatorRoleSummary) ([]preparedRole, []
 	return roles, failures, nil
 }
 
-func prepareFindings(
-	findings []domain.Finding,
-	groups []review.VerifiedFindingEvidence,
-	target domain.TargetIdentity,
-	roles []preparedRole,
-) ([]preparedFinding, error) {
-	return prepareFindingsForTarget(findings, groups, publicationEvidenceTarget{captured: target}, roles)
-}
-
 func prepareFindingsForTarget(
 	findings []domain.Finding,
 	groups []review.VerifiedFindingEvidence,
@@ -1725,8 +1683,7 @@ func validatePreparedRole(role preparedRole) error {
 			return fmt.Errorf("duplicate attempt ID %q", attempt.id)
 		}
 		seenAttempts[attempt.id.String()] = struct{}{}
-		// A role is bound to one provider and repair reuses the same attempt, so
-		// a live candidate always has exactly one primary attempt per role.
+
 		if index != 0 {
 			return fmt.Errorf("role has more than one attempt")
 		}
@@ -2257,14 +2214,6 @@ func validateBundleExcerptBindings(
 	return nil
 }
 
-func validateBundleSupportIndex(
-	artifacts []ports.ImmutablePublicationArtifact,
-	identity artifactIdentityWire,
-	session domain.SessionID, run domain.RunID, targetSHA256 string, baseOID, headOID *string,
-) error {
-	return validateBundleSupportIndexForFormat(artifacts, identity, session, run, targetSHA256, baseOID, headOID, nil, "")
-}
-
 // validateBundleSupportIndexForFormat takes the index version of a live run
 // from its manifest's actual version; validateManifestVersion pairs that
 // version with the review.
@@ -2783,7 +2732,7 @@ func validateFinalOutcomeSemantics(runType domain.RunType, replayMode *string, f
 		ci = domain.CIFail
 	}
 	if final.SchemaVersion == artifactwire.CompositeReviewArtifactV3 {
-		// The recovery support validator checks CI against the original policy.
+
 		ci = domain.CIDecision(final.CIDecision)
 	}
 	if domain.ContentVerdict(final.ContentVerdict) != content ||
@@ -3134,10 +3083,7 @@ func validateManifestRoleBindings(manifest runManifestWire, final finalReviewWir
 			return false, fmt.Errorf("manifest attempt %q has unordered or unselected role", attempt.AttemptID)
 		}
 		lastRoleIndex = roleIndex
-		// Manifests are read, not written, here. Runs recorded before Mulgae
-		// bound each role to a single provider can carry a second attempt that
-		// continued onto a fallback route, and those artifacts must stay
-		// readable. Nothing writes that shape any more.
+
 		switch attemptCountByRole[attempt.Role] {
 		case 0:
 			if attempt.SelectedAs != string(review.AttemptKindPrimary) {

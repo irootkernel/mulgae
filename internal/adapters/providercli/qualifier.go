@@ -420,8 +420,7 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 		}
 	}
 	expires := request.Now.Add(request.TTL)
-	// Family/runtime readiness uses one capability probe on the base fixture.
-	// Additional requested roles are admitted by derivation from that proof.
+
 	roleFixture := fixture
 	packet, packetErr := ports.NewProviderPacketFromBytes(roleFixture.Packet())
 	if packetErr != nil {
@@ -476,8 +475,8 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 	transportIdentity := transport.PacketIdentity()
 	preStart := transport.PreStartIdentity()
 	postEnd := transport.PostTerminationIdentity()
-	transportEvidence := []string{fmt.Sprintf("%s|%s|%s|%s|%d|%s|%d|%s|%d",
-		transport.Channel(), transport.PromptFileReference(), transport.SnapshotCWD(),
+	transportEvidence := []string{fmt.Sprintf("%s|||%s|%d|%s|%d|%s|%d",
+		transport.Channel(),
 		transportIdentity.CompleteSHA256(), transportIdentity.ByteLength(),
 		preStart.CompleteSHA256(), preStart.ByteLength(), postEnd.CompleteSHA256(), postEnd.ByteLength())}
 	outputSum := sha256.Sum256(output)
@@ -719,37 +718,6 @@ func classifyQualificationProcessError(ctx context.Context, family string, obser
 	return classifyProbeFailure(ctx, family, qualificationProcessFailure(family, observation, err), observation.Stderr(), observation.Stdout())
 }
 
-func isProtectedQualificationSecurityFailure(err error) bool {
-	if err == nil {
-		return false
-	}
-	var failure *domain.Failure
-	if errors.As(err, &failure) && failure.Class() == domain.FailureSecurityPolicy {
-		return true
-	}
-	var termFailure *terminalDriverFailure
-	if errors.As(err, &termFailure) {
-		if termFailure.CleanupCause() == domain.DiagnosticCauseProcessGroupCleanupFailed ||
-			termFailure.Status() == ports.ProviderExecutionStatusSecurityViolation ||
-			termFailure.Status() == ports.ProviderExecutionStatusMutationViolation {
-			return true
-		}
-	}
-	var processFailure *ports.ProcessExecutionError
-	if errors.As(err, &processFailure) {
-		if cleanup, ok := processFailure.CleanupCause(); ok && cleanup == domain.DiagnosticCauseProcessGroupCleanupFailed {
-			return true
-		}
-	}
-	if cause, hasCause := providerDiagnosticCause(err); hasCause {
-		status, _ := providerFailureProjection(cause)
-		if status == ports.ProviderExecutionStatusSecurityViolation {
-			return true
-		}
-	}
-	return false
-}
-
 func qualificationInterruptionFailure(observation ports.ProcessObservation, err error) error {
 	if !observation.Valid() || err == nil {
 		return nil
@@ -770,9 +738,7 @@ func qualificationInterruptionFailure(observation ports.ProcessObservation, err 
 		if termination == ports.ProcessTerminationCancelled {
 			return errors.Join(context.Canceled, err)
 		}
-		// A process-local timeout is retryable while the enclosing qualification
-		// context still has budget. Do not make it indistinguishable from exhaustion
-		// of that enclosing context by wrapping context.DeadlineExceeded here.
+
 		cause := probeFailure("capability", domain.FailureTimeout, "provider process timed out", newProviderOutputFailure(domain.DiagnosticCauseTimedOut, errors.New("provider process timed out")))
 		return &ports.ProviderQualificationRejection{Class: domain.FailureTimeout, Reason: "provider_timeout", Cause: cause}
 	default:
@@ -1089,8 +1055,7 @@ func acceptCapabilityResponse(ctx context.Context, family string, output, stderr
 	if err == nil {
 		return nil
 	}
-	// A zero exit code does not erase native failure evidence. Classify it only
-	// after proof validation fails, so valid narrated proofs keep their meaning.
+
 	if _, _, cause, known := qualificationNativeOutcome(family, output, stderr); known {
 		return classifyProbeFailure(ctx, family, newProviderOutputFailure(cause, errors.New("capability response failed")), stderr, output)
 	}
@@ -1113,9 +1078,7 @@ func acceptCapabilityEvidence(family string, output []byte, fixture ProbeFixture
 	if mismatch == nil {
 		mismatch = fmt.Errorf("invalid controlled probe evidence")
 	}
-	// Fixture-binding failure is an operational capability rejection. Security
-	// classification stays reserved for transport, lifecycle, and frame-integrity
-	// receipt violations, which are proved before this point.
+
 	return probeFailure("capability", domain.FailureInvalidOutput, "controlled evidence mismatch", newProviderOutputFailure(domain.DiagnosticCauseObservationMismatch, mismatch))
 }
 
@@ -1125,23 +1088,12 @@ func capabilityEvidenceCandidates(family string, output []byte) ([][]byte, error
 		return nil, fmt.Errorf("empty capability output")
 	}
 	candidates := make([][]byte, 0, 2)
-	// Protocol capability evidence arrives as the conversation's captured
-	// assistant text, so its candidates are the controlled probe JSON and the
-	// trimmed text itself.
+
 	if content, err := controlledProbeJSON(trimmed); err == nil {
 		candidates = append(candidates, content)
 	}
 	candidates = append(candidates, trimmed)
 	return candidates, nil
-}
-
-// capabilityEvidencePayload remains for tests that inspect joined candidate text.
-func capabilityEvidencePayload(family string, output []byte) ([]byte, error) {
-	candidates, err := capabilityEvidenceCandidates(family, output)
-	if err != nil {
-		return nil, err
-	}
-	return bytes.Join(candidates, []byte{'\n'}), nil
 }
 
 func validateProbeEvidence(output []byte, fixture ProbeFixtureLease) error {
@@ -1181,7 +1133,7 @@ func validateProbeEvidence(output []byte, fixture ProbeFixtureLease) error {
 			}
 		}
 	}
-	// Narrated proof must bind values outside a pure prompt copy.
+
 	remainder := trimmed
 	if len(packet) > 0 {
 		remainder = bytes.ReplaceAll(remainder, packet, nil)
@@ -1195,11 +1147,6 @@ func validateProbeEvidence(output []byte, fixture ProbeFixtureLease) error {
 		return nil
 	}
 	return fmt.Errorf("invalid controlled probe evidence")
-}
-
-func looksLikeJSONArray(output []byte) bool {
-	trimmed := bytes.TrimSpace(output)
-	return len(trimmed) > 0 && trimmed[0] == '['
 }
 
 func looksLikeJSONObject(output []byte) bool {
@@ -1510,22 +1457,4 @@ func probeFailure(stage string, class domain.FailureClass, reason string, cause 
 }
 func securityProbeFailure(stage, reason string, cause error) error {
 	return probeFailure(stage, domain.FailureSecurityPolicy, reason, cause)
-}
-
-func withLiveGitEnvironment(environment []ports.EnvironmentVariable) ([]ports.EnvironmentVariable, error) {
-	gitEnvironment, err := liveGitEnvironment(ports.ProjectBindingObservation{})
-	if err != nil {
-		return nil, err
-	}
-	present := make(map[string]struct{}, len(environment))
-	for _, variable := range environment {
-		present[variable.Name()] = struct{}{}
-	}
-	for _, variable := range gitEnvironment {
-		if _, exists := present[variable.Name()]; exists {
-			continue
-		}
-		environment = append(environment, variable)
-	}
-	return environment, nil
 }

@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -24,8 +23,6 @@ import (
 )
 
 const (
-	// processGroupTeardownTimeout is the entire terminal-sequence budget,
-	// measured once when terminal handling begins.
 	processGroupTeardownTimeout = time.Second
 	processGroupProbeInterval   = 10 * time.Millisecond
 	darwinProcessStateZombie    = 5
@@ -120,9 +117,6 @@ func (signals *terminationSignals) recordStdin(result stdinResult) {
 	}
 }
 
-// termination applies the runner's explicit terminal precedence: caller
-// cancellation, request timeout, stdin incompleteness, residual same-PGID
-// membership, then normal process completion.
 func (signals terminationSignals) termination() ports.ProcessTermination {
 	switch {
 	case signals.cancelled:
@@ -138,93 +132,6 @@ func (signals terminationSignals) termination() ports.ProcessTermination {
 	}
 }
 
-// terminalWatch owns the one-shot reception of caller cancellation and request
-// deadline inside an execution loop. A cancelled context's done channel stays
-// permanently readable, so each terminal fact disables its receive after it is
-// first observed to stop an already-recorded fact from continuously waking the
-// loop.
-type terminalWatch struct {
-	ctxDone  <-chan struct{}
-	timeoutC <-chan time.Time
-
-	// onReceiveDone exists only for deterministic test synchronization. It is
-	// nil in production. See the hook contract on observeCancellation and
-	// receiveCancellation.
-	onReceiveDone func(count int)
-
-	// receivesDone and receivesTimeout count terminal channel receptions that
-	// happened in execution-loop select branches, not loop-top snapshot
-	// observations.
-	receivesDone    int
-	receivesTimeout int
-	cancelObserved  bool
-}
-
-func newTerminalWatch(ctx context.Context, timer *time.Timer) *terminalWatch {
-	return &terminalWatch{ctxDone: ctx.Done(), timeoutC: timer.C}
-}
-
-// newTerminalWatchForRun is the production factory for execution-loop terminal
-// watches. It is a package variable so tests can capture a hooked watch.
-var newTerminalWatchForRun = newTerminalWatch
-
-// snapshot records caller-context and deadline facts without blocking and
-// disables each receive after it is first observed.
-func (watch *terminalWatch) snapshot(ctx context.Context, signals *terminationSignals) {
-	if ctx.Err() != nil {
-		watch.observeCancellation(ctx, signals)
-	}
-	watch.drainDeadline(signals)
-}
-
-func (watch *terminalWatch) drainDeadline(signals *terminationSignals) {
-	select {
-	case <-watch.timeoutC:
-		watch.observeDeadline(signals)
-	default:
-	}
-}
-
-// observeCancellation records the caller's terminal context fact and disables
-// the done-channel receive. On the first observation, when this is the first
-// consumption of that fact for the run, it runs onReceiveDone(receivesDone).
-func (watch *terminalWatch) observeCancellation(ctx context.Context, signals *terminationSignals) {
-	first := !watch.cancelObserved
-	watch.cancelObserved = true
-	signals.recordContext(ctx)
-	watch.ctxDone = nil
-	if first && watch.onReceiveDone != nil {
-		watch.onReceiveDone(watch.receivesDone)
-	}
-}
-
-func (watch *terminalWatch) observeDeadline(signals *terminationSignals) {
-	signals.timedOut = true
-	watch.timeoutC = nil
-}
-
-// receiveCancellation and receiveDeadline are called only from execution-loop
-// select branches. A branch that consumes first increments the counter and
-// reports count 1; later receptions in an undisabled build report 2, 3, ...
-func (watch *terminalWatch) receiveCancellation(ctx context.Context, signals *terminationSignals) {
-	watch.receivesDone++
-	observed := watch.cancelObserved
-	watch.observeCancellation(ctx, signals)
-	if observed && watch.onReceiveDone != nil {
-		watch.onReceiveDone(watch.receivesDone)
-	}
-}
-
-func (watch *terminalWatch) receiveDeadline(signals *terminationSignals) {
-	watch.receivesTimeout++
-	watch.observeDeadline(signals)
-}
-
-// Run executes a ProcessRequest with direct argv and only its explicit
-// environment. It owns and terminates a dedicated process group; it does not
-// claim sandbox or process-tree containment against an executable that escapes
-// that group. It records exactly what was written to the child stdin pipe
-// before accepting a normal completion.
 func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (ports.ProcessObservation, error) {
 	if ctx == nil {
 		return ports.ProcessObservation{}, fmt.Errorf("process runner: nil context")
@@ -239,24 +146,14 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 		defer boundDirectory.Close()
 	}
 
-	binding, providerRequest := request.ProviderPacketBinding()
-	if providerRequest && binding.Channel() == ports.ProviderPacketChannelTerminal {
-		return ports.ProcessObservation{}, fmt.Errorf("process runner: terminal requests require a terminal session runner")
+	if _, providerRequest := request.ProviderPacketBinding(); providerRequest {
+		return ports.ProcessObservation{}, fmt.Errorf("process runner: provider packet requests require a terminal session runner")
 	}
 	stdin := request.Stdin()
-	needsStdinPipe := !providerRequest || binding.Channel() == ports.ProviderPacketChannelStdin
 	expectedStdinSHA256 := stdinWriteSHA256(stdin)
 	initialReceipt, err := stdinReceipt(stdin, 0)
 	if err != nil {
 		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", nil, nil, err)
-	}
-	var preStartIdentity ports.ProviderPacketIdentity
-	if providerRequest && binding.Channel() == ports.ProviderPacketChannelPromptFile {
-		preStartIdentity, err = promptFileIdentity(binding)
-		if err != nil {
-			return processExecutionFailure(domain.DiagnosticCausePromptFilePreStartFailed, "", nil, nil,
-				fmt.Errorf("process runner: verify prompt file before start: %w", err))
-		}
 	}
 	startedAt, err := runner.timestamp()
 	if err != nil {
@@ -297,16 +194,13 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 		}
 		return processExecutionFailure(assembleCause, "", nil, nil, assembleErr)
 	}
-	var stdinWriter io.WriteCloser
-	if needsStdinPipe {
-		stdinWriter, err = child.StdinPipe()
-		if err != nil {
-			_ = launchDirectory.Close()
-			_ = stdoutWriter.Close()
-			_ = stderrWriter.Close()
-			return processExecutionFailure(domain.DiagnosticCauseProviderSpawnFailed, "", nil, nil,
-				fmt.Errorf("process runner: create stdin pipe: %w", err))
-		}
+	stdinWriter, err := child.StdinPipe()
+	if err != nil {
+		_ = launchDirectory.Close()
+		_ = stdoutWriter.Close()
+		_ = stderrWriter.Close()
+		return processExecutionFailure(domain.DiagnosticCauseProviderSpawnFailed, "", nil, nil,
+			fmt.Errorf("process runner: create stdin pipe: %w", err))
 	}
 	if ctx.Err() != nil {
 		_ = closeStdin(stdinWriter)
@@ -364,9 +258,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 	go copyStream(stderrStream, stderrReader, &stderr, streamResults)
 
 	stdinResults := make(chan stdinResult, 1)
-	if needsStdinPipe {
-		go copyStdin(stdinWriter, stdin, stdinResults)
-	}
+	go copyStdin(stdinWriter, stdin, stdinResults)
 
 	waitResult := make(chan error, 1)
 
@@ -378,7 +270,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 		waited             bool
 		waitErr            error
 		streamsRead        int
-		stdinWritten       = !needsStdinPipe
+		stdinWritten       bool
 		stdinReceipt       = initialReceipt
 		groupDispositioned bool
 		tearingDown        bool
@@ -444,9 +336,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 			case err == nil, errors.Is(err, syscall.ESRCH):
 				groupDispositioned = true
 			case errors.Is(err, syscall.EPERM):
-				// Darwin can report EPERM after the group has crossed into an
-				// exiting state. Reap the direct child and require bounded
-				// absence verification before accepting that race.
+
 				groupDispositioned = true
 			default:
 				teardownErr = fmt.Errorf("process runner: kill child process group: %w", err)
@@ -540,11 +430,7 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 	}
 	stdoutBytes := stdout.bytes
 	if termination := signals.termination(); termination != "" {
-		transportReceipt, err := providerTransportReceipt(binding, providerRequest, preStartIdentity)
-		if err != nil {
-			return processExecutionFailure(providerTransportReceiptCause(binding), "", stdoutBytes, stderr.bytes, err)
-		}
-		return runner.observationWithTransport(stdoutBytes, stderr.bytes, nil, termination, stdinReceipt, transportReceipt, startedAt)
+		return runner.observation(stdoutBytes, stderr.bytes, nil, termination, stdinReceipt, startedAt)
 	}
 	if err := normalWaitError(waitErr); err != nil {
 		return processExecutionFailure(domain.DiagnosticCauseProviderProcessWaitFailed, "", stdoutBytes, stderr.bytes, err)
@@ -553,21 +439,16 @@ func (runner *Runner) Run(ctx context.Context, request ports.ProcessRequest) (po
 	if err != nil {
 		return processExecutionFailure(domain.DiagnosticCauseProviderProcessWaitFailed, "", stdoutBytes, stderr.bytes, err)
 	}
-	transportReceipt, err := providerTransportReceipt(binding, providerRequest, preStartIdentity)
-	if err != nil {
-		return processExecutionFailure(providerTransportReceiptCause(binding), "", stdoutBytes, stderr.bytes, err)
-	}
 	if signal != nil {
-		return runner.signaledObservation(stdoutBytes, stderr.bytes, *signal, stdinReceipt, transportReceipt, startedAt)
+		return runner.signaledObservation(stdoutBytes, stderr.bytes, *signal, stdinReceipt, startedAt)
 	}
-	return runner.observationWithTransport(stdoutBytes, stderr.bytes, exitCode, ports.ProcessTerminationExited, stdinReceipt, transportReceipt, startedAt)
+	return runner.observation(stdoutBytes, stderr.bytes, exitCode, ports.ProcessTerminationExited, stdinReceipt, startedAt)
 }
 func (runner *Runner) signaledObservation(
 	stdout []byte,
 	stderr []byte,
 	signal ports.ProcessSignal,
 	stdinWriteReceipt ports.StdinWriteReceipt,
-	transportReceipt *ports.ProviderPacketTransportReceipt,
 	startedAt time.Time,
 ) (ports.ProcessObservation, error) {
 	endedAt, err := runner.timestamp()
@@ -580,32 +461,16 @@ func (runner *Runner) signaledObservation(
 			EndedAt:   endedAt,
 		})
 	}
-
-	var observation ports.ProcessObservation
-	if transportReceipt != nil {
-		observation, err = ports.NewProviderProcessObservation(
-			stdout,
-			stderr,
-			nil,
-			ports.ProcessTerminationSignaled,
-			stdinWriteReceipt,
-			*transportReceipt,
-			startedAt,
-			endedAt,
-			signal,
-		)
-	} else {
-		observation, err = ports.NewProcessObservation(
-			stdout,
-			stderr,
-			nil,
-			ports.ProcessTerminationSignaled,
-			stdinWriteReceipt,
-			startedAt,
-			endedAt,
-			signal,
-		)
-	}
+	observation, err := ports.NewProcessObservation(
+		stdout,
+		stderr,
+		nil,
+		ports.ProcessTerminationSignaled,
+		stdinWriteReceipt,
+		startedAt,
+		endedAt,
+		signal,
+	)
 	if err != nil {
 		return processExecutionFailure(domain.DiagnosticCauseObservationInvalid, "", stdout, stderr,
 			fmt.Errorf("process runner: construct signaled observation: %w", err))
@@ -613,12 +478,6 @@ func (runner *Runner) signaledObservation(
 	return observation, nil
 }
 
-// assembleDirectChild builds the exec.Cmd for one direct child-process launch.
-// Descriptor-bound requests launch through the trusted fd-exec trampoline and
-// return the duplicated launch-directory descriptor, which the caller owns
-// and closes after a successful start. A non-nil error is paired with the
-// typed diagnostic cause for the assembled failure; the caller remains
-// responsible for closing the passed pipe writers.
 func assembleDirectChild(ctx context.Context, request ports.ProcessRequest, stdoutWriter, stderrWriter *os.File) (*exec.Cmd, *os.File, domain.RuntimeDiagnosticCause, error) {
 	executable, argv, boundaryErr := liveBoundaryArgv(ctx, request)
 	if boundaryErr != nil {
@@ -802,120 +661,6 @@ func stdinWriteSHA256(value []byte) string {
 	_, _ = hash.Write(value)
 	return hex.EncodeToString(hash.Sum(nil))
 }
-func providerTransportReceipt(
-	binding ports.ProviderPacketBinding,
-	providerRequest bool,
-	preStartIdentity ports.ProviderPacketIdentity,
-) (*ports.ProviderPacketTransportReceipt, error) {
-	if !providerRequest {
-		return nil, nil
-	}
-
-	packetIdentity := binding.PacketIdentity()
-	var (
-		receipt ports.ProviderPacketTransportReceipt
-		err     error
-	)
-	switch binding.Channel() {
-	case ports.ProviderPacketChannelArgvLiteral, ports.ProviderPacketChannelStdin:
-		receipt, err = ports.NewProviderPacketTransportReceipt(
-			binding.Channel(), packetIdentity, "", "", ports.ProviderPacketIdentity{}, ports.ProviderPacketIdentity{},
-		)
-	case ports.ProviderPacketChannelPromptFile:
-		postTerminationIdentity, identityErr := promptFileIdentity(binding)
-		if identityErr != nil {
-			return nil, fmt.Errorf("process runner: verify prompt file after termination: %w", identityErr)
-		}
-		receipt, err = ports.NewProviderPacketTransportReceipt(
-			binding.Channel(),
-			packetIdentity,
-			binding.PromptFileReference(),
-			binding.SnapshotCWD(),
-			preStartIdentity,
-			postTerminationIdentity,
-		)
-	default:
-		return nil, fmt.Errorf("process runner: unsupported provider packet channel")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("process runner: construct provider transport receipt: %w", err)
-	}
-	return &receipt, nil
-}
-
-func providerTransportReceiptCause(binding ports.ProviderPacketBinding) domain.RuntimeDiagnosticCause {
-	if binding.Channel() == ports.ProviderPacketChannelPromptFile {
-		return domain.DiagnosticCausePromptFilePostEndFailed
-	}
-	return domain.DiagnosticCauseTransportVerificationFailed
-}
-
-func promptFileIdentity(binding ports.ProviderPacketBinding) (ports.ProviderPacketIdentity, error) {
-	reference := binding.PromptFileReference()
-	path := strings.TrimPrefix(reference, "@")
-	if reference == path || filepath.IsAbs(path) || filepath.Clean(path) != path || path == "." || path == ".." ||
-		strings.HasPrefix(path, ".."+string(filepath.Separator)) {
-		return ports.ProviderPacketIdentity{}, errors.New("invalid prompt file reference")
-	}
-
-	directoryFD, err := unix.Open(binding.SnapshotCWD(), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return ports.ProviderPacketIdentity{}, fmt.Errorf("open snapshot working directory: %w", err)
-	}
-	defer func() {
-		_ = unix.Close(directoryFD)
-	}()
-
-	parts := strings.Split(path, string(filepath.Separator))
-	for _, part := range parts[:len(parts)-1] {
-		nextDirectoryFD, openErr := unix.Openat(directoryFD, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if openErr != nil {
-			return ports.ProviderPacketIdentity{}, fmt.Errorf("open prompt file directory: %w", openErr)
-		}
-		_ = unix.Close(directoryFD)
-		directoryFD = nextDirectoryFD
-	}
-
-	fileFD, err := unix.Openat(directoryFD, parts[len(parts)-1], unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return ports.ProviderPacketIdentity{}, fmt.Errorf("open prompt file: %w", err)
-	}
-	file := os.NewFile(uintptr(fileFD), "prompt-file")
-	defer file.Close()
-
-	var stat unix.Stat_t
-	if err := unix.Fstat(fileFD, &stat); err != nil {
-		return ports.ProviderPacketIdentity{}, fmt.Errorf("stat prompt file: %w", err)
-	}
-	expected := binding.PacketIdentity()
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
-		return ports.ProviderPacketIdentity{}, errors.New("prompt file is not regular")
-	}
-	if stat.Size != int64(expected.ByteLength()) {
-		return ports.ProviderPacketIdentity{}, errors.New("prompt file size does not match packet identity")
-	}
-
-	hash := sha256.New()
-	_, _ = hash.Write([]byte("Mulgae-PROVIDER-STDIN/1"))
-	_, _ = hash.Write([]byte{0})
-	written, err := io.CopyN(hash, file, stat.Size)
-	if err != nil {
-		return ports.ProviderPacketIdentity{}, fmt.Errorf("read prompt file: %w", err)
-	}
-	if written != stat.Size {
-		return ports.ProviderPacketIdentity{}, errors.New("prompt file size changed while reading")
-	}
-	var extra [1]byte
-	extraBytes, readErr := file.Read(extra[:])
-	if extraBytes != 0 || (readErr != nil && !errors.Is(readErr, io.EOF)) {
-		return ports.ProviderPacketIdentity{}, errors.New("prompt file exceeds packet identity")
-	}
-	if hex.EncodeToString(hash.Sum(nil)) != expected.CompleteSHA256() {
-		return ports.ProviderPacketIdentity{}, errors.New("prompt file digest does not match packet identity")
-	}
-	return expected, nil
-}
-
 func closeStdin(writer io.WriteCloser) error {
 	if writer == nil {
 		return nil
@@ -1029,13 +774,6 @@ func cleanupStartedChild(
 	)
 }
 
-// killProcessGroup addresses the PGID captured immediately after Start. It
-// deliberately never consults a leader PID, because that leader may already
-// have exited while descendants retain inherited descriptors.
-func killProcessGroup(processGroupID int) error {
-	return killProcessGroupBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout), processGroupProbeInterval)
-}
-
 func killProcessGroupBefore(processGroupID int, deadline time.Time, probeInterval time.Duration) error {
 	if processGroupID <= 0 {
 		return fmt.Errorf("process runner: invalid child process group")
@@ -1064,9 +802,6 @@ func killProcessGroupBefore(processGroupID int, deadline time.Time, probeInterva
 		return err
 	}
 	return nil
-}
-func verifyProcessGroupZombieOnly(processGroupID int) error {
-	return verifyProcessGroupZombieOnlyBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout), processGroupProbeInterval)
 }
 
 func verifyProcessGroupZombieOnlyBefore(processGroupID int, deadline time.Time, probeInterval time.Duration) error {
@@ -1099,10 +834,6 @@ func verifyProcessGroupZombieOnlyBefore(processGroupID int, deadline time.Time, 
 		}
 		time.Sleep(interval)
 	}
-}
-
-func verifyProcessGroupTerminated(processGroupID int) error {
-	return verifyProcessGroupTerminatedBefore(processGroupID, time.Now().Add(processGroupTeardownTimeout), processGroupProbeInterval)
 }
 
 func verifyProcessGroupTerminatedBefore(processGroupID int, deadline time.Time, probeInterval time.Duration) error {
@@ -1159,9 +890,6 @@ func verifyProcessGroupAbsent(processGroupID int, deadline time.Time, probeInter
 	}
 }
 
-// probeDarwinProcessGroup inspects every kernel-reported member of the
-// captured group. It records the direct leader separately while retaining
-// membership facts for every process in the group.
 func probeDarwinProcessGroup(processGroupID int) (processGroupMembership, error) {
 	processes, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", processGroupID)
 	if err != nil {

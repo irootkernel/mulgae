@@ -695,16 +695,6 @@ func validResolvedExecutablePath(value string) bool {
 		!hiddenFilesystemPath(value)
 }
 
-func containsAll(values []string, required ...string) bool {
-	set := stringSet(values)
-	for _, value := range required {
-		if _, exists := set[value]; !exists {
-			return false
-		}
-	}
-	return true
-}
-
 func stringSet(values []string) map[string]struct{} {
 	set := make(map[string]struct{}, len(values))
 	for _, value := range values {

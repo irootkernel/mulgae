@@ -31,7 +31,7 @@ type zcodeTerminalProfile struct {
 	pkg       herdr.ZCodePackage
 	desktop   herdr.ZCodeCompanionObservation
 	appBundle string
-	// The caller may require the exact previously qualified account/catalog.
+
 	expected *ZCodeTerminalObservation
 }
 
@@ -174,8 +174,6 @@ func (profile zcodeTerminalProfile) BuildArgv(inv terminalProfileInvocation) ([]
 	return argv, nil
 }
 
-// ZCodeTerminalObservation carries only the non-credential identity of one
-// trusted host preparation. It is suitable for runtime and qualification proofs.
 type ZCodeTerminalObservation struct {
 	AppVersion            string `json:"appVersion"`
 	CatalogRevision       int    `json:"catalogRevision"`
@@ -337,7 +335,6 @@ func (profile zcodeTerminalProfile) PrepareHost(ctx context.Context, inv *termin
 	}, nil
 }
 
-// The caller owns the lease's terminal lock until preparation is settled.
 func retainZCodeProjectionDirectory(lease *namespaceLease) (*os.File, error) {
 	parent, _, err := lease.openCredentialParent("auth/auth.json")
 	if err != nil {
@@ -357,7 +354,7 @@ func retainZCodeProjectionDirectory(lease *namespaceLease) (*os.File, error) {
 		return nil, zcodePreparationSecurityError("cannot retain isolated projection directory")
 	}
 	dir := os.NewFile(uintptr(fd), filepath.Join(lease.root, "auth", name))
-	// Arm the drain before the child can create even a partial credential.
+
 	lease.terminalCredentialCleanup = append(lease.terminalCredentialCleanup, func() error {
 		return errors.Join(zcodeWipeProjectedAuth(dir), dir.Close())
 	})
@@ -570,7 +567,7 @@ func zcodeWipeProjectedAuth(dir *os.File) error {
 	dirFD := int(dir.Fd())
 	fd, err := unix.Openat(dirFD, name, unix.O_RDWR|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
-		return nil // Already consumed by the companion.
+		return nil
 	}
 	if err != nil {
 		return zcodePreparationSecurityError("cannot open projected credential for drain")
@@ -607,8 +604,7 @@ func (zcodeTerminalProfile) ClassifyFailure(term ports.TerminalExecutionObservat
 	nonzeroExit := proc.Termination() == ports.ProcessTerminationExited && exited && exit != 0
 	preReportFailure := !term.Reported() && nonzeroExit
 	lifecycle, hasLifecycle := proc.LifecycleReceipt()
-	// A finished pane may remember that it reported OSC without retaining
-	// the startup status. Admit only the closed catalog refusal before any turn.
+
 	clearedStartupStatus := term.Reported() && status == "" && term.TurnCount() == 0 &&
 		nonzeroExit && hasLifecycle && len(lifecycle.SignalRequests()) == 0
 	if !preReportFailure && !clearedStartupStatus && status != ports.TerminalProgramStatusError {
@@ -642,7 +638,7 @@ func (zcodeTerminalProfile) ClassifyFailure(term ports.TerminalExecutionObservat
 }
 
 func projectedZCodeCatalogRefusal(screen []byte) bool {
-	// Core may wrap the diagnostic across terminal rows.
+
 	diagnostic := strings.Join(strings.Fields(string(screen)), " ")
 	const prefix = "Requested model is absent from the Projected account catalog (revision "
 	const suffix = "). The session stopped with no fallback model."
@@ -669,50 +665,4 @@ func zcodeTerminalConfigurationFailure(screen []byte) error {
 		}
 	}
 	return nil
-}
-
-// RuntimeSafetyPolicyForZCodeTerminal binds the exact verified terminal,
-// companion, and prepared desktop account/catalog without retaining credentials.
-func RuntimeSafetyPolicyForZCodeTerminal(
-	runtime ports.TerminalRuntimeIdentity,
-	pkg herdr.ZCodePackage,
-	appBundle string,
-	prepared ZCodeTerminalObservation,
-	model string,
-	effort string,
-) (RuntimeSafetyPolicy, error) {
-	if !runtime.Valid() || !validCanonicalAbsolute(pkg.Launcher.Path) ||
-		!validSHA256Identity(pkg.Launcher.SHA256) || !validSHA256Identity("sha256:"+pkg.PackageSHA256) ||
-		pkg.Inode() == 0 || !prepared.valid() ||
-		(appBundle != "" && !validCanonicalAbsolute(appBundle)) || !validZCodeSettings(model, effort) {
-		return RuntimeSafetyPolicy{}, fmt.Errorf("runtime safety policy: invalid ZCode terminal identity")
-	}
-	payload, err := json.Marshal(struct {
-		Family                 string                   `json:"family"`
-		Transport              string                   `json:"transport"`
-		Terminal               string                   `json:"terminal"`
-		TerminalSHA256         string                   `json:"terminal_sha256"`
-		TerminalVersion        string                   `json:"terminal_version"`
-		Companion              string                   `json:"companion"`
-		CompanionDevice        int32                    `json:"companion_device"`
-		CompanionInode         uint64                   `json:"companion_inode"`
-		CompanionPackageSHA256 string                   `json:"companion_package_sha256"`
-		AppBundle              string                   `json:"app_bundle"`
-		Prepared               ZCodeTerminalObservation `json:"prepared"`
-		Model                  string                   `json:"model"`
-		ReasoningEffort        string                   `json:"reasoning_effort"`
-	}{
-		Family: FamilyZcode, Transport: "isolated-zcode-terminal-v1",
-		Terminal: runtime.Executable(), TerminalSHA256: runtime.ExecutableSHA256(), TerminalVersion: runtime.Version(),
-		Companion: pkg.Launcher.Path, CompanionDevice: pkg.Device(), CompanionInode: pkg.Inode(),
-		CompanionPackageSHA256: pkg.PackageSHA256, AppBundle: appBundle, Prepared: prepared,
-		Model: model, ReasoningEffort: effort,
-	})
-	if err != nil {
-		return RuntimeSafetyPolicy{}, fmt.Errorf("runtime safety policy: encode ZCode terminal policy: %w", err)
-	}
-	return runtimeSafetyPolicyWithIdentity(RuntimeSafetyPolicy{
-		family: CredentialSourceZCode,
-		bytes:  append(payload, '\n'),
-	}), nil
 }

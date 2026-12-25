@@ -936,9 +936,9 @@ Haepari coordination interfaces:
    Replaced `PublicationStore` `P0/P1/P2` journals and `store/epochs/` with
    single-pass support assembly committed atomically by `manifest.json`
    installation under `store.lock`, slimmed `internal/ports` (`15,897 LOC` ->
-   `7,843 LOC` across `10` idiomatic files, `-50.7%`) to plain value types and
+   `7,575 LOC` across `10` idiomatic files, `-52.3%`) to plain value types and
    narrow interfaces without constructor proof bits or atomic counter hooks,
    streamlined `validation` and `prompt/compiler.go` to single-pass boundary
    validation and UTF-8/byte-length checks, and aligned the repository from
-   `888` Go files (`155,438` production LOC / `200,397` test LOC) to `758` Go
-   files (`131,090` production LOC / `162,845` test LOC).
+   `888` Go files (`155,438` production LOC / `200,397` test LOC) to `679` Go
+   files (`128,467` production LOC / `100,845` test LOC).

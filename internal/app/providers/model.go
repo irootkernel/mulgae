@@ -15,18 +15,15 @@ const (
 type SupportState string
 
 const (
-	ResultTransportStrictJSON ResultTransport = "strict_json"
-	SupportSupported          SupportState    = "supported"
-	SupportUnsupported        SupportState    = "unsupported"
-	SupportUnverified         SupportState    = "unverified"
+	SupportSupported   SupportState = "supported"
+	SupportUnsupported SupportState = "unsupported"
+	SupportUnverified  SupportState = "unverified"
 )
 
 // PromptTransport identifies the fixed provider prompt transport.
 type PromptTransport string
 
 const (
-	PromptTransportArgv     PromptTransport = "argv"
-	PromptTransportStdin    PromptTransport = "stdin"
 	PromptTransportProtocol PromptTransport = "protocol"
 )
 
@@ -34,8 +31,7 @@ const (
 type ResultTransport string
 
 const (
-	ResultTransportStdout     ResultTransport = "stdout"
-	ResultTransportStagedFile ResultTransport = "staged_file"
+	ResultTransportStdout ResultTransport = "stdout"
 )
 
 // Profile is the immutable application view of a trusted provider profile.

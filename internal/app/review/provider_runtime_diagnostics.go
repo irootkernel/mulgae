@@ -2,8 +2,7 @@ package review
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+
 	"encoding/json"
 	"errors"
 
@@ -71,14 +70,6 @@ func (runtime *ProviderInvocationRuntime) diagnosticExecutionInvocationID(job In
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	return runtime.inventory[captureKey{job.AttemptID(), invocationSequence(job.Purpose())}].executionInvocationID
-}
-
-func providerCorrelationFingerprint(provider, kind, value string) string {
-	if value == "" {
-		return ""
-	}
-	digest := sha256.Sum256([]byte("mulgae-provider-correlation-v1\x00" + provider + "\x00" + kind + "\x00" + value))
-	return "sha256:" + hex.EncodeToString(digest[:])
 }
 
 func (runtime *ProviderInvocationRuntime) diagnosticInvocationID(job InvocationJob) string {
@@ -282,9 +273,7 @@ func diagnosticParseState(err error, output []byte) domain.ParseState {
 	if cause == domain.DiagnosticCauseOutputDecodeFailed || cause == domain.DiagnosticCauseOutputEnvelopeInvalid || cause == domain.DiagnosticCauseOutputFrameMissing {
 		return domain.ParseInvalidJSON
 	}
-	// Validate wraps decode failures as CandidateValidationFailed. Incomplete
-	// structured-like JSON must still classify as invalid_json so free-form
-	// repair acceptance retains the closed reports-only pair.
+
 	if cause == domain.DiagnosticCauseCandidateValidationFailed && !json.Valid(output) {
 		return domain.ParseInvalidJSON
 	}

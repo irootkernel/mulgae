@@ -62,8 +62,6 @@ func newCanonicalRepository(root ports.AnchoredRoot, references ...string) (cano
 	}, cleanup, nil
 }
 
-// newCanonicalObjectRepository builds the minimal immutable-object context used
-// for exact OID reads. It deliberately does not snapshot mutable references.
 func newCanonicalObjectRepository(root ports.AnchoredRoot, objectID ports.GitObjectID) (canonicalRepository, func() error, error) {
 	directories, err := openCanonicalGitDirectorySet(root.String())
 	if err != nil {
@@ -147,8 +145,6 @@ func (repository canonicalRepository) sourceCommand(args ...string) Command {
 	return repository.command(args...).withSourceSizedStdout()
 }
 
-// canonicalRepositoryID binds capture identity to the resolved common Git
-// directory without consulting mutable repository configuration.
 func canonicalRepositoryID(commonGitDir string) string {
 	digest := sha256.Sum256([]byte("mulgae.git-admin-path/v1\x00" + commonGitDir))
 	return fmt.Sprintf("git-dir-sha256:%x", digest)
@@ -550,8 +546,6 @@ func openCanonicalMetadataFileAt(parent *canonicalMetadataDirectory, name string
 	return file, opened, nil
 }
 
-// canonicalMetadataReadHook provides deterministic mutation synchronization for
-// package tests. Production leaves it nil.
 var canonicalMetadataReadHook func(string)
 
 func readCanonicalMetadataOpenFile(file *os.File, identity canonicalMetadataIdentity, path string) ([]byte, error) {
@@ -1269,23 +1263,6 @@ func (traversal *canonicalMetadataTraversal) reserve(plan canonicalDirectoryPlan
 		return fmt.Errorf("Git canonical metadata exceeds %d-entry limit", maxCanonicalGitMetadataEntries)
 	}
 	traversal.entries += plan.entries
-	return nil
-}
-
-func copyCanonicalGitFile(source, destination string, required bool, copiedBytes *int64, expected *canonicalMetadataIdentity) error {
-	data, err := readCanonicalGitMetadataExpected(source, expected)
-	if os.IsNotExist(err) && !required {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("Git canonical metadata %q: %w", source, err)
-	}
-	if err := addCanonicalMetadataBytes(copiedBytes, len(data)); err != nil {
-		return err
-	}
-	if err := writeCanonicalGitFile(destination, data); err != nil {
-		return fmt.Errorf("Git canonical metadata %q: %w", destination, err)
-	}
 	return nil
 }
 

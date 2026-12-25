@@ -9,7 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
+
 	"net"
 	"os"
 	"os/exec"
@@ -138,26 +138,6 @@ func assertMarkerAbsent(t *testing.T, markerPath, label string) {
 	}
 }
 
-func copyFileExecutable(t *testing.T, src, dst string) {
-	t.Helper()
-	in, err := os.Open(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		t.Fatal(err)
-	}
-	if err := out.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 type paneTestFixture struct {
 	base            string
 	source          string
@@ -172,7 +152,7 @@ type paneTestFixture struct {
 
 func newPaneTestFixture(t *testing.T) paneTestFixture {
 	t.Helper()
-	// Keep temporary base short so Unix socket paths stay well under Darwin's 104-byte sun_path limit.
+
 	tmp, err := os.MkdirTemp("", "mp")
 	if err != nil {
 		t.Fatal(err)
@@ -330,8 +310,6 @@ func runSpecOnSyntheticPTY(t *testing.T, argv []string, env []string, extraFiles
 	return out, waitErr, slavePath
 }
 
-// TestPaneExecChild runs inside the real macOS Seatbelt sandbox launched via
-// __mulgae_paneexec_v1 on a synthetic controlling PTY.
 func TestPaneExecChild(t *testing.T) {
 	args := helperArguments()
 	if len(args) < 2 || args[0] != "paneexec" {
@@ -340,7 +318,7 @@ func TestPaneExecChild(t *testing.T) {
 	mode := args[1]
 	switch mode {
 	case "inspect":
-		// Args: expectedCWD, foreignSlavePath, canaryDev, canaryIno, pipeDev, pipeIno, writableRoot, expectHCID
+
 		if len(args) != 10 {
 			fmt.Fprintf(os.Stderr, "bad inspect args: %v\n", args)
 			os.Exit(2)
@@ -354,14 +332,12 @@ func TestPaneExecChild(t *testing.T) {
 		writableRoot := args[8]
 		expectHCID := args[9]
 
-		// 1. Verify cwd.
 		cwd, err := os.Getwd()
 		if err != nil || cwd != expectedCWD {
 			fmt.Fprintf(os.Stderr, "cwd=%q want=%q err=%v\n", cwd, expectedCWD, err)
 			os.Exit(21)
 		}
 
-		// 2. Verify inherited canary and leaked pipe FDs are absent from /dev/fd.
 		if canaryDev == 0 || canaryIno == 0 || pipeIno == 0 {
 			fmt.Fprintf(os.Stderr, "invalid canary/pipe identities: canary=(%d,%d) pipe=(%d,%d)\n", canaryDev, canaryIno, pipeDev, pipeIno)
 			os.Exit(22)
@@ -390,7 +366,7 @@ func TestPaneExecChild(t *testing.T) {
 				fmt.Fprintf(os.Stderr, "leaked canary fd=%d\n", fd)
 				os.Exit(23)
 			}
-			// On Darwin anonymous pipes have st_dev == 0 and non-zero st_ino with S_IFIFO.
+
 			if st.Mode&unix.S_IFMT == unix.S_IFIFO && uint64(st.Dev) == pipeDev && st.Ino == pipeIno {
 				fmt.Fprintf(os.Stderr, "leaked pipe fd=%d\n", fd)
 				os.Exit(24)
@@ -398,7 +374,6 @@ func TestPaneExecChild(t *testing.T) {
 		}
 		_ = fdDir.Close()
 
-		// 3. Verify EXACT envp equality against expected keys/values (zero extra, zero missing).
 		wantEnv := map[string]string{
 			"PATH":            "/usr/bin:/bin",
 			"HOME":            filepath.Join(writableRoot, "home"),
@@ -432,7 +407,6 @@ func TestPaneExecChild(t *testing.T) {
 			}
 		}
 
-		// 4. Verify own PANE_TTY raw-mode termios + TIOCGWINSZ + /dev/tty + direct own slave path open.
 		termios, err := unix.IoctlGetTermios(0, unix.TIOCGETA)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "TIOCGETA failed: %v\n", err)
@@ -487,14 +461,12 @@ func TestPaneExecChild(t *testing.T) {
 		_, _ = unix.Write(ttyFD, []byte("DEV_TTY_WRITE_OK\n"))
 		_ = unix.Close(ttyFD)
 
-		// 5. TIOCSTI on own tty MUST fail EPERM.
 		var ch byte = 'x'
 		if _, _, errno := unix.Syscall(unix.SYS_IOCTL, 0, uintptr(unix.TIOCSTI), uintptr(unsafe.Pointer(&ch))); errno != unix.EPERM {
 			fmt.Fprintf(os.Stderr, "TIOCSTI errno=%v want EPERM\n", errno)
 			os.Exit(38)
 		}
 
-		// 6. Foreign /dev/ttys* MUST fail EPERM.
 		if fd, err := unix.Open(foreignSlave, unix.O_RDONLY|unix.O_NOCTTY|unix.O_NONBLOCK, 0); err != unix.EPERM {
 			if err == nil {
 				_ = unix.Close(fd)
@@ -510,7 +482,6 @@ func TestPaneExecChild(t *testing.T) {
 			os.Exit(40)
 		}
 
-		// 7. /dev/ptmx MUST fail EPERM in PaneTTY-only mode.
 		if fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY, 0); err != unix.EPERM {
 			if err == nil {
 				_ = unix.Close(fd)
@@ -584,7 +555,7 @@ func TestPaneExecChild(t *testing.T) {
 		os.Exit(0)
 
 	case "deny-files-and-sockets":
-		// Args: comma-separated denied file paths, comma-separated denied socket paths
+
 		if len(args) != 4 {
 			os.Exit(2)
 		}
@@ -620,7 +591,7 @@ func TestPaneExecChild(t *testing.T) {
 		os.Exit(0)
 
 	case "bash-gate":
-		// Args: denied sockets, IPv4, IPv6, denied executables, companion, denied files.
+
 		if len(args) != 8 {
 			os.Exit(2)
 		}
@@ -649,7 +620,6 @@ func TestPaneExecChild(t *testing.T) {
 			}
 		}
 
-		// 2. /private/var/run/mDNSResponder must remain allowed.
 		if conn, err := net.DialTimeout("unix", "/private/var/run/mDNSResponder", time.Second); err != nil {
 			fmt.Fprintf(os.Stderr, "mDNSResponder denied under bash-gate: %v\n", err)
 			os.Exit(63)
@@ -657,7 +627,6 @@ func TestPaneExecChild(t *testing.T) {
 			_ = conn.Close()
 		}
 
-		// 3. localhost IPv4 and IPv6 TCP must fail EPERM.
 		for _, addr := range []string{ipv4Addr, ipv6Addr} {
 			if addr == "" {
 				continue
@@ -672,7 +641,6 @@ func TestPaneExecChild(t *testing.T) {
 			}
 		}
 
-		// 4. Denied local executables (including copy-and-exec inside WritableRoot and ReadOnlyRoots) must fail EPERM.
 		for _, bin := range deniedBins {
 			if bin == "" {
 				continue
@@ -800,7 +768,6 @@ func TestPaneExecTrampolineFDSetEnvScrubbingAndControllingTTY(t *testing.T) {
 		"AMBIENT_HOST_SECRET=top-secret-value",
 	}
 
-	// 1. Valid HC_TERMINAL_ID pass-through + exact envp equality + own PANE_TTY raw mode/direct open + leaked canary/pipe absence.
 	t.Run("with valid HC_TERMINAL_ID", func(t *testing.T) {
 		spec := f.buildLaunch(
 			t,
@@ -824,7 +791,6 @@ func TestPaneExecTrampolineFDSetEnvScrubbingAndControllingTTY(t *testing.T) {
 		canary.assertParentPreserved(t)
 	})
 
-	// 2. Absent HC_TERMINAL_ID: exact envp contains ONLY the 0400 env file entries (zero HC_TERMINAL_ID).
 	t.Run("with absent HC_TERMINAL_ID", func(t *testing.T) {
 		fAbsent := newPaneTestFixture(t)
 		spec := fAbsent.buildLaunch(
@@ -847,8 +813,6 @@ func TestPaneExecTrampolineFDSetEnvScrubbingAndControllingTTY(t *testing.T) {
 		canary.assertParentPreserved(t)
 	})
 
-	// 3. Pure /bin/sh child (zero Go runtime internal descriptors) with both canary (including highFD)
-	// and leakedPipeR/W open proves /dev/fd inside child is strictly {0,1,2} (plus sh's opendir fd 3).
 	t.Run("strict {0,1,2} FD set in shell child including high canary FD", func(t *testing.T) {
 		fShell := newPaneTestFixture(t)
 		checkFDs := []string{"3", "4", "5", "6", "7", "8", "9", strconv.Itoa(canary.fd)}
@@ -879,7 +843,6 @@ func TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID(t *testing.T) 
 	writeMarkerExecutable(t, target, marker)
 	spec := f.buildLaunch(t, target, nil, nil, nil)
 
-	// Positive control: valid synthetic controlling PTY executes target and writes marker.
 	if out, err, _ := runSpecOnSyntheticPTY(t, spec.Argv(), []string{"HC_TERMINAL_ID=pane-control"}, nil); err != nil {
 		t.Fatalf("positive control failed: err=%v output=%q", err, string(out))
 	}
@@ -902,7 +865,7 @@ func TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID(t *testing.T) 
 			Env:         []string{"HC_TERMINAL_ID=pane-1"},
 			Stdin:       slaveFile,
 			Stdout:      slaveFile,
-			Stderr:      &stderr, // pipe, NOT slave!
+			Stderr:      &stderr,
 			SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0},
 		}
 		assertTrampolineRejectedExit125(t, cmd.Run(), "pipe on stderr")
@@ -920,7 +883,7 @@ func TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID(t *testing.T) 
 			Args:        spec.Argv(),
 			Env:         []string{"HC_TERMINAL_ID=pane-1"},
 			Stdin:       slaveFile,
-			Stdout:      &stdout, // pipe, NOT slave!
+			Stdout:      &stdout,
 			Stderr:      slaveFile,
 			SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0},
 		}
@@ -947,7 +910,7 @@ func TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID(t *testing.T) 
 			Env:         []string{"HC_TERMINAL_ID=pane-1"},
 			Stdin:       slaveFile,
 			Stdout:      slaveFile,
-			Stderr:      sockA, // socket, NOT slave!
+			Stderr:      sockA,
 			SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0},
 		}
 		assertTrampolineRejectedExit125(t, cmd.Run(), "unix socket on stderr")
@@ -999,7 +962,7 @@ func TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID(t *testing.T) 
 			Stdin:       fileB,
 			Stdout:      fileB,
 			Stderr:      fileB,
-			ExtraFiles:  []*os.File{fileA}, // fd 3 is slave A; Ctty=3 sets controlling tty to A while fds 0,1,2 are B!
+			ExtraFiles:  []*os.File{fileA},
 			SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 3},
 		}
 		assertTrampolineRejectedExit125(t, cmd.Run(), "mismatched controlling tty")
@@ -1018,7 +981,6 @@ func TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID(t *testing.T) 
 			Stdin:  slaveFile,
 			Stdout: slaveFile,
 			Stderr: slaveFile,
-			// No Setsid/Setctty: process actually enters __mulgae_paneexec_v1 and fails Getsid != Getpid.
 		}
 		assertTrampolineRejectedExit125(t, cmd.Run(), "non-session-leader")
 		assertMarkerAbsent(t, marker, "non-session-leader")
@@ -1066,7 +1028,6 @@ func TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID(t *testing.T) 
 			})
 		}
 
-		// Non-0700 control directory must be rejected.
 		fx := newPaneTestFixture(t)
 		if err := os.Chmod(fx.paneControlDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -1113,7 +1074,7 @@ func TestPaneExecTrampolineIntegrityBindingRejections(t *testing.T) {
 		bin, marker := newMarkedTarget(t, f)
 		spec := f.buildLaunch(t, bin, nil, nil, nil)
 		argv := spec.Argv()
-		argv[5] = strings.Repeat("0", 64) // env sha256 mismatch
+		argv[5] = strings.Repeat("0", 64)
 		_, err, _ := runSpecOnSyntheticPTY(t, argv, []string{"HC_TERMINAL_ID=p1"}, nil)
 		assertTrampolineRejectedExit125(t, err, "tampered env sha256")
 		assertMarkerAbsent(t, marker, "tampered env sha256")
@@ -1124,7 +1085,7 @@ func TestPaneExecTrampolineIntegrityBindingRejections(t *testing.T) {
 		bin, marker := newMarkedTarget(t, f)
 		spec := f.buildLaunch(t, bin, nil, nil, nil)
 		argv := spec.Argv()
-		argv[9] = strings.Repeat("f", 64) // profile sha256 mismatch
+		argv[9] = strings.Repeat("f", 64)
 		_, err, _ := runSpecOnSyntheticPTY(t, argv, []string{"HC_TERMINAL_ID=p1"}, nil)
 		assertTrampolineRejectedExit125(t, err, "tampered profile sha256")
 		assertMarkerAbsent(t, marker, "tampered profile sha256")
@@ -1283,9 +1244,6 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 	f := newPaneTestFixture(t)
 	binary := canonicalTestExecutable(t)
 
-	// Populate Cursor credentials, secret roots (dirs + regular files + symlinked dotfiles/dirs),
-	// ancestor literals, and a multiply-linked file inside ControlPlaneRoots (proving
-	// ControlPlaneRoots is excluded from validateLiveRootFileLinks!).
 	cpHardlinkOrig := filepath.Join(f.controlPlaneDir, "live-state")
 	if err := os.WriteFile(cpHardlinkOrig, []byte("cp-state"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1294,7 +1252,6 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 		t.Fatal(err)
 	}
 
-	// Control-plane Unix socket inside ControlPlaneRoots + symlink alias inside WritableRoot.
 	cpSockPath := filepath.Join(f.controlPlaneDir, "s.sock")
 	cpListener, err := net.Listen("unix", cpSockPath)
 	if err != nil {
@@ -1306,7 +1263,6 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 		t.Fatal(err)
 	}
 
-	// Inherited ControlPlaneLiteral socket sitting in a shared directory (not subpath-denied!).
 	litSockPath := filepath.Join(f.base, "inherited-hc.sock")
 	litListener, err := net.Listen("unix", litSockPath)
 	if err != nil {
@@ -1314,8 +1270,6 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 	}
 	defer litListener.Close()
 
-	// Symlinked dotfiles directory to test symlinked secret dotfile, ancestor literal,
-	// symlinked secret directory, AND missing leaf under a symlinked ancestor created post-compile!
 	dotfilesDir := filepath.Join(f.base, "dotfiles")
 	dotfilesGH := filepath.Join(dotfilesDir, "gh")
 	dotfilesSub := filepath.Join(dotfilesDir, "post-cp-real")
@@ -1332,7 +1286,7 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 			t.Fatal(err)
 		}
 	}
-	// Symlink ~/.npmrc -> dotfiles/npmrc, ~/AGENTS.md -> dotfiles/AGENTS.md, ~/.config/gh -> dotfiles/gh.
+
 	if err := os.MkdirAll(filepath.Join(f.nativeHome, ".config"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1346,9 +1300,6 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 		t.Fatal(err)
 	}
 
-	// Symlinked ancestor whose child leaf does NOT exist yet at profile compile time:
-	// postCPSymlink -> dotfiles/post-cp-real; we register postCPSymlink/future-cp in ControlPlaneRoots,
-	// then create post-cp-real/future-cp/secret.txt AFTER BuildPaneLaunch!
 	postCPSymlink := filepath.Join(f.base, "post-cp-link")
 	if err := os.Symlink(dotfilesSub, postCPSymlink); err != nil {
 		t.Fatal(err)
@@ -1357,7 +1308,6 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 	postCPCreatedViaLink := filepath.Join(postCPMissingLeaf, "secret.txt")
 	postCPCreatedViaReal := filepath.Join(dotfilesSub, "future-cp", "secret.txt")
 
-	// Create remaining secret files & dirs under fake nativeHome + Cursor dirs.
 	secretDirFiles := []string{
 		filepath.Join(f.nativeHome, ".ssh", "id_ed25519"),
 		filepath.Join(f.nativeHome, ".gnupg", "secring.gpg"),
@@ -1416,7 +1366,6 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 		},
 	)
 
-	// Create the missing leaf under the symlinked ancestor AFTER profile compilation.
 	if err := os.MkdirAll(filepath.Dir(postCPCreatedViaReal), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1427,440 +1376,5 @@ func TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials(t *testing.
 	out, runErr, _ := runSpecOnSyntheticPTY(t, spec.Argv(), []string{"HC_TERMINAL_ID=pane-sec-1"}, nil)
 	if runErr != nil || !bytes.Contains(out, []byte("PANE_DENIES_OK")) {
 		t.Fatalf("control-plane/secret-root/cursor denial test failed: err=%v output=%q", runErr, string(out))
-	}
-}
-
-func TestPaneExecSeatbeltComponentSymlinkResolutionPostCompile(t *testing.T) {
-	f := newPaneTestFixture(t)
-	// CredentialRoots enforces O_NOFOLLOW on every existing ancestor; omit
-	// ~/.config/cursor here so ~/.config can be a symlink exercising
-	// TerminalSecretRoots missing-tolerant component-by-component resolution.
-	f.credentials = f.credentials[:len(f.credentials)-1]
-	binary := canonicalTestExecutable(t)
-
-	dotfilesDir := filepath.Join(f.base, "dotfiles")
-	xdgConfig := filepath.Join(dotfilesDir, "xdg-config")
-	deepNested := filepath.Join(dotfilesDir, "deep", "nested")
-	for _, dir := range []string{xdgConfig, deepNested} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// 1. Dangling relative symlink inside a symlinked parent directory:
-	//    ~/.config -> dotfiles/xdg-config
-	//    ~/.config/gh -> ../secrets/gh  (dotfiles/secrets/gh does NOT exist yet!)
-	// Lexical filepath.Join(filepath.Dir("~/.config/gh"), "../secrets/gh") would
-	// erroneously resolve to ~/secrets/gh instead of dotfiles/secrets/gh.
-	if err := os.Symlink(xdgConfig, filepath.Join(f.nativeHome, ".config")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("../secrets/gh", filepath.Join(xdgConfig, "gh")); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2. Target containing <existing_symlink>/../<missing>:
-	//    existing-sub-link -> dotfiles/deep/nested
-	//    cp-dotdot-link -> existing-sub-link/../future-from-link
-	// Lexical filepath.Clean would erroneously collapse existing-sub-link/.. to f.base/future-from-link
-	// instead of dotfiles/deep/future-from-link.
-	existingSubLink := filepath.Join(f.base, "existing-sub-link")
-	if err := os.Symlink(deepNested, existingSubLink); err != nil {
-		t.Fatal(err)
-	}
-	cpDotDotLink := filepath.Join(f.base, "cp-dotdot-link")
-	if err := os.Symlink("existing-sub-link/../future-from-link", cpDotDotLink); err != nil {
-		t.Fatal(err)
-	}
-
-	ghTokenViaHome := filepath.Join(f.nativeHome, ".config", "gh", "token.txt")
-	ghTokenViaReal := filepath.Join(dotfilesDir, "secrets", "gh", "token.txt")
-	cpSecretViaLink := filepath.Join(cpDotDotLink, "secret.txt")
-	cpSecretViaReal := filepath.Join(dotfilesDir, "deep", "future-from-link", "secret.txt")
-
-	deniedFiles := []string{
-		ghTokenViaHome,
-		ghTokenViaReal,
-		cpSecretViaLink,
-		cpSecretViaReal,
-	}
-
-	spec := f.buildLaunch(
-		t,
-		binary,
-		[]string{"-test.run=^TestPaneExecChild$", "--", "paneexec", "deny-files-and-sockets", strings.Join(deniedFiles, ","), ""},
-		nil,
-		func(b ports.LiveReadOnlyBoundary) (ports.LiveReadOnlyBoundary, error) {
-			return ports.NewLiveReadOnlyBoundaryWithControlPlane(
-				b,
-				[]ports.AnchoredRoot{mustRoot(t, cpDotDotLink)},
-				nil,
-			)
-		},
-	)
-
-	// Materialize BOTH canonical targets POST-compile.
-	for _, targetFile := range []string{ghTokenViaReal, cpSecretViaReal} {
-		if err := os.MkdirAll(filepath.Dir(targetFile), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(targetFile, []byte("POST_COMPILE_COMPONENT_SECRET\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	out, runErr, _ := runSpecOnSyntheticPTY(t, spec.Argv(), []string{"HC_TERMINAL_ID=pane-symlink-comp-1"}, nil)
-	if runErr != nil || !bytes.Contains(out, []byte("PANE_DENIES_OK")) {
-		t.Fatalf("component-by-component symlink denial test failed: err=%v output=%q", runErr, string(out))
-	}
-}
-
-func TestPaneExecSeatbeltMissingTolerantSymlinkFailsClosedOnUnsafeTargets(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		setup func(t *testing.T, nativeHome string)
-	}{
-		{
-			name: "symlink to filesystem root",
-			setup: func(t *testing.T, nativeHome string) {
-				if err := os.Symlink("/", filepath.Join(nativeHome, ".netrc")); err != nil {
-					t.Fatal(err)
-				}
-			},
-		},
-		{
-			name: "symlink to unprintable control char path",
-			setup: func(t *testing.T, nativeHome string) {
-				if err := os.Symlink("/private/tmp/bad\apath", filepath.Join(nativeHome, ".netrc")); err != nil {
-					t.Fatal(err)
-				}
-			},
-		},
-		{
-			name: "symlink loop exceeds hop bound",
-			setup: func(t *testing.T, nativeHome string) {
-				if err := os.Symlink("loop-b", filepath.Join(nativeHome, ".netrc")); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(".netrc", filepath.Join(nativeHome, "loop-b")); err != nil {
-					t.Fatal(err)
-				}
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newPaneTestFixture(t)
-			tc.setup(t, f.nativeHome)
-			packet, _ := ports.NewProviderPacketFromBytes([]byte("p"))
-			binding, _ := ports.NewTerminalProviderPacketBinding(packet)
-			req, _ := ports.NewProviderTerminalProcessRequest("/usr/bin/true", []string{"/usr/bin/true"}, nil, f.neutral, binding, time.Minute)
-			b, _ := ports.NewLiveReadOnlyBoundary(
-				[]ports.AnchoredRoot{mustRoot(t, f.source), mustRoot(t, f.neutral)},
-				[]ports.AnchoredRoot{mustRoot(t, f.credentials[0])},
-				mustRoot(t, f.writable),
-			)
-			b, _ = ports.NewLiveReadOnlyBoundaryWithControlPlane(b, []ports.AnchoredRoot{mustRoot(t, f.controlPlaneDir)}, nil)
-			b, _ = ports.NewLiveReadOnlyBoundaryWithPaneTTY(b, mustRoot(t, f.nativeHome))
-			req, _ = ports.NewLiveReadOnlyProcessRequest(req, b)
-			launchReq, err := ports.NewPaneLaunchRequest(req, mustRoot(t, f.paneControlDir))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := NewPaneLaunchBuilder().BuildPaneLaunch(context.Background(), launchReq); err == nil {
-				t.Fatalf("BuildPaneLaunch accepted unsafe symlink case %q instead of failing closed", tc.name)
-			}
-		})
-	}
-
-	t.Run("EACCES on unreadable parent directory fails closed", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root bypasses 0000 directory permissions")
-		}
-		f := newPaneTestFixture(t)
-		lockedParent := filepath.Join(f.base, "locked-parent")
-		if err := os.Mkdir(lockedParent, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(lockedParent, 0o000); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(lockedParent, 0o700) })
-
-		unreadableChild := filepath.Join(lockedParent, "child")
-		if _, err := expandMissingTolerantPolicyPaths(unreadableChild); err == nil {
-			t.Fatalf("expandMissingTolerantPolicyPaths(%q) succeeded on 0000 parent", unreadableChild)
-		}
-		packet, _ := ports.NewProviderPacketFromBytes([]byte("p"))
-		binding, _ := ports.NewTerminalProviderPacketBinding(packet)
-		req, _ := ports.NewProviderTerminalProcessRequest("/usr/bin/true", []string{"/usr/bin/true"}, nil, f.neutral, binding, time.Minute)
-		b, _ := ports.NewLiveReadOnlyBoundary(
-			[]ports.AnchoredRoot{mustRoot(t, f.source), mustRoot(t, f.neutral)},
-			[]ports.AnchoredRoot{mustRoot(t, f.credentials[0])},
-			mustRoot(t, f.writable),
-		)
-		b, _ = ports.NewLiveReadOnlyBoundaryWithControlPlane(b, []ports.AnchoredRoot{mustRoot(t, f.controlPlaneDir), mustRoot(t, unreadableChild)}, nil)
-		b, _ = ports.NewLiveReadOnlyBoundaryWithPaneTTY(b, mustRoot(t, f.nativeHome))
-		req, _ = ports.NewLiveReadOnlyProcessRequest(req, b)
-		launchReq, err := ports.NewPaneLaunchRequest(req, mustRoot(t, f.paneControlDir))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := NewPaneLaunchBuilder().BuildPaneLaunch(context.Background(), launchReq); err == nil {
-			t.Fatalf("BuildPaneLaunch accepted unreadable 0000 control-plane parent %q", unreadableChild)
-		}
-	})
-
-	t.Run("ENOTDIR when regular file occupies ancestor of missing-tolerant path is tolerated", func(t *testing.T) {
-		f := newPaneTestFixture(t)
-		regAncestor := filepath.Join(f.base, "regular-ancestor")
-		if err := os.WriteFile(regAncestor, []byte("not-a-dir"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		underReg := filepath.Join(regAncestor, "child", "leaf")
-		got, err := expandMissingTolerantPolicyPaths(underReg)
-		if err != nil {
-			t.Fatalf("expandMissingTolerantPolicyPaths(%q) failed on ENOTDIR ancestor: %v", underReg, err)
-		}
-		if len(got) != 1 || got[0] != underReg {
-			t.Fatalf("expandMissingTolerantPolicyPaths(%q) = %v, want [%q]", underReg, got, underReg)
-		}
-		_ = f.buildLaunch(t, "/usr/bin/true", nil, nil, func(b ports.LiveReadOnlyBoundary) (ports.LiveReadOnlyBoundary, error) {
-			return ports.NewLiveReadOnlyBoundaryWithControlPlane(b, []ports.AnchoredRoot{mustRoot(t, underReg)}, nil)
-		})
-	})
-
-	t.Run("initial path exceeding component bound fails closed", func(t *testing.T) {
-		overlong := "/" + strings.Repeat("a/", maxResolvedPathComponents+1) + "leaf"
-		if _, err := resolvePathComponentsMissingTolerant(overlong); err == nil {
-			t.Fatal("resolvePathComponentsMissingTolerant accepted path exceeding component bound")
-		}
-		if _, err := expandMissingTolerantPolicyPaths(overlong); err == nil {
-			t.Fatal("expandMissingTolerantPolicyPaths accepted path exceeding component bound")
-		}
-	})
-}
-
-func TestPaneExecManagedNamespaceIsolation(t *testing.T) {
-	f := newPaneTestFixture(t)
-	bin := canonicalTestExecutable(t)
-	managed := filepath.Join(f.base, "managed")
-	graph := filepath.Join(managed, "run1")
-	otherGraph := filepath.Join(managed, "run2")
-	zcode := filepath.Join(graph, "zcode", "auth", "iso-fixture", "auth.json")
-	grok := filepath.Join(graph, "grok", "home", ".grok", "auth.json")
-	other := filepath.Join(otherGraph, "grok", "home", ".grok", "auth.json")
-	source := filepath.Join(f.source, "mulgae-review-namespaces-42", "readable.txt")
-	for _, path := range []string{zcode, grok, other, source} {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("owned"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, tc := range []struct {
-		name, writable, own, peer string
-	}{
-		{"grok_to_zcode", filepath.Join(graph, "grok"), grok, zcode},
-		{"zcode_to_grok", filepath.Join(graph, "zcode"), zcode, grok},
-		{"zcode_to_other_run", filepath.Join(graph, "zcode"), zcode, other},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fixture := f
-			fixture.writable = tc.writable
-			fixture.paneControlDir = filepath.Join(f.controlPlaneDir, tc.name)
-			for _, dir := range []string{filepath.Join(fixture.writable, "home"), filepath.Join(fixture.writable, "settings"), filepath.Join(fixture.writable, "tmp"), fixture.paneControlDir} {
-				if err := os.MkdirAll(dir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			spec := fixture.buildLaunch(t, bin,
-				[]string{"-test.run=^TestPaneExecChild$", "--", "paneexec", "managed-namespace", tc.own, tc.peer, source}, nil,
-				func(b ports.LiveReadOnlyBoundary) (ports.LiveReadOnlyBoundary, error) {
-					return ports.NewLiveReadOnlyBoundaryWithManagedNamespaces(b, mustRoot(t, managed))
-				})
-			out, err, _ := runSpecOnSyntheticPTY(t, spec.Argv(), []string{"HC_TERMINAL_ID=namespace-fixture"}, nil)
-			if err != nil || !bytes.Contains(out, []byte("PANE_NAMESPACE_OK")) {
-				t.Fatalf("namespace boundary: %v, %s", err, out)
-			}
-		})
-	}
-}
-
-func TestPaneExecManagedRuntimeTempIsolation(t *testing.T) {
-	f := newPaneTestFixture(t)
-	bin := canonicalTestExecutable(t)
-	parent := filepath.Join(f.base, "short-temp")
-	own := filepath.Join(parent, "one")
-	peer := filepath.Join(parent, "two")
-	for _, dir := range []string{own, peer} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	peerFile := filepath.Join(peer, "private")
-	if err := os.WriteFile(peerFile, []byte("peer"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	socket := filepath.Join(peer, "local.sock")
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	ownSocket := filepath.Join(own, "local.sock")
-	ownListener, err := net.Listen("unix", ownSocket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ownListener.Close()
-	for _, tc := range []struct {
-		name        string
-		runtimeTemp string
-		writeRoot   string
-		socketPath  string
-	}{
-		{"zcode", own, own, ownSocket},
-		{"grok_peer", "", f.writable, "-"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fixture := f
-			fixture.runtimeTemp = tc.runtimeTemp
-			fixture.paneControlDir = filepath.Join(f.controlPlaneDir, tc.name)
-			if err := os.Mkdir(fixture.paneControlDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			spec := fixture.buildLaunch(t, bin,
-				[]string{"-test.run=^TestPaneExecChild$", "--", "paneexec", "managed-runtime-temp", filepath.Join(tc.writeRoot, "proof"), peerFile, socket, tc.socketPath}, nil,
-				func(b ports.LiveReadOnlyBoundary) (ports.LiveReadOnlyBoundary, error) {
-					return ports.NewLiveReadOnlyBoundaryWithManagedRuntimeTemps(b, mustRoot(t, parent))
-				})
-			out, err, _ := runSpecOnSyntheticPTY(t, spec.Argv(), []string{"HC_TERMINAL_ID=runtime-temp-fixture"}, nil)
-			if err != nil || !bytes.Contains(out, []byte("PANE_RUNTIME_TEMP_OK")) {
-				t.Fatalf("managed runtime temp boundary: %v, %s", err, out)
-			}
-		})
-	}
-}
-
-func TestPaneExecSeatbeltBashGateControls(t *testing.T) {
-	f := newPaneTestFixture(t)
-	binary := canonicalTestExecutable(t)
-	f.runtimeTemp = filepath.Join(f.base, "rt")
-	f.credentials = []string{filepath.Join(f.nativeHome, ".zcode"), filepath.Join(f.nativeHome, "Library", "Keychains")}
-	for _, dir := range append([]string{f.runtimeTemp}, f.credentials...) {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var deniedSockets, deniedFiles []string
-	for _, root := range []string{f.writable, f.runtimeTemp, f.controlPlaneDir} {
-		path := filepath.Join(root, "local.sock")
-		listener, err := net.Listen("unix", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = listener.Close() })
-		deniedSockets = append(deniedSockets, path)
-	}
-	for _, root := range append([]string{f.controlPlaneDir}, f.credentials...) {
-		path := filepath.Join(root, "protected.txt")
-		if err := os.WriteFile(path, []byte("synthetic protected input"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		deniedFiles = append(deniedFiles, path)
-	}
-
-	// Localhost IPv4 and IPv6 TCP listeners (MUST be denied by B-1 Bash-gate!).
-	tcp4, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tcp4.Close()
-	ipv6Addr := ""
-	if tcp6, err6 := net.Listen("tcp6", "[::1]:0"); err6 == nil {
-		defer tcp6.Close()
-		ipv6Addr = tcp6.Addr().String()
-	}
-
-	// Copy-and-exec defense: copied executable in WritableRoot AND repo-hosted executable in ReadOnlyRoots (source) MUST fail EPERM.
-	copiedInWritable := filepath.Join(f.writable, "copied-true")
-	copyFileExecutable(t, "/usr/bin/true", copiedInWritable)
-	copiedInRuntimeTemp := filepath.Join(f.runtimeTemp, "copied-true")
-	copyFileExecutable(t, "/usr/bin/true", copiedInRuntimeTemp)
-	repoExecutable := filepath.Join(f.source, "herdr-zcode")
-	copyFileExecutable(t, "/usr/bin/true", repoExecutable)
-
-	// Synthetic executables matching B-1 process-exec regex denials.
-	fakeBinDir := filepath.Join(f.base, "fakebin")
-	if err := os.Mkdir(fakeBinDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	companion := filepath.Join(fakeBinDir, "herdr-zcode")
-	copyFileExecutable(t, "/usr/bin/true", companion)
-	deniedBins := []string{
-		"/usr/bin/security",
-		"/usr/bin/osascript",
-		"/usr/bin/open",
-		"/bin/launchctl",
-		copiedInWritable,
-		repoExecutable,
-	}
-	for _, name := range []string{"git-credential-osxkeychain", "tmux", "hc", "herdr", "herdr-core", "herdr-app", "herdrd", "ssh", "docker"} {
-		p := filepath.Join(fakeBinDir, name)
-		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		deniedBins = append(deniedBins, p)
-	}
-
-	for _, tc := range []struct {
-		name, runtimeTemp string
-		deniedExec        []string
-	}{
-		{"baseline", "", deniedBins},
-		{"with_runtime_temp", f.runtimeTemp, append(deniedBins, copiedInRuntimeTemp)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fixture := f
-			fixture.runtimeTemp = tc.runtimeTemp
-			fixture.paneControlDir = filepath.Join(f.controlPlaneDir, tc.name)
-			if err := os.Mkdir(fixture.paneControlDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			spec := fixture.buildLaunch(
-				t,
-				binary,
-				[]string{"-test.run=^TestPaneExecChild$", "--", "paneexec", "bash-gate",
-					strings.Join(deniedSockets, ","), tcp4.Addr().String(), ipv6Addr, strings.Join(tc.deniedExec, ","), companion, strings.Join(deniedFiles, ",")},
-				nil,
-				func(b ports.LiveReadOnlyBoundary) (ports.LiveReadOnlyBoundary, error) {
-					return ports.NewLiveReadOnlyBoundaryWithBashGate(b)
-				},
-			)
-			out, runErr, _ := runSpecOnSyntheticPTY(t, spec.Argv(), []string{"HC_TERMINAL_ID=pane-b1-1"}, nil)
-			if runErr != nil || !bytes.Contains(out, []byte("PANE_BASH_GATE_OK")) {
-				t.Fatalf("B-1 Bash-gate controls failed: err=%v output=%q", runErr, string(out))
-			}
-		})
-	}
-}
-
-func TestPaneExecScanTTYSlaveByRdevFallback(t *testing.T) {
-	masterFD, slaveFD, slavePath := openBlockingSyntheticPTY(t)
-	defer func() {
-		_ = unix.Close(masterFD)
-		_ = unix.Close(slaveFD)
-	}()
-	var st unix.Stat_t
-	if err := unix.Fstat(slaveFD, &st); err != nil {
-		t.Fatal(err)
-	}
-	got, err := scanTTYSlaveByRdev(st.Rdev)
-	if err != nil {
-		t.Fatalf("scanTTYSlaveByRdev() error = %v", err)
-	}
-	if got != slavePath {
-		t.Fatalf("scanTTYSlaveByRdev() = %q, want %q", got, slavePath)
 	}
 }

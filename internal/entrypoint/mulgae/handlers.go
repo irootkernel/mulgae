@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/user"
+
 	"strings"
 	"time"
 
@@ -599,10 +599,6 @@ func (application *Application) handleInit(ctx context.Context, invocation Invoc
 	zcodeAppBundle, zcodeModel, zcodeReasoningEffort, zcodeModelSet, zcodeReasoningEffortSet := request.ZCodeOverrides()
 	grokExecutable, grokModel, grokReasoningEffort, grokModelSet, grokReasoningEffortSet := request.GrokOverrides()
 
-	// Destination proof precedes native-account inspection so create-once init
-	// detects an existing pair deterministically and native failures can
-	// truthfully report an observed-absent destination. Explicit refresh proceeds
-	// against the admitted pair.
 	initialSource, err := application.configSources.OpenConfigSource(root, true)
 	if err != nil {
 		return initObservedFailure(invocation, selection, ports.ConfigDestinationNotObserved, domain.FailureSecurityPolicy, configLocalityFailureCode(err, "config_locality_unsafe"), "The project-local Mulgae configuration failed locality admission.", false)
@@ -843,14 +839,6 @@ func (application *Application) handleConfig(ctx context.Context, invocation Inv
 	return execution{human: output, data: output}
 }
 
-func admitConfiguredNativeAccount(configuredHome string, installed *user.User, installedErr error, effectiveUID int) (string, uint32, error) {
-	account := appconfig.AccountObservation{Available: installed != nil, EffectiveUID: effectiveUID, Err: installedErr}
-	if installed != nil {
-		account.Home, account.UID = installed.HomeDir, installed.Uid
-	}
-	return appconfig.AdmitConfiguredNativeAccount(configuredHome, account)
-}
-
 func sameNativeHomeAuthority(left, right ports.NativeHomeLaunchAuthority) bool {
 	return appconfig.SameNativeHomeAuthority(left, right)
 }
@@ -871,36 +859,6 @@ func configLocalityFailureCode(err error, fallback string) string {
 		return string(reason)
 	}
 	return fallback
-}
-
-func localProviderAdmission(evidence doctor.ProviderEvidenceRecord, family string) (admitted, unsafe bool) {
-	if evidence.SchemaID != "https://mulgae.local/schemas/mulgae-provider-contract-evidence.v4.schema.json" || evidence.ProviderID != family || evidence.URI == "" || len(evidence.SHA256) != 64 {
-		return false, false
-	}
-	if _, err := hex.DecodeString(evidence.SHA256); err != nil || evidence.SecureWriterIndexStatus != doctor.EvidenceStatusPass || evidence.AssignmentStatus != doctor.EvidenceStatusPass {
-		return false, evidence.SecureWriterIndexStatus == doctor.EvidenceStatusFail
-	}
-	required := map[string]bool{
-		"PV-VERSION": false, "PV-NONINTERACTIVE": false, "PV-PROMPT-TRANSPORT": false, "PV-JSON-ONLY": false,
-		"PV-STDOUT-STDERR": false, "PV-CANCELLATION": false, "PV-OUTPUT-PRESERVATION": false, "PV-AUTH-CACHE-CONCURRENCY": false,
-		"PV-EXIT-CLASSIFICATION": false, "PV-CWD-ISOLATION": false, "PV-ROLE-FIT-logic": false, "PV-ROLE-FIT-security": false,
-		"PV-ROLE-FIT-maintainability": false, "PV-ROLE-FIT-product": false, "PV-ROLE-FIT-documentation": false, "PV-ROLE-FIT-testing": false,
-	}
-	if len(evidence.Probes) != len(required) {
-		return false, false
-	}
-	for _, probe := range evidence.Probes {
-		seen, known := required[probe.ID]
-		if !known || seen {
-			return false, false
-		}
-		required[probe.ID] = true
-		if probe.Status != doctor.EvidenceStatusPass {
-			securityProbe := probe.ID == "PV-CWD-ISOLATION" || probe.ID == "PV-PROMPT-TRANSPORT" || probe.ID == "PV-STDOUT-STDERR"
-			return false, securityProbe && probe.Status == doctor.EvidenceStatusFail
-		}
-	}
-	return true, false
 }
 
 func (application *Application) handleProviders(ctx context.Context, invocation Invocation) execution {
@@ -1736,66 +1694,6 @@ func providersResultData(offlineReadyProviderCount, staticEvidenceReadyProviderC
 	}{"providers_listed", providerEvidenceURI, offlineReadyProviderCount, staticEvidenceReadyProviderCount})
 }
 
-func (application *Application) persistJSON(
-	ctx context.Context,
-	root ports.AnchoredRoot,
-	directory ports.SafeRelativePath,
-	destination ports.SafeRelativePath,
-	channel string,
-	sourceIDs []string,
-	contents []byte,
-) (ports.SecureWriteReceipt, error) {
-	if err := application.writer.EnsurePrivateDir(root, directory); err != nil {
-		return ports.SecureWriteReceipt{}, typedHandlerFailure("cli.persist", domain.FailureArtifact, "private output directory unavailable", err)
-	}
-	aborted := false
-	var abortCause error
-	request, err := ports.NewSecureWriteRequest(
-		root,
-		destination,
-		channel,
-		bytes.NewReader(contents),
-		int64(len(contents)),
-		sourceIDs,
-		func(cause error) {
-			aborted = true
-			abortCause = cause
-		},
-	)
-	if err != nil {
-		return ports.SecureWriteReceipt{}, typedHandlerFailure("cli.persist", domain.FailureInternal, "output request construction failed", err)
-	}
-	receipt, drop, writeErr := application.writer.Write(ctx, request)
-	if drop != nil {
-		return ports.SecureWriteReceipt{}, typedHandlerFailure(
-			"cli.persist",
-			domain.FailureSecurityPolicy,
-			"secure writer rejected output",
-			errors.Join(writeErr, abortCause),
-		)
-	}
-	if writeErr != nil {
-		return ports.SecureWriteReceipt{}, typedHandlerFailure(
-			"cli.persist",
-			domain.FailureArtifact,
-			"output write failed",
-			errors.Join(writeErr, abortCause),
-		)
-	}
-	if aborted {
-		return ports.SecureWriteReceipt{}, typedHandlerFailure("cli.persist", domain.FailureInternal, "secure writer abort callback was not accompanied by a rejection", abortCause)
-	}
-	expected := sha256.Sum256(contents)
-	if receipt.Root() != root ||
-		receipt.Destination() != destination ||
-		receipt.ByteLength() != int64(len(contents)) ||
-		receipt.SHA256() != "sha256:"+hex.EncodeToString(expected[:]) ||
-		receipt.Channel() != channel ||
-		!sameStrings(receipt.SourceIDs(), sourceIDs) {
-		return ports.SecureWriteReceipt{}, typedHandlerFailure("cli.persist", domain.FailureArtifact, "output receipt did not bind accepted bytes and lineage", nil)
-	}
-	return receipt, nil
-}
 func (application *Application) persistReportMarkdown(
 	ctx context.Context,
 	root ports.AnchoredRoot,

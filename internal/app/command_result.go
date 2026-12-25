@@ -37,15 +37,6 @@ const (
 	CommandRuns        CommandName = "runs"
 )
 
-// ParseCommandName validates a command from the fixed command surface.
-func ParseCommandName(value string) (CommandName, error) {
-	command := CommandName(value)
-	if !command.Valid() {
-		return "", invalidCommandResult("unknown command %q", value)
-	}
-	return command, nil
-}
-
 // Valid reports whether command belongs to the fixed command surface.
 func (command CommandName) Valid() bool {
 	switch command {
@@ -111,25 +102,6 @@ func NewDiagnosticWithRetryable(
 	retryable bool,
 ) (Diagnostic, error) {
 	diagnostic, err := NewDiagnostic(stage, failureClass, machineCode, message, "", "", domain.AttemptID{}, "", "")
-	if err != nil {
-		return Diagnostic{}, err
-	}
-	diagnostic.retryableOverride = new(bool)
-	*diagnostic.retryableOverride = retryable
-	return diagnostic, nil
-}
-
-// NewDiagnosticWithRetryableArtifactPath constructs a diagnostic with both a
-// command-owned retryability override and an installed, redacted artifact path.
-func NewDiagnosticWithRetryableArtifactPath(
-	stage string,
-	failureClass domain.FailureClass,
-	machineCode string,
-	message string,
-	retryable bool,
-	artifactPath string,
-) (Diagnostic, error) {
-	diagnostic, err := NewDiagnostic(stage, failureClass, machineCode, message, "", "", domain.AttemptID{}, artifactPath, "")
 	if err != nil {
 		return Diagnostic{}, err
 	}

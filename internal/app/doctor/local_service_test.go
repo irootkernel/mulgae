@@ -387,21 +387,3 @@ func TestLocalDoctorRejectsNativeHomeReplacement(t *testing.T) {
 		})
 	}
 }
-func TestLocalDoctorCancellationAndEffects(t *testing.T) {
-	for _, call := range []int{1, 2} {
-		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
-			t.Run(fmt.Sprintf("native.%d/%v", call, cause), func(t *testing.T) {
-				f := newLocalDoctorFixture(t)
-				f.nativeErr = map[int]error{call: cause}
-				_, err := f.service.DiagnoseLocal(context.Background(), f.root)
-				want := localDoctorReadyTrace
-				if call == 1 {
-					want = localDoctorReadyTrace[:14]
-				}
-				if err != cause || !reflect.DeepEqual(f.trace, want) {
-					t.Fatalf("cancellation=%v trace=%v want=%v", err, f.trace, want)
-				}
-			})
-		}
-	}
-}

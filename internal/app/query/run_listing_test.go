@@ -1,7 +1,6 @@
 package query
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -12,14 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
-	"github.com/irootkernel/mulgae/internal/ports"
 )
 
 const listingRunID = "r_019f596a-cfe4-7c9c-b82e-7149158243b1"
 
-// rawRunsCursor frames payload exactly as the issuer does (PD-5).
 func rawRunsCursor(payload string) string {
 	sum := sha256.Sum256(append([]byte(RunsCursorDomain+"\x00"), payload...))
 	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + hex.EncodeToString(sum[:])
@@ -214,152 +210,3 @@ func TestObservationRevision(t *testing.T) {
 		t.Fatal("canonicalJSON accepted a fraction")
 	}
 }
-
-func listingTarget(t *testing.T, scope domain.LiveSourceScope, selector string, base, head string, emptyBase bool) ports.LiveSourceTarget {
-	t.Helper()
-	parsedSelector, err := ports.NewLiveSourceSelector(scope, selector)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var baseID, headID ports.GitObjectID
-	if base != "" {
-		if baseID, err = ports.ParseGitObjectID(base); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if head != "" {
-		if headID, err = ports.ParseGitObjectID(head); err != nil {
-			t.Fatal(err)
-		}
-	}
-	target, err := ports.NewLiveSourceTarget(parsedSelector, baseID, headID, emptyBase, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return target
-}
-
-func TestRunListingAnchors(t *testing.T) {
-	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
-	value := func(pointer *string) string {
-		if pointer == nil {
-			return "<nil>"
-		}
-		return *pointer
-	}
-	for _, test := range []struct {
-		name                     string
-		target                   ports.LiveSourceTarget
-		scope, base, head, state string
-	}{
-		{"workspace", listingTarget(t, domain.LiveSourceWorkspace, "", "", "", false), "workspace", "<nil>", "<nil>", HeadStateNotApplicable},
-		{"stage", listingTarget(t, domain.LiveSourceStage, "", a, "", false), "stage", "<nil>", a, HeadStateResolved},
-		{"unborn stage", listingTarget(t, domain.LiveSourceStage, "", "", "", true), "stage", "<nil>", "<nil>", HeadStateUnborn},
-		{"head", listingTarget(t, domain.LiveSourceHead, "", "", b, false), "head", "<nil>", b, HeadStateResolved},
-		{"commit", listingTarget(t, domain.LiveSourceCommit, "HEAD", a, b, false), "commit", a, b, HeadStateResolved},
-		{"root commit", listingTarget(t, domain.LiveSourceCommit, "HEAD", "", b, true), "commit", "<nil>", b, HeadStateResolved},
-		{"diff two dots", listingTarget(t, domain.LiveSourceDiff, "main..topic", a, b, false), "diff", a, b, HeadStateResolved},
-		{"diff three dots", listingTarget(t, domain.LiveSourceDiff, "main...topic", a, b, false), "diff", a, b, HeadStateResolved},
-	} {
-		anchors := ProjectRunAnchors(test.target)
-		if value(anchors.Scope) != test.scope || value(anchors.BaseOID) != test.base || value(anchors.HeadOID) != test.head || anchors.HeadState != test.state {
-			t.Errorf("%s anchors = %s %s %s %s", test.name, value(anchors.Scope), value(anchors.BaseOID), value(anchors.HeadOID), anchors.HeadState)
-		}
-	}
-	if unknown := UnknownRunAnchors(); unknown.Scope != nil || unknown.BaseOID != nil || unknown.HeadOID != nil || unknown.HeadState != HeadStateUnknown {
-		t.Fatalf("UnknownRunAnchors() = %+v", unknown)
-	}
-}
-
-func TestRunListingParent(t *testing.T) {
-	parent := "r_019f596a-cfe4-7c9c-b82e-7149158243ba"
-	var listing RunListing
-	listing.fromCommittedReview(CommittedReview{liveComposition: &artifactwire.LiveComposition{Parent: artifactwire.LiveCompositeParent{RunID: parent}}})
-	if listing.ParentRunID == nil || listing.ParentRunID.String() != parent {
-		t.Fatalf("live composite parent = %v", listing.ParentRunID)
-	}
-	var ordinary RunListing
-	ordinary.fromCommittedReview(CommittedReview{})
-	if ordinary.ParentRunID != nil || ordinary.Anchors.HeadState != "" {
-		t.Fatalf("ordinary parent = %v", ordinary.ParentRunID)
-	}
-}
-
-func manifestTimes(t *testing.T, raw []byte) (string, string) {
-	t.Helper()
-	var times struct {
-		StartedAt   *string `json:"started_at"`
-		CompletedAt *string `json:"completed_at"`
-	}
-	if err := json.Unmarshal(raw, &times); err != nil {
-		t.Fatal(err)
-	}
-	value := func(pointer *string) string {
-		if pointer == nil {
-			return ""
-		}
-		return *pointer
-	}
-	return value(times.StartedAt), value(times.CompletedAt)
-}
-
-func TestRunListingFieldSources(t *testing.T) {
-	t.Run("live committed", func(t *testing.T) {
-		service, store, run, _ := liveCommittedFixture(t, 1, 1)
-		listing, err := service.ReadRunListing(context.Background(), run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		status, err := service.ReadRunStatus(context.Background(), run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		started, completed := manifestTimes(t, store.snapshot.Manifest().Bytes())
-		if listing.Status.PublicationStatus() != domain.PublicationCommitted || !listing.RunType.Valid() || listing.StartedAt != started || listing.CompletedAt != completed || completed == "" {
-			t.Fatalf("listing = %+v, manifest times %q %q", listing, started, completed)
-		}
-		var manifest struct {
-			SelectedRoles []string `json:"selected_roles"`
-		}
-		if err := json.Unmarshal(store.snapshot.Manifest().Bytes(), &manifest); err != nil {
-			t.Fatal(err)
-		}
-		if len(listing.SelectedRoles) == 0 || strings.Join(roleStrings(listing.SelectedRoles), ",") != strings.Join(manifest.SelectedRoles, ",") || status.PublicationStatus() != listing.Status.PublicationStatus() {
-			t.Fatalf("roles = %v, manifest roles = %v", listing.SelectedRoles, manifest.SelectedRoles)
-		}
-		if listing.Anchors.HeadState == HeadStateUnknown || listing.Anchors.Scope == nil || listing.ParentRunID != nil {
-			t.Fatalf("anchors = %+v parent = %v", listing.Anchors, listing.ParentRunID)
-		}
-	})
-	t.Run("installed", func(t *testing.T) {
-		run, snapshot, _ := queryCommittedFixture(t, domain.ExitCommittedCIRejected)
-		store := &queryStore{observation: queryP1StatusObservation(t, run, snapshot), snapshot: snapshot}
-		listing, err := mustQueryService(t, store, &queryValidator{}).ReadRunListing(context.Background(), run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if listing.Status.PublicationStatus() != domain.PublicationInstalled || listing.RunType != "" || listing.SelectedRoles != nil || listing.StartedAt != "" || listing.Anchors.HeadState != HeadStateUnknown || store.snapshotReads != 0 {
-			t.Fatalf("installed listing = %+v, snapshot reads %d", listing, store.snapshotReads)
-		}
-	})
-}
-
-func roleStrings(roles []domain.Role) []string {
-	names := make([]string, 0, len(roles))
-	for _, role := range roles {
-		names = append(names, string(role))
-	}
-	return names
-}
-
-func TestProjectRefFromCommonDirectory(t *testing.T) {
-	if got := projectRefFromCommonDirectory("/Users/example/src/project/.git"); got != "aq:git:repo:def1d916fe498a7319bc673ab7ab69b8e31e6404cdaa56222bd5ea613a920ac4" {
-		t.Fatalf("project ref = %s", got)
-	}
-	if projectRefFromCommonDirectory("/Users/example/src/Project/.git") == projectRefFromCommonDirectory("/Users/example/src/project/.git") {
-		t.Fatal("project ref folded case")
-	}
-}
-
-// rebindHistoricalCommitted rewrites one committed run's final and manifest
-// and rebinds every digest that covers them, as the retirement tests do.

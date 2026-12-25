@@ -31,9 +31,6 @@ const (
 	reviewNamespacePrefix = "mulgae-review-namespaces-"
 )
 
-// composeReviewRuns constructs the independent review authority. Its failure is
-// deliberately local to review readiness: callers can still expose offline
-// commands from the already-composed application graph.
 func composeReviewRuns(
 	ctx context.Context,
 	build reviewrun.BuildIdentity,
@@ -119,23 +116,6 @@ type rootCleaningReviewRunService struct {
 	graph *productionRuntimeGraph
 }
 
-type rootCleaningReviewPreflightService struct {
-	inner         reviewrun.PreflightService
-	workspaceRoot ports.AnchoredRoot
-}
-
-func (service *rootCleaningReviewPreflightService) PreflightReview(ctx context.Context, request reviewrun.Request, root ports.AnchoredRoot) (result reviewrun.PreflightResult, err error) {
-	if service == nil || service.inner == nil || !service.workspaceRoot.Valid() {
-		return reviewrun.PreflightResult{}, fmt.Errorf("review preflight composition: unavailable service")
-	}
-	defer func() {
-		if cleanupErr := os.RemoveAll(service.workspaceRoot.String()); cleanupErr != nil {
-			err = errors.Join(err, fmt.Errorf("review preflight composition: remove temporary root: %w", cleanupErr))
-		}
-	}()
-	return service.inner.PreflightReview(ctx, request, root)
-}
-
 func composeReviewPreflight(ctx context.Context, catalog ports.ContractCatalog, root ports.AnchoredRoot, projectReader ports.TrustedProjectReader) (reviewrun.PreflightService, error) {
 	if ctx == nil || !root.Valid() || projectReader == nil || catalog == nil {
 		return nil, fmt.Errorf("review preflight composition: invalid dependencies")
@@ -164,9 +144,7 @@ func (service *rootCleaningReviewRunService) StartReviewRun(ctx context.Context,
 	}
 	defer func() {
 		if _, retained := reviewrun.LiveCleanupFromError(err); retained {
-			// Stop the isolated herdr-core daemon and holder immediately even
-			// when namespace/workspace/source leases are retained for caller
-			// retry, preventing background daemon leaks in CLI and MCP modes.
+
 			err = errors.Join(err, service.graph.closeTerminalSession(context.Background()))
 			return
 		}
@@ -203,8 +181,7 @@ func removeDrainedNamespaceParent(root ports.AnchoredRoot) error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("unsafe namespace parent")
 	}
-	// Leases retain their children when process drain is unverified. Only an
-	// atomic empty-directory removal may release this parent; never sweep it.
+
 	if err := os.Remove(root.String()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("namespace parent is not drained: %w", err)
 	}
@@ -224,8 +201,6 @@ type productionRunPolicy struct {
 	locality            ports.ConfigLocalityContext
 }
 
-// resolveProductionRunPolicy admits the sole project-local configuration before
-// provider discovery. The returned values are copied into downstream authorities.
 func resolveProductionRunPolicy(ctx context.Context, root ports.AnchoredRoot, reader ports.TrustedProjectReader) (productionRunPolicy, error) {
 	return resolveProductionRunPolicyWithCapabilities(ctx, root, reader, adapterconfig.SourceFactory{}, adapterconfig.YAMLCodec{}, adapterconfig.SelectLocality)
 }

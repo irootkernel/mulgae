@@ -1,6 +1,5 @@
 //go:build darwin && arm64
 
-// Package environment provides Darwin environment-observation adapters for ports.
 package environment
 
 import (
@@ -22,8 +21,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Inspector observes local platform, executable, and permission state. Identity
-// observation never executes files; legacy version diagnostics remain separate.
 type Inspector struct {
 	lookup        func(string) (string, error)
 	evaluateLinks func(string) (string, error)
@@ -35,8 +32,6 @@ type Inspector struct {
 
 var _ ports.EnvironmentInspector = (*Inspector)(nil)
 
-// NewInspector returns an inspector using the current process's configured
-// PATH only for executable lookup.
 func NewInspector() *Inspector {
 	return newInspector(inspectorDependencies{})
 }
@@ -80,7 +75,6 @@ func newInspector(dependencies inspectorDependencies) *Inspector {
 	return inspector
 }
 
-// ObservePlatform returns the runtime operating system and architecture.
 func (inspector *Inspector) ObservePlatform(ctx context.Context) (ports.PlatformObservation, error) {
 	if err := observationContext(ctx, "platform observation"); err != nil {
 		return ports.PlatformObservation{}, err
@@ -96,8 +90,6 @@ func (inspector *Inspector) ObservePlatform(ctx context.Context) (ports.Platform
 	return observation, nil
 }
 
-// ObservePermission reports effective access for a regular file or directory
-// beneath root without following symlinks. It never changes ownership or modes.
 func (inspector *Inspector) ObservePermission(ctx context.Context, root ports.AnchoredRoot, relative ports.SafeRelativePath) (ports.PermissionObservation, error) {
 	if err := observationContext(ctx, "permission observation"); err != nil {
 		return ports.PermissionObservation{}, err
@@ -182,7 +174,6 @@ func observationContext(ctx context.Context, operation string) error {
 	return nil
 }
 
-// BootstrapEnvironment freezes production environment authority at startup.
 type BootstrapEnvironment struct {
 	home, xdgConfigHome, path, tempRoot string
 	pathEntries                         []frozenPathEntry
@@ -197,8 +188,6 @@ var allowedLocaleNames = map[string]struct{}{
 	"LC_MESSAGES": {}, "LC_MONETARY": {}, "LC_NUMERIC": {}, "LC_TIME": {},
 }
 
-// NewBootstrapEnvironment captures explicit startup values. At most one project
-// root is accepted; PATH directories beneath it are rejected.
 func NewBootstrapEnvironment(home, xdgConfigHome, path, tempRoot string, locales map[string]string, projectRoots ...ports.AnchoredRoot) (*BootstrapEnvironment, error) {
 	for _, value := range []struct{ name, path string }{{"HOME", home}, {"temp root", tempRoot}} {
 		if _, err := canonicalDirectoryIdentity(value.path); err != nil {
@@ -229,9 +218,6 @@ func NewBootstrapEnvironment(home, xdgConfigHome, path, tempRoot string, locales
 	return environment, nil
 }
 
-// NewStartupDiscoveryInspector captures PATH once for init discovery. Invalid
-// startup values are retained as deferred discovery errors so commands such as
-// help do not become unavailable merely because discovery state is malformed.
 func NewStartupDiscoveryInspector(pathValue string, projectRoots ...ports.AnchoredRoot) *FrozenInspector {
 	project, frozen, err := freezeStartupPath(pathValue, projectRoots)
 	environment := &BootstrapEnvironment{
@@ -247,41 +233,19 @@ func (environment *BootstrapEnvironment) Home() string {
 	}
 	return environment.home
 }
-func (environment *BootstrapEnvironment) XDGConfigHome() string {
-	if environment == nil {
-		return ""
-	}
-	return environment.xdgConfigHome
-}
+
 func (environment *BootstrapEnvironment) Path() string {
 	if environment == nil {
 		return ""
 	}
 	return environment.path
 }
-func (environment *BootstrapEnvironment) TempRoot() string {
-	if environment == nil {
-		return ""
-	}
-	return environment.tempRoot
-}
+
 func (environment *BootstrapEnvironment) Digest() string {
 	if environment == nil {
 		return ""
 	}
 	return environment.digest
-}
-
-// Locales returns a caller-owned copy.
-func (environment *BootstrapEnvironment) Locales() map[string]string {
-	if environment == nil {
-		return nil
-	}
-	values := make(map[string]string, len(environment.locales))
-	for name, value := range environment.locales {
-		values[name] = value
-	}
-	return values
 }
 
 func environmentDigest(home, xdgConfigHome, path, tempRoot string, locales map[string]string) string {
@@ -369,7 +333,6 @@ func (environment *BootstrapEnvironment) revalidatePathEntry(entry frozenPathEnt
 	return nil
 }
 
-// FrozenInspector resolves executables through an immutable BootstrapEnvironment.
 type FrozenInspector struct {
 	environment       *BootstrapEnvironment
 	verifyZCodeBundle func(string, ...string) error
@@ -400,8 +363,6 @@ func (inspector *FrozenInspector) ObservePermission(ctx context.Context, root po
 	return NewInspector().ObservePermission(ctx, root, relative)
 }
 
-// ObserveNativeHomeIdentity captures one native-home identity without
-// consulting ambient HOME state.
 func (inspector *FrozenInspector) ObserveNativeHomeIdentity(ctx context.Context, path string) (ports.NativeHomeLaunchAuthority, error) {
 	if inspector == nil || inspector.environment == nil {
 		return ports.NativeHomeLaunchAuthority{}, errors.New("frozen native home observation unavailable")
@@ -409,13 +370,10 @@ func (inspector *FrozenInspector) ObserveNativeHomeIdentity(ctx context.Context,
 	return observeNativeHomeIdentity(ctx, path)
 }
 
-// ObserveExecutable never executes --version or consults ambient PATH.
 func (inspector *FrozenInspector) ObserveExecutable(ctx context.Context, name string) (ports.ExecutableObservation, error) {
 	return inspector.ObserveExecutableIdentity(ctx, name)
 }
 
-// ObserveReadableFileIdentity observes only an exact canonical absolute file;
-// readable launchers never consult startup or ambient PATH.
 func (inspector *FrozenInspector) ObserveReadableFileIdentity(ctx context.Context, name string) (ports.FileIdentityObservation, error) {
 	if inspector == nil || inspector.environment == nil {
 		return ports.FileIdentityObservation{}, errors.New("frozen readable file observation unavailable")

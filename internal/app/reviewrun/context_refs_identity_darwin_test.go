@@ -26,15 +26,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/ports"
 )
 
-// This file is the in-package half of I-1: a real live service, publication
-// store, diagnostics store, resume pins and composite publisher, driven with a
-// fixed clock and fixed identities so two runs that differ only in their refs
-// can be compared byte for byte. The comparisons are in package
-// reviewrun_test, which can also import the export service.
-
-// identityIDs issues fixed identities in call order. A fresh value issues the
-// same sequence, so two runs that ask in the same order get equal IDs. block
-// keeps the parent's and the resume's identities apart.
 type identityIDs struct {
 	mu    sync.Mutex
 	block string
@@ -68,8 +59,6 @@ func (ids *identityIDs) NewExecutionInvocationID(time.Time) (string, error) {
 }
 func (ids *identityIDs) NewRequestID(time.Time) (string, error) { return "i_" + ids.issue(), nil }
 
-// identityProvider records every provider packet with its role and complete
-// stdin digest before the integrated provider answers.
 type identityProvider struct {
 	inner   ports.ObservedReviewProvider
 	mu      sync.Mutex
@@ -83,8 +72,6 @@ func (provider *identityProvider) Observe(ctx context.Context, invocation ports.
 	return provider.inner.Observe(ctx, invocation)
 }
 
-// identityLiveSource exposes the Git reader's recovery observation, which the
-// integrated source wrapper hides behind its embedded interface.
 type identityLiveSource struct{ *integratedLiveSource }
 
 func (source identityLiveSource) ObserveRecoverySource(ctx context.Context) (ports.RecoverySourceObservation, error) {
@@ -97,8 +84,6 @@ func (opener identityLiveOpener) OpenLiveSource(context.Context, ports.AnchoredR
 	return opener.source, nil
 }
 
-// identityParents reads and pins a resume parent as the composition root
-// does (composition/resume_preflight.go), over the real publication store.
 type identityParents struct {
 	store  *filesystem.PublicationStore
 	schema *jsonschema.Validator
@@ -181,23 +166,17 @@ func (parents identityParents) readProtectedMaterial(ctx context.Context, root p
 	return material, err
 }
 
-// ContextRefsIdentityRun is what I-1 compares for one run.
 type ContextRefsIdentityRun struct {
 	SessionID domain.SessionID
 	RunID     domain.RunID
-	// Files holds every file under the artifact root, keyed by its relative
-	// path, read right after the run.
+
 	Files map[string][]byte
-	// Packets holds every provider packet, sorted.
+
 	Packets []string
-	// LockPayloads holds every raw Haepari acquire payload of the run.
+
 	LockPayloads [][]byte
 }
 
-// ContextRefsIdentityHarness runs live reviews and resumes on one Git
-// project, whose artifact root is <project>/.mulgae as a resume requires. The
-// policy is shared by the ordinary run, which records it, and by the resume,
-// which recomputes and compares it.
 type ContextRefsIdentityHarness struct {
 	t                           *testing.T
 	project, artifacts          ports.AnchoredRoot
@@ -209,9 +188,6 @@ type ContextRefsIdentityHarness struct {
 	ordinaryRoles, pendingRoles []domain.Role
 }
 
-// NewContextRefsIdentityHarness creates a Git project whose head commit
-// changes source.go; .gitignore, committed in the base, keeps .mulgae and
-// export bundles out of the recovery observation.
 func NewContextRefsIdentityHarness(t *testing.T) *ContextRefsIdentityHarness {
 	t.Helper()
 	path, err := filepath.EvalSymlinks(t.TempDir())
@@ -266,18 +242,14 @@ func NewContextRefsIdentityHarness(t *testing.T) *ContextRefsIdentityHarness {
 	return harness
 }
 
-// ProjectRoot is the canonical project root.
 func (harness *ContextRefsIdentityHarness) ProjectRoot() ports.AnchoredRoot { return harness.project }
 
-// ArtifactRoot is <project>/.mulgae.
 func (harness *ContextRefsIdentityHarness) ArtifactRoot() ports.AnchoredRoot {
 	return harness.artifacts
 }
 
-// Schema is the shared embedded-schema validator.
 func (harness *ContextRefsIdentityHarness) Schema() *jsonschema.Validator { return harness.schema }
 
-// Reset removes every artifact, so the next run starts on an empty store.
 func (harness *ContextRefsIdentityHarness) Reset() {
 	harness.t.Helper()
 	if err := os.RemoveAll(harness.artifacts.String()); err != nil {
@@ -288,28 +260,21 @@ func (harness *ContextRefsIdentityHarness) Reset() {
 	}
 }
 
-// Ordinary runs one ordinary review with refs: logic answers and security
-// times out, so the run is partial and carries selective recovery.
 func (harness *ContextRefsIdentityHarness) Ordinary(refs domain.ConstrainedContextRefs) ContextRefsIdentityRun {
 	harness.t.Helper()
 	return harness.execute(refs, nil, harness.selector)
 }
 
-// NoChange runs one ordinary review of the staged changes. Every change is
-// committed, so the run publishes a no-change review without a provider call.
 func (harness *ContextRefsIdentityHarness) NoChange(refs domain.ConstrainedContextRefs) ContextRefsIdentityRun {
 	harness.t.Helper()
 	return harness.execute(refs, nil, harness.staged)
 }
 
-// Resume resumes parent with the resume's own refs; the pending role answers.
 func (harness *ContextRefsIdentityHarness) Resume(parent domain.RunID, refs domain.ConstrainedContextRefs) ContextRefsIdentityRun {
 	harness.t.Helper()
 	return harness.execute(refs, &parent, harness.selector)
 }
 
-// Preflight is the resume preflight of parent, through the same admission
-// service a resume uses.
 func (harness *ContextRefsIdentityHarness) Preflight(parent domain.RunID) ResumePreflightResult {
 	t := harness.t
 	t.Helper()
@@ -344,16 +309,13 @@ func (harness *ContextRefsIdentityHarness) stores(block string) (*filesystem.Pub
 func (harness *ContextRefsIdentityHarness) execute(refs domain.ConstrainedContextRefs, parent *domain.RunID, selector ports.LiveSourceSelector) ContextRefsIdentityRun {
 	t := harness.t
 	t.Helper()
-	// The production provider window must fit inside the caller's deadline,
-	// so the run takes the test context, which has none.
+
 	ctx := t.Context()
 	blocks, roles, mode := harness.parentBlocks, harness.ordinaryRoles, "operational-partial-role"
 	if parent != nil {
 		blocks, roles, mode = harness.resumeBlocks, harness.pendingRoles, ""
 	}
-	// The resume pin reads the drain proof the coordination intent store
-	// persists, so the coordinator uses the production store. Coordination
-	// keeps wall time: Haepari hold deadlines bound real contexts.
+
 	transport := &ownerTestTransport{}
 	coordinator, err := NewReviewCoordinator(filesystem.NewCoordinationIntentStore(), transport, ownerTestClock{}, "", false)
 	if err != nil {
@@ -449,8 +411,6 @@ func (harness *ContextRefsIdentityHarness) execute(refs domain.ConstrainedContex
 	return run
 }
 
-// identityErrorChain spells out a joined error tree, so a fixture failure
-// names its cause.
 func identityErrorChain(err error) string {
 	chain := []string{}
 	var walk func(error)

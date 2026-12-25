@@ -197,7 +197,7 @@ func (result Result) CoverageStatus() domain.CoverageStatus {
 		return coverage
 	}
 	if result.snapshot.Valid() {
-		return domain.CoverageComplete // The provider-free no-change path has no coordinator.
+		return domain.CoverageComplete
 	}
 	return ""
 }
@@ -210,9 +210,6 @@ func (result Result) TerminalProviderFailures() ([]TerminalProviderFailure, erro
 
 func (result Result) RoleReportURIs() []RoleReportURI {
 	return append([]RoleReportURI(nil), result.roleReportURIs...)
-}
-func (result Result) RuntimeDiagnosticURI() (ports.SafeRelativePath, bool) {
-	return result.diagnostic, result.diagnostic.Valid()
 }
 
 // projectRoleReportURIs maps PublicationResult support-inventory authority into

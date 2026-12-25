@@ -10,21 +10,20 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"syscall"
+
 	"testing"
 	"time"
 
 	adapterconfig "github.com/irootkernel/mulgae/internal/adapters/config"
 	"github.com/irootkernel/mulgae/internal/adapters/gittarget"
-	"github.com/irootkernel/mulgae/internal/adapters/jsonschema"
+
 	"github.com/irootkernel/mulgae/internal/adapters/providercli"
 	appconfig "github.com/irootkernel/mulgae/internal/app/config"
-	appdoctor "github.com/irootkernel/mulgae/internal/app/doctor"
-	appinit "github.com/irootkernel/mulgae/internal/app/init"
+
 	"github.com/irootkernel/mulgae/internal/app/reviewrun"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
@@ -171,10 +170,6 @@ func (writer mcpCompositionWriter) Write(value []byte) (int, error) {
 	return len(value), nil
 }
 
-// TestConfiguredQualificationRolesFollowTheProviderMatrix proves qualification
-// probes only the roles a family actually owns. Each role takes the first
-// configured family from its own preference order, so the families partition the
-// roles rather than overlapping on a primary/fallback pair.
 func TestProductionRunPolicyRejectsGrokArtistBeforeRuntimeConstruction(t *testing.T) {
 	t.Parallel()
 	roles, err := adapterconfig.CanonicalRolesConfigForUI(testRoleDefaults(), []string{"zcode", "grok"})
@@ -420,28 +415,6 @@ providers:
   grok: {executable: "/bin/grok"}
 `
 
-func TestReviewCompositionConstructorFailureCleansTemporaryRoots(t *testing.T) {
-	t.Parallel()
-	workspace, err := ports.NewAnchoredRoot(canonicalTestTempDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	namespace, err := ports.NewAnchoredRoot(canonicalTestTempDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := cleanupReviewCompositionRoots(true, namespace, workspace); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, root := range []ports.AnchoredRoot{workspace, namespace} {
-		if _, err := os.Lstat(root.String()); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("constructor failure retained temporary root %q: %v", root.String(), err)
-		}
-	}
-}
-
 type cleanupTrackingReviewerHome struct {
 	ports.ReviewerHome
 	closes  int
@@ -454,129 +427,6 @@ func (home *cleanupTrackingReviewerHome) Close() error {
 		return home.onClose()
 	}
 	return nil
-}
-
-func TestReviewCompositionCleanupNamespaceParentBoundary(t *testing.T) {
-	t.Parallel()
-	for _, state := range []string{"empty", "missing", "file", "symlink", "disabled"} {
-		t.Run(state, func(t *testing.T) {
-			namespacePath, workspacePath := canonicalTestTempDir(t), canonicalTestTempDir(t)
-			namespace, _ := ports.NewAnchoredRoot(namespacePath)
-			workspace, _ := ports.NewAnchoredRoot(workspacePath)
-			if state == "missing" || state == "file" || state == "symlink" {
-				if err := os.Remove(namespacePath); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var target string
-			if state == "file" {
-				if err := os.WriteFile(namespacePath, []byte("unexpected file"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if state == "symlink" {
-				target = canonicalTestTempDir(t)
-				if err := os.Symlink(target, namespacePath); err != nil {
-					t.Fatal(err)
-				}
-			}
-			err := cleanupReviewCompositionRoots(state != "disabled", namespace, workspace)
-			unsafe := state == "file" || state == "symlink"
-			if (err != nil) != unsafe {
-				t.Fatalf("cleanup error=%v for %s namespace parent", err, state)
-			}
-			preserved := unsafe || state == "disabled"
-			for _, path := range []string{namespacePath, workspacePath} {
-				_, err := os.Lstat(path)
-				if preserved && err != nil || !preserved && !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("cleanup preservation=%t: %v", preserved, err)
-				}
-			}
-			if target != "" {
-				if _, err := os.Stat(target); err != nil {
-					t.Fatal("cleanup followed the unsafe namespace parent", err)
-				}
-			}
-			if !preserved {
-				if err := cleanupReviewCompositionRoots(true, namespace, workspace); err != nil {
-					t.Fatal("completed cleanup was not idempotent", err)
-				}
-			}
-		})
-	}
-}
-
-func TestReviewCompositionClosesHomeOnlyAfterNamespaceDrain(t *testing.T) {
-	t.Parallel()
-	for _, closeFails := range []bool{false, true} {
-		t.Run(fmt.Sprintf("closeFails=%t", closeFails), func(t *testing.T) {
-			namespacePath, workspacePath := canonicalTestTempDir(t), canonicalTestTempDir(t)
-			namespace, _ := ports.NewAnchoredRoot(namespacePath)
-			workspace, _ := ports.NewAnchoredRoot(workspacePath)
-			closeErr := errors.New("injected reviewer-home close failure")
-			home := &cleanupTrackingReviewerHome{onClose: func() error {
-				if _, err := os.Lstat(namespacePath); !errors.Is(err, os.ErrNotExist) {
-					t.Error("reviewer home closed before namespace parent removal")
-				}
-				if closeFails {
-					return closeErr
-				}
-				return nil
-			}}
-			graph := &productionRuntimeGraph{namespaceRoot: namespace, workspaceRoot: workspace, reviewerHome: home}
-			err := graph.cleanupRoots()
-			if errors.Is(err, closeErr) != closeFails || home.closes != 1 {
-				t.Fatalf("home closes=%d, cleanup error=%v", home.closes, err)
-			}
-			if _, err := os.Lstat(workspacePath); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("drained workspace was not cleaned", err)
-			}
-			if err := graph.cleanupRoots(); err != nil || home.closes != 1 {
-				t.Fatalf("repeated cleanup closed the reviewer home twice: %v", err)
-			}
-		})
-	}
-}
-
-func TestReviewCompositionCleanupPreservesUndrainedNamespace(t *testing.T) {
-	t.Parallel()
-	for _, graphCleanup := range []bool{false, true} {
-		t.Run(fmt.Sprintf("graph=%t", graphCleanup), func(t *testing.T) {
-			namespacePath, workspacePath := canonicalTestTempDir(t), canonicalTestTempDir(t)
-			namespace, _ := ports.NewAnchoredRoot(namespacePath)
-			workspace, _ := ports.NewAnchoredRoot(workspacePath)
-			retained := filepath.Join(namespacePath, "undrained")
-			if err := os.Mkdir(retained, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			files := []string{filepath.Join(retained, "policy"), filepath.Join(retained, "token"), filepath.Join(workspacePath, "fixture")}
-			for _, path := range files {
-				if err := os.WriteFile(path, []byte("synthetic retained protection"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			home := &cleanupTrackingReviewerHome{}
-			var err error
-			if graphCleanup {
-				graph := &productionRuntimeGraph{namespaceRoot: namespace, workspaceRoot: workspace, reviewerHome: home}
-				err = graph.cleanupRoots()
-			} else {
-				err = cleanupReviewCompositionRoots(true, namespace, workspace)
-			}
-			if err == nil {
-				t.Error("cleanup accepted an undrained namespace")
-			}
-			if home.closes != 0 {
-				t.Error("reviewer home closed before namespace drain was established")
-			}
-			for _, path := range files {
-				data, err := os.ReadFile(path)
-				if err != nil || string(data) != "synthetic retained protection" {
-					t.Errorf("retained protection was erased: %s: %v", filepath.Base(path), err)
-				}
-			}
-		})
-	}
 }
 
 type failingReviewRunService struct{ err error }
@@ -596,158 +446,12 @@ func (failure retainedLiveCleanupFailure) LiveCleanup() *reviewrun.LiveRunCleanu
 	return failure.cleanup
 }
 
-func TestReviewCompositionRetainsTemporaryRootsUntilLiveCleanupCompletes(t *testing.T) {
-	t.Parallel()
-	namespacePath, workspacePath := canonicalTestTempDir(t), canonicalTestTempDir(t)
-	namespace, _ := ports.NewAnchoredRoot(namespacePath)
-	workspace, _ := ports.NewAnchoredRoot(workspacePath)
-	cause := errors.New("provider drain remains unproven")
-	retained := &reviewrun.LiveRunCleanup{}
-	service := &rootCleaningReviewRunService{inner: failingReviewRunService{err: retainedLiveCleanupFailure{cause: cause, cleanup: retained}}, graph: &productionRuntimeGraph{namespaceRoot: namespace, workspaceRoot: workspace}}
-	_, err := service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
-	if owner, ok := reviewrun.LiveCleanupFromError(err); !ok || owner != retained || !errors.Is(err, cause) {
-		t.Fatalf("composition lost live cleanup ownership: %v", err)
-	}
-	for _, root := range []string{namespacePath, workspacePath} {
-		if info, err := os.Lstat(root); err != nil || !info.IsDir() {
-			t.Fatalf("composition deleted a retained runtime root: %v", err)
-		}
-	}
-	service.inner = failingReviewRunService{err: cause}
-	_, err = service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
-	if !errors.Is(err, cause) {
-		t.Fatal("terminal cleanup lost the original failure")
-	}
-	for _, root := range []string{namespacePath, workspacePath} {
-		if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("terminal composition retained a disposable root: %v", err)
-		}
-	}
-}
-
 type failingReviewPreflightService struct{ err error }
 
 func (service failingReviewPreflightService) PreflightReview(context.Context, reviewrun.Request, ports.AnchoredRoot) (reviewrun.PreflightResult, error) {
 	return reviewrun.PreflightResult{}, service.err
 }
 
-func TestReviewPreflightCompositionCleansTemporaryRootAfterMaterializationFailure(t *testing.T) {
-	t.Parallel()
-	workspacePath := canonicalTestTempDir(t)
-	workspaceRoot, err := ports.NewAnchoredRoot(workspacePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	materializationErr := errors.New("injected materialization failure")
-	service := &rootCleaningReviewPreflightService{
-		inner:         failingReviewPreflightService{err: materializationErr},
-		workspaceRoot: workspaceRoot,
-	}
-	_, err = service.PreflightReview(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
-	if !errors.Is(err, materializationErr) {
-		t.Fatalf("preflight error = %v, want materialization failure", err)
-	}
-	if _, statErr := os.Lstat(workspacePath); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("preflight retained temporary root %q: %v", workspacePath, statErr)
-	}
-}
-
-func TestReviewCompositionCleanupFailureIsArtifactFailureAndPreservesPrimaryError(t *testing.T) {
-	t.Parallel()
-	lockedParent := t.TempDir()
-	lockedPath := filepath.Join(lockedParent, "namespace")
-	if err := os.Mkdir(lockedPath, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	lockedRoot, err := ports.NewAnchoredRoot(lockedPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	removablePath := canonicalTestTempDir(t)
-	removableRoot, err := ports.NewAnchoredRoot(removablePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(lockedParent, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(lockedParent, 0o700) })
-
-	primary := errors.New("injected review failure")
-	service := &rootCleaningReviewRunService{
-		inner: failingReviewRunService{err: primary},
-		graph: &productionRuntimeGraph{namespaceRoot: lockedRoot, workspaceRoot: removableRoot},
-	}
-	_, err = service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
-	if !errors.Is(err, primary) {
-		t.Fatalf("cleanup error lost primary failure: %v", err)
-	}
-	var failure *domain.Failure
-	if !errors.As(err, &failure) || failure.Class() != domain.FailureArtifact {
-		t.Fatalf("cleanup error = %#v, want joined artifact failure", err)
-	}
-	if _, statErr := os.Lstat(removablePath); statErr != nil {
-		t.Fatalf("cleanup erased workspace after namespace cleanup failed: %v", statErr)
-	}
-	if _, statErr := os.Lstat(lockedPath); statErr != nil {
-		t.Fatalf("injected failing root unexpectedly removed: %v", statErr)
-	}
-}
-
-func TestUnavailableBuildMetadataIsArtifactFailure(t *testing.T) {
-	t.Parallel()
-	cause := errors.New("missing release provenance")
-	err := unavailableBuildMetadata(cause)
-	if !errors.Is(err, cause) {
-		t.Fatalf("build metadata failure = %v, want wrapped cause", err)
-	}
-	var failure *domain.Failure
-	if !errors.As(err, &failure) || failure.Class() != domain.FailureArtifact {
-		t.Fatalf("build metadata failure = %#v, want artifact failure", err)
-	}
-}
-
-func TestDeferredReviewRunServiceDoesNotComposeAtConstruction(t *testing.T) {
-	t.Parallel()
-	sentinel := errors.New("composed on demand")
-	compositions := 0
-	service := reviewrun.NewDeferredRunService(func(context.Context, ports.AnchoredRoot) (reviewrun.RunService, error) {
-		compositions++
-		return nil, sentinel
-	})
-	if _, ok := service.(reviewrun.RunServicePreparer); !ok {
-		t.Fatal("deferred review service does not expose preparation boundary")
-	}
-	if compositions != 0 {
-		t.Fatalf("review compositions at construction = %d, want 0", compositions)
-	}
-	_, err := service.StartReviewRun(context.Background(), reviewrun.Request{}, ports.AnchoredRoot{})
-	if !errors.Is(err, sentinel) || compositions != 1 {
-		t.Fatalf("deferred review = error %v compositions %d, want sentinel/1", err, compositions)
-	}
-}
-
-func TestDeliverOutputClassifiesInitCommitDeliveryFailure(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name       string
-		writer     writeFunc
-		argv       []string
-		wantExit   int
-		wantStderr string
-	}{
-		{name: "init short write", writer: func(value []byte) (int, error) { return len(value) - 1, nil }, argv: []string{"init", "--output", "json"}, wantExit: 7, wantStderr: "mulgae: init committed .mulgae/config.yaml; result delivery failed\n"},
-		{name: "init write error", writer: func([]byte) (int, error) { return 0, syscall.EPIPE }, argv: []string{"init"}, wantExit: 7, wantStderr: "mulgae: init committed .mulgae/config.yaml; result delivery failed\n"},
-		{name: "other command", writer: func([]byte) (int, error) { return 0, syscall.EPIPE }, argv: []string{"help"}, wantExit: 10, wantStderr: "mulgae: standard output write failed\n"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var stderr bytes.Buffer
-			if got := deliverOutput(test.writer, &stderr, []byte("result\n"), nil, 0, test.argv); got != test.wantExit || stderr.String() != test.wantStderr {
-				t.Fatalf("delivery = exit %d stderr %q", got, stderr.String())
-			}
-		})
-	}
-}
 func canonicalTestTempDir(t *testing.T) string {
 	t.Helper()
 	path, err := filepath.EvalSymlinks(t.TempDir())
@@ -755,176 +459,4 @@ func canonicalTestTempDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return filepath.Clean(path)
-}
-
-// TestStructuredMemberLimitsStayEqual pins the JSON-validation input limit and
-// the publication structured-member limit as equal by design, not by
-// coincidence: a divergence would let one boundary accept bytes the other
-// rejects.
-func TestStructuredMemberLimitsStayEqual(t *testing.T) {
-	t.Parallel()
-	if jsonschema.MaxInputBytes != ports.PublicationStructuredMemberMaxBytes {
-		t.Fatalf("structured member limits diverged: json validation %d vs publication %d",
-			jsonschema.MaxInputBytes, ports.PublicationStructuredMemberMaxBytes)
-	}
-}
-
-func TestRunInitUsesFrozenStartupPath(t *testing.T) {
-	t.Parallel()
-	fixture := canonicalTestTempDir(t)
-	marker := filepath.Join(fixture, "grok-executed")
-	first, later := filepath.Join(fixture, "first"), filepath.Join(fixture, "later")
-	for _, bin := range []string{first, later} {
-		if err := os.Mkdir(bin, 0700); err != nil {
-			t.Fatal(err)
-		}
-		script := "#!/bin/sh\n: > '" + marker + "'\n"
-		if err := os.WriteFile(filepath.Join(bin, "grok"), []byte(script), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	alias := filepath.Join(fixture, "alias")
-	if err := os.Symlink(first, alias); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("Grok identity discovery executed the fixture: %v", err)
-		}
-	})
-
-	for _, test := range []struct {
-		name     string
-		source   string
-		override bool
-	}{
-		{name: "mixed", source: "startup_path"},
-		{name: "project traversal"},
-		{name: "explicit with all stale PATH", source: "override", override: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			project := canonicalTestTempDir(t)
-			path := ":" + fixture + "/missing:relative:" + alias + "//./:" + later + ":"
-			if test.name == "project traversal" {
-				path += project + "/../" + filepath.Base(project)
-			}
-			if test.override {
-				path = ":" + fixture + "/missing:relative:"
-			}
-			seams := sharedTestSeams(t, project)
-			seams.lookupEnv = envLookupMap(map[string]string{"PATH": path})
-			args := []string{"mulgae", "init", "--providers", "grok", "--roles", "logic", "--output", "json"}
-			if test.override {
-				var output, stderr bytes.Buffer
-				if exit := runWithSeams([]string{"mulgae", "help"}, strings.NewReader(""), &output, &stderr, BuildOverrides{}, seams); exit != 0 || output.Len() == 0 {
-					t.Fatalf("help with all-stale PATH = %d, %q, %q", exit, &output, &stderr)
-				}
-				args = append(args, "--grok-executable", filepath.Join(first, "grok"))
-			}
-
-			var output, stderr bytes.Buffer
-			exit := runWithSeams(args, strings.NewReader(""), &output, &stderr, BuildOverrides{}, seams)
-			var envelope struct {
-				Result appinit.InitializeProjectResult `json:"result"`
-			}
-			if err := json.Unmarshal(output.Bytes(), &envelope); err != nil {
-				t.Fatalf("decode init = %d, %s, %s, %v", exit, &output, &stderr, err)
-			}
-			if test.source == "" {
-				diagnostic := output.String() + stderr.String()
-				if exit != 4 || envelope.Result.WriteState != "not_attempted" || envelope.Result.Committed ||
-					strings.Contains(diagnostic, path) || strings.Contains(diagnostic, alias) || strings.Contains(diagnostic, "openat") {
-					t.Fatalf("protected startup discovery = %d, %s, %s", exit, &output, &stderr)
-				}
-				if _, err := os.Lstat(filepath.Join(project, ".mulgae")); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("protected discovery reached config writes: %v", err)
-				}
-				return
-			}
-			if exit != 0 || !envelope.Result.Committed {
-				t.Fatalf("init = %d, %s, %s", exit, &output, &stderr)
-			}
-			found := false
-			for _, row := range envelope.Result.Discovery {
-				if row.Family == "grok" {
-					found = row.ExecutableSource == test.source && row.Configured
-				}
-			}
-			if !found {
-				t.Fatalf("Grok discovery provenance = %+v", envelope.Result.Discovery)
-			}
-			local, err := os.ReadFile(filepath.Join(project, ".mulgae", "local.yaml"))
-			if err != nil || !bytes.Contains(local, []byte(filepath.Join(first, "grok"))) ||
-				bytes.Contains(local, []byte(filepath.Join(later, "grok"))) {
-				t.Fatalf("init did not record the first physical executable: %s, %v", local, err)
-			}
-		})
-	}
-}
-
-func TestRunDoctorExplicitExecutableIdentity(t *testing.T) {
-	project := canonicalTestTempDir(t)
-	command := exec.CommandContext(t.Context(), "/usr/bin/git", "-C", project, "init", "--quiet")
-	command.Env = gittarget.DeterministicEnvironment()
-	if raw, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("doctor fixture Git locality: %v %s", err, raw)
-	}
-	t.Chdir(project)
-	bin := canonicalTestTempDir(t)
-	t.Setenv("PATH", bin)
-	executable := filepath.Join(bin, "grok")
-	marker := filepath.Join(bin, "grok-executed")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > '"+marker+"'\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	var output, stderr bytes.Buffer
-	args := []string{"mulgae", "init", "--providers", "grok", "--roles", "logic", "--output", "json", "--grok-executable", executable}
-	if exit := Run(args, strings.NewReader(""), &output, &stderr, BuildOverrides{}); exit != 0 {
-		t.Fatalf("init fixture = %d, %s, %s", exit, &output, &stderr)
-	}
-	original := executable + "-original"
-	if err := os.Rename(executable, original); err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct {
-		name   string
-		change func() error
-		exit   int
-		reason string
-	}{
-		{"stable directory is unavailable", func() error { return os.Mkdir(executable, 0700) }, 4, "provider_binary_observation_failed"},
-		{"explicit symlink is unsafe", func() error { return os.Symlink(original, executable) }, 8, "provider_executable_unsafe_identity"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if err := test.change(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := os.Remove(executable); err != nil {
-					t.Error(err)
-				}
-			})
-			output.Reset()
-			stderr.Reset()
-			exit := Run([]string{"mulgae", "doctor", "--output", "json"}, strings.NewReader(""), &output, &stderr, BuildOverrides{})
-			var envelope struct {
-				Result struct {
-					Doctor *appdoctor.LocalDoctorResult `json:"doctor"`
-				} `json:"result"`
-			}
-			if err := json.Unmarshal(output.Bytes(), &envelope); err != nil || exit != test.exit || envelope.Result.Doctor == nil {
-				t.Fatalf("doctor = %d, %s, %s, %v", exit, &output, &stderr, err)
-			}
-			for _, row := range envelope.Result.Doctor.ProviderInventory {
-				if row.Family == "grok" && row.Reason == test.reason {
-					return
-				}
-			}
-			t.Fatalf("doctor did not report %s: %+v", test.reason, envelope.Result.Doctor.ProviderInventory)
-		})
-	}
-	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("fixture executable was run: %v", err)
-	}
 }

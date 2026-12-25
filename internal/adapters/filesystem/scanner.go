@@ -3,8 +3,7 @@
 package filesystem
 
 const (
-	scannerOverlap   = 64
-	scannerChunkSize = scannerOverlap
+	scannerOverlap = 64
 )
 
 type scanMatch struct {
@@ -194,15 +193,6 @@ func allAWSKeyCharacters(value []byte) bool {
 
 func isAWSKeyCharacter(character byte) bool {
 	return character >= 'A' && character <= 'Z' || character >= '0' && character <= '9'
-}
-
-func containsFold(input []byte, needle string) bool {
-	for start := 0; start+len(needle) <= len(input); start++ {
-		if hasFoldAt(input, start, needle) {
-			return true
-		}
-	}
-	return false
 }
 
 func hasFoldAt(input []byte, start int, needle string) bool {

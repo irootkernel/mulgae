@@ -1,6 +1,5 @@
 //go:build darwin && arm64
 
-// Package filesystem provides Darwin filesystem adapters for ports.
 package filesystem
 
 import (
@@ -19,34 +18,25 @@ import (
 const streamBufferSize = 32 * 1024
 
 var (
-	// ErrSecretDetected reports that the scanner rejected the stream before install.
 	ErrSecretDetected = errors.New("secure write rejected detected secret")
-	// ErrMaxBytesExceeded reports that the source exceeded the request cap.
+
 	ErrMaxBytesExceeded = errors.New("secure write exceeded maximum bytes")
-	// ErrSourceRead reports a source read that cannot safely be persisted.
+
 	ErrSourceRead = errors.New("secure write source read failed")
-	// ErrContentIdentityMismatch reports content that drifted from its declared
-	// immutable identity while it was being installed.
-	ErrContentIdentityMismatch = errors.New("content artifact identity mismatch")
-	// ErrContextCancelled aliases the standard cancellation sentinel so reducers
-	// do not mistake this compatibility marker for an independent artifact error.
+
 	ErrContextCancelled = context.Canceled
 
 	errAbortCallbackPanicked = errors.New("secure write abort callback panicked")
 )
 
-// SecureWriter installs only clean bounded streams beneath an approved root.
 type SecureWriter struct{}
 
 var _ ports.SecureFileWriter = (*SecureWriter)(nil)
 
-// NewSecureWriter returns a writer with the Darwin secure-write policy.
 func NewSecureWriter() *SecureWriter {
 	return &SecureWriter{}
 }
 
-// EnsurePrivateDir creates a 0700 directory path beneath root without following
-// symlinks.
 func (writer *SecureWriter) EnsurePrivateDir(root ports.AnchoredRoot, directory ports.SafeRelativePath) error {
 	if !root.Valid() || !directory.Valid() {
 		return fmt.Errorf("ensure private directory: invalid root or directory")
@@ -59,20 +49,14 @@ func (writer *SecureWriter) EnsurePrivateDir(root ports.AnchoredRoot, directory 
 	return nil
 }
 
-// Write scans a bounded source stream before atomically creating it once without
-// replacing an existing destination.
 func (writer *SecureWriter) Write(ctx context.Context, request ports.SecureWriteRequest) (ports.SecureWriteReceipt, *ports.DropMetadata, error) {
 	return writer.write(ctx, request, true)
 }
 
-// writeValidatedFinal is package-private: PublicationStore uses it only after
-// final-review schema, identity, and run bindings have been validated.
 func (writer *SecureWriter) writeValidatedFinal(ctx context.Context, request ports.SecureWriteRequest) (ports.SecureWriteReceipt, *ports.DropMetadata, error) {
 	return writer.write(ctx, request, false)
 }
 
-// writeAuthorizedRunSupport is package-private and reachable only after
-// PublicationStore admits the closed run-support path and artifact contract.
 func (writer *SecureWriter) writeAuthorizedRunSupport(ctx context.Context, request ports.SecureWriteRequest) (ports.SecureWriteReceipt, *ports.DropMetadata, error) {
 	return writer.write(ctx, request, false)
 }

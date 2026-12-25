@@ -8,8 +8,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/builtin"
 )
 
-// testRoleDefaults returns the build-owned role defaults exactly as production
-// resolves them.
 func testRoleDefaults() appconfig.RoleDefaults {
 	definitions, err := roleassets.Load(context.Background(), builtin.NewCatalog())
 	if err != nil {

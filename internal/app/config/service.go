@@ -34,9 +34,7 @@ type Resolution struct {
 func (resolution Resolution) Config() ResolvedConfig { return resolution.config }
 func (resolution Resolution) SHA256() string         { return resolution.sha256 }
 func (resolution Resolution) URI() string            { return ConfigRelativePath }
-func (resolution Resolution) CanonicalYAML() []byte {
-	return append([]byte(nil), resolution.canonical...)
-}
+
 func (resolution Resolution) Provenance() []ProvenanceRow {
 	return append([]ProvenanceRow(nil), resolution.provenance...)
 }

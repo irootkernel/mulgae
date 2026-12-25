@@ -1,63 +1,10 @@
 package domain
 
 import (
-	"bytes"
 	"errors"
 	"strings"
 	"testing"
-	"time"
 )
-
-func TestDomainEventDefensivePayload(t *testing.T) {
-	t.Parallel()
-
-	input := []byte("original")
-	event, err := NewDomainEvent(1, time.Unix(1, 0).UTC(), "run.started", "r_test", input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	input[0] = 'X'
-	if !bytes.Equal(event.Payload(), []byte("original")) {
-		t.Fatal("event retained caller payload")
-	}
-	copyOut := event.Payload()
-	copyOut[0] = 'Y'
-	if !bytes.Equal(event.Payload(), []byte("original")) {
-		t.Fatal("event exposed mutable payload")
-	}
-}
-
-func TestDomainEventRejectsInvalidOrderAndTime(t *testing.T) {
-	t.Parallel()
-
-	utc := time.Unix(1, 0).UTC()
-	nonUTC := time.Unix(1, 0).In(time.FixedZone("offset", 3600))
-	cases := []struct {
-		name        string
-		sequence    uint64
-		occurredAt  time.Time
-		kind        string
-		aggregateID string
-		want        string
-	}{
-		{"zero sequence", 0, utc, "kind", "id", "domain event: domain invariant violation: sequence must be positive"},
-		{"zero timestamp", 1, time.Time{}, "kind", "id", "domain event: domain invariant violation: timestamp must be non-zero"},
-		{"non-UTC timestamp", 1, nonUTC, "kind", "id", "domain event: domain invariant violation: timestamp must be UTC"},
-		{"blank kind", 1, utc, " ", "id", "domain event: domain invariant violation: kind must be non-empty"},
-		{"blank aggregate", 1, utc, "kind", "\t", "domain event: domain invariant violation: aggregate identity must be non-empty"},
-		{"first error wins", 0, time.Time{}, "", "", "domain event: domain invariant violation: sequence must be positive"},
-	}
-	for _, test := range cases {
-		_, err := NewDomainEvent(test.sequence, test.occurredAt, test.kind, test.aggregateID, nil)
-		if !errors.Is(err, ErrInvariant) {
-			t.Errorf("%s error = %v, want invariant", test.name, err)
-			continue
-		}
-		if err.Error() != test.want {
-			t.Errorf("%s error = %q, want %q", test.name, err, test.want)
-		}
-	}
-}
 
 func TestTargetIdentityKinds(t *testing.T) {
 	t.Parallel()

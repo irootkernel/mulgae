@@ -90,13 +90,6 @@ type deferredRunService struct {
 	resume           *ResumeAdmissionService
 }
 
-func NewDeferredRunService(compose reviewRunComposer) RunService {
-	if compose == nil {
-		return NewUnavailableRunService(errors.New("review composition is unavailable"))
-	}
-	return &deferredRunService{compose: compose}
-}
-
 func NewDeferredRunServiceWithPreflight(compose reviewRunComposer, preflight reviewPreflightComposer, resume ...ResumeAdmissionService) RunService {
 	if compose == nil || preflight == nil {
 		return NewUnavailableRunService(errors.New("review composition is unavailable"))

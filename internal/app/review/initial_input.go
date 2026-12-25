@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"sort"
 
 	"github.com/irootkernel/mulgae/internal/domain"
 )
@@ -96,23 +95,6 @@ func (runtime *ProviderInvocationRuntime) initialMaterial(job InvocationJob) (Ru
 	}
 	material, _ := (explicitRuntimePromptSource{material: input.material}).Prompt(context.Background(), job, nil)
 	return material, true
-}
-
-// DrainInitialInputsForRun returns frozen replay material, including inputs for
-// roles cancelled while queued, and releases its in-memory ownership.
-func (runtime *ProviderInvocationRuntime) DrainInitialInputsForRun(runID domain.RunID) []RuntimeArtifactInventory {
-	runtime.mu.Lock()
-	defer runtime.mu.Unlock()
-	result := make([]RuntimeArtifactInventory, 0)
-	for attempt, input := range runtime.preparedInitial {
-		if input.job.RunID() != runID {
-			continue
-		}
-		result = append(result, initialArtifactInventory(input.job, input.material))
-		delete(runtime.preparedInitial, attempt)
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].AttemptID().String() < result[j].AttemptID().String() })
-	return result
 }
 
 // DiscardInitialInputsForRun releases prepared ownership without materializing
