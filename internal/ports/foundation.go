@@ -332,7 +332,7 @@ const (
 	IdentityObservationSecurity    IdentityObservationFailureKind = "security"
 )
 
-type IdentityObservationError struct {
+type identityObservationError struct {
 	kind   IdentityObservationFailureKind
 	reason IdentityObservationFailureReason
 	text   string
@@ -359,23 +359,23 @@ func NewIdentityObservationErrorWithReason(kind IdentityObservationFailureKind, 
 	if err := validateRedactedText(text, 256); err != nil || text == "" {
 		return fmt.Errorf("identity observation: invalid failure text")
 	}
-	return &IdentityObservationError{kind: kind, reason: reason, text: text}
+	return &identityObservationError{kind: kind, reason: reason, text: text}
 }
 func IdentityObservationReason(err error) (IdentityObservationFailureReason, bool) {
-	var failure *IdentityObservationError
+	var failure *identityObservationError
 	if !errors.As(err, &failure) || failure == nil {
 		return "", false
 	}
 	return failure.reason, true
 }
-func (failure *IdentityObservationError) Error() string {
+func (failure *identityObservationError) Error() string {
 	if failure == nil {
 		return "identity observation failed"
 	}
 	return failure.text
 }
 func IdentityObservationFailure(err error) (IdentityObservationFailureKind, bool) {
-	var failure *IdentityObservationError
+	var failure *identityObservationError
 	if !errors.As(err, &failure) || failure == nil {
 		return "", false
 	}

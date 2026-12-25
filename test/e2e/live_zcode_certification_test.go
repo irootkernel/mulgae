@@ -13,7 +13,6 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,10 +106,9 @@ func TestE2EZCodeIndexRequirementsInheritSessionSettings(t *testing.T) {
 	}
 	assertLiveRoleReportMarker(t, project, run, "logic", marker)
 	assertNoProjectProviderLocks(t, project)
-	// Read,Write covers the qualification probe and the follow-up extraction,
-	// which InvocationCount pins above. The only admitted extra launch is the
-	// one bounded qualification retry (internal/app/reviewrun/current_qualifier.go).
-	assertLiveZCodeLaunchesWithRetries(t, observed(), "", "", map[string]int{"Read,Bash,Write": 1, "Read,Write": 2}, 1)
+	// Offline review admission makes zero qualification probe launches; Read,Bash,Write
+	// is the primary index review and Read,Write is the follow-up structured extraction.
+	assertLiveZCodeLaunchesWithRetries(t, observed(), "", "", map[string]int{"Read,Bash,Write": 1, "Read,Write": 1}, 0)
 	t.Log("certified index-only source, inherited model and effort argv, B-1 review tools, and verified requirement")
 }
 
@@ -143,9 +141,9 @@ func TestE2EZCodeArtistAndSyntheticHeartbeat(t *testing.T) {
 			"--objective", "Read figure.png. Include a plain-text line starting with IMAGE MARKER: followed by the lowercase English color names of the left and right squares, in that order. Report colors directly visible in the image.")
 		assertLiveRoleReportMarker(t, project, run, "artist", "IMAGE MARKER: red blue")
 		assertNoProjectProviderLocks(t, project)
-		// ProviderCurrentQualifier.QualifyCurrent admits one bounded operational
-		// qualification retry (internal/app/reviewrun/current_qualifier.go).
-		assertLiveZCodeLaunchesWithRetries(t, observed(), liveDefaultZCodeModel, "max", map[string]int{"Read,Write": 1, "Read,Grep,Glob,Write": 1}, 1)
+		// Offline review admission launches zero live qualification probes; only the
+		// workspace artist invocation executes.
+		assertLiveZCodeLaunchesWithRetries(t, observed(), liveDefaultZCodeModel, "max", map[string]int{"Read,Grep,Glob,Write": 1}, 0)
 		t.Log("certified shell-free workspace artist PNG read")
 	})
 	t.Run("synthetic_heartbeat", func(t *testing.T) {
@@ -226,14 +224,13 @@ func runLiveZCodeReview(t *testing.T, validator *jsonschema.Validator, environme
 	if status != "passed" {
 		t.Fatal(reason)
 	}
-	assertSingleLiveZCodeQualification(t, project, run)
+	assertNoLiveZCodeQualificationProbes(t, project, run)
 	return run
 }
 
-// The qualification diagnostic records one physical capability probe with the
-// same invocation ID on its process terminal and qualified result. Candidate
-// rows may cover more than one role derived from that single observation.
-func assertSingleLiveZCodeQualification(t *testing.T, project string, run livePublishedRun) {
+// Offline review admission never spawns a physical qualification probe process;
+// synthetic live probing is confined to mulgae heartbeat --authorize-live-request.
+func assertNoLiveZCodeQualificationProbes(t *testing.T, project string, run livePublishedRun) {
 	t.Helper()
 	events, err := readLiveRuntimeEvents(project, run)
 	if err != nil {
@@ -251,8 +248,8 @@ func assertSingleLiveZCodeQualification(t *testing.T, project string, run livePu
 			processTerminal[event.InvocationID] = true
 		}
 	}
-	if len(qualified) != 1 || !maps.Equal(qualified, processTerminal) {
-		t.Fatalf("expected one qualified ZCode invocation with a matching physical process terminal, result=%d terminal=%d", len(qualified), len(processTerminal))
+	if len(qualified) != 0 || len(processTerminal) != 0 {
+		t.Fatalf("expected zero physical qualification probe invocations during review, result=%d terminal=%d", len(qualified), len(processTerminal))
 	}
 }
 
@@ -327,7 +324,7 @@ func assertLiveZCodeLaunchesWithRetries(t *testing.T, launches map[liveZCodeProc
 		graphs[launch.graph] = true
 		projectBound = projectBound || launch.projectBound
 	}
-	if len(graphs) != 1 || len(expected) > 1 && !projectBound {
+	if len(graphs) != 1 || (maxQualificationRetries == 0 || len(expected) > 1) && !projectBound {
 		t.Fatal("companion launches did not bind one managed namespace graph to the scenario")
 	}
 	if !liveZCodeLaunchCountsMatch(counts, expected, maxQualificationRetries) {

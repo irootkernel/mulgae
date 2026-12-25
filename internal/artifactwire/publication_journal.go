@@ -53,11 +53,3 @@ type LineageEdge struct {
 	SourceFindingRef             *string      `json:"source_finding_ref"`
 	ReplayMode                   *string      `json:"replay_mode"`
 }
-
-type CorruptionDiagnostic struct {
-	SchemaVersion    string   `json:"schema_version"`
-	SessionID        string   `json:"session_id"`
-	RunID            string   `json:"run_id"`
-	ObservationEpoch uint64   `json:"observation_epoch"`
-	ReasonCodes      []string `json:"reason_codes"`
-}

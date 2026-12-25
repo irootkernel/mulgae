@@ -202,7 +202,7 @@ func (reason ConfigLocalityReason) Valid() bool {
 	return reason == ConfigLocalityTargetPrivateConfigForbidden || reason == ConfigLocalityTargetPrivateNamespaceForbidden
 }
 
-type ConfigLocalityViolation struct {
+type configLocalityViolation struct {
 	reason ConfigLocalityReason
 	cause  error
 }
@@ -211,28 +211,22 @@ func NewConfigLocalityViolation(reason ConfigLocalityReason, cause error) error 
 	if !reason.Valid() {
 		return fmt.Errorf("config locality violation: invalid reason")
 	}
-	return &ConfigLocalityViolation{reason: reason, cause: cause}
+	return &configLocalityViolation{reason: reason, cause: cause}
 }
-func (violation *ConfigLocalityViolation) Error() string {
+func (violation *configLocalityViolation) Error() string {
 	if violation == nil {
 		return "config locality violation"
 	}
 	return "config locality violation: " + string(violation.reason)
 }
-func (violation *ConfigLocalityViolation) Unwrap() error {
+func (violation *configLocalityViolation) Unwrap() error {
 	if violation == nil {
 		return nil
 	}
 	return violation.cause
 }
-func (violation *ConfigLocalityViolation) Reason() ConfigLocalityReason {
-	if violation == nil {
-		return ""
-	}
-	return violation.reason
-}
 func ConfigLocalityReasonFromError(err error) (ConfigLocalityReason, bool) {
-	var violation *ConfigLocalityViolation
+	var violation *configLocalityViolation
 	if !errors.As(err, &violation) || violation == nil || !violation.reason.Valid() {
 		return "", false
 	}

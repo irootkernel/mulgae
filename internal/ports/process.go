@@ -513,9 +513,8 @@ type providerNamespaceTerminalBindingState struct {
 	drained                      bool
 	receipt                      ProviderNamespaceTerminalReceipt
 }
-type ProviderNamespaceAcquisition func(context.Context, string, ProviderNamespaceTerminalBinding) (ProviderNamespaceLease, error)
 
-func AcquireProviderNamespaceLease(ctx context.Context, providerInstance string, acquire ProviderNamespaceAcquisition) (ProviderNamespaceLease, error) {
+func AcquireProviderNamespaceLease(ctx context.Context, providerInstance string, acquire func(context.Context, string, ProviderNamespaceTerminalBinding) (ProviderNamespaceLease, error)) (ProviderNamespaceLease, error) {
 	if ctx == nil {
 		return nil, NewQualificationNoAcquisition(fmt.Errorf("provider namespace acquisition: nil context"))
 	}
@@ -1276,12 +1275,6 @@ func (observation ProcessObservation) ProviderPacketTransportReceipt() (Provider
 }
 func (observation ProcessObservation) LifecycleReceipt() (ProcessLifecycleReceipt, bool) {
 	return observation.lifecycleReceipt, observation.hasLifecycleReceipt
-}
-func (observation ProcessObservation) FinalTermination() (ProcessFinalTermination, bool) {
-	if !observation.hasLifecycleReceipt {
-		return ProcessFinalTermination{}, false
-	}
-	return observation.lifecycleReceipt.FinalTermination(), true
 }
 func (observation ProcessObservation) SignalRequests() []ProcessGroupSignalRequestReceipt {
 	if !observation.hasLifecycleReceipt {

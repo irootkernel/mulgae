@@ -15,6 +15,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/app/validation"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestCoordinatorScenarios(t *testing.T) {
@@ -408,7 +409,7 @@ func TestCoordinatorDiagnosticsPersistProviderFailureBeforeRoleTerminal(t *testi
 				return coordinatorSuccessOutcome(t, job)
 			}}
 			root, request := coordinatorDiagnosticRoot(t, assignments)
-			base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+			base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -518,7 +519,7 @@ func TestCoordinatorDiagnosticsPersistUnrepairableFailureBeforeRoleTerminal(t *t
 				return coordinatorSuccessOutcome(t, job)
 			}}
 			root, request := coordinatorDiagnosticRoot(t, assignments)
-			base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+			base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -565,7 +566,7 @@ func TestCoordinatorDiagnosticsReportRepairLifecycle(t *testing.T) {
 		return coordinatorSuccessOutcome(t, job)
 	}}
 	root, request := coordinatorDiagnosticRoot(t, assignments)
-	base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+	base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +605,7 @@ func TestCoordinatorDiagnosticFailureStopsBeforeFollowUpScheduling(t *testing.T)
 		return coordinatorSuccessOutcome(t, job)
 	}}
 	root, request := coordinatorDiagnosticRoot(t, assignments)
-	base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+	base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +652,7 @@ func TestCoordinatorDiagnosticsPersistInitiatingCauseBeforePeerCancellation(t *t
 				return coordinatorConditionOutcome(t, job, AttemptConditionCancelled)
 			}}
 			root, request := coordinatorDiagnosticRoot(t, assignments)
-			base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+			base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1903,7 +1904,7 @@ func TestCoordinatorRepairStartsBeforeSlowPeerInitialCompletes(t *testing.T) {
 		return coordinatorSuccessOutcome(t, job)
 	}}
 	root, request := coordinatorDiagnosticRoot(t, assignments)
-	base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+	base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3987,7 +3988,7 @@ func TestCoordinatorDeadlineDuringFinalRoleExtractionCompletesWithConsistentDiag
 				return coordinatorSuccessOutcome(t, job)
 			}}
 			root, request := coordinatorDiagnosticRoot(t, assignments)
-			base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+			base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -4108,7 +4109,7 @@ func TestCoordinatorDiagnosticsPreserveOriginatingSecurityCauses(t *testing.T) {
 				return coordinatorSuccessOutcome(t, job)
 			}}
 			root, request := coordinatorDiagnosticRoot(t, assignments)
-			base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+			base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -4297,7 +4298,7 @@ func TestCoordinatorOverlappedFollowupsCompleteWhilePeerInitialBlocked(t *testin
 			return coordinatorSuccessOutcome(t, job)
 		}}
 		root, request := coordinatorDiagnosticRoot(t, assignments)
-		base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+		base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4381,7 +4382,7 @@ func TestCoordinatorOverlappedFollowupsCompleteWhilePeerInitialBlocked(t *testin
 			return coordinatorSuccessOutcome(t, job)
 		}}
 		root, request := coordinatorDiagnosticRoot(t, assignments)
-		base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+		base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4473,7 +4474,7 @@ func TestCoordinatorOverlappedFollowupsCompleteWhilePeerInitialBlocked(t *testin
 			return coordinatorSuccessOutcome(t, job)
 		}}
 		root, request := coordinatorDiagnosticRoot(t, assignments)
-		base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+		base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4571,7 +4572,7 @@ func TestCoordinatorProtectedFailureDuringOverlappedExtraction(t *testing.T) {
 				return coordinatorSuccessOutcome(t, job)
 			}}
 			root, request := coordinatorDiagnosticRoot(t, assignments)
-			base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+			base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -4672,7 +4673,7 @@ func TestCoordinatorProtectedFailureDuringOverlappedExtraction(t *testing.T) {
 				return coordinatorSuccessOutcome(t, job)
 			}}
 			root, request := coordinatorDiagnosticRoot(t, assignments)
-			base, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+			base, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 			if err != nil {
 				t.Fatal(err)
 			}

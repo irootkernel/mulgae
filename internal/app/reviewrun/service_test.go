@@ -17,6 +17,7 @@ import (
 	"github.com/irootkernel/mulgae/internal/builtin"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestCoordinatorNonPublishableFailurePrecedence(t *testing.T) {
@@ -603,7 +604,7 @@ func (factory *serviceDiagnosticFactory) Open(_ context.Context, request ports.R
 	if openErr != nil {
 		return nil, openErr
 	}
-	sink, err := ports.NewInMemoryRuntimeDiagnosticSink(request)
+	sink, err := binaryfixture.NewInMemoryRuntimeDiagnosticSink(request)
 	if err != nil {
 		return nil, err
 	}

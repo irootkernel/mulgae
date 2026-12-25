@@ -720,9 +720,8 @@ type qualificationWorkspaceTerminalBindingState struct {
 type QualificationWorkspaceTerminalBinding struct {
 	state *qualificationWorkspaceTerminalBindingState
 }
-type QualificationWorkspaceAcquisition func(context.Context, QualificationWorkspaceTerminalBinding) (QualificationWorkspaceLease, error)
 
-func AcquireQualificationWorkspaceLease(ctx context.Context, acquire QualificationWorkspaceAcquisition) (QualificationWorkspaceLease, error) {
+func AcquireQualificationWorkspaceLease(ctx context.Context, acquire func(context.Context, QualificationWorkspaceTerminalBinding) (QualificationWorkspaceLease, error)) (QualificationWorkspaceLease, error) {
 	if ctx == nil || acquire == nil {
 		return nil, NewQualificationNoAcquisition(fmt.Errorf("qualification workspace acquisition: invalid context or callback"))
 	}

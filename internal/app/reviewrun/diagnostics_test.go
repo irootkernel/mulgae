@@ -9,6 +9,7 @@ import (
 
 	"github.com/irootkernel/mulgae/internal/domain"
 	"github.com/irootkernel/mulgae/internal/ports"
+	"github.com/irootkernel/mulgae/internal/testsupport/binaryfixture"
 )
 
 func TestRuntimeDiagnosticTerminalDecisionDistinguishesDiagnosticPersistence(t *testing.T) {
@@ -179,7 +180,7 @@ func TestPreparedChildDiagnosticsTransfersOnlyMatchingIdentity(t *testing.T) {
 	}
 	ids := &serviceIDs{}
 	session, _ := ids.NewSessionID(serviceClock{}.Now())
-	prepared, ctx, err := PrepareChildRunDiagnostics(ctx, ports.NewInMemoryRuntimeDiagnosticSinkFactory(), root, session, []domain.Role{domain.RoleLogic}, serviceClock{}, ids)
+	prepared, ctx, err := PrepareChildRunDiagnostics(ctx, binaryfixture.NewInMemoryRuntimeDiagnosticSinkFactory(), root, session, []domain.Role{domain.RoleLogic}, serviceClock{}, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +375,7 @@ func newQualificationDiagnosticTestContext(t *testing.T) (context.Context, *qual
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared, ctx, err := PrepareChildRunDiagnostics(context.Background(), ports.NewInMemoryRuntimeDiagnosticSinkFactory(), root,
+	prepared, ctx, err := PrepareChildRunDiagnostics(context.Background(), binaryfixture.NewInMemoryRuntimeDiagnosticSinkFactory(), root,
 		session, []domain.Role{domain.RoleDocumentation}, serviceClock{}, ids)
 	if err != nil {
 		t.Fatal(err)

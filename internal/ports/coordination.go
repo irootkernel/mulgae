@@ -135,7 +135,7 @@ func ValidHaepariDigest(value string) bool {
 func ValidMulgaeSHA256Digest(value string) bool {
 	return strings.HasPrefix(value, "sha256:") && ValidHaepariDigest(strings.TrimPrefix(value, "sha256:"))
 }
-func ValidHaepariHolder(value string) bool {
+func validHaepariHolder(value string) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= HaepariMaxHolderBytes
 }
 
@@ -243,12 +243,12 @@ func NewReviewLockRequestPayload(sessionID domain.SessionID, runID domain.RunID,
 	sum := sha256.Sum256(canonical)
 	nativeHex := hex.EncodeToString(sum[:])
 	payload := ReviewLockRequestPayload{LockID: HaepariReviewResourceID, RequestKey: requestKey, Holder: holder, QueueSeconds: queueCopy, CanonicalJSON: canonical, PayloadSHA256: "sha256:" + nativeHex, NativePayloadDigest: nativeHex}
-	if err := payload.ValidateForIdentity(sessionID, runID); err != nil {
+	if err := payload.validateForIdentity(sessionID, runID); err != nil {
 		return ReviewLockRequestPayload{}, err
 	}
 	return payload, nil
 }
-func (payload ReviewLockRequestPayload) ValidateForIdentity(sessionID domain.SessionID, runID domain.RunID) error {
+func (payload ReviewLockRequestPayload) validateForIdentity(sessionID domain.SessionID, runID domain.RunID) error {
 	if !validSessionID(sessionID) || !validRunID(runID) {
 		return fmt.Errorf("review lock payload: invalid session or run identity")
 	}
@@ -260,7 +260,7 @@ func (payload ReviewLockRequestPayload) ValidateForIdentity(sessionID domain.Ses
 		return fmt.Errorf("review lock payload: request_key %q does not match %q", payload.RequestKey, wantKey)
 	}
 	wantHolder := "mulgae:" + sessionID.String() + ":" + runID.String()
-	if payload.Holder != wantHolder || !ValidHaepariHolder(payload.Holder) {
+	if payload.Holder != wantHolder || !validHaepariHolder(payload.Holder) {
 		return fmt.Errorf("review lock payload: holder %q does not match %q", payload.Holder, wantHolder)
 	}
 	if payload.QueueSeconds != nil && (*payload.QueueSeconds < 1 || *payload.QueueSeconds > HaepariMaxQueueSeconds) {
@@ -365,7 +365,7 @@ func (req ReviewLockRequest) Validate() error {
 	if !ValidHaepariIdentifier(req.RequestKey) {
 		return fmt.Errorf("review lock request: invalid request_key %q", req.RequestKey)
 	}
-	if !ValidHaepariHolder(req.Holder) {
+	if !validHaepariHolder(req.Holder) {
 		return fmt.Errorf("review lock request: invalid holder")
 	}
 	if len(req.Reason) > HaepariMaxHolderBytes {
@@ -738,7 +738,7 @@ func (record ReviewLockRecord) Validate() error {
 	if record.BorrowedGrant != nil {
 		return fmt.Errorf("review lock record: owned record must not carry borrowed_grant")
 	}
-	if err := record.Payload.ValidateForIdentity(record.SessionID, record.RunID); err != nil {
+	if err := record.Payload.validateForIdentity(record.SessionID, record.RunID); err != nil {
 		return fmt.Errorf("review lock record: %w", err)
 	}
 	if (record.ObservedReceipt == nil) != (record.ObservedRequest == nil) {

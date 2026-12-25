@@ -667,35 +667,23 @@ func (probe *CurrentProbe) runBound(ctx context.Context, definition RuntimeDefin
 	if requestErr != nil {
 		return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("process", "bound process request rejected", requestErr)
 	}
-	if definition.Family() == FamilyGrok {
-		request, requestErr = ports.NewLiveReadOnlyProcessRequest(request, readOnlyBoundary)
-		if requestErr != nil {
-			return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("process", "qualification boundary rejected", requestErr)
+	request, requestErr = ports.NewLiveReadOnlyProcessRequest(request, readOnlyBoundary)
+	if requestErr != nil {
+		return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("process", "qualification boundary rejected", requestErr)
+	}
+	launchDirectory := preopenedLaunchDir
+	preopenedLaunchDir = nil
+	if launchDirectory == nil {
+		var openErr error
+		launchDirectory, openErr = os.Open(neutralRoot.String())
+		if openErr != nil {
+			return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("process", "neutral directory unavailable", openErr)
 		}
-		launchDirectory := preopenedLaunchDir
-		preopenedLaunchDir = nil
-		if launchDirectory == nil {
-			var openErr error
-			launchDirectory, openErr = os.Open(neutralRoot.String())
-			if openErr != nil {
-				return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("process", "neutral directory unavailable", openErr)
-			}
-		}
-		request, requestErr = ports.NewNeutralBoundProcessRequest(request, neutralRoot, launchDirectory)
-		if requestErr != nil {
-			_ = launchDirectory.Close()
-			return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("process", "neutral directory rejected", requestErr)
-		}
-	} else {
-		launchDirectory, duplicateErr := guard.DuplicateLaunchDirectory()
-		if duplicateErr != nil {
-			return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("fixture", "launch descriptor unavailable", duplicateErr)
-		}
-		request, requestErr = ports.NewBoundProcessRequest(request, root, launchDirectory)
-		if requestErr != nil {
-			_ = launchDirectory.Close()
-			return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("process", "bound process descriptor rejected", requestErr)
-		}
+	}
+	request, requestErr = ports.NewNeutralBoundProcessRequest(request, neutralRoot, launchDirectory)
+	if requestErr != nil {
+		_ = launchDirectory.Close()
+		return ports.ProcessObservation{}, nil, nil, nil, ports.TerminalRuntimeIdentity{}, securityProbeFailure("process", "neutral directory rejected", requestErr)
 	}
 	if err := probe.verifier.VerifyProviderSpawn(ctx, definition); err != nil {
 		launchDirectory, _, _ := request.LaunchDirectory()
@@ -1005,46 +993,6 @@ func validateProbeTransportAndLifecycle(definition RuntimeDefinition, packet por
 }
 func probeEvidenceFailure(cause domain.RuntimeDiagnosticCause, message string) error {
 	return newProviderOutputFailure(cause, errors.New(message))
-}
-func boundProbeProviderRequest(def RuntimeDefinition, packet ports.ProviderPacket, argv []string, reference string, environment []ports.EnvironmentVariable, workingDirectory string, timeout time.Duration) (ports.ProcessRequest, error) {
-	authority, err := adapterAuthorityForFamily(def.Family())
-	if err != nil {
-		return ports.ProcessRequest{}, err
-	}
-	channel := authority.qualificationChannel
-	needle := string(packet.Bytes())
-	if channel == ports.ProviderPacketChannelPromptFile {
-		needle = reference
-	}
-	index := -1
-	if channel != ports.ProviderPacketChannelStdin {
-		for candidate, argument := range argv {
-			if argument == needle {
-				if index >= 0 {
-					return ports.ProcessRequest{}, fmt.Errorf("duplicate provider packet argv")
-				}
-				index = candidate
-			}
-		}
-		if index < 0 {
-			return ports.ProcessRequest{}, fmt.Errorf("missing provider packet argv")
-		}
-	}
-	var binding ports.ProviderPacketBinding
-	switch channel {
-	case ports.ProviderPacketChannelPromptFile:
-		binding, err = ports.NewPromptFileProviderPacketBinding(packet, index, reference, workingDirectory)
-	case ports.ProviderPacketChannelArgvLiteral:
-		binding, err = ports.NewArgvLiteralProviderPacketBinding(packet, index)
-	case ports.ProviderPacketChannelStdin:
-		binding, err = ports.NewStdinProviderPacketBinding(packet)
-	default:
-		return ports.ProcessRequest{}, fmt.Errorf("unsupported provider packet transport")
-	}
-	if err != nil {
-		return ports.ProcessRequest{}, err
-	}
-	return ports.NewProviderProcessRequest(def.Executable(), argv, environment, workingDirectory, binding, timeout)
 }
 
 func safeProbeDefinition(definition RuntimeDefinition) error {

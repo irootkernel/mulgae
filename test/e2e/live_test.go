@@ -91,9 +91,9 @@ func TestE2EZCodeGrokReviewAggregation(t *testing.T) {
 	)
 	assertLiveRoleReportURIEquality(t, status.Result.RoleReportURIs, run.envelope.Result.RoleReportURIs)
 	assertNoProjectProviderLocks(t, project)
-	// ProviderCurrentQualifier.QualifyCurrent admits one bounded operational
-	// qualification retry (internal/app/reviewrun/current_qualifier.go).
-	assertLiveZCodeLaunchesWithRetries(t, observeLaunches(), liveDefaultZCodeModel, "max", map[string]int{"Read,Write": 1, "Read,Grep,Glob,Write": 2}, 1)
+	// Offline review admission launches zero live qualification probes; only the
+	// two selected role invocations (logic and security) execute.
+	assertLiveZCodeLaunchesWithRetries(t, observeLaunches(), liveDefaultZCodeModel, "max", map[string]int{"Read,Grep,Glob,Write": 2}, 0)
 	scenario.status = "passed"
 }
 

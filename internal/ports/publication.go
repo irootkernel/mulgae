@@ -9,7 +9,6 @@ import (
 	"github.com/irootkernel/mulgae/internal/artifactwire"
 	"github.com/irootkernel/mulgae/internal/domain"
 	"sort"
-	"strings"
 )
 
 var (
@@ -126,7 +125,6 @@ type ImmutablePublicationArtifact struct {
 	path   SafeRelativePath
 	sha256 string
 	bytes  []byte
-	proven bool
 }
 
 func NewImmutablePublicationArtifact(path SafeRelativePath, sha256 string, bytes []byte) (ImmutablePublicationArtifact, error) {
@@ -134,7 +132,6 @@ func NewImmutablePublicationArtifact(path SafeRelativePath, sha256 string, bytes
 	if err := artifact.validate(); err != nil {
 		return ImmutablePublicationArtifact{}, fmt.Errorf("immutable publication artifact: %w", err)
 	}
-	artifact.proven = true
 	return artifact, nil
 }
 func (artifact ImmutablePublicationArtifact) Path() SafeRelativePath { return artifact.path }
@@ -154,9 +151,6 @@ func (artifact ImmutablePublicationArtifact) validate() error {
 	}
 	if len(artifact.bytes) == 0 {
 		return fmt.Errorf("bytes must be non-empty")
-	}
-	if artifact.proven {
-		return nil
 	}
 	if sha256Identifier(artifact.bytes) != artifact.sha256 {
 		return fmt.Errorf("bytes do not match SHA-256")
@@ -208,7 +202,6 @@ func (artifact CapturedAttemptArtifact) Valid() bool {
 type FinalReviewArtifact struct {
 	identity FinalReviewIdentity
 	bytes    []byte
-	proven   bool
 }
 
 func NewFinalReviewArtifact(identity FinalReviewIdentity, bytes []byte) (FinalReviewArtifact, error) {
@@ -216,7 +209,6 @@ func NewFinalReviewArtifact(identity FinalReviewIdentity, bytes []byte) (FinalRe
 	if err := artifact.validate(); err != nil {
 		return FinalReviewArtifact{}, fmt.Errorf("final review artifact: %w", err)
 	}
-	artifact.proven = true
 	return artifact, nil
 }
 func (artifact FinalReviewArtifact) Identity() FinalReviewIdentity { return artifact.identity }
@@ -232,9 +224,6 @@ func (artifact FinalReviewArtifact) validate() error {
 	}
 	if len(artifact.bytes) == 0 {
 		return fmt.Errorf("bytes must be non-empty")
-	}
-	if artifact.proven {
-		return nil
 	}
 	if sha256Identifier(artifact.bytes) != artifact.identity.sha256 {
 		return fmt.Errorf("bytes do not match final SHA-256")
@@ -300,7 +289,7 @@ type PersistAuxiliaryArtifactRequest struct {
 	kind     RunSupportArtifactKind
 }
 
-func NewPersistAuxiliaryArtifactRequest(run PublicationRun, artifact ImmutablePublicationArtifact) (PersistAuxiliaryArtifactRequest, error) {
+func NewPersistRunSupportArtifactRequest(run PublicationRun, artifact ImmutablePublicationArtifact) (PersistAuxiliaryArtifactRequest, error) {
 	kind, err := classifyCanonicalRunSupportPath(run, artifact.Path())
 	if err != nil {
 		return PersistAuxiliaryArtifactRequest{}, fmt.Errorf("persist run support artifact: %w", err)
@@ -310,9 +299,6 @@ func NewPersistAuxiliaryArtifactRequest(run PublicationRun, artifact ImmutablePu
 		return PersistAuxiliaryArtifactRequest{}, fmt.Errorf("persist run support artifact request: %w", err)
 	}
 	return request, nil
-}
-func NewPersistRunSupportArtifactRequest(run PublicationRun, artifact ImmutablePublicationArtifact) (PersistAuxiliaryArtifactRequest, error) {
-	return NewPersistAuxiliaryArtifactRequest(run, artifact)
 }
 func (request PersistAuxiliaryArtifactRequest) Run() PublicationRun { return request.run }
 func (request PersistAuxiliaryArtifactRequest) Artifact() ImmutablePublicationArtifact {
@@ -436,189 +422,20 @@ func classifyCanonicalRunSupportPath(run PublicationRun, path SafeRelativePath) 
 	return classifyCanonicalRunSupportPathValues(run.SessionID(), run.RunID(), path)
 }
 func classifyCanonicalRunSupportPathValues(sessionID domain.SessionID, runID domain.RunID, path SafeRelativePath) (RunSupportArtifactKind, error) {
-	prefix := sessionID.String() + "/" + runID.String() + "/"
-	value := path.String()
-	if !strings.HasPrefix(value, prefix) {
-		return "", fmt.Errorf("artifact path %q is outside the run", value)
+	kind, err := artifactwire.ClassifyCanonicalRunSupportPath(
+		sessionID.String(),
+		runID.String(),
+		path.String(),
+		func(role string) bool { return domain.Role(role).Valid() },
+		func(attempt string) bool {
+			_, parseErr := domain.ParseAttemptID(attempt)
+			return parseErr == nil
+		},
+	)
+	if err != nil {
+		return "", err
 	}
-	relative := strings.TrimPrefix(value, prefix)
-	if relative == "requirements/input.json" {
-		return RunSupportArtifactRequirementsInput, nil
-	}
-	if relative == "requirements/support.json" {
-		return RunSupportArtifactRequirements, nil
-	}
-	if strings.HasPrefix(relative, "requirements/items/") {
-		name := strings.TrimPrefix(relative, "requirements/items/")
-		if len(name) == 8 && name[0] == '0' && name[1] >= '0' && name[1] <= '9' && name[2] >= '0' && name[2] <= '9' && name[3:] == ".json" {
-			return RunSupportArtifactRequirementsContent, nil
-		}
-		return "", fmt.Errorf("requirements content path is not canonical")
-	}
-	if relative == artifactwire.SelectiveRecoveryPath {
-		return RunSupportArtifactSelectiveRecovery, nil
-	}
-	if name, ok := strings.CutPrefix(relative, "support/origins/"); ok {
-		if role, hasSuffix := strings.CutSuffix(name, ".json"); hasSuffix && domain.Role(role).Valid() {
-			return RunSupportArtifactLiveOriginReceipt, nil
-		}
-		return "", fmt.Errorf("live origin receipt path is not canonical")
-	}
-	if relative == "source/source.json" {
-		return RunSupportArtifactLiveSource, nil
-	}
-	if name, ok := strings.CutPrefix(relative, "evidence/images/sha256-"); ok {
-		digest, extension, found := strings.Cut(name, ".")
-		if found && validateSHA256("sha256:"+digest) == nil && (extension == "png" || extension == "jpg" || extension == "webp") {
-			return RunSupportArtifactSourceImage, nil
-		}
-		return "", fmt.Errorf("source image path is not canonical")
-	}
-	if relative == artifactwire.CompositeSupportPath {
-		return RunSupportArtifactCompositeMetadata, nil
-	}
-	if name, ok := strings.CutPrefix(relative, "support/findings/"); ok {
-		if strings.HasSuffix(name, ".json") && !strings.Contains(name, "_") && canonicalExcerptName(name) {
-			return RunSupportArtifactSourceFinding, nil
-		}
-		return "", fmt.Errorf("composite finding path is not canonical")
-	}
-	if name, ok := strings.CutPrefix(relative, "support/sources/"); ok {
-		role, rest, found := strings.Cut(name, "/")
-		if !found || !domain.Role(role).Valid() || !strings.HasPrefix(rest, "target/") {
-			return "", fmt.Errorf("composite capture path is not canonical")
-		}
-		canonical, err := NewSafeRelativePath(prefix + rest)
-		if err != nil {
-			return "", err
-		}
-		kind, err := classifyCanonicalRunSupportPathValues(sessionID, runID, canonical)
-		if err != nil || kind != RunSupportArtifactCaptureManifest && kind != RunSupportArtifactCapturedArchive && kind != RunSupportArtifactCapturedBlob {
-			return "", fmt.Errorf("composite capture path kind is invalid")
-		}
-		return kind, nil
-	}
-	if relative == artifactwire.RecoveryManifestPath {
-		return RunSupportArtifactRecoveryManifest, nil
-	}
-	if digest, ok := strings.CutPrefix(relative, "recovery/blobs/sha256-"); ok {
-		if validateSHA256("sha256:"+digest) == nil {
-			return RunSupportArtifactRecoveryBlob, nil
-		}
-		return "", fmt.Errorf("recovery blob path %q is not canonical", value)
-	}
-	if name, ok := strings.CutPrefix(relative, "excerpts/"); ok {
-		if canonicalExcerptName(name) {
-			return RunSupportArtifactExcerpt, nil
-		}
-		return "", fmt.Errorf("excerpt path %q is not canonical", value)
-	}
-	if name, ok := strings.CutPrefix(relative, "attempts/"); ok {
-		return classifyCanonicalAttemptSupportPath(name)
-	}
-	if relative == "target/target.bytes" {
-		return RunSupportArtifactTargetBytes, nil
-	}
-	if relative == "target/target-manifest.json" {
-		return RunSupportArtifactTargetManifest, nil
-	}
-	if relative == "target/capture-manifest.json" {
-		return RunSupportArtifactCaptureManifest, nil
-	}
-	if relative == "target/captured-review.json" {
-		return RunSupportArtifactCapturedArchive, nil
-	}
-	if name, ok := strings.CutPrefix(relative, "target/blobs/sha256-"); ok {
-		if len(name) == 64 && strings.ToLower(name) == name {
-			for _, character := range name {
-				if character < '0' || character > '9' && character < 'a' || character > 'f' {
-					return "", fmt.Errorf("captured blob path %q is not canonical", value)
-				}
-			}
-			return RunSupportArtifactCapturedBlob, nil
-		}
-		return "", fmt.Errorf("captured blob path %q is not canonical", value)
-	}
-	if relative == "inputs/artist-brief.md" {
-		return RunSupportArtifactArtistBrief, nil
-	}
-	if relative == "inputs/artist-visual-assets.json" {
-		return RunSupportArtifactArtistVisuals, nil
-	}
-	if relative == artifactwire.SupportIndexPath {
-		return RunSupportArtifactSupportIndex, nil
-	}
-	if name, ok := strings.CutPrefix(relative, "prompts/"); ok {
-		return classifyCanonicalPromptSupportPath(name)
-	}
-	if name, ok := strings.CutPrefix(relative, "role-reports/"); ok {
-		if canonicalRoleReportName(name) {
-			return RunSupportArtifactRoleReport, nil
-		}
-		return "", fmt.Errorf("role report path %q is not canonical", value)
-	}
-	return "", fmt.Errorf("artifact path %q is not an allowed run-support path", value)
-}
-func canonicalRoleReportName(name string) bool {
-	if strings.Contains(name, "/") || !strings.HasSuffix(name, ".md") {
-		return false
-	}
-	roleName := strings.TrimSuffix(name, ".md")
-	role := domain.Role(roleName)
-	return role.Valid()
-}
-func canonicalExcerptName(name string) bool { return artifactwire.CanonicalExcerptName(name) }
-func classifyCanonicalAttemptSupportPath(name string) (RunSupportArtifactKind, error) {
-	parts := strings.Split(name, "/")
-	if len(parts) < 2 || !validAttemptArtifactID(parts[0]) {
-		return "", fmt.Errorf("attempt support path %q has an invalid attempt ID", name)
-	}
-	switch {
-	case len(parts) == 2 && parts[1] == "status.json":
-		return RunSupportArtifactAttemptStatus, nil
-	case len(parts) == 2 && parts[1] == "candidate.initial.json":
-		return RunSupportArtifactInitialCandidate, nil
-	case len(parts) == 2 && strings.HasPrefix(parts[1], "candidate.retry.") && strings.HasSuffix(parts[1], ".json") && decimalIdentifier(strings.TrimSuffix(strings.TrimPrefix(parts[1], "candidate.retry."), ".json"), 3):
-		return RunSupportArtifactRetryCandidate, nil
-	case len(parts) == 2 && strings.HasPrefix(parts[1], "candidate.repaired.") && strings.HasSuffix(parts[1], ".json") && decimalIdentifier(strings.TrimSuffix(strings.TrimPrefix(parts[1], "candidate.repaired."), ".json"), 3):
-		return RunSupportArtifactRepairedCandidate, nil
-	case len(parts) == 2 && strings.HasPrefix(parts[1], "candidate.extracted.") && strings.HasSuffix(parts[1], ".json") && decimalIdentifier(strings.TrimSuffix(strings.TrimPrefix(parts[1], "candidate.extracted."), ".json"), 3):
-		return RunSupportArtifactExtractedCandidate, nil
-	case len(parts) == 4 && parts[1] == "invocations" && canonicalInvocationDirectory(parts[2]) && parts[3] == "stdout.raw":
-		return RunSupportArtifactInvocationStdout, nil
-	case len(parts) == 4 && parts[1] == "invocations" && canonicalInvocationDirectory(parts[2]) && parts[3] == "stderr.raw":
-		return RunSupportArtifactInvocationStderr, nil
-	default:
-		return "", fmt.Errorf("attempt support path %q is not canonical", name)
-	}
-}
-func classifyCanonicalPromptSupportPath(name string) (RunSupportArtifactKind, error) {
-	parts := strings.Split(name, "/")
-	if len(parts) != 2 || !validAttemptArtifactID(parts[0]) {
-		return "", fmt.Errorf("prompt support path %q is not canonical", name)
-	}
-	sequence, suffix, ok := strings.Cut(parts[1], "-")
-	if !ok || !decimalIdentifier(sequence, 3) {
-		return "", fmt.Errorf("prompt support path %q is not canonical", name)
-	}
-	switch suffix {
-	case "initial.stdin", "retry.stdin", "repair.stdin", "extract.stdin":
-		return RunSupportArtifactPromptStdin, nil
-	case "initial.manifest.json", "retry.manifest.json", "repair.manifest.json", "extract.manifest.json":
-		return RunSupportArtifactPromptManifest, nil
-	default:
-		return "", fmt.Errorf("prompt support path %q is not canonical", name)
-	}
-}
-func validAttemptArtifactID(value string) bool {
-	_, err := domain.ParseAttemptID(value)
-	return err == nil
-}
-func canonicalInvocationDirectory(value string) bool {
-	return artifactwire.CanonicalInvocationDirectory(value)
-}
-func decimalIdentifier(value string, minimumWidth int) bool {
-	return artifactwire.DecimalIdentifier(value, minimumWidth)
+	return RunSupportArtifactKind(kind), nil
 }
 
 type IssueReviewIDRequest struct {

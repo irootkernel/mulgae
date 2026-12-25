@@ -85,7 +85,6 @@ func (identity ProviderPacketIdentity) Valid() bool {
 type ProviderPacket struct {
 	bytes    []byte
 	identity ProviderPacketIdentity
-	proven   bool
 }
 
 func NewProviderPacketFromBytes(bytes []byte) (ProviderPacket, error) {
@@ -94,7 +93,7 @@ func NewProviderPacketFromBytes(bytes []byte) (ProviderPacket, error) {
 	if err != nil {
 		return ProviderPacket{}, err
 	}
-	return ProviderPacket{bytes: retained, identity: identity, proven: true}, nil
+	return ProviderPacket{bytes: retained, identity: identity}, nil
 }
 func NewProviderPacket(bytes []byte, completeSHA256 string) (ProviderPacket, error) {
 	identity, err := NewProviderPacketIdentity(len(bytes), completeSHA256)
@@ -105,7 +104,7 @@ func NewProviderPacket(bytes []byte, completeSHA256 string) (ProviderPacket, err
 	if providerPacketDigest(retained) != identity.completeSHA256 {
 		return ProviderPacket{}, fmt.Errorf("provider packet: complete SHA-256 does not match bytes")
 	}
-	return ProviderPacket{bytes: retained, identity: identity, proven: true}, nil
+	return ProviderPacket{bytes: retained, identity: identity}, nil
 }
 func (packet ProviderPacket) Bytes() []byte                    { return cloneBytes(packet.bytes) }
 func (packet ProviderPacket) Identity() ProviderPacketIdentity { return packet.identity }
@@ -117,11 +116,8 @@ func (packet ProviderPacket) withOwnedBytes() ProviderPacket {
 	return packet
 }
 func (packet ProviderPacket) Valid() bool {
-	if packet.proven {
-		return packet.identity.Valid() && len(packet.bytes) == packet.identity.byteLength
-	}
-	canonical, err := NewProviderPacket(packet.bytes, packet.identity.completeSHA256)
-	return err == nil && canonical.identity == packet.identity
+	return packet.identity.Valid() && len(packet.bytes) == packet.identity.byteLength &&
+		providerPacketDigest(packet.bytes) == packet.identity.completeSHA256
 }
 
 type ProviderInvocation struct {
@@ -154,23 +150,6 @@ func NewProviderInvocationWithPacket(role domain.Role, providerInstance string, 
 		return ProviderInvocation{}, fmt.Errorf("provider invocation: invalid execution invocation ID: %w", err)
 	}
 	return ProviderInvocation{role: role, providerInstance: providerInstance, attemptID: attemptID, purpose: purpose, packet: packet, sourceInvocationID: sourceInvocationID, executionInvocationID: executionInvocationID}, nil
-}
-func NewProviderInvocationWithPacketInWorkspace(role domain.Role, providerInstance string, attemptID domain.AttemptID, purpose ProviderInvocationPurpose, packet ProviderPacket, sourceInvocationID, executionInvocationID string, workspace WorkspaceExecutionAuthority) (ProviderInvocation, error) {
-	if nilWorkspaceExecutionAuthority(workspace) {
-		return ProviderInvocation{}, fmt.Errorf("provider invocation: nil workspace authority")
-	}
-	identity := workspace.WorkspaceSnapshotIdentity()
-	if !identity.Valid() {
-		return ProviderInvocation{}, fmt.Errorf("provider invocation: invalid workspace identity")
-	}
-	invocation, err := NewProviderInvocationWithPacket(role, providerInstance, attemptID, purpose, packet, sourceInvocationID, executionInvocationID)
-	if err != nil {
-		return ProviderInvocation{}, err
-	}
-	invocation.workspace = workspace
-	invocation.workspaceIdentity = identity
-	invocation.hasWorkspace = true
-	return invocation, nil
 }
 func NewProviderInvocationWithStagedOutput(invocation ProviderInvocation, destination StagedOutputDestination) (ProviderInvocation, error) {
 	canonical, err := canonicalProviderInvocation(invocation)
@@ -244,11 +223,10 @@ func NewProviderResult(stdout []byte, stdinByteLength int, completeStdinSHA256 s
 func (result ProviderResult) Stdout() []byte                        { return cloneBytes(result.stdout) }
 func (result ProviderResult) InputIdentity() ProviderPacketIdentity { return result.inputIdentity }
 func (result ProviderResult) InputByteLength() int                  { return result.inputIdentity.ByteLength() }
-func (result ProviderResult) CompleteInputSHA256() string {
+func (result ProviderResult) StdinByteLength() int                  { return result.InputByteLength() }
+func (result ProviderResult) CompleteStdinSHA256() string {
 	return result.inputIdentity.CompleteSHA256()
 }
-func (result ProviderResult) StdinByteLength() int        { return result.InputByteLength() }
-func (result ProviderResult) CompleteStdinSHA256() string { return result.CompleteInputSHA256() }
 
 type ReviewProvider interface {
 	Invoke(context.Context, ProviderInvocation) (ProviderResult, error)
@@ -623,9 +601,6 @@ func (observation ProviderExecutionObservation) AvailableProcessObservation() (P
 func (observation ProviderExecutionObservation) Termination() ProcessTermination {
 	return observation.processObservation.Termination()
 }
-func (observation ProviderExecutionObservation) FinalTermination() (ProcessFinalTermination, bool) {
-	return observation.processObservation.FinalTermination()
-}
 func (observation ProviderExecutionObservation) SignalRequests() []ProcessGroupSignalRequestReceipt {
 	return observation.processObservation.SignalRequests()
 }
@@ -847,10 +822,17 @@ func canonicalProviderInvocationIdentity(invocation ProviderInvocation) (Provide
 	}
 	if workspace, ok := invocation.ExecutionWorkspace(); ok {
 		storedIdentity, hasStoredIdentity := invocation.WorkspaceSnapshotIdentity()
-		if !hasStoredIdentity || workspace.WorkspaceSnapshotIdentity() != storedIdentity {
+		if !hasStoredIdentity || nilWorkspaceExecutionAuthority(workspace) || !storedIdentity.Valid() || workspace.WorkspaceSnapshotIdentity() != storedIdentity {
 			return ProviderInvocation{}, fmt.Errorf("provider invocation workspace identity changed")
 		}
-		return NewProviderInvocationWithPacketInWorkspace(invocation.Role(), invocation.ProviderInstance(), invocation.AttemptID(), invocation.Purpose(), invocation.Packet(), invocation.SourceInvocationID(), invocation.ExecutionInvocationID(), workspace)
+		canonical, err := NewProviderInvocationWithPacket(invocation.Role(), invocation.ProviderInstance(), invocation.AttemptID(), invocation.Purpose(), invocation.Packet(), invocation.SourceInvocationID(), invocation.ExecutionInvocationID())
+		if err != nil {
+			return ProviderInvocation{}, err
+		}
+		canonical.workspace = workspace
+		canonical.workspaceIdentity = storedIdentity
+		canonical.hasWorkspace = true
+		return canonical, nil
 	}
 	return NewProviderInvocationWithPacket(invocation.Role(), invocation.ProviderInstance(), invocation.AttemptID(), invocation.Purpose(), invocation.Packet(), invocation.SourceInvocationID(), invocation.ExecutionInvocationID())
 }

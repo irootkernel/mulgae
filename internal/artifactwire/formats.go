@@ -14,9 +14,6 @@ const (
 	PublicationStatusV1             = "mulgae-publication-status.v1"
 	PublicationEpochV1              = "mulgae-publication-epoch.v1"
 	LineageEdgeV1                   = "mulgae-lineage-edge.v1"
-	CorruptionDiagnosticV1          = "mulgae-publication-corruption.v1"
-	CapturedReviewArchiveV1         = "mulgae-captured-review-archive.v1"
-	CapturedReviewArchiveV2         = "mulgae-captured-review-archive.v2"
 )
 
 // LiveOrdinaryPair selects the active matching live ordinary format pair.
