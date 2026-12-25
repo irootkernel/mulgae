@@ -398,16 +398,16 @@ func TestReadCostMeasurement(t *testing.T) {
 			budgetCrossing(check.a, check.b, pointA.entries, pointB.entries, check.budget))
 	}
 
-	measureLineagePopulation(t, binary)
+	measureLineagePopulation(t, fixture)
 }
 
-// measureLineagePopulation times lineage-bearing reads on the composite-legacy-v1
-// corpus case, first alone (C0) and then with 1,000 empty valid publication
+// measureLineagePopulation times lineage-bearing reads on a live selective-resume
+// composite pair, first alone (C0) and then with 1,000 empty valid publication
 // sessions (C). A status read scans every session per lineage hop; the
 // source-free run's difference is the cost of one hop.
-func measureLineagePopulation(t *testing.T, binary string) {
+func measureLineagePopulation(t *testing.T, fixture runsFixture) {
 	t.Helper()
-	fixture := runsFixture{t: t, binary: binary}
+	binary := fixture.binary
 	providers := canonicalTestTempDir(t)
 	partial, bundle := fixture.provider(providers, "resume-mixed-parent", "")
 	success, _ := fixture.provider(providers, "success", "")
