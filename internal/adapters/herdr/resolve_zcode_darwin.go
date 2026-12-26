@@ -91,7 +91,6 @@ var zcodeRuntimeFiles = [...]string{
 	"lib/desktop-keychain.mjs",
 	"lib/desktop-runtime.mjs",
 	"lib/error-classification.mjs",
-	"lib/herdr-reporter.mjs",
 	"lib/osc7501-reporter.mjs",
 	"lib/prepare-isolated.mjs",
 	"lib/runtime-profile.mjs",

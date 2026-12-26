@@ -55,12 +55,13 @@ Mulgae from ZCode Desktop internals**:
    `--version --json`) isolate Mulgae from every ZCode Desktop layout,
    Keychain, catalog, and protocol change. Future ZCode upgrades require
    updating and reinstalling `herdr-zcode` alone.
-2. **Full 20-runtime-file `herdr-zcode` package verification and two-stage isolation boundary**:
+2. **Full 19-runtime-file `herdr-zcode` package verification and two-stage isolation boundary**:
    Mulgae discovers `herdr-zcode` via `MULGAE_HERDR_ZCODE_BIN` -> safe `PATH` ->
    `<nativeHome>/.local/bin/herdr-zcode`, validates its canonical symlink chain,
-   ownership, and modes, and computes a complete 20-runtime-file aggregate
-   SHA-256 across `bin/herdr-zcode`, `bin/herdr-zcode-app.mjs`, all 12
-   `lib/*.mjs`, `package.json`, `scripts/desktop-bootstrap.pl`,
+   ownership, and modes, and computes a complete 19-runtime-file aggregate
+   SHA-256 across `bin/herdr-zcode`, `bin/herdr-zcode-app.mjs`, all 11
+   `lib/*.mjs` (excluding retired `lib/herdr-reporter.mjs` in `herdr-zcode v0.2.0`),
+   `package.json`, `scripts/desktop-bootstrap.pl`,
    `scripts/toolchain.sh`, `scripts/tool-bin/npm`, `scripts/tool-bin/npx`, and
    `toolchains.env` (revalidated immediately before every spawn).
    - **Host pre-launch step (outside Seatbelt)**: Runs `herdr-zcode prepare-isolated`

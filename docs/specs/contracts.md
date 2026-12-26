@@ -1258,7 +1258,7 @@ an override is set. When a frozen candidate fails path, permission, package,
 or identity verification, discovery stops before searching any later
 location. Mulgae verifies the canonical executable and its symlink chain,
 checks the package against excluded roots, and binds the SHA-256 digest
-of all 20 runtime files to the discovered identity. The aggregate hashes
+of all 19 runtime files to the discovered identity. The aggregate hashes
 each manifest member's relative path, byte length and SHA-256 in manifest
 order. Mulgae revalidates the executable identity and complete package
 before each spawn and refuses drift.

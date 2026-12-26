@@ -98,6 +98,10 @@ This file records concise shipped outcomes and the planned next stable release.
   publications atomically via `manifest.json` installation under `store.lock`
   (with parent-pin settlement for live composites), replacing `P0/P1/P2`
   journals and `.mulgae/store/epochs/`.
+- Synchronize the verified `herdr-zcode` companion runtime file manifest from
+  20 to 19 entries for `herdr-zcode v0.2.0` (removing retired
+  `lib/herdr-reporter.mjs`) while preserving runtime `"core"` and the five
+  advertised capability checks.
 
 ### Fixed
 

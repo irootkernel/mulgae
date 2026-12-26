@@ -187,8 +187,10 @@ project. Mulgae opens executable candidates without following symlinks or
 blocking on a replacement FIFO. It verifies the regular-file identity before
 reading bytes. For a ZCode candidate found through the frozen PATH, the
 verified package launcher must match the observed path, device and inode
-before either open can read its bytes. Mulgae rechecks the original link
-chain before running offline diagnostics.
+before either open can read its bytes. Mulgae binds the aggregate SHA-256
+digest of all 19 companion runtime files to the discovered launcher identity,
+rechecks the original link chain before running offline diagnostics, and
+revalidates launcher and package identity before every spawn.
 
 Local diagnosis confirms native-home identity after the permitted binary and
 version observations. A non-cancellation mismatch at that point returns unsafe

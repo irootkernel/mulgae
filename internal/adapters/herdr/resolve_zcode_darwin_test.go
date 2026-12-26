@@ -104,8 +104,11 @@ func TestResolveZCodePackageIdentity(t *testing.T) {
 	if err != nil || found.Launcher.Path != launcher || found.Inode() == 0 || found.VerifySpawn() != nil {
 		t.Fatalf("fallback result = %v, %v", found, err)
 	}
-	if len(zcodeRuntimeFiles) != 20 || !slices.IsSorted(zcodeRuntimeFiles[:]) {
-		t.Fatal("companion manifest must have 20 byte-ordered files")
+	if len(zcodeRuntimeFiles) != 19 || !slices.IsSorted(zcodeRuntimeFiles[:]) {
+		t.Fatal("companion manifest must have 19 byte-ordered files")
+	}
+	if slices.Contains(zcodeRuntimeFiles[:], "lib/herdr-reporter.mjs") {
+		t.Fatal("companion manifest must exclude retired lib/herdr-reporter.mjs")
 	}
 	hash := sha256.New()
 	for _, path := range zcodeRuntimeFiles {
@@ -235,7 +238,7 @@ func TestResolveZCodePackageExplicitEnvironment(t *testing.T) {
 }
 
 func TestObserveZCodeCompanionRejectsInvalidOutput(t *testing.T) {
-	const version = `{"name":"herdr-zcode","version":"0.2.0","runtimes":["tui","core"],"osc7501":true,"capabilities":["core","osc7501","catalogFile","prepareIsolated","checkDesktop"]}`
+	const version = `{"name":"herdr-zcode","version":"0.2.0","runtimes":["core"],"osc7501":true,"capabilities":["core","osc7501","catalogFile","prepareIsolated","checkDesktop"]}`
 	const desktop = `{"compatible":true,"appVersion":"4.0.0","minZcodeAppVersion":"3.18.2","appBundle":"/Applications/Test.app"}`
 	for _, tc := range []struct {
 		name, version, desktop string

@@ -16,7 +16,7 @@ func Create(root string) (bundle, launcher string, err error) {
 	for _, member := range []string{
 		"bin/herdr-zcode-app.mjs", "lib/app-server-client.mjs", "lib/app-server-controller.mjs",
 		"lib/desktop-account.mjs", "lib/desktop-catalog.mjs", "lib/desktop-keychain.mjs",
-		"lib/desktop-runtime.mjs", "lib/error-classification.mjs", "lib/herdr-reporter.mjs",
+		"lib/desktop-runtime.mjs", "lib/error-classification.mjs",
 		"lib/osc7501-reporter.mjs", "lib/prepare-isolated.mjs", "lib/runtime-profile.mjs",
 		"lib/toolchain.mjs", "package.json", "scripts/desktop-bootstrap.pl",
 		"scripts/tool-bin/npm", "scripts/tool-bin/npx", "scripts/toolchain.sh", "toolchains.env",
