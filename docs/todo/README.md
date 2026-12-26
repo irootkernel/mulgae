@@ -15,8 +15,9 @@ task identity, ordering, dependencies, and status.
   tools, and trim persistent MCP child environment inheritance to
   `ROOT_KERNEL_HOME` and `HAEPARI_HOME` only (keeping `HAEPARI_LOCK_GRANT`
   invocation-only). Keep unadopted until Window 0 lockstep releases
-  (`herdr-zcode v0.2.0` -> `mulgae v0.1.29` via `TASK-137`), `Gul INIT-08`
-  closeout, and Sync Window 1 host cutover (`Aquarium v0.1.25`) complete.
+  (`herdr-zcode v0.2.0` -> `mulgae v0.1.29` via `TASK-137` and `TASK-138`),
+  `Gul INIT-08` closeout, and Sync Window 1 host cutover (`Aquarium v0.1.25`)
+  complete.
 
 ## Adopted active dossiers
 
