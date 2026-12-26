@@ -6,7 +6,17 @@ task identity, ordering, dependencies, and status.
 
 ## Future candidates
 
-None currently open.
+- **Wave 4A `mulgae v0.2.0` (`TIDE` & `~/.root-kernel/mulgae` alignment)**:
+  Migrate user-global state and configuration ownership to
+  `${MULGAE_HOME:-${ROOT_KERNEL_HOME:-~/.root-kernel}/mulgae}`, commit a tracked
+  repository-root `config.template.yaml` paired with gitignored `/config.yaml`
+  (`isolation_dir`), align CLI/observation/receipt surfaces onto `TIDE-CLI`,
+  `TIDE-1`, and `TIDE-2`, diet the MCP server surface from `10` to `4` core
+  tools, and trim persistent MCP child environment inheritance to
+  `ROOT_KERNEL_HOME` and `HAEPARI_HOME` only (keeping `HAEPARI_LOCK_GRANT`
+  invocation-only). Keep unadopted until Window 0 lockstep releases
+  (`herdr-zcode v0.2.0` -> `mulgae v0.1.29` via `TASK-137`), `Gul INIT-08`
+  closeout, and Sync Window 1 host cutover (`Aquarium v0.1.25`) complete.
 
 ## Adopted active dossiers
 

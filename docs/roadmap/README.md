@@ -45,7 +45,7 @@ not complete an epic without explicit epic acceptance.
 | [EPIC-023](#epic-023-live-review-severity-calibration-proportional-supporting-read-bounds-and-requirement-verdict-semantics) | Completed | Calibrate embedded live-review severity thresholds, proportional supporting-read stopping rules, role false-positive bounds, and explicit `met` versus `partially_met` requirement assessment semantics without changing wire schemas or trust boundaries. |
 | [EPIC-024](#epic-024-test-pyramid-realignment-production-seams-and-live-e2e-hardening) | Completed | Eliminate eager 118-schema startup compilation (`DF-034`), add internal `composition` boundary and ambient-state seams for parallel in-process testing, realign unit/integration/E2E tiers onto port fakes without cross-tier duplication, and harden `DF-037` live ZCode E2E evidence preservation and scenario isolation. |
 | [EPIC-025](#epic-025-offline-integration-package-splitting-shared-fixture-binaries-and-bounded-parallelization) | Completed | Split the 32 offline black-box `TestIntegration*` tests out of `test/e2e` into four domain `test/integration/*` packages backed by package-shared `mulgae` and parameterized fake-Grok mutex-guarded once-per-package binaries (`internal/testsupport/binaryfixture`) and bounded intra-package `t.Parallel()` without changing production trust boundaries or `-p 1`. |
-| [EPIC-026](#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment) | In Review | Purge retired review providers (`agy`, `codex`, `cursor`, `kimi`), historical artifact readers, and 74 superseded/captured JSON Schemas (`118 -> 44`); eliminate pre-launch credential-root directory walks and per-review live LLM qualification turns; recalibrate same-UID filesystem/publication storage onto one atomic `manifest.json` commit boundary; slim `internal/ports`; and prune redundant test weight while preserving 100% of active CLI, MCP, Gul cockpit, Haepari coordination, and kernel Seatbelt contracts. |
+| [EPIC-026](#epic-026-runtime-slimming-legacy-purge-and-same-uid-trust-boundary-realignment) | Completed | Purge retired review providers (`agy`, `codex`, `cursor`, `kimi`), historical artifact readers, and 74 superseded/captured JSON Schemas (`118 -> 44`); eliminate pre-launch credential-root directory walks and per-review live LLM qualification turns; recalibrate same-UID filesystem/publication storage onto one atomic `manifest.json` commit boundary; slim `internal/ports`; and prune redundant test weight while preserving 100% of active CLI, MCP, Gul cockpit, Haepari coordination, and kernel Seatbelt contracts. |
 
 ## Adopted execution order
 
@@ -194,16 +194,23 @@ dossier is retired, and Master accepted the completed EPIC-025 result on
 2026-12-22.
 
 Master adopted EPIC-026 (`TASK-132` through `TASK-136`) on 2026-12-23 on top of
-completed EPIC-025 and baseline stabilization commit `6f188b8`. All five
-sequential Tasks (`TASK-132` `a7f502f1`, `TASK-133` `681176fd`, `TASK-134`
-`4586c82c`, `TASK-135` `0cfb6537`, and `TASK-136`) are implemented (`888 ->
+completed EPIC-025 and baseline stabilization commit `6f188b8`, and EPIC-026 is
+complete. All five sequential Tasks (`TASK-132` `a7f502f1`, `TASK-133`
+`681176fd`, `TASK-134` `4586c82c`, `TASK-135` `0cfb6537`, and `TASK-136`
+`f9243d17`, plus post-closeout follow-up fixes `34f16f49`, `fac2c99c`,
+`c03c38a7`, `569ff936`, `00122358`, and `6b1a17a0`) are implemented (`888 ->
 679` Go files, `155,438 -> 128,472` production LOC with `internal/ports` cut
 from `15,897` to `7,575` LOC across `10` idiomatic files, `200,397 -> 100,845`
 test LOC, and `118 -> 44` embedded JSON Schemas), durable outcomes are promoted
 to the canonical specifications, architecture, and ADRs, the temporary dossier
-is retired, and the two-gate `Makefile` / `.gaori/tester.yaml` test hierarchy is
-aligned (`make test-binary-fixture` / `gaori run binary-fixture`, `gaori run int`);
-`EPIC-026` is `In Review` pending Master's explicit Epic acceptance.
+is retired, the two-gate `Makefile` / `.gaori/tester.yaml` test hierarchy is
+aligned (`make test-binary-fixture` / `gaori run binary-fixture`, `gaori run int`),
+outer-host and live Gaori certification passed on 2026-12-25 (`gaori run mcp-clients`
+`20261225T103109` at `fac2c99c`, followed by stabilization commits `c03c38a7`,
+`569ff936`, `00122358`, and `6b1a17a0`, and then `gaori run grok` `20261225T120451`,
+`gaori run full` `20261225T120823`, and `gaori run deploy` `20261225T122304` [rerunning
+`test-mcp-clients`] all passing with `exit 0` at `6b1a17a0`), and
+Master explicitly accepted the completed EPIC-026 result on 2026-12-26.
 
 Within an executable Epic, run Tasks in table order as independent sequential
 goals; each Task depends on the preceding Task. EPIC-009, EPIC-010, and
@@ -226,6 +233,7 @@ Standalone maintenance tasks sit outside the Epics.
 | TASK-075 | Completed | Reconciled assigned requirements output across initial review, extraction and reformat repair, specified assessment field types, and preserved original role reports, independent findings, source restrictions and invocation budgets. Aquarium's consumer workaround retirement remains dependent on a verified stable release. | The original composer fails the precedence regression for all five source selectors; the correction passes. Focused race checks, reformat integration, idempotent generators, final `make test-offline` and `make test-release` pass. An initial isolated Codex review rejected array-valued scope; after clarifying the contract, a new review retained its Markdown byte-for-byte across exactly two invocations and published all four provider verdicts with selected/evaluated counts of 4/4 and verified content reads. Release, installation and consumer requalification remain separate. |
 | TASK-082 | Completed | Restore ZCode 3.18.2 review and qualification with macOS Keychain credentials. Preserve legacy credential decoding, account binding, and reviewer isolation. | Cover selected-account reads, account drift, and unsupported encrypted formats. Run `make test-offline`, `make test-release`, and `make test-e2e` with ZCode 3.18.2 and launcher 0.17.1. |
 | TASK-083 | Completed | Accepted optional release-channel tags (`(?: \[[A-Za-z0-9._-]+\])?$`) in `grokVersionOutput` (`internal/adapters/providercli/qualifier.go`) for Grok 1.0.89 and future releases (`1.0.90+`), updated Grok banner unit tests and reconciled `docs/specs/contracts.md`, and extracted `productionInstanceFamilies` in `internal/composition/production_graph.go` to register synthetic `grok-logic` for `mulgae heartbeat --provider grok` (projecting `~/.grok/auth.json` lazily only on acquisition). Kept `VerifiedLatest` at `1.0.40` so frozen doctor goldens remain intact and unverified ACP 1.0.89 support is not claimed. | Focused `-race` tests pass across `internal/adapters/providercli`, `internal/adapters/environment`, `internal/app/reviewrun`, `internal/composition`, `internal/entrypoint/mulgae`, `internal/app/doctor`, and `internal/architecture`, alongside `go vet`, `golangci-lint`, `gofmt`, and `git diff --check`, proving tagged (`[stable]`, `[beta]`) and untagged Grok version strings, `1.0.89`/`1.0.90` yellow/`newer_than_verified` eligibility, untouched doctor goldens, and lazy synthetic `grok-logic` heartbeat registration. |
+| TASK-137 | Planned | Synchronize Mulgae's `herdr-zcode` companion runtime file manifest (`zcodeRuntimeFiles` in `internal/adapters/herdr/resolve_zcode_darwin.go`) in lockstep with `herdr-zcode v0.2.0` (`herdr-zcode:EPIC-005`) from `20` to `19` entries by removing retired `"lib/herdr-reporter.mjs"` while preserving `ObserveZCodeCompanion` checks for runtime `"core"` and capabilities `["core", "osc7501", "catalogFile", "prepareIsolated", "checkDesktop"]`; update affected unit, integration, and binary-fixture companion fake/hash expectations, `docs/specs/{contracts,security}.md`, `docs/architecture-decision-records/zcode-herdr-core-transport.md`, and `CHANGELOG.md` (`v0.1.29 - Unreleased`) ahead of Window 0 `mulgae v0.1.29` release (`$aquarium:release-handler`, deferring host `~/.local/bin` upgrade to Sync Window 1). | Focused `-race` suites across `internal/adapters/herdr`, `internal/adapters/providercli`, `internal/app/doctor`, `internal/composition`, and `test/integration/*`, `make test-prepare`, and disposable `/tmp` `MULGAE_HERDR_ZCODE_BIN` verification against a staged 19-file `herdr-zcode v0.2.0` installation pass with `git diff --check` clean and host `~/.local/bin/{herdr-zcode,mulgae}` untouched while `Gul INIT-08` is active. |
 
 ## EPIC-001: Token-efficient review waiting
 
@@ -2120,7 +2128,7 @@ separate `v0.1.29` release-candidate multi-provider gates (`make test-grok`,
 
 ## EPIC-026: Runtime slimming, legacy purge, and same-UID trust-boundary realignment
 
-Status: In Review
+Status: Completed
 
 Depends on: completed EPIC-025 (`19f54c3`) and baseline commit `6f188b8`.
 
@@ -2160,5 +2168,5 @@ lock attribution, and macOS Seatbelt kernel boundaries (including Grok 2.x
 - [x] Only `zcode` and `grok` remain as review provider families over `ProviderPacketChannelTerminal`, exactly 44 active JSON Schemas and paired examples remain embedded with double-idempotent `CHECKSUMS.sha256`, and all captured-era packages, retired-provider tombstones, and dead protocol/materializer paths are deleted.
 - [x] `mulgae review` performs zero pre-launch credential-root directory walks and zero live synthetic LLM qualification turns while preserving offline pre-dispatch route admission, partial peer publication (`qualification_blocks`), and live synthetic probing on `mulgae heartbeat --authorize-live-request`.
 - [x] `PublicationStore` commits ordinary live (`v6`/`v7`) and selective-resume composite (`v3`/`v4`) runs atomically via `manifest.json` installation under `store.lock` without `P0/P1/P2` journals or `store/epochs/`, preserving receipt verification, parent-pin protection, Gul `--output aquarium-json` (`COC-001`..`COC-009`, `COC-S01`..`COC-S05`) and `version --json` handshake compatibility, and Haepari lock attribution.
-- [ ] Outer macOS Seatbelt boundaries (`__mulgae_paneexec_v1`, `PaneTTY` FD `{0,1,2}` isolation, `TIOCSTI` denial, `CredentialRoots`/`ControlPlaneRoots`, read-only source/Git mounts, `B-1` `BashGate`, Grok 2.x `GROK_AGENT_HOST_SOCKET`/`GROK_AGENT_HOST_RUNTIME_DIR`, and ZCode `prepare-isolated` auth consumption) pass outer-host `gaori run binary-fixture` and live `zcode`/`grok` certification (`gaori run e2e`, `gaori run zcode-extended`, `gaori run grok`).
-- [ ] Durable outcomes are promoted to canonical specs, architecture, and ADRs; `Detailed SOT` is replaced with `Canonical Outcomes`; the temporary dossier and its `docs/todo/README.md` entry are retired; and Master explicitly accepts `EPIC-026` after live `zcode`/`grok` gate verification.
+- [x] Outer macOS Seatbelt boundaries (`__mulgae_paneexec_v1`, `PaneTTY` FD `{0,1,2}` isolation, `TIOCSTI` denial, `CredentialRoots`/`ControlPlaneRoots`, read-only source/Git mounts, `B-1` `BashGate`, Grok 2.x `GROK_AGENT_HOST_SOCKET`/`GROK_AGENT_HOST_RUNTIME_DIR`, and ZCode `prepare-isolated` auth consumption) pass outer-host and live `zcode`/`grok`/MCP-client Gaori certification on 2026-12-25 (`gaori run mcp-clients` `20261225T103109` at `fac2c99c`, followed by targeted stabilization commits `c03c38a7`, `569ff936`, `00122358`, and `6b1a17a0`, after which `gaori run grok` `20261225T120451`, `gaori run full` `20261225T120823`, and `gaori run deploy` `20261225T122304` [rerunning `test-mcp-clients`] all passed with `exit 0` on `6b1a17a0`).
+- [x] Durable outcomes are promoted to canonical specs, architecture, and ADRs; `Detailed SOT` is replaced with `Canonical Outcomes`; the temporary dossier and its `docs/todo/README.md` entry are retired (`f9243d17`); and Master explicitly accepted `EPIC-026` on 2026-12-26.
