@@ -445,12 +445,21 @@ func CopyExecutableFile(src, dst string) error {
 // the fake Grok binary before falling back to compile-time defaults.
 func WriteFakeGrokFixtureConfig(t testing.TB, executable, qualificationMode, reviewMode string) {
 	t.Helper()
+	WriteFakeGrokFixtureConfigWithUnpack(t, executable, qualificationMode, reviewMode, "")
+}
+
+// WriteFakeGrokFixtureConfigWithUnpack writes the mode-0600 sidecar
+// configuration read by the fake Grok binary including an optional unpack_mode.
+func WriteFakeGrokFixtureConfigWithUnpack(t testing.TB, executable, qualificationMode, reviewMode, unpackMode string) {
+	t.Helper()
 	payload, err := json.Marshal(struct {
 		QualificationMode string `json:"qualification_mode"`
 		ReviewMode        string `json:"review_mode"`
+		UnpackMode        string `json:"unpack_mode,omitempty"`
 	}{
 		QualificationMode: qualificationMode,
 		ReviewMode:        reviewMode,
+		UnpackMode:        unpackMode,
 	})
 	if err != nil {
 		t.Fatalf("marshal fake Grok fixture config: %v", err)

@@ -57,11 +57,11 @@
   "recovery_journal": {
     "expected_staged": {
       "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/publication/staged/review_019f596a-d174-7321-b920-c2d312c82cc2.json.tmp",
-      "sha256": "sha256:7af5324069b5df71fb0bbe8cd8e261daa95f23d91c43edebf545e1428016cfea"
+      "sha256": "sha256:55bfa0522075698dbb49d801776294a3a08cb2f8e0df10d389270ebfe7fd4a9c"
     },
     "expected_final": {
       "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/review_019f596a-d174-7321-b920-c2d312c82cc2.json",
-      "sha256": "sha256:7af5324069b5df71fb0bbe8cd8e261daa95f23d91c43edebf545e1428016cfea"
+      "sha256": "sha256:55bfa0522075698dbb49d801776294a3a08cb2f8e0df10d389270ebfe7fd4a9c"
     },
     "validated_candidate_sha256": "sha256:625f6b32f5faae08bd3d5e0f28666095c271f5a3e6a1f7cca575f48a8cdeff81"
   },
@@ -85,7 +85,7 @@
   "final_review": {
     "review_id": "019f596a-d174-7321-b920-c2d312c82cc2",
     "path": "s_019f596a-cf80-7c67-b265-f37053d51ccf/r_019f596a-cfe4-7c9c-b82e-7149158243ba/review_019f596a-d174-7321-b920-c2d312c82cc2.json",
-    "sha256": "sha256:7af5324069b5df71fb0bbe8cd8e261daa95f23d91c43edebf545e1428016cfea"
+    "sha256": "sha256:55bfa0522075698dbb49d801776294a3a08cb2f8e0df10d389270ebfe7fd4a9c"
   },
   "role_reports": [
     {

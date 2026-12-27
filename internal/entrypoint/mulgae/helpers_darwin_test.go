@@ -410,7 +410,7 @@ func (spy *doctorBeforeSpy) ObserveExecutableIdentity(ctx context.Context, name 
 
 func (spy *doctorBeforeSpy) ObserveExecutable(ctx context.Context, name string) (ports.ExecutableObservation, error) {
 	spy.record("discover." + filepath.Base(name))
-	return ports.NewExecutableObservation(name, true, name, "1.0.89", "sha256:"+strings.Repeat("a", 64))
+	return ports.NewExecutableObservation(name, true, name, "2.0.25", "sha256:"+strings.Repeat("a", 64))
 }
 
 func (spy *doctorBeforeSpy) ObserveReadableFileIdentity(_ context.Context, name string) (ports.FileIdentityObservation, error) {

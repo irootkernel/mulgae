@@ -207,6 +207,29 @@ func (lease *namespaceLease) liveGrokRuntimeTempRoot() (ports.AnchoredRoot, erro
 	return revalidateLiveRuntimeTempRoot(grokRuntimeTempPath(lease.generation), owner.root, owner.rootInfo)
 }
 
+func (lease *namespaceLease) liveGrokUnpackedRuntimeStageRoot() (ports.AnchoredRoot, error) {
+	if lease == nil || lease.grokUnpackedRuntimeOwner == nil {
+		return ports.AnchoredRoot{}, fmt.Errorf("missing Grok unpacked runtime directory identity")
+	}
+	owner := lease.grokUnpackedRuntimeOwner
+	if owner.rootInfo == nil || owner.parentDirectory == nil || owner.rootDirectory == nil || owner.cleanupStage != namespaceCleanupInitial {
+		return ports.AnchoredRoot{}, fmt.Errorf("missing Grok unpacked runtime directory descriptors")
+	}
+	parent, err := owner.parentDirectory.Stat()
+	if err != nil {
+		return ports.AnchoredRoot{}, err
+	}
+	parentPath := grokUnpackedRuntimeParent()
+	current, err := os.Lstat(parentPath)
+	if err != nil || !current.IsDir() || current.Mode().Perm() != 0o700 || !os.SameFile(parent, current) {
+		return ports.AnchoredRoot{}, fmt.Errorf("Grok unpacked runtime directory parent drift")
+	}
+	if stat, ok := current.Sys().(*syscall.Stat_t); !ok || stat.Uid != uint32(os.Geteuid()) {
+		return ports.AnchoredRoot{}, fmt.Errorf("Grok unpacked runtime directory parent ownership drift")
+	}
+	return revalidateLiveRuntimeTempRoot(grokUnpackedRuntimePath(lease.generation), owner.root, owner.rootInfo)
+}
+
 // allocateShortRuntimeDir creates parentPath/name (both mode 0700, owned by euid)
 // descriptor-anchored and returns the owning *namespaceLease for verified cleanup.
 // On post-mkdir identity/open failures where inode identity was verified, the

@@ -70,11 +70,12 @@ ZCode session setting. Remove a field to restore that behavior.
 
 ### Use Grok from Mulgae
 
-Install Grok CLI 1.0.89 or newer, install `herdr-core` (`hc` / `herdr-core`),
-and sign in to Grok before selecting it explicitly. Version 1.0.89 is the
+Install Grok CLI 2.0.25 or newer, install `herdr-core` (`hc` / `herdr-core`),
+and sign in to Grok before selecting it explicitly. Version 2.0.25 is the
 minimum and latest release verified for Mulgae's isolated `herdr-core` terminal
-runtime contract; newer releases remain eligible as `newer_than_verified` and
-require a current qualification:
+runtime contract (Grok `1.x` is retired and fails readiness with
+`provider_cli_version_below_minimum` and exit `4`); newer releases remain
+eligible as `newer_than_verified` and require a current qualification:
 
 ```bash
 grok --version
@@ -95,7 +96,7 @@ mulgae init --providers grok \
 
 The values are stored only in `.mulgae/config.yaml`; the executable remains in
 untracked `.mulgae/local.yaml`. Mulgae passes `-m` and `--reasoning-effort`
-preserving their exact spelling; Grok `1.0.89`'s interactive TUI applies them
+preserving their exact spelling; Grok `2.0.25`'s interactive TUI applies them
 best-effort with silent provider-side fallback for unrecognized values, without
 Mulgae substituting another model or provider. Existing Config v5 projects that
 omit either field continue to use Grok's provider default for that dimension;
@@ -103,9 +104,13 @@ removing a generated field restores that behavior.
 
 Grok runs through an isolated per-run Mulgae-owned `herdr-core` terminal runtime
 inside the mandatory macOS Seatbelt guard (`PaneTTY`-only, never contacting the
-operator's `default` `herdr-core` session). Mulgae copies only `.grok/auth.json`
-into a disposable `GROK_HOME` alongside a minimal `requirements.toml` disabling
-compat hooks, MCP servers, rules, skills, plugins, and managed configs, while
+operator's `default` `herdr-core` session) with `--no-memory` and a cached per-namespace
+Seatbelt-read-only unpacked `agent-host` runtime (`GROK_AGENT_HOST_RUNTIME_DIR`
+under `/private/tmp/mulgae-grok-rt-<uid>/<16hex>/rt`) reused across review,
+extraction, and qualification turns and drained deterministically on teardown.
+Mulgae copies only `.grok/auth.json` into a disposable `GROK_HOME` alongside a
+minimal `requirements.toml` (`minimal-disposable-v2`, disabling compat hooks,
+MCP servers, rules, sessions, skills, plugins, and managed configs), while
 keeping native `~/.grok` kernel-denied in `CredentialRoots`; `--trust` applies
 strictly to Mulgae's verified read-only neutral `~/.mulgae/home` `--cwd` inside
 disposable `GROK_HOME`.

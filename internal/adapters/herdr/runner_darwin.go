@@ -21,10 +21,14 @@ import (
 )
 
 const (
-	maxTerminalScreenCaptureBytes = 4 * 1024 * 1024
-	idlePostSendPollInterval      = 50 * time.Millisecond
-	postKillGraceDuration         = 150 * time.Millisecond
-	internalRunNonceLabelKey      = "mulgae_run_nonce"
+	maxTerminalScreenCaptureBytes   = 4 * 1024 * 1024
+	idlePostSendPollInterval        = 50 * time.Millisecond
+	postKillGraceDuration           = 150 * time.Millisecond
+	terminalRunPostWriteCancelGrace = 2 * time.Second
+	unansweredRunSettleTimeout      = 1 * time.Second
+	fakeUnansweredRunSettleTimeout  = 150 * time.Millisecond
+	unansweredRunSettlePollInterval = 25 * time.Millisecond
+	internalRunNonceLabelKey        = "mulgae_run_nonce"
 )
 
 var emptyProviderStdinDigest = func() string {
@@ -268,7 +272,8 @@ func (s *Session) RunTerminal(ctx context.Context, request ports.TerminalExecuti
 		return s.terminalLaunchInterruption(err, startedAt, emptyStdin, identity, promptPath, packetIdentity, preStartFP, euid, true)
 	}
 	var writeAttempted bool
-	term, runErr := rpc.terminalRun(runStartCtx, runParams, &writeAttempted)
+	postWriteGrace := min(terminalRunPostWriteCancelGrace, s.teardownTimeout)
+	term, runErr := rpc.terminalRunWithCancelGrace(runStartCtx, s.sessionCtx, runParams, postWriteGrace, &writeAttempted)
 	cancelRunStart()
 	if runErr != nil {
 		var reply *RPCError
@@ -562,117 +567,141 @@ func (s *Session) drainMatchingPanes(ctx context.Context, rpc *RPCClient, labelK
 	drainCtx, cancelDrain := context.WithDeadline(ctx, teardownDeadline)
 	defer cancelDrain()
 
-	listRes, err := rpc.TerminalList(drainCtx, ListParams{
-		All:    true,
-		Labels: map[string]string{labelKey: labelValue},
-	})
-	if err != nil {
-		return fmt.Errorf("herdr runner: list labeled panes: %w", err)
+	settleWait := unansweredRunSettleTimeout
+	if s.fakeSocketPath != "" {
+		settleWait = fakeUnansweredRunSettleTimeout
 	}
+	settleDeadline := time.Now().Add(min(settleWait, max(0, time.Until(teardownDeadline)/2)))
 
 	var errs []error
-	for _, term := range listRes.Terminals {
-		if term.Labels[labelKey] != labelValue {
-			continue
-		}
-		paneID := term.Address
-		if !ports.ValidTerminalPaneID(paneID) {
-			errs = append(errs, fmt.Errorf("herdr runner: invalid pane address %q during drain", paneID))
-			continue
+	for {
+		listRes, err := rpc.TerminalList(drainCtx, ListParams{
+			All:    true,
+			Labels: map[string]string{labelKey: labelValue},
+		})
+		if err != nil {
+			return fmt.Errorf("herdr runner: list labeled panes: %w", err)
 		}
 
-		tracked, isTracked := s.lookupTrackedPane(paneID)
-		termPID := terminalPID(term)
-		absenceVerified := false
-		if term.State != "finished" {
-			pane := mergeTrackedPane(tracked, termPID, 0, 0, 0, term.CreatedMS)
-			if validTargetPID(pane.PID) {
-				if pane.SID == 0 {
-					pane.SID = s.capturePaneSID(pane.PID)
-				}
-				if !hasStartTime(pane.StartSec, pane.StartUsec) {
-					pane.StartSec, pane.StartUsec = s.capturePaneStartTime(pane.PID, pane.CreatedMS)
-				}
+		errs = errs[:0]
+		for _, term := range listRes.Terminals {
+			if term.Labels[labelKey] != labelValue {
+				continue
 			}
-			s.recordTrackedPane(paneID, pane)
+			paneID := term.Address
+			if !ports.ValidTerminalPaneID(paneID) {
+				errs = append(errs, fmt.Errorf("herdr runner: invalid pane address %q during drain", paneID))
+				continue
+			}
 
-			killed, killErr := rpc.TerminalKill(drainCtx, paneID)
-			if killErr != nil && !IsRPCErrorKind(killErr, "not_found") {
-				// Even when terminal.kill fails, force local SIGKILL + absence
-				// verification so live panes are never orphaned.
-				var localErr error
+			tracked, isTracked := s.lookupTrackedPane(paneID)
+			termPID := terminalPID(term)
+			absenceVerified := false
+			if term.State != "finished" {
+				pane := mergeTrackedPane(tracked, termPID, 0, 0, 0, term.CreatedMS)
 				if validTargetPID(pane.PID) {
-					_, localErr = s.verifyPaneProcessGroupAndSessionAbsent(pane, teardownDeadline, true, 0)
-				}
-				errs = append(errs, errors.Join(fmt.Errorf("herdr runner: kill pane %s: %w", paneID, killErr), localErr))
-				continue
-			}
-			if killErr == nil {
-				if pane.CreatedMS == 0 && killed.CreatedMS > 0 {
-					pane.CreatedMS = killed.CreatedMS
-				}
-				if p := terminalPID(killed); validTargetPID(p) && !validTargetPID(pane.PID) {
-					pane.PID = p
 					if pane.SID == 0 {
-						pane.SID = s.capturePaneSID(p)
+						pane.SID = s.capturePaneSID(pane.PID)
 					}
-					if killed.State != "finished" && !hasStartTime(pane.StartSec, pane.StartUsec) {
-						pane.StartSec, pane.StartUsec = s.capturePaneStartTime(p, pane.CreatedMS)
+					if !hasStartTime(pane.StartSec, pane.StartUsec) {
+						pane.StartSec, pane.StartUsec = s.capturePaneStartTime(pane.PID, pane.CreatedMS)
 					}
-					s.recordTrackedPane(paneID, pane)
 				}
-			}
-			grace := min(postKillGraceDuration, max(0, time.Until(teardownDeadline)/3))
-			if _, verifyErr := s.verifyPaneProcessGroupAndSessionAbsent(pane, teardownDeadline, true, grace); verifyErr != nil {
-				errs = append(errs, fmt.Errorf("herdr runner: drain pane %s (%s): %w", paneID, domain.DiagnosticCauseProcessGroupCleanupFailed, verifyErr))
-				continue
-			}
-			absenceVerified = true
-		} else {
-			// Finished pane: still verify start-time-safe absence whenever
-			// paneID remains tracked (unproven absence from an earlier drain
-			// retry or failed RunTerminal teardown), or for untracked finished
-			// panes carrying a pane PID bounded by start-time / CreatedMS.
-			var pane trackedPane
-			needVerify := false
-			if isTracked {
-				pane = mergeTrackedPane(tracked, termPID, 0, 0, 0, term.CreatedMS)
-				needVerify = true
-			} else if term.PID != nil {
-				if !validTargetPID(termPID) {
-					errs = append(errs, fmt.Errorf("herdr runner: drain pane %s (%s): unsafe pid %d",
-						paneID, domain.DiagnosticCauseProcessGroupCleanupFailed, *term.PID))
+				s.recordTrackedPane(paneID, pane)
+
+				killed, killErr := rpc.TerminalKill(drainCtx, paneID)
+				if killErr != nil && !IsRPCErrorKind(killErr, "not_found") {
+					// Even when terminal.kill fails, force local SIGKILL + absence
+					// verification so live panes are never orphaned.
+					var localErr error
+					if validTargetPID(pane.PID) {
+						_, localErr = s.verifyPaneProcessGroupAndSessionAbsent(pane, teardownDeadline, true, 0)
+					}
+					errs = append(errs, errors.Join(fmt.Errorf("herdr runner: kill pane %s: %w", paneID, killErr), localErr))
 					continue
 				}
-				pane = trackedPane{
-					PID:       termPID,
-					SID:       termPID,
-					CreatedMS: term.CreatedMS,
+				if killErr == nil {
+					if pane.CreatedMS == 0 && killed.CreatedMS > 0 {
+						pane.CreatedMS = killed.CreatedMS
+					}
+					if p := terminalPID(killed); validTargetPID(p) && !validTargetPID(pane.PID) {
+						pane.PID = p
+						if pane.SID == 0 {
+							pane.SID = s.capturePaneSID(p)
+						}
+						if killed.State != "finished" && !hasStartTime(pane.StartSec, pane.StartUsec) {
+							pane.StartSec, pane.StartUsec = s.capturePaneStartTime(p, pane.CreatedMS)
+						}
+						s.recordTrackedPane(paneID, pane)
+					}
 				}
-				needVerify = true
-			}
-			if needVerify {
-				s.recordTrackedPane(paneID, pane)
-				if _, verifyErr := s.verifyPaneProcessGroupAndSessionAbsent(pane, teardownDeadline, true, 0); verifyErr != nil {
+				grace := min(postKillGraceDuration, max(0, time.Until(teardownDeadline)/3))
+				if _, verifyErr := s.verifyPaneProcessGroupAndSessionAbsent(pane, teardownDeadline, true, grace); verifyErr != nil {
 					errs = append(errs, fmt.Errorf("herdr runner: drain pane %s (%s): %w", paneID, domain.DiagnosticCauseProcessGroupCleanupFailed, verifyErr))
 					continue
 				}
 				absenceVerified = true
+			} else {
+				// Finished pane: still verify start-time-safe absence whenever
+				// paneID remains tracked (unproven absence from an earlier drain
+				// retry or failed RunTerminal teardown), or for untracked finished
+				// panes carrying a pane PID bounded by start-time / CreatedMS.
+				var pane trackedPane
+				needVerify := false
+				if isTracked {
+					pane = mergeTrackedPane(tracked, termPID, 0, 0, 0, term.CreatedMS)
+					needVerify = true
+				} else if term.PID != nil {
+					if !validTargetPID(termPID) {
+						errs = append(errs, fmt.Errorf("herdr runner: drain pane %s (%s): unsafe pid %d",
+							paneID, domain.DiagnosticCauseProcessGroupCleanupFailed, *term.PID))
+						continue
+					}
+					pane = trackedPane{
+						PID:       termPID,
+						SID:       termPID,
+						CreatedMS: term.CreatedMS,
+					}
+					needVerify = true
+				}
+				if needVerify {
+					s.recordTrackedPane(paneID, pane)
+					if _, verifyErr := s.verifyPaneProcessGroupAndSessionAbsent(pane, teardownDeadline, true, 0); verifyErr != nil {
+						errs = append(errs, fmt.Errorf("herdr runner: drain pane %s (%s): %w", paneID, domain.DiagnosticCauseProcessGroupCleanupFailed, verifyErr))
+						continue
+					}
+					absenceVerified = true
+				}
+			}
+
+			if rmErr := removePaneWithRetry(drainCtx, rpc, paneID, teardownDeadline, nil); rmErr != nil {
+				errs = append(errs, fmt.Errorf("herdr runner: remove pane %s: %w", paneID, rmErr))
+				continue
+			}
+			s.clearTrackedPane(paneID)
+			if absenceVerified {
+				s.mu.Lock()
+				delete(s.unansweredRuns, term.Labels[internalRunNonceLabelKey])
+				s.mu.Unlock()
 			}
 		}
 
-		if rmErr := removePaneWithRetry(drainCtx, rpc, paneID, teardownDeadline, nil); rmErr != nil {
-			errs = append(errs, fmt.Errorf("herdr runner: remove pane %s: %w", paneID, rmErr))
-			continue
+		unansweredErr := s.unansweredRunsError(labelKey, labelValue)
+		if len(errs) > 0 || unansweredErr == nil {
+			return errors.Join(append(errs, unansweredErr)...)
 		}
-		s.clearTrackedPane(paneID)
-		if absenceVerified {
-			s.mu.Lock()
-			delete(s.unansweredRuns, term.Labels[internalRunNonceLabelKey])
-			s.mu.Unlock()
+		rem := time.Until(settleDeadline)
+		if rem <= 0 || drainCtx.Err() != nil {
+			return unansweredErr
+		}
+		timer := time.NewTimer(min(unansweredRunSettlePollInterval, rem))
+		select {
+		case <-drainCtx.Done():
+			timer.Stop()
+			return errors.Join(drainCtx.Err(), s.unansweredRunsError(labelKey, labelValue))
+		case <-timer.C:
 		}
 	}
-	return errors.Join(append(errs, s.unansweredRunsError(labelKey, labelValue))...)
 }
 
 func (s *Session) unansweredRunsError(labelKey, labelValue string) error {
@@ -776,6 +805,10 @@ func (s *Session) ingestTerminal(st *paneLifecycleState, term Terminal) {
 }
 
 func (s *Session) monitorPane(ctx context.Context, rpc *RPCClient, request ports.TerminalExecutionRequest, st *paneLifecycleState) error {
+	if ctx.Err() != nil {
+		recordContextTermination(ctx, st)
+		return nil
+	}
 	if request.RequireOSCReporting() {
 		if err := s.waitForOSCStartupReady(ctx, rpc, st, request.InitialInput() != ""); err != nil {
 			return err

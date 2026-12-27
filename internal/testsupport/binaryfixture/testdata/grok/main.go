@@ -10,14 +10,18 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
+const fakeUnpackedRuntimeHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 var qualificationMode = "success"
 var reviewMode = "success"
+var unpackMode = "success"
 
 var inputPaths = regexp.MustCompile(`at (/\S+) (?:using|from).*? to (/\S+)`)
 var noncePattern = regexp.MustCompile(`(?m)^MULGAE_COMPLETE:[0-9a-f]+$`)
@@ -25,6 +29,7 @@ var noncePattern = regexp.MustCompile(`(?m)^MULGAE_COMPLETE:[0-9a-f]+$`)
 type fixtureConfig struct {
 	QualificationMode string `json:"qualification_mode"`
 	ReviewMode        string `json:"review_mode"`
+	UnpackMode        string `json:"unpack_mode,omitempty"`
 }
 
 func applyFixtureConfig() {
@@ -38,7 +43,7 @@ func applyFixtureConfig() {
 			raw, err = os.ReadFile(resolved + ".fixture.json")
 		}
 	}
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
 		return
 	}
 	if err != nil {
@@ -54,14 +59,68 @@ func applyFixtureConfig() {
 	if loaded.ReviewMode != "" {
 		reviewMode = loaded.ReviewMode
 	}
+	if loaded.UnpackMode != "" {
+		unpackMode = loaded.UnpackMode
+	}
+}
+
+func handleAgentHostUnpackProbe() {
+	rtDir := os.Getenv("GROK_AGENT_HOST_RUNTIME_DIR")
+	if rtDir == "" {
+		os.Exit(2)
+	}
+	countPath := filepath.Join(rtDir, ".unpack-count")
+	count := 0
+	if raw, err := os.ReadFile(countPath); err == nil {
+		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && parsed >= 0 {
+			count = parsed
+		}
+	}
+	if err := os.WriteFile(countPath, []byte(strconv.Itoa(count+1)+"\n"), 0o600); err != nil {
+		panic(err)
+	}
+	switch unpackMode {
+	case "fail":
+		os.Exit(1)
+	case "corrupt":
+		hashDir := filepath.Join(rtDir, fakeUnpackedRuntimeHash)
+		nodeBinDir := filepath.Join(hashDir, "node", "bin")
+		if err := os.MkdirAll(nodeBinDir, 0o700); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(filepath.Join(hashDir, ".unpacked"), []byte("ok\n"), 0o600); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(filepath.Join(nodeBinDir, "node"), []byte("not-executable\n"), 0o600); err != nil {
+			panic(err)
+		}
+		os.Exit(2)
+	default:
+		hashDir := filepath.Join(rtDir, fakeUnpackedRuntimeHash)
+		nodeBinDir := filepath.Join(hashDir, "node", "bin")
+		if err := os.MkdirAll(nodeBinDir, 0o700); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(filepath.Join(hashDir, ".unpacked"), []byte("ok\n"), 0o600); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(filepath.Join(nodeBinDir, "node"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			panic(err)
+		}
+		os.Exit(2)
+	}
 }
 
 func main() {
 	applyFixtureConfig()
+	if len(os.Args) >= 3 && os.Args[1] == "agent-host" && os.Args[2] == "run" {
+		handleAgentHostUnpackProbe()
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		switch qualificationMode {
 		case "version":
-			fmt.Println("grok 1.0.88 (abcdef123456)")
+			fmt.Println("grok 1.0.116 (abcdef123456) [stable]")
 			return
 		case "login":
 			fmt.Fprintln(os.Stderr, "auth.login_required")
@@ -74,7 +133,7 @@ func main() {
 				time.Sleep(time.Second)
 			}
 		}
-		fmt.Println("grok 1.0.89 (abcdef123456)")
+		fmt.Println("grok 2.0.25 (abcdef123456, public 1.0.116) [unified]")
 		return
 	}
 	// The review command can exceed the PTY's canonical input limit when it

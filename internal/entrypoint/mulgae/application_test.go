@@ -94,7 +94,7 @@ type doctorIdentityInspector struct {
 type doctorVersionObserver struct{}
 
 func (doctorVersionObserver) ObserveProviderVersion(_ context.Context, family string, _ []string, _ ports.ProviderVersionIdentity) (ports.ProviderVersionObservation, error) {
-	versions := map[string]string{"zcode": "0.16.5", "grok": "1.0.89"}
+	versions := map[string]string{"zcode": "0.16.5", "grok": "2.0.25"}
 	return ports.NewProviderVersionObservation(ports.ProviderVersionObserved, versions[family])
 }
 

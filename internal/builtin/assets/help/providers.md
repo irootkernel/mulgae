@@ -28,12 +28,17 @@ Live review and extraction use original source reads from a neutral cwd:
 - ZCode runs `herdr-zcode` through an isolated `herdr-core` terminal. The
   current Desktop Z.AI Individual Coding Plan account supplies the private
   invocation projection. ZCode supports all core text roles and artist.
-- Grok (`1.0.89` and newer) runs through an isolated Mulgae-owned `herdr-core`
-  terminal runtime (`PaneTTY`, OSC 7501 readiness and turn state) inside the
-  mandatory outer Seatbelt guard, with a disposable `HOME`, a disposable
-  `GROK_HOME` containing only a minimal `requirements.toml` (disabling compat
-  hooks, MCPs, rules, skills, plugins and managed configs) and a mode-`0600`
-  projected `auth.json` (never written back). Tools are
+- Grok (`2.0.25` and newer; Grok `1.x` is retired and fails readiness with
+  `provider_cli_version_below_minimum`) runs through an isolated Mulgae-owned
+  `herdr-core` terminal runtime (`PaneTTY`, OSC 7501 readiness and turn state)
+  inside the mandatory outer Seatbelt guard, with `--no-memory`, a disposable
+  `HOME`, a disposable `GROK_HOME` containing only a minimal `requirements.toml`
+  (`minimal-disposable-v2`, disabling compat hooks, MCPs, rules, sessions,
+  skills, plugins and managed configs) and a mode-`0600` projected `auth.json`
+  (never written back), plus one descriptor-anchored, Seatbelt-read-only
+  unpacked `agent-host` runtime (`GROK_AGENT_HOST_RUNTIME_DIR` under
+  `/private/tmp/mulgae-grok-rt-<uid>/<16hex>/rt`) reused across invocations
+  within a namespace lease and drained deterministically on teardown. Tools are
   purpose-scoped: workspace reviews run strictly shell-free
   (`read_file,grep,list_dir,Write`), index and commit reviews add `Bash` under
   the five-control `B-1` Seatbelt and post-`ESRCH` stability/survivor gate, and

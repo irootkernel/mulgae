@@ -302,6 +302,9 @@ type namespaceLease struct {
 	zcodeNativeHomeInfo           os.FileInfo
 	zcodeRuntimeTempOwner         *namespaceLease
 	grokRuntimeTempOwner          *namespaceLease
+	grokUnpackedRuntimeOwner      *namespaceLease
+	grokUnpackedRuntimeDir        string
+	grokUnpackedRuntimeExecSHA256 string
 	grokRuntimeHome               string
 	grokConfiguredRoots           []string
 	grokTerminalMu                sync.Mutex
@@ -377,6 +380,16 @@ func grokRuntimeTempAlias() string {
 // offline-unpacked agent-host runtimes outside WritableRoot/RuntimeTempRoot/ReadOnlyRoots.
 func grokUnpackedRuntimeParent() string {
 	return fmt.Sprintf("/private/tmp/mulgae-grok-rt-%d", unix.Geteuid())
+}
+
+func grokUnpackedRuntimePath(generation string) string {
+	if len(generation) != 32 {
+		return ""
+	}
+	if _, err := hex.DecodeString(generation); err != nil || generation != strings.ToLower(generation) {
+		return ""
+	}
+	return filepath.Join(grokUnpackedRuntimeParent(), generation[:16])
 }
 
 func grokRuntimeTempPath(generation string) string {
@@ -650,6 +663,17 @@ func (lease *namespaceLease) drainTerminalEffects(ctx context.Context) error {
 			return errors.Join(lease.terminalErr, fmt.Errorf("Grok runtime temp descriptor close: %w", err))
 		}
 		lease.grokRuntimeTempOwner = nil
+	}
+	if owner := lease.grokUnpackedRuntimeOwner; owner != nil {
+		if err := owner.removeNamespaceRoot(); err != nil {
+			return errors.Join(lease.terminalErr, fmt.Errorf("Grok unpacked runtime drain: %w", err))
+		}
+		if err := owner.closeNamespaceDescriptors(); err != nil {
+			return errors.Join(lease.terminalErr, fmt.Errorf("Grok unpacked runtime descriptor close: %w", err))
+		}
+		lease.grokUnpackedRuntimeOwner = nil
+		lease.grokUnpackedRuntimeDir = ""
+		lease.grokUnpackedRuntimeExecSHA256 = ""
 	}
 	if err := lease.removeNamespaceRoot(); err != nil {
 		return errors.Join(lease.terminalErr, err)

@@ -430,7 +430,7 @@ func (observer *seamProviderVersionObserver) ObserveProviderVersion(_ context.Co
 	observer.mu.Lock()
 	observer.calls++
 	observer.mu.Unlock()
-	return ports.NewProviderVersionObservation(ports.ProviderVersionObserved, "1.0.89")
+	return ports.NewProviderVersionObservation(ports.ProviderVersionObserved, "2.0.25")
 }
 
 type seamTerminalObserver struct {

@@ -53,7 +53,7 @@ type VersionGuidance struct {
 var guidance = [...]VersionGuidance{
 
 	{Family: FamilyZCode, Minimum: "0.2.0", VerifiedLatest: "0.2.0"},
-	{Family: FamilyGrok, Minimum: "1.0.89", VerifiedLatest: "1.0.89"},
+	{Family: FamilyGrok, Minimum: "2.0.25", VerifiedLatest: "2.0.25"},
 }
 
 var zcodeApplicationGuidance = VersionGuidance{Family: FamilyZCode, Minimum: "3.18.2", VerifiedLatest: "4.0.0"}

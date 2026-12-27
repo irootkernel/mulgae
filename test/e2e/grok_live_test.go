@@ -43,12 +43,13 @@ func TestE2EGrokReleaseBinaryReview(t *testing.T) {
 	auth := filepath.Join(installed.HomeDir, ".grok", "auth.json")
 	authBefore, executableBefore := grokFileDigest(t, auth), grokFileDigest(t, grok)
 	operatorBefore := snapshotOperatorHerdrDaemons(t, herdrRoot)
-	assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "pre-test")
+	grokTmpBefore := snapshotGrokTempEntries(t)
+	assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "pre-test")
 	defer func() {
 		if grokFileDigest(t, auth) != authBefore || grokFileDigest(t, grok) != executableBefore {
 			t.Error("host Grok authentication or installed executable changed")
 		}
-		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "post-test")
+		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "post-test")
 	}()
 
 	t.Run("workspace_and_extraction", func(t *testing.T) {
@@ -64,7 +65,7 @@ func TestE2EGrokReleaseBinaryReview(t *testing.T) {
 		configureLiveGrokProject(t, validator, environment, project, grok, true)
 		doctorResult := runLiveMulgae(t, validator, environment, project, 0, "doctor", "--output", "json")
 		assertLiveGrokDoctorReady(t, doctorResult.Result.Doctor)
-		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "after-doctor")
+		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "after-doctor")
 
 		expected := map[string]string{"logic": "grok-logic"}
 		run := runLiveRecoverableWorkflowWithGate(
@@ -88,7 +89,7 @@ func TestE2EGrokReleaseBinaryReview(t *testing.T) {
 		assertLiveRoleReportTransports(t, run, "Grok workspace review")
 		assertLiveRoleReportMarker(t, project, run, "logic", marker)
 		assertNoProjectProviderLocks(t, project)
-		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "after-workspace")
+		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "after-workspace")
 	})
 
 	t.Run("stage_and_commit_b1_bash_gate", func(t *testing.T) {
@@ -114,7 +115,7 @@ func TestE2EGrokReleaseBinaryReview(t *testing.T) {
 		assertLiveRoleReportTransports(t, stageRun, "Grok stage review")
 		assertLiveRoleReportMarker(t, project, stageRun, "logic", stageMarker)
 		assertNoProjectProviderLocks(t, project)
-		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "after-stage")
+		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "after-stage")
 
 		// Commit review under B-1 Bash gate.
 		commitMarker := appendLiveReadMarker(t, project, "README.md", "grok-commit")
@@ -136,7 +137,7 @@ func TestE2EGrokReleaseBinaryReview(t *testing.T) {
 		assertLiveRoleReportTransports(t, commitRun, "Grok commit review")
 		assertLiveRoleReportMarker(t, project, commitRun, "logic", commitMarker)
 		assertNoProjectProviderLocks(t, project)
-		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "after-commit")
+		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "after-commit")
 	})
 
 	t.Run("retained_error_stops_herdr_immediately", func(t *testing.T) {
@@ -190,7 +191,7 @@ func TestE2EGrokReleaseBinaryReview(t *testing.T) {
 			t.Fatalf("interrupted Grok review unexpectedly exited 0; stdout=%s", stdout.String())
 		}
 		assertNoProjectProviderLocks(t, project)
-		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "after-retained-interrupt")
+		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "after-retained-interrupt")
 	})
 
 	t.Run("mcp_mode_stops_herdr_while_alive", func(t *testing.T) {
@@ -231,7 +232,7 @@ func TestE2EGrokReleaseBinaryReview(t *testing.T) {
 		if _, err := client.rpc("tools/list", map[string]any{}); err != nil {
 			t.Fatalf("MCP server unresponsive after Grok review: %v", err)
 		}
-		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "while-mcp-alive")
+		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "while-mcp-alive")
 
 		// Verify marker was captured in the published role report.
 		dataMap, ok := structured["data"].(map[string]any)
@@ -250,7 +251,7 @@ func TestE2EGrokReleaseBinaryReview(t *testing.T) {
 			t.Fatalf("MCP server clean shutdown failed: %v", err)
 		}
 		assertNoProjectProviderLocks(t, project)
-		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, "after-mcp-exit")
+		assertGrokRuntimeClean(t, herdrRoot, operatorBefore, grokTmpBefore, "after-mcp-exit")
 	})
 
 	scenario.status = "passed"
@@ -309,12 +310,11 @@ func assertLiveGrokDoctorReady(t *testing.T, raw json.RawMessage) {
 		t.Fatalf("Grok doctor readiness = %#v", doctor)
 	}
 	for _, row := range doctor.ProviderInventory {
-		if row.Family == "grok" && row.State == "eligible" &&
-			(row.Reason == "provider_cli_version_supported" || row.Reason == "provider_cli_version_newer_than_verified") {
+		if row.Family == "grok" && row.State == "eligible" && row.Reason == "provider_cli_version_supported" {
 			return
 		}
 	}
-	t.Fatalf("Grok doctor did not report eligible grok CLI version: %#v", doctor.ProviderInventory)
+	t.Fatalf("Grok doctor did not report eligible provider_cli_version_supported grok CLI version: %#v", doctor.ProviderInventory)
 }
 
 func grokGitHeadSHA(t *testing.T, project string) string {
@@ -500,12 +500,66 @@ func snapshotOperatorHerdrDaemons(t *testing.T, herdrRoot string) map[int]operat
 	return result
 }
 
-func assertGrokRuntimeClean(t *testing.T, herdrRoot string, operatorBefore map[int]operatorHerdrDaemon, phase string) {
+func grokSharedTempParents() []string {
+	uid := os.Geteuid()
+	return []string{
+		filepath.Join("/private/tmp", fmt.Sprintf("mulgae-grok-%d", uid)),
+		filepath.Join("/private/tmp", fmt.Sprintf("mulgae-grok-rt-%d", uid)),
+	}
+}
+
+func snapshotGrokTempEntries(t *testing.T) map[string]map[string]bool {
+	t.Helper()
+	snapshot := make(map[string]map[string]bool, 2)
+	for _, parent := range grokSharedTempParents() {
+		names := make(map[string]bool)
+		entries, err := os.ReadDir(parent)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				t.Fatalf("read shared Grok temp parent %s: %v", parent, err)
+			}
+			snapshot[parent] = names
+			continue
+		}
+		for _, entry := range entries {
+			names[entry.Name()] = true
+		}
+		snapshot[parent] = names
+	}
+	return snapshot
+}
+
+func assertGrokRuntimeClean(
+	t *testing.T,
+	herdrRoot string,
+	operatorBefore map[int]operatorHerdrDaemon,
+	grokTmpBefore map[string]map[string]bool,
+	phase string,
+) {
 	t.Helper()
 	for _, prefix := range []string{"mulgae-review-namespaces-*", "mulgae-review-workspaces-*"} {
 		remaining, err := filepath.Glob(filepath.Join(os.TempDir(), prefix))
 		if err != nil || len(remaining) != 0 {
 			t.Fatalf("[%s] Grok review left private runtime roots behind: %v (err=%v)", phase, remaining, err)
+		}
+	}
+	for _, parent := range grokSharedTempParents() {
+		entries, err := os.ReadDir(parent)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			t.Fatalf("[%s] read shared Grok temp parent %s: %v", phase, parent, err)
+		}
+		before := grokTmpBefore[parent]
+		var newlyLeaked []string
+		for _, entry := range entries {
+			if !before[entry.Name()] {
+				newlyLeaked = append(newlyLeaked, entry.Name())
+			}
+		}
+		if len(newlyLeaked) != 0 {
+			t.Fatalf("[%s] Grok review leaked new entries under %s: %v", phase, parent, newlyLeaked)
 		}
 	}
 	if entries, err := os.ReadDir(herdrRoot); err == nil && len(entries) != 0 {

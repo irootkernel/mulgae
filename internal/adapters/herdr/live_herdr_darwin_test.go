@@ -807,6 +807,56 @@ func TestLiveHerdrIsolatedCoreLifecycleAndSecurityBoundaries(t *testing.T) {
 		}
 	})
 
+	// 6b. Real cold-session cancellation during initial holder + PTY spawn.
+	t.Run("cold-session cancellation mid-first-pane spawn drains cleanly", func(t *testing.T) {
+		for _, delay := range []time.Duration{15 * time.Millisecond, 45 * time.Millisecond, 90 * time.Millisecond} {
+			coldSess, err := NewSession(SessionOptions{
+				Clock:         runtimeadapter.SystemClock{},
+				LaunchBuilder: processadapter.NewPaneLaunchBuilder(),
+				NativeHome:    nativeHome,
+			})
+			if err != nil {
+				t.Fatalf("NewSession(delay=%s): %v", delay, err)
+			}
+			if _, err := coldSess.RuntimeIdentity(context.Background()); err != nil {
+				_ = coldSess.Close(context.Background())
+				t.Fatalf("RuntimeIdentity(delay=%s): %v", delay, err)
+			}
+			w := newLiveTestWorkspace(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			go func(d time.Duration) {
+				time.Sleep(d)
+				cancel()
+			}(delay)
+			labels := map[string]string{"mulgae_registry": "live-mid-spawn"}
+			req, launchDir := w.buildRequest(
+				t, testBin, []string{liveProbeArg, "osc_hang_for_cancel"},
+				"START_WORK", true, 10*time.Second, 25*time.Second, 5*time.Second, labels,
+			)
+			obs, runErr := coldSess.RunTerminal(ctx, req)
+			assertLaunchDirClosed(t, launchDir)
+			if runErr != nil {
+				_ = coldSess.Close(context.Background())
+				t.Fatalf("RunTerminal(cold mid-spawn cancel delay=%s): %v", delay, runErr)
+			}
+			if obs.ProcessObservation().Termination() != ports.ProcessTerminationCancelled {
+				_ = coldSess.Close(context.Background())
+				t.Fatalf("delay=%s: Termination = %q, want cancelled", delay, obs.ProcessObservation().Termination())
+			}
+			if !obs.LaunchNotDispatched() && !obs.ProcessObservation().ProcessGroupAbsent() {
+				_ = coldSess.Close(context.Background())
+				t.Fatalf("delay=%s: started pane did not prove ProcessGroupAbsent", delay)
+			}
+			if drainErr := coldSess.DrainLabeledPanes(context.Background(), "mulgae_registry", "live-mid-spawn"); drainErr != nil {
+				_ = coldSess.Close(context.Background())
+				t.Fatalf("delay=%s: DrainLabeledPanes: %v", delay, drainErr)
+			}
+			if closeErr := coldSess.Close(context.Background()); closeErr != nil {
+				t.Fatalf("delay=%s: Close: %v", delay, closeErr)
+			}
+		}
+	})
+
 	// 7. Real holder PTY + Seatbelt kernel boundary verification:
 	//    - Every core/holder Unix socket enumerated and EPERM-denied (incl. symlink & in-sandbox hardlink creation)
 	//    - Own-slave F_GETPATH + raw mode OK + foreign /dev/ttys* EPERM + TIOCSTI EPERM

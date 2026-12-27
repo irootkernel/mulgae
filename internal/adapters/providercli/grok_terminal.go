@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -40,8 +41,8 @@ const (
 
 // grokMinimalDisposableRequirementsTOML is written inside disposable GROK_HOME
 // (<namespace>/home/.grok/requirements.toml) before each Grok launch. It
-// disables external hooks, MCP servers, rules, skills, plugins, and managed
-// configs without embedding any native-home path or sandbox.toml file.
+// disables external hooks, MCP servers, rules, sessions, skills, plugins, and
+// managed configs without embedding any native-home path or sandbox.toml file.
 const grokMinimalDisposableRequirementsTOML = `fail_closed = true
 allow_managed_mcp_servers_only = true
 enable_all_project_mcp_servers = false
@@ -53,10 +54,12 @@ agents = false
 hooks = false
 mcps = false
 rules = false
+sessions = false
 skills = false
 
 [compat.codex]
 hooks = false
+sessions = false
 skills = false
 
 [compat.cursor]
@@ -64,6 +67,7 @@ agents = false
 hooks = false
 mcps = false
 rules = false
+sessions = false
 skills = false
 
 [features]
@@ -246,6 +250,7 @@ func grokTerminalBaseArgv(definition RuntimeDefinition, purpose terminalInvocati
 		"--disable-web-search",
 		"--no-subagents",
 		"--no-plan",
+		"--no-memory",
 		"--deny", "MCPTool",
 		"--permission-mode", "bypassPermissions",
 		// Trust ONLY Mulgae's verified read-only neutral --cwd inside disposable
@@ -375,13 +380,22 @@ func (grokTerminalProfile) PrepareHost(ctx context.Context, inv *terminalProfile
 			)
 		}
 		runtimeTemp, err = lease.ensureGrokRuntimeTemp()
-		lease.terminalMu.Unlock()
 		if err != nil {
+			lease.terminalMu.Unlock()
 			return terminalHostPreparation{}, providerRuntimeFailure(
 				domain.DiagnosticCauseWorkspaceRevalidationFailed,
 				fmt.Errorf("grok terminal: allocate runtime temp: %w", err),
 			)
 		}
+		rtDir, unpackErr := lease.ensureGrokUnpackedRuntime(ctx, inv.Definition.Executable(), inv.NativeHome, inv.SourceRoot)
+		lease.terminalMu.Unlock()
+		if unpackErr != nil {
+			return terminalHostPreparation{}, providerRuntimeFailure(
+				domain.DiagnosticCauseProviderSpawnFailed,
+				unpackErr,
+			)
+		}
+		inv.GrokAgentHostRuntimeDir = rtDir
 	} else {
 		childName, hexErr := terminalRandomHex(8)
 		if hexErr != nil {
@@ -395,6 +409,14 @@ func (grokTerminalProfile) PrepareHost(ctx context.Context, inv *terminalProfile
 				fmt.Errorf("grok terminal: allocate standalone runtime temp: %w", err),
 			)
 		}
+		rtDir, owner, unpackErr := prepareGrokUnpackedRuntimeDir(ctx, inv.Definition.Executable(), inv.NativeHome, inv.SourceRoot)
+		if unpackErr != nil {
+			_ = cleanupShortRuntimeDir(owner, "Grok unpacked runtime")
+			_ = cleanupShortRuntimeDir(socketOwner, "Grok runtime temp")
+			return terminalHostPreparation{}, providerRuntimeFailure(domain.DiagnosticCauseProviderSpawnFailed, unpackErr)
+		}
+		rtOwner = owner
+		inv.GrokAgentHostRuntimeDir = rtDir
 	}
 
 	sockToken, err := terminalRandomHex(4)
@@ -420,17 +442,6 @@ func (grokTerminalProfile) PrepareHost(ctx context.Context, inv *terminalProfile
 			return terminalHostPreparation{}, providerRuntimeFailure(domain.DiagnosticCauseWorkspaceRevalidationFailed, aliasErr)
 		}
 		cpRoots = append(cpRoots, zcodeAlias)
-	}
-
-	if inv.Purpose == terminalPurposeReview && inv.HasLiveScope && grokReviewNeedsBashGate(inv.LiveScope) {
-		rtDir, owner, unpackErr := prepareGrokBashGateRuntimeDir(ctx, inv.Definition.Executable(), inv.NativeHome, inv.SourceRoot)
-		if unpackErr != nil {
-			_ = cleanupShortRuntimeDir(owner, "Grok unpacked runtime")
-			_ = cleanupShortRuntimeDir(socketOwner, "Grok runtime temp")
-			return terminalHostPreparation{}, providerRuntimeFailure(domain.DiagnosticCauseProviderSpawnFailed, unpackErr)
-		}
-		rtOwner = owner
-		inv.GrokAgentHostRuntimeDir = rtDir
 	}
 
 	var cleanupFn func() error
@@ -639,26 +650,52 @@ func isPrintableGrokSeatbeltPath(path string) bool {
 }
 
 func isGrokMachOBinary(path string) bool {
+	ok, _, err := inspectGrokExecutableForUnpack(path)
+	return err == nil && ok
+}
+
+// inspectGrokExecutableForUnpack inspects path without following symlinks and
+// returns whether it is a regular Mach-O binary (>= 1 MiB) together with its
+// exact FD-bound SHA-256 identity ("sha256:<64hex>"). Nonexistent paths,
+// non-regular entries, files under 1 MiB, and non-Mach-O test stubs return
+// (false, "", nil).
+func inspectGrokExecutableForUnpack(path string) (bool, string, error) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() < grokMinMachOSizeBytes {
-		return false
-	}
-	f, err := os.Open(path)
 	if err != nil {
-		return false
+		if errors.Is(err, os.ErrNotExist) {
+			return false, "", nil
+		}
+		return false, "", fmt.Errorf("grok terminal: inspect executable: %w", err)
 	}
+	if !info.Mode().IsRegular() || info.Size() < grokMinMachOSizeBytes {
+		return false, "", nil
+	}
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, "", fmt.Errorf("grok terminal: open executable for inspection: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), path)
 	defer func() { _ = f.Close() }()
+	openedInfo, err := f.Stat()
+	if err != nil || !openedInfo.Mode().IsRegular() || openedInfo.Size() < grokMinMachOSizeBytes || !os.SameFile(info, openedInfo) {
+		return false, "", fmt.Errorf("grok terminal: executable identity drift during inspection")
+	}
 	var header [4]byte
-	if _, err := f.Read(header[:]); err != nil {
-		return false
+	if _, err := io.ReadFull(f, header[:]); err != nil {
+		return false, "", fmt.Errorf("grok terminal: read executable magic: %w", err)
 	}
 	magic := binary.LittleEndian.Uint32(header[:])
 	switch magic {
 	case 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca:
-		return true
 	default:
-		return false
+		return false, "", nil
 	}
+	hasher := sha256.New()
+	_, _ = hasher.Write(header[:])
+	if _, err := io.Copy(hasher, f); err != nil {
+		return true, "", fmt.Errorf("grok terminal: hash executable: %w", err)
+	}
+	return true, "sha256:" + hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 func isLowerHex64(name string) bool {
@@ -745,24 +782,108 @@ func verifyUnpackedGrokRuntimeDir(rtDir string) (bool, error) {
 	return true, nil
 }
 
-// prepareGrokBashGateRuntimeDir unpacks Grok 2.x's embedded agent-host runtime
-// offline under a zero-network, zero-credential Seatbelt profile into a private
-// directory outside WritableRoot/RuntimeTempRoot/ReadOnlyRoots so B-1 BashGate
-// keeps all process-exec denials intact. Non-Mach-O stubs and Grok 1.x binaries
-// return ("", nil, nil) cleanly.
-func prepareGrokBashGateRuntimeDir(ctx context.Context, executable string, nativeHome, sourceRoot ports.AnchoredRoot) (string, *namespaceLease, error) {
-	if !isGrokMachOBinary(executable) {
-		return "", nil, nil
+// ensureGrokUnpackedRuntime runs under lease.terminalMu during PrepareHost. It
+// unpacks Grok 2.x's embedded agent-host runtime at most once per namespaceLease
+// into /private/tmp/mulgae-grok-rt-<uid>/<16hex>/rt (read-only under Seatbelt
+// across all Grok terminal purposes) and revalidates executable SHA-256,
+// descriptor/directory identity, and unpacked runtime contents on every reuse.
+// Non-Mach-O test stubs (!isGrokMachOBinary) return ("", nil); any Mach-O Grok
+// unpack failure or validation drift fails closed with a typed error.
+func (lease *namespaceLease) ensureGrokUnpackedRuntime(ctx context.Context, executable string, nativeHome, sourceRoot ports.AnchoredRoot) (string, error) {
+	if lease == nil {
+		return "", fmt.Errorf("grok terminal: nil namespace lease for unpacked runtime")
 	}
-	grokCred := filepath.Join(nativeHome.String(), ".grok")
-	if !isPrintableGrokSeatbeltPath(grokCred) || !isPrintableGrokSeatbeltPath(sourceRoot.String()) {
-		return "", nil, fmt.Errorf("grok terminal: unrepresentable sandbox path for runtime unpack")
+	isMachO, execSHA256, err := inspectGrokExecutableForUnpack(executable)
+	if err != nil {
+		return "", err
+	}
+	if !isMachO {
+		if lease.grokUnpackedRuntimeOwner != nil || lease.grokUnpackedRuntimeDir != "" || lease.grokUnpackedRuntimeExecSHA256 != "" {
+			return "", fmt.Errorf("grok terminal: unpacked runtime executable identity drift")
+		}
+		return "", nil
+	}
+	if lease.grokUnpackedRuntimeOwner != nil {
+		if lease.grokUnpackedRuntimeDir == "" || lease.grokUnpackedRuntimeExecSHA256 == "" {
+			return "", fmt.Errorf("grok terminal: prior unpacked runtime cleanup pending drain")
+		}
+		if execSHA256 == "" || lease.grokUnpackedRuntimeExecSHA256 != execSHA256 {
+			return "", fmt.Errorf("grok terminal: unpacked runtime executable SHA-256 drift")
+		}
+		stageRoot, err := lease.liveGrokUnpackedRuntimeStageRoot()
+		if err != nil {
+			return "", fmt.Errorf("grok terminal: unpacked runtime stage drift: %w", err)
+		}
+		expectedRtDir := filepath.Join(stageRoot.String(), "rt")
+		if lease.grokUnpackedRuntimeDir != expectedRtDir {
+			return "", fmt.Errorf("grok terminal: unpacked runtime directory path drift")
+		}
+		rtInfo, err := os.Lstat(expectedRtDir)
+		if err != nil || !rtInfo.IsDir() || rtInfo.Mode()&os.ModeSymlink != 0 || rtInfo.Mode().Perm() != 0o700 {
+			return "", fmt.Errorf("grok terminal: unpacked runtime directory identity drift")
+		}
+		if stat, ok := rtInfo.Sys().(*syscall.Stat_t); !ok || stat.Uid != uint32(unix.Geteuid()) {
+			return "", fmt.Errorf("grok terminal: unpacked runtime directory ownership drift")
+		}
+		valid, verifyErr := verifyUnpackedGrokRuntimeDir(expectedRtDir)
+		if verifyErr != nil {
+			return "", fmt.Errorf("grok terminal: revalidate unpacked runtime: %w", verifyErr)
+		}
+		if !valid {
+			return "", fmt.Errorf("grok terminal: unpacked runtime contents drift")
+		}
+		return expectedRtDir, nil
+	}
+	stagePath := grokUnpackedRuntimePath(lease.generation)
+	if stagePath == "" {
+		return "", fmt.Errorf("grok terminal: invalid unpacked runtime generation")
+	}
+	rtDir, owner, err := unpackVerifiedGrokRuntimeStage(ctx, grokUnpackedRuntimeParent(), filepath.Base(stagePath), executable, nativeHome, sourceRoot)
+	if err != nil {
+		if owner != nil {
+			if removeErr := owner.removeNamespaceRoot(); removeErr != nil {
+				// Keep owner descriptors open on the lease so DrainTerminal can
+				// retry descriptor-anchored removal instead of failing with
+				// missing root descriptor.
+				lease.grokUnpackedRuntimeOwner = owner
+			} else if closeErr := owner.closeNamespaceDescriptors(); closeErr != nil {
+				lease.grokUnpackedRuntimeOwner = owner
+				lease.terminalErr = errors.Join(lease.terminalErr, fmt.Errorf("Grok unpacked runtime descriptor close: %w", closeErr))
+			}
+		}
+		return "", err
+	}
+	lease.grokUnpackedRuntimeOwner = owner
+	lease.grokUnpackedRuntimeDir = rtDir
+	lease.grokUnpackedRuntimeExecSHA256 = execSHA256
+	return rtDir, nil
+}
+
+// prepareGrokUnpackedRuntimeDir unpacks Grok 2.x's embedded agent-host runtime
+// offline under a zero-network, zero-credential Seatbelt profile for standalone
+// invocations without a namespaceLease. Non-Mach-O test stubs return
+// ("", nil, nil); any Mach-O unpack or validation failure fails closed.
+func prepareGrokUnpackedRuntimeDir(ctx context.Context, executable string, nativeHome, sourceRoot ports.AnchoredRoot) (string, *namespaceLease, error) {
+	isMachO, _, err := inspectGrokExecutableForUnpack(executable)
+	if err != nil {
+		return "", nil, err
+	}
+	if !isMachO {
+		return "", nil, nil
 	}
 	stageName, err := terminalRandomHex(8)
 	if err != nil {
 		return "", nil, err
 	}
-	owner, stageRoot, err := allocateShortRuntimeDir(grokUnpackedRuntimeParent(), stageName, "Grok unpacked runtime")
+	return unpackVerifiedGrokRuntimeStage(ctx, grokUnpackedRuntimeParent(), stageName, executable, nativeHome, sourceRoot)
+}
+
+func unpackVerifiedGrokRuntimeStage(ctx context.Context, parentPath, stageName, executable string, nativeHome, sourceRoot ports.AnchoredRoot) (string, *namespaceLease, error) {
+	grokCred := filepath.Join(nativeHome.String(), ".grok")
+	if !isPrintableGrokSeatbeltPath(grokCred) || !isPrintableGrokSeatbeltPath(sourceRoot.String()) {
+		return "", nil, fmt.Errorf("grok terminal: unrepresentable sandbox path for runtime unpack")
+	}
+	owner, stageRoot, err := allocateShortRuntimeDir(parentPath, stageName, "Grok unpacked runtime")
 	if err != nil {
 		return "", owner, fmt.Errorf("grok terminal: allocate unpacked runtime dir: %w", err)
 	}
@@ -800,7 +921,7 @@ func prepareGrokBashGateRuntimeDir(ctx context.Context, executable string, nativ
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	_ = cmd.Run()
+	runErr := cmd.Run()
 	if cmd.Process != nil && cmd.Process.Pid > 0 {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
@@ -808,15 +929,20 @@ func prepareGrokBashGateRuntimeDir(ctx context.Context, executable string, nativ
 	_ = os.RemoveAll(tmpDir)
 
 	if err := ctx.Err(); err != nil {
-		return "", owner, err
+		return "", owner, fmt.Errorf("grok terminal: unpack agent-host runtime interrupted: %w", err)
+	}
+	if errors.Is(unpackCtx.Err(), context.DeadlineExceeded) {
+		return "", owner, fmt.Errorf("grok terminal: unpack agent-host runtime timed out after %s", grokUnpackCommandTimeout)
 	}
 	valid, verifyErr := verifyUnpackedGrokRuntimeDir(rtDir)
 	if verifyErr != nil {
 		return "", owner, fmt.Errorf("grok terminal: inspect unpacked runtime: %w", verifyErr)
 	}
 	if !valid {
-		_ = cleanupShortRuntimeDir(owner, "Grok unpacked runtime")
-		return "", nil, nil
+		if runErr != nil {
+			return "", owner, fmt.Errorf("grok terminal: unpack agent-host runtime failed validation (%w)", runErr)
+		}
+		return "", owner, fmt.Errorf("grok terminal: unpack agent-host runtime failed validation")
 	}
 	return rtDir, owner, nil
 }

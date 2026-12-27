@@ -312,7 +312,7 @@ func newTerminalTestFixture(t *testing.T) terminalTestFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	def, err := NewRuntimeDefinition(FamilyGrok, "grok_test", "1.0.89", "/private/bin/grok", "", "grok_test", []string{"/private/bin/grok"}, nil, neutralDir, 2*time.Minute)
+	def, err := NewRuntimeDefinition(FamilyGrok, "grok_test", "2.0.25", "/private/bin/grok", "", "grok_test", []string{"/private/bin/grok"}, nil, neutralDir, 2*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

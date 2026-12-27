@@ -158,7 +158,7 @@ func qualifiedRuntimeFixture(t *testing.T, f terminalTestFixture, spec ports.Pro
 		t.Fatal(err)
 	}
 	runner := &neutralVersionProbeRunner{observations: []ports.ProcessObservation{
-		testProcessObservation(t, []byte("grok 1.0.89 (abcdef123456)\n"), nil, ports.ProcessTerminationExited, 0),
+		testProcessObservation(t, []byte("grok 2.0.25 (abcdef123456, public 1.0.116) [unified]\n"), nil, ports.ProcessTerminationExited, 0),
 	}}
 	verifier := testSpawnVerifier{}
 	ctx := t.Context()

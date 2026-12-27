@@ -760,10 +760,10 @@ func currentProbeAuthorityInputForInstance(t *testing.T, family Family, instance
 	t.Helper()
 	now := time.Date(2026, 7, 19, 12, 0, 0, 0, time.UTC)
 	probeVersion := version
-	if version == "current" || (family == FamilyGrok && !providercli.VersionAtLeast(version, 1, 0, 89)) || (family == FamilyZCode && !providercli.VersionAtLeast(version, 0, 2, 0)) {
+	if version == "current" || (family == FamilyGrok && !providercli.VersionAtLeast(version, 2, 0, 25)) || (family == FamilyZCode && !providercli.VersionAtLeast(version, 0, 2, 0)) {
 		probeVersion = "0.2.0"
 		if family == FamilyGrok {
-			probeVersion = "1.0.89"
+			probeVersion = "2.0.25"
 		}
 	}
 	tempRoot, err := filepath.EvalSymlinks(t.TempDir())

@@ -179,7 +179,7 @@ func TestGuardedLaunchAbortTraversesRealFailureClassification(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition, err := providercli.NewProductionRuntimeDefinitionWithTransportAndSafetyPolicy(
-		providercli.FamilyGrok, instance, "1.0.89", binary, digest, binary, digest, "", "",
+		providercli.FamilyGrok, instance, "2.0.25", binary, digest, binary, digest, "", "",
 		"guarded-abort-profile", "guarded-abort-generation", policy.Identity(), []string{binary},
 		transport, nil, neutral, 30*time.Second,
 	)

@@ -102,6 +102,14 @@ This file records concise shipped outcomes and the planned next stable release.
   20 to 19 entries for `herdr-zcode v0.2.0` (removing retired
   `lib/herdr-reporter.mjs`) while preserving runtime `"core"` and the five
   advertised capability checks.
+- Raise Grok CLI's minimum and verified-latest version to `2.0.25` (retiring
+  Grok `1.x` compatibility with `provider_cli_version_below_minimum` exit `4`),
+  harden Grok `2.x` isolation (`--no-memory` plus `sessions = false` under
+  `[compat.{claude,codex,cursor}]` in `minimal-disposable-v2`), and cache one
+  descriptor-anchored, Seatbelt-read-only unpacked `agent-host` runtime
+  (`/private/tmp/mulgae-grok-rt-<uid>/<16hex>/rt`) per `namespaceLease` across
+  all Grok terminal purposes with fail-closed validation and deterministic
+  `DrainTerminal` cleanup.
 
 ### Fixed
 
@@ -122,6 +130,10 @@ This file records concise shipped outcomes and the planned next stable release.
 - Give the ZCode companion up to 120 seconds instead of 20 to start, and at
   most half of each invocation's time limit, so reviews and heartbeat probes no
   longer time out during normal ZCode startup.
+- Drain in-flight `herdr-core` `terminal.run` launches cleanly when a review or
+  probe is interrupted mid-spawn (such as `SIGINT` during initial holder and PTY
+  creation), preventing false `security_violation` classification and undrained
+  provider namespace leaks.
 
 ### Removed
 

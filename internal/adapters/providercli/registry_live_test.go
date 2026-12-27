@@ -60,7 +60,7 @@ func TestLiveGrokCapability(t *testing.T) {
 	config := liveCapabilityConfig{
 		family: providercli.FamilyGrok, credential: providercli.CredentialSourceGrok, instance: "grok-logic", role: domain.RoleLogic,
 		executableEnv:  "MULGAE_LIVE_GROK_BIN",
-		minimumVersion: [3]int{1, 0, 89},
+		minimumVersion: [3]int{2, 0, 25},
 		protectedPaths: func(home, _ string) []string {
 			return []string{filepath.Join(home, ".grok", "auth.json")}
 		},

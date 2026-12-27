@@ -954,6 +954,190 @@ func TestOfflineRunnerCancellationAndTeardownFailClosed(t *testing.T) {
 			t.Fatalf("session survivor err = %v, want ProcessExecutionError(%s)", err, domain.DiagnosticCauseProcessGroupCleanupFailed)
 		}
 	})
+
+	t.Run("cancellation mid-terminal.run waits post-write grace and tears down cleanly", func(t *testing.T) {
+		fix := newOfflineFixture(t)
+		srv := startFakeHerdrServer(t)
+		inspector := newFakeProcessInspector()
+		sess := fix.newFakeSession(t, srv, inspector)
+
+		runEntered := make(chan struct{})
+		var runOnce sync.Once
+		srv.onRun = func(s *fakeHerdrServer, params RunParams) (Terminal, *RPCError) {
+			runOnce.Do(func() { close(runEntered) })
+			time.Sleep(60 * time.Millisecond)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			pid := uint32(56001)
+			term := &Terminal{
+				Address:  "t1",
+				Argv:     params.Argv,
+				CWD:      params.CWD,
+				Labels:   params.Labels,
+				State:    "live",
+				PID:      &pid,
+				Reported: true,
+				Status:   &TerminalStatus{State: "idle"},
+				Screen:   "exact",
+			}
+			s.terminals["t1"] = term
+			return *term, nil
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			<-runEntered
+			cancel()
+		}()
+
+		labels := map[string]string{"mulgae_registry": "gen-mid-cancel"}
+		req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, labels, true)
+		obs, err := sess.RunTerminal(ctx, req)
+		assertLaunchDirClosed(t, launchDir)
+		if err != nil {
+			t.Fatalf("RunTerminal(mid-run cancel): %v", err)
+		}
+		if obs.LaunchNotDispatched() {
+			t.Fatal("mid-run cancellation after terminal.run reply must not claim LaunchNotDispatched")
+		}
+		if obs.ProcessObservation().Termination() != ports.ProcessTerminationCancelled {
+			t.Fatalf("Termination = %q, want cancelled", obs.ProcessObservation().Termination())
+		}
+		if !obs.ProcessObservation().ProcessGroupAbsent() {
+			t.Fatal("mid-run cancelled pane did not prove ProcessGroupAbsent")
+		}
+		srv.mu.Lock()
+		sendCount := len(srv.sendCalls)
+		killCount := len(srv.killCalls)
+		rmCount := len(srv.rmCalls)
+		srv.mu.Unlock()
+		if sendCount != 0 || killCount != 1 || rmCount != 1 {
+			t.Fatalf("unexpected RPC counts on mid-run cancel: send=%d kill=%d rm=%d", sendCount, killCount, rmCount)
+		}
+		if err := sess.DrainLabeledPanes(context.Background(), "mulgae_registry", "gen-mid-cancel"); err != nil {
+			t.Fatalf("DrainLabeledPanes after mid-run cancel: %v", err)
+		}
+	})
+
+	t.Run("unanswered terminal.run settles when pane registers asynchronously during drain", func(t *testing.T) {
+		fix := newOfflineFixture(t)
+		srv := startFakeHerdrServer(t)
+		inspector := newFakeProcessInspector()
+		sess := fix.newFakeSession(t, srv, inspector)
+
+		srv.dropRunReply = true
+		listCalls := 0
+		srv.onList = func(s *fakeHerdrServer, params ListParams) (ListResult, *RPCError, bool) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			listCalls++
+			if listCalls == 1 && len(s.runCalls) == 1 {
+				// Simulate herdr-core still spawning the PTY on the first immediate
+				// list probe, then registering the nonce-labeled pane before the next poll.
+				pid := uint32(56002)
+				runParams := s.runCalls[0]
+				go func() {
+					time.Sleep(30 * time.Millisecond)
+					s.mu.Lock()
+					s.terminals["t1"] = &Terminal{
+						Address: "t1",
+						Argv:    runParams.Argv,
+						CWD:     runParams.CWD,
+						Labels:  runParams.Labels,
+						State:   "live",
+						PID:     &pid,
+					}
+					s.mu.Unlock()
+				}()
+				return ListResult{Terminals: nil}, nil, false
+			}
+			out := make([]Terminal, 0, len(s.terminals))
+			for _, term := range s.terminals {
+				if !params.All && term.State != "live" {
+					continue
+				}
+				matched := true
+				for k, v := range params.Labels {
+					if term.Labels[k] != v {
+						matched = false
+						break
+					}
+				}
+				if matched {
+					out = append(out, *term)
+				}
+			}
+			return ListResult{Terminals: out}, nil, false
+		}
+
+		labels := map[string]string{"mulgae_registry": "gen-async-drop"}
+		req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, labels, true)
+		_, err := sess.RunTerminal(context.Background(), req)
+		assertLaunchDirClosed(t, launchDir)
+		var procErr *ports.ProcessExecutionError
+		if !errors.As(err, &procErr) || procErr.PrimaryCause() != domain.DiagnosticCauseLifecycleReceiptInvalid {
+			t.Fatalf("async-settled dropped reply err = %v, want ProcessExecutionError(primary=%s)",
+				err, domain.DiagnosticCauseLifecycleReceiptInvalid)
+		}
+		if cleanupCause, hasCleanup := procErr.CleanupCause(); hasCleanup {
+			t.Fatalf("async-settled dropped reply unexpected cleanup cause = %s", cleanupCause)
+		}
+		if err := sess.DrainLabeledPanes(context.Background(), "mulgae_registry", "gen-async-drop"); err != nil {
+			t.Fatalf("DrainLabeledPanes after async settle: %v", err)
+		}
+		if err := sess.Close(context.Background()); err != nil {
+			t.Fatalf("Close after async settle: %v", err)
+		}
+	})
+
+	t.Run("unanswered terminal.run fails closed when pane never registers within settle window", func(t *testing.T) {
+		fix := newOfflineFixture(t)
+		srv := startFakeHerdrServer(t)
+		inspector := newFakeProcessInspector()
+		sess := fix.newFakeSession(t, srv, inspector)
+		srv.dropRunReply = true
+
+		labels := map[string]string{"mulgae_registry": "gen-never-reg"}
+		req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, labels, true)
+		_, err := sess.RunTerminal(context.Background(), req)
+		assertLaunchDirClosed(t, launchDir)
+		var procErr *ports.ProcessExecutionError
+		if !errors.As(err, &procErr) || procErr.PrimaryCause() != domain.DiagnosticCauseProcessGroupCleanupFailed {
+			t.Fatalf("never-registered unanswered run err = %v, want ProcessExecutionError(%s)",
+				err, domain.DiagnosticCauseProcessGroupCleanupFailed)
+		}
+		if drainErr := sess.DrainLabeledPanes(context.Background(), "mulgae_registry", "gen-never-reg"); drainErr == nil {
+			t.Fatal("DrainLabeledPanes unexpectedly succeeded when unanswered terminal.run never registered")
+		}
+	})
+
+	t.Run("pre-write cancellation reports LaunchNotDispatched without unanswered nonce", func(t *testing.T) {
+		fix := newOfflineFixture(t)
+		srv := startFakeHerdrServer(t)
+		inspector := newFakeProcessInspector()
+		sess := fix.newFakeSession(t, srv, inspector)
+		if _, err := sess.RuntimeIdentity(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		labels := map[string]string{"mulgae_registry": "gen-pre-cancel"}
+		req, launchDir := fix.newTerminalRequest(t, []byte("review prompt body\n"), "work", true, 2*time.Second, 5*time.Second, 0, labels, true)
+		obs, err := sess.RunTerminal(ctx, req)
+		assertLaunchDirClosed(t, launchDir)
+		if err != nil {
+			t.Fatalf("RunTerminal(pre-cancelled): %v", err)
+		}
+		if !obs.LaunchNotDispatched() || obs.ProcessObservation().Termination() != ports.ProcessTerminationCancelled {
+			t.Fatalf("unexpected pre-cancelled obs: notDispatched=%t term=%q",
+				obs.LaunchNotDispatched(), obs.ProcessObservation().Termination())
+		}
+		if err := sess.DrainLabeledPanes(context.Background(), "mulgae_registry", "gen-pre-cancel"); err != nil {
+			t.Fatalf("DrainLabeledPanes after pre-cancelled launch: %v", err)
+		}
+	})
 }
 
 func TestOfflineLabelScopedDrainAndIdempotentClose(t *testing.T) {

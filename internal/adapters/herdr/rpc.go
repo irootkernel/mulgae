@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -296,11 +297,24 @@ func NewRPCClient(socketPath string, callTimeout time.Duration) (*RPCClient, err
 // Call invokes one JSON-RPC 2.0 method and decodes the result payload into out
 // (when out != nil).
 func (client *RPCClient) Call(ctx context.Context, method string, params any, out any) error {
-	return client.call(ctx, method, params, out, nil)
+	return client.call(ctx, nil, method, params, out, 0, nil)
 }
 
 // writeAttempted records when the request may have crossed the socket boundary.
-func (client *RPCClient) call(ctx context.Context, method string, params any, out any, writeAttempted *bool) error {
+// When postWriteGrace > 0 and caller ctx is cancelled after request bytes begin
+// crossing the socket (while abortCtx remains active and deadline has not
+// expired), call keeps the response read open for up to min(deadline,
+// now+postWriteGrace) so an in-flight terminal.run reply can still be received
+// and torn down deterministically instead of orphaning an unanswered nonce.
+func (client *RPCClient) call(
+	ctx context.Context,
+	abortCtx context.Context,
+	method string,
+	params any,
+	out any,
+	postWriteGrace time.Duration,
+	writeAttempted *bool,
+) error {
 	if client == nil {
 		return fmt.Errorf("herdr rpc: nil client")
 	}
@@ -310,35 +324,14 @@ func (client *RPCClient) call(ctx context.Context, method string, params any, ou
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if abortCtx != nil {
+		if err := abortCtx.Err(); err != nil {
+			return err
+		}
+	}
 	if method == "" {
 		return fmt.Errorf("herdr rpc: empty method")
 	}
-
-	deadline, hasDeadline := ctx.Deadline()
-	if !hasDeadline {
-		deadline = time.Now().Add(client.callTimeout)
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, deadline)
-		defer cancel()
-	}
-
-	dialer := net.Dialer{Deadline: deadline}
-	conn, err := dialer.DialContext(ctx, "unix", client.socketPath)
-	if err != nil {
-		if normErr := normalizeRPCIOTimeout(ctx, deadline, err); normErr != nil {
-			return normErr
-		}
-		return fmt.Errorf("herdr rpc %s: dial: %w", method, err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	if err := conn.SetDeadline(deadline); err != nil {
-		return fmt.Errorf("herdr rpc %s: set deadline: %w", method, err)
-	}
-	stopCancel := context.AfterFunc(ctx, func() {
-		_ = conn.Close()
-	})
-	defer stopCancel()
 
 	id := client.nextID.Add(1)
 	wireReq := rpcRequest{
@@ -352,10 +345,111 @@ func (client *RPCClient) call(ctx context.Context, method string, params any, ou
 		return fmt.Errorf("herdr rpc %s: marshal request: %w", method, err)
 	}
 	encoded = append(encoded, '\n')
-	if writeAttempted != nil {
-		*writeAttempted = true
+
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		deadline = time.Now().Add(client.callTimeout)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
 	}
-	if err := writeAll(conn, encoded); err != nil {
+	if abortCtx != nil {
+		if abortDeadline, ok := abortCtx.Deadline(); ok && abortDeadline.Before(deadline) {
+			deadline = abortDeadline
+		}
+	}
+
+	dialCtx := ctx
+	var cancelDial context.CancelFunc
+	var stopAbortDial func() bool
+	if abortCtx != nil {
+		dialCtx, cancelDial = context.WithCancel(ctx)
+		stopAbortDial = context.AfterFunc(abortCtx, cancelDial)
+	}
+	dialer := net.Dialer{Deadline: deadline}
+	conn, err := dialer.DialContext(dialCtx, "unix", client.socketPath)
+	if stopAbortDial != nil {
+		stopAbortDial()
+	}
+	if cancelDial != nil {
+		cancelDial()
+	}
+	if err != nil {
+		if abortCtx != nil && abortCtx.Err() != nil && ctx.Err() == nil {
+			return abortCtx.Err()
+		}
+		if normErr := normalizeRPCIOTimeout(ctx, deadline, err); normErr != nil {
+			return normErr
+		}
+		return fmt.Errorf("herdr rpc %s: dial: %w", method, err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if err := conn.SetDeadline(deadline); err != nil {
+		return fmt.Errorf("herdr rpc %s: set deadline: %w", method, err)
+	}
+
+	var cancelMu sync.Mutex
+	writeStarted := false
+	var graceTimer *time.Timer
+	defer func() {
+		cancelMu.Lock()
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+		cancelMu.Unlock()
+	}()
+
+	if abortCtx != nil {
+		stopAbort := context.AfterFunc(abortCtx, func() {
+			_ = conn.Close()
+		})
+		defer stopAbort()
+	}
+
+	stopCancel := context.AfterFunc(ctx, func() {
+		cancelMu.Lock()
+		if !writeStarted || postWriteGrace <= 0 || (abortCtx != nil && abortCtx.Err() != nil) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			cancelMu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		now := time.Now()
+		if !now.Before(deadline) {
+			cancelMu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		graceDeadline := now.Add(postWriteGrace)
+		if deadline.Before(graceDeadline) {
+			graceDeadline = deadline
+		}
+		_ = conn.SetDeadline(graceDeadline)
+		graceTimer = time.AfterFunc(max(0, time.Until(graceDeadline)), func() {
+			_ = conn.Close()
+		})
+		cancelMu.Unlock()
+	})
+	defer stopCancel()
+
+	cancelMu.Lock()
+	if err := ctx.Err(); err != nil {
+		cancelMu.Unlock()
+		return err
+	}
+	if abortCtx != nil {
+		if err := abortCtx.Err(); err != nil {
+			cancelMu.Unlock()
+			return err
+		}
+	}
+	writeStarted = true
+	cancelMu.Unlock()
+
+	if err := writeAllTracking(conn, encoded, writeAttempted); err != nil {
+		if abortCtx != nil && abortCtx.Err() != nil && ctx.Err() == nil {
+			return abortCtx.Err()
+		}
 		if normErr := normalizeRPCIOTimeout(ctx, deadline, err); normErr != nil {
 			return normErr
 		}
@@ -364,6 +458,9 @@ func (client *RPCClient) call(ctx context.Context, method string, params any, ou
 
 	line, err := readBoundedLine(conn, maxRPCResponseBytes)
 	if err != nil {
+		if abortCtx != nil && abortCtx.Err() != nil && ctx.Err() == nil {
+			return abortCtx.Err()
+		}
 		if normErr := normalizeRPCIOTimeout(ctx, deadline, err); normErr != nil {
 			return normErr
 		}
@@ -462,8 +559,18 @@ func (client *RPCClient) TerminalRun(ctx context.Context, params RunParams) (Ter
 }
 
 func (client *RPCClient) terminalRun(ctx context.Context, params RunParams, writeAttempted *bool) (Terminal, error) {
+	return client.terminalRunWithCancelGrace(ctx, nil, params, 0, writeAttempted)
+}
+
+func (client *RPCClient) terminalRunWithCancelGrace(
+	ctx context.Context,
+	abortCtx context.Context,
+	params RunParams,
+	postWriteGrace time.Duration,
+	writeAttempted *bool,
+) (Terminal, error) {
 	var result Terminal
-	if err := client.call(ctx, "terminal.run", params, &result, writeAttempted); err != nil {
+	if err := client.call(ctx, abortCtx, "terminal.run", params, &result, postWriteGrace, writeAttempted); err != nil {
 		return Terminal{}, err
 	}
 	return result, nil
@@ -536,12 +643,22 @@ func normalizeRPCIOTimeout(ctx context.Context, deadline time.Time, err error) e
 }
 
 func writeAll(w io.Writer, data []byte) error {
+	return writeAllTracking(w, data, nil)
+}
+
+func writeAllTracking(w io.Writer, data []byte, writeAttempted *bool) error {
 	for len(data) > 0 {
 		n, err := w.Write(data)
 		if n > 0 {
+			if writeAttempted != nil {
+				*writeAttempted = true
+			}
 			data = data[n:]
 		}
 		if err != nil {
+			if writeAttempted != nil && !errors.Is(err, net.ErrClosed) {
+				*writeAttempted = true
+			}
 			return err
 		}
 	}

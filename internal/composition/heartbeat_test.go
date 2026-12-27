@@ -197,7 +197,7 @@ func (r *heartbeatProbeProcessRunner) Run(_ context.Context, request ports.Proce
 	}
 	exitCode := 0
 	return ports.NewProcessObservation(
-		[]byte("grok 1.0.89 (abcdef0)\n"), nil, &exitCode, ports.ProcessTerminationExited, stdin,
+		[]byte("grok 2.0.25 (abcdef123456, public 1.0.116) [unified]\n"), nil, &exitCode, ports.ProcessTerminationExited, stdin,
 		time.Unix(0, 0).UTC(), time.Unix(1, 0).UTC(),
 	)
 }

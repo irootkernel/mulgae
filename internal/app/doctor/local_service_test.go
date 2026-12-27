@@ -219,7 +219,7 @@ func newLocalDoctorFixtureForFamily(t *testing.T, family string) *localDoctorFix
 		}
 	}
 	anchored, _ := ports.NewAnchoredRoot(root)
-	f := &localDoctorFixture{root: anchored, versionState: ports.ProviderVersionObserved, version: "1.0.89", terminalState: ports.TerminalRuntimeAvailable}
+	f := &localDoctorFixture{root: anchored, versionState: ports.ProviderVersionObserved, version: "2.0.25", terminalState: ports.TerminalRuntimeAvailable}
 	f.service = NewLocalService(LocalDependencies{Clock: localDoctorClock{f}, Sources: localDoctorFactory{f}, Codec: localDoctorCodec{adapterconfig.YAMLCodec{}, f}, Accounts: localDoctorAccount{f}, Locality: localDoctorAttestor{f}, Inspector: localDoctorInspector{fixture: f}, Versions: localDoctorVersions{f}, TerminalRuntime: localDoctorTerminalRuntime{f}, Platform: LocalPlatformEvidence{Cell: "darwin-arm64", Native: true}})
 	if len(f.trace) != 0 {
 		t.Fatalf("construction observed effects: %v", f.trace)
@@ -264,9 +264,10 @@ func TestLocalDoctorReadinessCompatibility(t *testing.T) {
 		exit          int
 		reason        string
 	}{
-		{"supported", "1.0.89", ports.ProviderVersionObserved, 0, "provider_cli_version_supported"},
+		{"supported", "2.0.25", ports.ProviderVersionObserved, 0, "provider_cli_version_supported"},
 		{"newer", "9.9.9", ports.ProviderVersionObserved, 0, "provider_cli_version_newer_than_verified"},
-		{"below_prior_verified", "1.0.40", ports.ProviderVersionObserved, 4, "provider_cli_version_below_minimum"},
+		{"below_prior_v1_verified", "1.0.89", ports.ProviderVersionObserved, 4, "provider_cli_version_below_minimum"},
+		{"below_v1_public", "1.0.116", ports.ProviderVersionObserved, 4, "provider_cli_version_below_minimum"},
 		{"below", "0.1.0", ports.ProviderVersionObserved, 4, "provider_cli_version_below_minimum"},
 		{"malformed", "", ports.ProviderVersionMalformed, 4, "provider_cli_version_malformed"},
 		{"timeout", "", ports.ProviderVersionTimedOut, 4, "provider_cli_version_timeout"},

@@ -339,34 +339,57 @@ func TestPlainSemverAcceptsExactGrokCLIIdentity(t *testing.T) {
 		output string
 		want   string
 	}{
-		{"grok 1.0.89 (a1b2c3d)", "1.0.89"},
-		{"grok 1.0.89 (28be5bb1bf65) [stable]", "1.0.89"},
-		{"grok 1.0.89 (a1b2c3d) [beta]", "1.0.89"},
-		{"grok 1.0.89 (a1b2c3d) [rc.1_test]", "1.0.89"},
-		{"grok 1.0.90 (a1b2c3d) [beta]", "1.0.90"},
 		{"grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]", "2.0.25"},
 		{"grok 2.0.25 (d45bc0d81417, public 1.0.116)", "2.0.25"},
+		{"grok 2.0.26 (a1b2c3d) [stable]", "2.0.26"},
+		{"grok 2.1.0 (a1b2c3d)", "2.1.0"},
 	} {
+		if got, ok := ParseGrokVersionBanner(valid.output); !ok || got != valid.want {
+			t.Fatalf("ParseGrokVersionBanner(%q) = %q, %v; want %q, true", valid.output, got, ok, valid.want)
+		}
 		observation := testProcessObservation(t, []byte(valid.output+"\n"), nil, ports.ProcessTerminationExited, 0)
 		if got, err := plainSemver(FamilyGrok, observation); err != nil || got != valid.want {
 			t.Fatalf("Grok version %q = %q, %v; want %q", valid.output, got, err, valid.want)
 		}
 	}
+	for _, belowMinimum := range []struct {
+		output string
+		parsed string
+	}{
+		{"grok 1.0.40 (eb1a2256660d) [stable]", "1.0.40"},
+		{"grok 1.0.89 (a1b2c3d)", "1.0.89"},
+		{"grok 1.0.89 (28be5bb1bf65) [stable]", "1.0.89"},
+		{"grok 1.0.89 (a1b2c3d) [beta]", "1.0.89"},
+		{"grok 1.0.89 (a1b2c3d) [rc.1_test]", "1.0.89"},
+		{"grok 1.0.90 (a1b2c3d) [beta]", "1.0.90"},
+		{"grok 1.0.116 (abcdef123456) [stable]", "1.0.116"},
+		{"grok 2.0.24 (d45bc0d81417, public 1.0.115) [unified]", "2.0.24"},
+	} {
+		if got, ok := ParseGrokVersionBanner(belowMinimum.output); !ok || got != belowMinimum.parsed {
+			t.Fatalf("ParseGrokVersionBanner(%q) = %q, %v; want %q, true (must parse as semver so doctor classifies below_minimum rather than malformed)", belowMinimum.output, got, ok, belowMinimum.parsed)
+		}
+		candidate := testProcessObservation(t, []byte(belowMinimum.output+"\n"), nil, ports.ProcessTerminationExited, 0)
+		gotVer, err := plainSemver(FamilyGrok, candidate)
+		var rejection *ports.ProviderQualificationRejection
+		if err == nil || gotVer != belowMinimum.parsed || !errors.As(err, &rejection) || rejection.Reason != "version_incompatible" {
+			t.Fatalf("below-minimum Grok version %q = (%q, %v); want (%q, ProviderQualificationRejection{Reason:version_incompatible})", belowMinimum.output, gotVer, err, belowMinimum.parsed)
+		}
+	}
 	for _, invalid := range []string{
-		"1.0.89",
-		"grok 1.0.89",
-		"grok 1.0.89 (A1B2)",
-		"grok 1.0.89 (a1b2c3d) []",
-		"grok 1.0.89 (a1b2c3d) [bad tag]",
-		"grok 1.0.89 (a1b2c3d) [stable] extra",
-		"grok 1.0.89 (a1b2c3d)[stable]",
-		"grok 1.0.30 (a1b2c3d)",
-		"grok 1.0.40 (eb1a2256660d) [stable]",
+		"2.0.25",
+		"grok 2.0.25",
+		"grok 2.0.25 (A1B2)",
+		"grok 2.0.25 (a1b2c3d) []",
+		"grok 2.0.25 (a1b2c3d) [bad tag]",
+		"grok 2.0.25 (a1b2c3d) [stable] extra",
+		"grok 2.0.25 (a1b2c3d)[stable]",
 		"grok 2.0.25 (d45bc0d81417, public unknown) [unified]",
 		"grok 2.0.25 (d45bc0d81417, extra 1.0.116) [unified]",
 		"grok 2.0.25 (d45bc0d81417, public 1.0.116, extra) [unified]",
-		"grok 1.0.88 (d45bc0d81417, public 1.0.116) [unified]",
 	} {
+		if got, ok := ParseGrokVersionBanner(invalid); ok {
+			t.Fatalf("ParseGrokVersionBanner(%q) = %q, true; want false", invalid, got)
+		}
 		candidate := testProcessObservation(t, []byte(invalid+"\n"), nil, ports.ProcessTerminationExited, 0)
 		if _, err := plainSemver(FamilyGrok, candidate); err == nil {
 			t.Fatalf("invalid Grok version output %q was accepted", invalid)

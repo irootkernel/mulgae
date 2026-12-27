@@ -12,7 +12,7 @@ ZCode and Grok and fails closed unless both are available. `assets/roles.yaml`
 places ZCode first for all core roles with Grok as the secondary preference, and
 ZCode alone for artist. Configured assignments are never recomputed from those
 defaults. Grok remains an operator-selected text route running through the
-isolated `herdr-core` terminal runtime (`1.0.89+`).
+isolated `herdr-core` terminal runtime (`2.0.25+`).
 
 Provider failure never causes automatic substitution. Each role still runs on
 the provider selected by project policy, and the operator decides whether to

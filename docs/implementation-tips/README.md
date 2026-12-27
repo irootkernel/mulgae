@@ -9,11 +9,12 @@
   the mandatory live tests, plus an authenticated Grok installation for
   `make test-grok`
 
-Grok provider execution requires CLI 1.0.89 or newer and an available
-`herdr-core` (`hc` / `herdr-core`) runtime. Version 1.0.89 is the minimum and
-latest release verified for Mulgae's isolated `herdr-core` terminal runtime
-contract; later versions remain eligible as `newer_than_verified` and require
-current qualification.
+Grok provider execution requires CLI 2.0.25 or newer and an available
+`herdr-core` (`hc` / `herdr-core`) runtime (Grok `1.x` is retired and fails
+readiness with `provider_cli_version_below_minimum` exit `4`). Version 2.0.25 is
+the minimum and latest release verified for Mulgae's isolated `herdr-core`
+terminal runtime contract; later versions remain eligible as
+`newer_than_verified` and require current qualification.
 
 ZCode uses `herdr-zcode` 0.2.0 or newer with `herdr-core` and Desktop
 3.18.2 or newer. The verified companion and Desktop releases are 0.2.0 and

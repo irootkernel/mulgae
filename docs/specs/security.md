@@ -277,22 +277,34 @@ process-group absence (`ESRCH`) and projects accepted bytes under
   other sensitive executables, repository-hosted binaries, and protected
   control-plane sockets. The completion nonce binds staged output to the
   invocation.
-- Grok (`1.0.89` and newer) runs through an isolated per-run Mulgae-owned
-  `herdr-core` terminal runtime inside the mandatory outer Seatbelt guard and
-  admits text roles only. Each pane launches through Mulgae's integrity-bound
-  `__mulgae_paneexec_v1` trampoline with a verified `PaneTTY` (never `OwnedPTY`),
-  strict `{0,1,2}` FD isolation, scrubbed `envp` (admitting only a validated
-  `HC_TERMINAL_ID` pass-through), foreign `/dev/ttys*` denial, and `TIOCSTI`
-  (`#x80017472`) `EPERM` denial. Grok runs with a disposable `HOME` and
-  disposable `GROK_HOME` containing only a minimal `requirements.toml` (disabling
-  compat hooks, MCPs, rules, skills, plugins, and managed configs, with zero
-  native-home paths and no `sandbox.toml`) and a mode-`0600` projected
-  `.grok/auth.json` (never written back); `--trust` applies strictly to Mulgae's
-  verified read-only neutral `~/.mulgae/home` `--cwd` inside disposable
-  `GROK_HOME`. Native `~/.grok` remains
+- Grok (`2.0.25` and newer; Grok `1.x` is retired and rejected with
+  `provider_cli_version_below_minimum`) runs through an isolated per-run
+  Mulgae-owned `herdr-core` terminal runtime inside the mandatory outer Seatbelt
+  guard and admits text roles only. Each pane launches through Mulgae's
+  integrity-bound `__mulgae_paneexec_v1` trampoline with a verified `PaneTTY`
+  (never `OwnedPTY`), strict `{0,1,2}` FD isolation, scrubbed `envp` (admitting
+  only a validated `HC_TERMINAL_ID` pass-through), foreign `/dev/ttys*` denial,
+  and `TIOCSTI` (`#x80017472`) `EPERM` denial. Grok runs with `--no-memory`, a
+  disposable `HOME`, and a disposable `GROK_HOME` containing only a minimal
+  `requirements.toml` (`minimal-disposable-v2`, disabling compat hooks, MCPs,
+  rules, sessions, skills, plugins, and managed configs, with zero native-home
+  paths, no unrecognized `[features]` keys, and no `sandbox.toml`) and a
+  mode-`0600` projected `.grok/auth.json` (never written back); `--trust`
+  applies strictly to Mulgae's verified read-only neutral `~/.mulgae/home`
+  `--cwd` inside disposable `GROK_HOME`. Native `~/.grok` remains
   kernel-denied in `CredentialRoots` (`file-read*`/`file-write*`/`file-link`/
-  Unix sockets); installed `~/.grok/downloads/grok-*` binaries execute directly
-  without widening `~/.grok` denies. Tools are purpose-scoped: workspace review
+  Unix sockets); installed `~/.grok/downloads/*` binaries execute directly
+  without widening `~/.grok` denies. Across all Grok terminal purposes
+  (`review`, `extraction`, and `qualification`/`heartbeat`), Mulgae unpacks
+  Grok 2.x's embedded `agent-host` runtime offline at most once per
+  `namespaceLease` under a zero-network, zero-credential Seatbelt profile into a
+  descriptor-anchored, Seatbelt-read-only
+  `/private/tmp/mulgae-grok-rt-<uid>/<16hex>/rt` directory outside
+  `WritableRoot`/`RuntimeTempRoot`/`ReadOnlyRoots` (`GROK_AGENT_HOST_RUNTIME_DIR`),
+  failing closed on any Mach-O unpack/validation failure or SHA-256/descriptor/
+  content drift on reuse and draining `grokUnpackedRuntimeOwner` deterministically
+  in `drainTerminalEffects` (empty runtime passthrough applies strictly to
+  non-Mach-O test stubs). Tools are purpose-scoped: workspace review
   runs strictly shell-free (`read_file,grep,list_dir,Write`), extraction and
   qualification run shell-free (`read_file,Write`), and index/commit reviews
   enable `Bash` only under all five `B-1` controls: (1) Seatbelt default-deny
@@ -303,10 +315,8 @@ process-group absence (`ESRCH`) and projects accepted bytes under
   (2) localhost IP (TCP and UDP) denial (`network-outbound (remote ip
   "localhost:*")`), (3) 14 terminal secret-root plus 3 ancestor-literal denials,
   (4) sensitive-binary plus `WritableRoot`/`RuntimeTempRoot`/`ReadOnlyRoots`
-  `process-exec` denials (Grok 2.x B-1 reviews pre-unpack the embedded
-  agent-host runtime offline under a zero-network, zero-credential Seatbelt
-  profile into a private read-only `/private/tmp/mulgae-grok-rt-<uid>/<16hex>`
-  directory outside those roots via `GROK_AGENT_HOST_RUNTIME_DIR`), and (5)
+  `process-exec` denials (preserved intact because the shared unpacked
+  `GROK_AGENT_HOST_RUNTIME_DIR` sits read-only outside those roots), and (5)
   post-`ESRCH` session-scoped plus same-UID
   profile-sentinel survivor checks and `mtime`/`ctime` stability checks before
   reading staged output. Prompts are staged read-only
@@ -388,12 +398,17 @@ families and runs. Its exception is the current pane's writable namespace.
 Each ZCode namespace gets a short private child of `/tmp/mulgae-zcode` for its
 Unix sockets. Each Grok namespace gets a short private child of
 `/private/tmp/mulgae-grok-<uid>` for its `GROK_AGENT_HOST_SOCKET` (keeping it
-under macOS `SUN_LEN`). The pane can write its own child. Seatbelt denies peer
-data reads, writes, links, and socket connections, and cross-family
-control-plane denies block ZCode from `/tmp/mulgae-grok-<uid>` and Grok from
-`/tmp/mulgae-zcode`. Git reviews also run under the B-1 socket restrictions.
-Mulgae removes each recorded child after the terminal runner establishes
-process teardown.
+under macOS `SUN_LEN`) plus one descriptor-anchored, Seatbelt-read-only child of
+`/private/tmp/mulgae-grok-rt-<uid>` (`<16hex>/rt`) for its unpacked
+`GROK_AGENT_HOST_RUNTIME_DIR` reused across invocations on that namespace lease.
+The pane can write its own socket child while the non-secret unpacked runtime
+directory remains write- and link-denied outside `WritableRoot` and
+`RuntimeTempRoot`. For the socket parents (`/tmp/mulgae-zcode` and
+`/private/tmp/mulgae-grok-<uid>`), Seatbelt denies peer data reads, writes,
+links, and socket connections, and cross-family control-plane denies block ZCode
+from `/tmp/mulgae-grok-<uid>` and Grok from `/tmp/mulgae-zcode`. Git reviews
+also run under the B-1 socket restrictions. Mulgae removes each recorded child
+after the terminal runner establishes process teardown (`drainTerminalEffects`).
 
 Admitted provider state is projected only through the adapter-owned disposable
 namespace. Cleanup zeroes credential content only through a verified single-link

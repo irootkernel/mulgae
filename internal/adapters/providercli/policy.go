@@ -19,7 +19,7 @@ type RuntimeSafetyPolicy struct {
 var runtimeSafetyPolicies = func() map[CredentialSourceFamily]RuntimeSafetyPolicy {
 	values := map[CredentialSourceFamily]RuntimeSafetyPolicy{
 		CredentialSourceZCode: {family: CredentialSourceZCode, bytes: []byte("{\"family\":\"zcode\",\"transport\":\"isolated-zcode-terminal-v1\",\"pane_mode\":\"PaneTTY\",\"interaction_policy\":\"block\",\"profile_scope\":\"managed_namespace\"}\n")},
-		CredentialSourceGrok:  {family: CredentialSourceGrok, bytes: []byte("{\"family\":\"grok\",\"transport\":\"herdr-core-terminal-v1\",\"policy_scope\":\"isolated_namespace\",\"home_mode\":\"disposable_home_and_grok_home\",\"requirements_toml\":\"minimal-disposable-v1\",\"tty_mode\":\"pane-tty-only\",\"output_delivery\":\"post-esrch-staged-file-v1\",\"bash_gate\":\"index-commit-b1-v1\"}\n")},
+		CredentialSourceGrok:  {family: CredentialSourceGrok, bytes: []byte("{\"family\":\"grok\",\"transport\":\"herdr-core-terminal-v1\",\"policy_scope\":\"isolated_namespace\",\"home_mode\":\"disposable_home_and_grok_home\",\"requirements_toml\":\"minimal-disposable-v2\",\"tty_mode\":\"pane-tty-only\",\"output_delivery\":\"post-esrch-staged-file-v1\",\"bash_gate\":\"index-commit-b1-v1\"}\n")},
 	}
 	for family, policy := range values {
 		values[family] = runtimeSafetyPolicyWithIdentity(policy)
@@ -60,7 +60,7 @@ func RuntimeSafetyPolicyForGrokTerminal(identity ports.TerminalRuntimeIdentity) 
 		Transport:                       "herdr-core-terminal-v1",
 		PolicyScope:                     "isolated_namespace",
 		HomeMode:                        "disposable_home_and_grok_home",
-		RequirementsTOML:                "minimal-disposable-v1",
+		RequirementsTOML:                "minimal-disposable-v2",
 		TTYMode:                         "pane-tty-only",
 		OutputDelivery:                  "post-esrch-staged-file-v1",
 		BashGate:                        "index-commit-b1-v1",

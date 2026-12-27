@@ -343,9 +343,12 @@ per-invocation end-of-prompt completion nonces, parameterized post-`ESRCH`
 `stagedOutputLease` validation with `B-1` stability/survivor controls,
 `StartupTimeout` carving, launch-boundary `ExitedBeforeReport` classification,
 and structured core-state precedence). `grok_terminal.go` implements Grok's
-`1.0.89` terminal profile (`PaneTTY`-only, minimal disposable `requirements.toml`
-in disposable `GROK_HOME`, projected `0600` `.grok/auth.json`, purpose-scoped
-`--tools`, and `B-1` Bash gate for index/commit reviews only). `internal/adapters/herdr`
+`2.0.25+` terminal profile (`PaneTTY`-only, `--no-memory`, minimal disposable
+`requirements.toml` `minimal-disposable-v2` in disposable `GROK_HOME`, projected
+`0600` `.grok/auth.json`, per-`namespaceLease` cached Seatbelt-read-only
+`GROK_AGENT_HOST_RUNTIME_DIR` under `/private/tmp/mulgae-grok-rt-<uid>/<16hex>/rt`,
+purpose-scoped `--tools`, and `B-1` Bash gate for index/commit reviews only).
+`internal/adapters/herdr`
 manages the lazily started per-run isolated `herdr-core` daemon, parent-death
 watchdog, and JSON-RPC lifecycle; `productionRuntimeGraph` is the sole owner of
 `terminalSession.Close()` (invoked first in `cleanupRoots()` and explicitly on

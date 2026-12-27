@@ -32,7 +32,7 @@ import (
 func TestGrokTerminalFlagsMinimalRequirementsAndDisposableHomes(t *testing.T) {
 	fx := newTerminalTestFixture(t)
 	profile := grokTerminalProfile{}
-	def, err := NewRuntimeDefinition(FamilyGrok, "grok_flags", "1.0.89", "/private/bin/grok", "", "grok_flags", []string{"/private/bin/grok"}, nil, fx.neutralCWD.String(), 2*time.Minute)
+	def, err := NewRuntimeDefinition(FamilyGrok, "grok_flags", "2.0.25", "/private/bin/grok", "", "grok_flags", []string{"/private/bin/grok"}, nil, fx.neutralCWD.String(), 2*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestGrokTerminalFlagsMinimalRequirementsAndDisposableHomes(t *testing.T) {
 		t.Fatalf("disposable requirements.toml drifted")
 	}
 	if strings.Contains(string(reqBytes), "repo_status_in_system_prompt") {
-		t.Fatalf("minimal disposable requirements.toml retained unknown Grok 1.0.89 field repo_status_in_system_prompt: %s", reqBytes)
+		t.Fatalf("minimal disposable requirements.toml retained unknown Grok field repo_status_in_system_prompt: %s", reqBytes)
 	}
 	wantSections := map[string]map[string]string{
 		"": {
@@ -107,22 +107,25 @@ func TestGrokTerminalFlagsMinimalRequirementsAndDisposableHomes(t *testing.T) {
 			"plugin_auto_update":             "false",
 		},
 		"compat.claude": {
-			"agents": "false",
-			"hooks":  "false",
-			"mcps":   "false",
-			"rules":  "false",
-			"skills": "false",
+			"agents":   "false",
+			"hooks":    "false",
+			"mcps":     "false",
+			"rules":    "false",
+			"sessions": "false",
+			"skills":   "false",
 		},
 		"compat.codex": {
-			"hooks":  "false",
-			"skills": "false",
+			"hooks":    "false",
+			"sessions": "false",
+			"skills":   "false",
 		},
 		"compat.cursor": {
-			"agents": "false",
-			"hooks":  "false",
-			"mcps":   "false",
-			"rules":  "false",
-			"skills": "false",
+			"agents":   "false",
+			"hooks":    "false",
+			"mcps":     "false",
+			"rules":    "false",
+			"sessions": "false",
+			"skills":   "false",
 		},
 		"features": {
 			"campaigns":                  "false",
@@ -166,6 +169,7 @@ func TestGrokTerminalFlagsMinimalRequirementsAndDisposableHomes(t *testing.T) {
 		"--disable-web-search",
 		"--no-subagents",
 		"--no-plan",
+		"--no-memory",
 		"--deny MCPTool",
 		"--permission-mode bypassPermissions",
 		"--trust",
@@ -534,7 +538,7 @@ func TestGrokQualificationVersionZeroHerdrAndProofBindsStagedAndRuntimeIdentity(
 
 	versionRunner := &neutralVersionProbeRunner{
 		observations: []ports.ProcessObservation{
-			testProcessObservation(t, []byte("grok 1.0.89 (abcdef123456)\n"), nil, ports.ProcessTerminationExited, 0),
+			testProcessObservation(t, []byte("grok 2.0.25 (abcdef123456, public 1.0.116) [unified]\n"), nil, ports.ProcessTerminationExited, 0),
 		},
 	}
 	registry, err := NewProductionRegistryWithTerminalRunner(ctx, versionRunner, termRunner, nsFactory, testSpawnVerifier{}, def)
@@ -620,8 +624,8 @@ func TestGrokQualificationVersionZeroHerdrAndProofBindsStagedAndRuntimeIdentity(
 	if capturedVersionCWD != wantNeutral {
 		t.Fatalf("Grok --version cwd = %q, want neutral %q", capturedVersionCWD, wantNeutral)
 	}
-	if res.Version != "1.0.89" {
-		t.Fatalf("version = %q, want 1.0.89", res.Version)
+	if res.Version != "2.0.25" {
+		t.Fatalf("version = %q, want 2.0.25", res.Version)
 	}
 	wantOutSum := sha256.Sum256(stagedJSON)
 	wantOutSHA := "sha256:" + hex.EncodeToString(wantOutSum[:])
@@ -658,7 +662,7 @@ func TestGrokQualificationVersionZeroHerdrAndProofBindsStagedAndRuntimeIdentity(
 	}
 	termRunner.identity = altID
 	versionRunner.observations = []ports.ProcessObservation{
-		testProcessObservation(t, []byte("grok 1.0.89 (abcdef123456)\n"), nil, ports.ProcessTerminationExited, 0),
+		testProcessObservation(t, []byte("grok 2.0.25 (abcdef123456, public 1.0.116) [unified]\n"), nil, ports.ProcessTerminationExited, 0),
 	}
 	versionRunner.requests = nil
 
@@ -771,7 +775,7 @@ func TestGrokInstalledBinaryInsideProtectedGrokHomeExecutesUnderSeatbelt(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	installedGrok := filepath.Join(downloadsDir, "grok-1.0.89-test")
+	installedGrok := filepath.Join(downloadsDir, "grok-2.0.25-test")
 	if err := os.WriteFile(installedGrok, selfBytes, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -910,7 +914,7 @@ func TestGrokQualificationVersionBelowMinimumNeverStartsTerminalRunner(t *testin
 	def := defPort.(RuntimeDefinition)
 	versionRunner := &neutralVersionProbeRunner{
 		observations: []ports.ProcessObservation{
-			testProcessObservation(t, []byte("grok 1.0.40 (eb1a2256660d) [stable]\n"), nil, ports.ProcessTerminationExited, 0),
+			testProcessObservation(t, []byte("grok 1.0.116 (abcdef123456) [stable]\n"), nil, ports.ProcessTerminationExited, 0),
 		},
 	}
 	termRunner := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t)}
@@ -941,7 +945,7 @@ func TestGrokQualificationVersionBelowMinimumNeverStartsTerminalRunner(t *testin
 		Now: time.Unix(2000, 0).UTC(), TTL: time.Minute,
 	})
 	if qualErr == nil {
-		t.Fatal("QualifyCurrent accepted Grok 1.0.40 below minimum 1.0.89")
+		t.Fatal("QualifyCurrent accepted Grok 1.0.116 below minimum 2.0.25")
 	}
 	if len(termRunner.requests) != 0 || termRunner.runtimeIDCalls != 0 {
 		t.Fatalf("failed --version still invoked terminalRunner: requests=%d runtimeIDCalls=%d",
@@ -1087,7 +1091,7 @@ func TestUnsafeHerdrCoreBinaryFailsClosedSecurityInQualificationAndLiveExecution
 
 	versionRunner := &neutralVersionProbeRunner{
 		observations: []ports.ProcessObservation{
-			testProcessObservation(t, []byte("grok 1.0.89 (abcdef123456)\n"), nil, ports.ProcessTerminationExited, 0),
+			testProcessObservation(t, []byte("grok 2.0.25 (abcdef123456, public 1.0.116) [unified]\n"), nil, ports.ProcessTerminationExited, 0),
 		},
 	}
 	registry, err := NewProductionRegistryWithTerminalRunner(ctx, versionRunner, session, nsFactory, testSpawnVerifier{}, def)
@@ -1170,3 +1174,399 @@ func (f fakeCredentialFileInfo) Mode() fs.FileMode  { return f.mode }
 func (f fakeCredentialFileInfo) ModTime() time.Time { return time.Unix(0, 0) }
 func (f fakeCredentialFileInfo) IsDir() bool        { return f.mode.IsDir() }
 func (f fakeCredentialFileInfo) Sys() any           { return &f.stat }
+
+const fakeMachOGrokUnpackSource = `package main
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+var buildSalt = "v1"
+
+const runtimeHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func main() {
+	_ = buildSalt
+	if len(os.Args) < 3 || os.Args[1] != "agent-host" || os.Args[2] != "run" {
+		os.Exit(0)
+	}
+	rtDir := os.Getenv("GROK_AGENT_HOST_RUNTIME_DIR")
+	if rtDir == "" {
+		os.Exit(2)
+	}
+	countPath := filepath.Join(rtDir, ".unpack-count")
+	count := 0
+	if raw, err := os.ReadFile(countPath); err == nil {
+		if n, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && n >= 0 {
+			count = n
+		}
+	}
+	if err := os.WriteFile(countPath, []byte(strconv.Itoa(count+1)+"\n"), 0o600); err != nil {
+		os.Exit(3)
+	}
+	exe, _ := os.Executable()
+	mode := "success"
+	if raw, err := os.ReadFile(exe + ".mode"); err == nil {
+		if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+			mode = trimmed
+		}
+	}
+	switch mode {
+	case "fail":
+		os.Exit(1)
+	case "fail_unremovable":
+		lockedDir := filepath.Join(rtDir, "locked")
+		_ = os.MkdirAll(lockedDir, 0o700)
+		_ = os.WriteFile(filepath.Join(lockedDir, "child"), []byte("x"), 0o600)
+		_ = os.Chmod(lockedDir, 0o500)
+		os.Exit(1)
+	case "corrupt":
+		hashDir := filepath.Join(rtDir, runtimeHash)
+		nodeBin := filepath.Join(hashDir, "node", "bin")
+		_ = os.MkdirAll(nodeBin, 0o700)
+		_ = os.WriteFile(filepath.Join(hashDir, ".unpacked"), []byte("ok\n"), 0o600)
+		_ = os.WriteFile(filepath.Join(nodeBin, "node"), []byte("not-exec\n"), 0o600)
+		os.Exit(2)
+	default:
+		hashDir := filepath.Join(rtDir, runtimeHash)
+		nodeBin := filepath.Join(hashDir, "node", "bin")
+		if err := os.MkdirAll(nodeBin, 0o700); err != nil {
+			os.Exit(4)
+		}
+		if err := os.WriteFile(filepath.Join(hashDir, ".unpacked"), []byte("ok\n"), 0o600); err != nil {
+			os.Exit(5)
+		}
+		if err := os.WriteFile(filepath.Join(nodeBin, "node"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			os.Exit(6)
+		}
+		os.Exit(2)
+	}
+}
+`
+
+func buildFakeMachOGrokUnpackBinary(t *testing.T, dir, name, salt string) string {
+	t.Helper()
+	srcDir := filepath.Join(dir, "src-"+salt)
+	if err := os.MkdirAll(srcDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	srcFile := filepath.Join(srcDir, "main.go")
+	if err := os.WriteFile(srcFile, []byte(fakeMachOGrokUnpackSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outBin := filepath.Join(dir, name)
+	cmd := exec.Command("go", "build", "-ldflags", "-X main.buildSalt="+salt, "-o", outBin, srcFile)
+	cmd.Env = os.Environ()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake Mach-O Grok unpack binary: %v\n%s", err, out)
+	}
+	return outBin
+}
+
+func TestGrokUnpackedRuntimeSingleUnpackReuseFailClosedAndDrain(t *testing.T) {
+	ctx := context.Background()
+	fx := newTerminalTestFixture(t)
+	profile := grokTerminalProfile{}
+
+	binDir := filepath.Join(fx.root, "fake-grok-macho")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fakeGrokV1 := buildFakeMachOGrokUnpackBinary(t, binDir, "grok-v1", "v1")
+	fakeGrokV2 := buildFakeMachOGrokUnpackBinary(t, binDir, "grok-v2", "v2")
+	if !isGrokMachOBinary(fakeGrokV1) || !isGrokMachOBinary(fakeGrokV2) {
+		t.Fatalf("expected compiled fake Grok binaries to be recognized as Mach-O >= 1 MiB")
+	}
+	if isGrokMachOBinary("/private/bin/grok") || isGrokMachOBinary("/bin/echo") {
+		t.Fatalf("expected nonexistent and <1 MiB test stubs to be non-Mach-O")
+	}
+
+	nsBaseDir := filepath.Join(fx.root, "rt-namespaces")
+	if err := os.MkdirAll(nsBaseDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nsFactory, err := NewNamespaceFactory(nsBaseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquireLease := func(t *testing.T, instance string) *namespaceLease {
+		t.Helper()
+		portLease, err := nsFactory.AcquireProviderNamespace(ctx, instance, FamilyGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		concrete := portLease.(*namespaceLease)
+		t.Cleanup(func() {
+			_, _ = concrete.DrainTerminal(context.Background())
+		})
+		return concrete
+	}
+	makeDef := func(t *testing.T, exe string) RuntimeDefinition {
+		t.Helper()
+		def, err := NewRuntimeDefinition(FamilyGrok, "grok_rt", "2.0.25", exe, "", "grok_rt", []string{exe}, nil, fx.neutralCWD.String(), 2*time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return def
+	}
+
+	t.Run("non_macho_stubs_passthrough_empty_runtime_dir", func(t *testing.T) {
+		for _, stub := range []string{"/private/bin/grok", "/bin/echo"} {
+			lease := acquireLease(t, "grok-stub")
+			inv := terminalProfileInvocation{
+				Definition:   makeDef(t, stub),
+				Purpose:      terminalPurposeReview,
+				LiveScope:    domain.LiveSourceWorkspace,
+				HasLiveScope: true,
+				Namespace:    lease,
+				NativeHome:   fx.nativeHome,
+				SourceRoot:   fx.sourceRoot,
+			}
+			prep, err := profile.PrepareHost(ctx, &inv)
+			if err != nil {
+				t.Fatalf("PrepareHost(stub=%q): %v", stub, err)
+			}
+			if inv.GrokAgentHostRuntimeDir != "" {
+				t.Fatalf("PrepareHost(stub=%q) set GrokAgentHostRuntimeDir=%q, want empty", stub, inv.GrokAgentHostRuntimeDir)
+			}
+			if prep.cleanup != nil {
+				_ = prep.cleanup()
+			}
+			if _, err := lease.DrainTerminal(ctx); err != nil {
+				t.Fatalf("DrainTerminal(stub=%q): %v", stub, err)
+			}
+		}
+	})
+
+	t.Run("single_unpack_reused_across_all_purposes_and_drained", func(t *testing.T) {
+		lease := acquireLease(t, "grok-reuse")
+		def := makeDef(t, fakeGrokV1)
+		purposes := []struct {
+			purpose      terminalInvocationPurpose
+			scope        domain.LiveSourceScope
+			hasLiveScope bool
+		}{
+			{terminalPurposeReview, domain.LiveSourceWorkspace, true},
+			{terminalPurposeReview, domain.LiveSourceStage, true},
+			{terminalPurposeExtraction, "", false},
+			{terminalPurposeQualification, "", false},
+		}
+		wantStagePath := grokUnpackedRuntimePath(lease.Generation())
+		wantRtDir := filepath.Join(wantStagePath, "rt")
+		for idx, step := range purposes {
+			inv := terminalProfileInvocation{
+				Definition:   def,
+				Purpose:      step.purpose,
+				LiveScope:    step.scope,
+				HasLiveScope: step.hasLiveScope,
+				Namespace:    lease,
+				NativeHome:   fx.nativeHome,
+				SourceRoot:   fx.sourceRoot,
+			}
+			if _, err := profile.PrepareHost(ctx, &inv); err != nil {
+				t.Fatalf("PrepareHost step %d (%s): %v", idx, step.purpose, err)
+			}
+			if inv.GrokAgentHostRuntimeDir != wantRtDir {
+				t.Fatalf("step %d (%s) GrokAgentHostRuntimeDir = %q, want %q", idx, step.purpose, inv.GrokAgentHostRuntimeDir, wantRtDir)
+			}
+		}
+		countRaw, err := os.ReadFile(filepath.Join(wantRtDir, ".unpack-count"))
+		if err != nil || strings.TrimSpace(string(countRaw)) != "1" {
+			t.Fatalf("unpack count across 4 invocations = %q (%v), want 1", countRaw, err)
+		}
+		receipt, err := lease.DrainTerminal(ctx)
+		if err != nil || !receipt.Valid() {
+			t.Fatalf("DrainTerminal = %#v, %v", receipt, err)
+		}
+		if _, err := os.Lstat(wantStagePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unpacked runtime stage %q survived DrainTerminal: %v", wantStagePath, err)
+		}
+		if _, err := os.Lstat(grokRuntimeTempPath(lease.Generation())); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("socket runtime temp survived DrainTerminal: %v", err)
+		}
+	})
+
+	assertSpawnRuntimeError := func(t *testing.T, err error, wantSubstring string) {
+		t.Helper()
+		var rtErr *ports.ProviderRuntimeError
+		if err == nil || !errors.As(err, &rtErr) || rtErr.Cause() != domain.DiagnosticCauseProviderSpawnFailed || rtErr.Unwrap() == nil || !strings.Contains(rtErr.Unwrap().Error(), wantSubstring) {
+			var unwrapped error
+			if rtErr != nil {
+				unwrapped = rtErr.Unwrap()
+			}
+			t.Fatalf("PrepareHost error = %v (unwrap=%v), want ProviderRuntimeError(provider_spawn_failed) containing %q", err, unwrapped, wantSubstring)
+		}
+	}
+
+	t.Run("macho_unpack_or_validation_failure_fails_closed", func(t *testing.T) {
+		for _, mode := range []string{"fail", "corrupt"} {
+			modeBin := filepath.Join(binDir, "grok-"+mode)
+			raw, err := os.ReadFile(fakeGrokV1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(modeBin, raw, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(modeBin+".mode", []byte(mode+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			lease := acquireLease(t, "grok-"+mode)
+			inv := terminalProfileInvocation{
+				Definition:   makeDef(t, modeBin),
+				Purpose:      terminalPurposeReview,
+				LiveScope:    domain.LiveSourceWorkspace,
+				HasLiveScope: true,
+				Namespace:    lease,
+				NativeHome:   fx.nativeHome,
+				SourceRoot:   fx.sourceRoot,
+			}
+			_, prepErr := profile.PrepareHost(ctx, &inv)
+			assertSpawnRuntimeError(t, prepErr, "unpack agent-host runtime failed validation")
+			stagePath := grokUnpackedRuntimePath(lease.Generation())
+			if _, statErr := os.Lstat(stagePath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("failed unpack mode %q leaked stage path %q: %v", mode, stagePath, statErr)
+			}
+		}
+
+		// Double-fault path (F1): unpack fails AND initial stage removal fails
+		// (0500 nested dir). Descriptors must stay open on the lease so
+		// DrainTerminal succeeds once the obstacle clears, while reuse before
+		// drain fails closed.
+		unremBin := filepath.Join(binDir, "grok-fail-unremovable")
+		raw, err := os.ReadFile(fakeGrokV1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(unremBin, raw, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(unremBin+".mode", []byte("fail_unremovable\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		leaseUnrem := acquireLease(t, "grok-fail-unremovable")
+		invUnrem := terminalProfileInvocation{
+			Definition:   makeDef(t, unremBin),
+			Purpose:      terminalPurposeReview,
+			LiveScope:    domain.LiveSourceWorkspace,
+			HasLiveScope: true,
+			Namespace:    leaseUnrem,
+			NativeHome:   fx.nativeHome,
+			SourceRoot:   fx.sourceRoot,
+		}
+		_, prepErr := profile.PrepareHost(ctx, &invUnrem)
+		assertSpawnRuntimeError(t, prepErr, "unpack agent-host runtime failed validation")
+		owner := leaseUnrem.grokUnpackedRuntimeOwner
+		if owner == nil || owner.parentDirectory == nil || owner.rootDirectory == nil {
+			t.Fatalf("expected failed unpack removal to retain open owner descriptors on lease, got %#v", owner)
+		}
+		quarantinedPath := filepath.Join(grokUnpackedRuntimeParent(), owner.rootName)
+		lockedDir := filepath.Join(quarantinedPath, "rt", "locked")
+		t.Cleanup(func() {
+			_ = os.Chmod(lockedDir, 0o700)
+			_ = os.RemoveAll(quarantinedPath)
+		})
+		_, retryErr := profile.PrepareHost(ctx, &invUnrem)
+		assertSpawnRuntimeError(t, retryErr, "prior unpacked runtime cleanup pending drain")
+		if err := os.Chmod(lockedDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		receipt, drainErr := leaseUnrem.DrainTerminal(ctx)
+		if drainErr != nil || !receipt.Valid() {
+			t.Fatalf("DrainTerminal after clearing stage removal obstacle = %#v, %v", receipt, drainErr)
+		}
+		if _, statErr := os.Lstat(quarantinedPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("quarantined stage path %q survived DrainTerminal: %v", quarantinedPath, statErr)
+		}
+	})
+
+	t.Run("reuse_rejects_contents_stage_and_sha256_drift", func(t *testing.T) {
+		// 1. Unpacked runtime contents drift (.unpacked marker removed).
+		leaseContents := acquireLease(t, "grok-contents-drift")
+		inv1 := terminalProfileInvocation{
+			Definition: makeDef(t, fakeGrokV1), Purpose: terminalPurposeReview,
+			LiveScope: domain.LiveSourceWorkspace, HasLiveScope: true,
+			Namespace: leaseContents, NativeHome: fx.nativeHome, SourceRoot: fx.sourceRoot,
+		}
+		if _, err := profile.PrepareHost(ctx, &inv1); err != nil {
+			t.Fatal(err)
+		}
+		const wantHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		if err := os.Remove(filepath.Join(inv1.GrokAgentHostRuntimeDir, wantHash, ".unpacked")); err != nil {
+			t.Fatal(err)
+		}
+		inv2 := inv1
+		inv2.Purpose = terminalPurposeExtraction
+		inv2.HasLiveScope = false
+		_, err := profile.PrepareHost(ctx, &inv2)
+		assertSpawnRuntimeError(t, err, "unpacked runtime contents drift")
+
+		// 2. Executable SHA-256 drift across invocations on the same lease.
+		driftBin := filepath.Join(binDir, "grok-mutable")
+		v1Bytes, err := os.ReadFile(fakeGrokV1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(driftBin, v1Bytes, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		leaseSHA := acquireLease(t, "grok-sha-drift")
+		invSHA1 := terminalProfileInvocation{
+			Definition: makeDef(t, driftBin), Purpose: terminalPurposeReview,
+			LiveScope: domain.LiveSourceWorkspace, HasLiveScope: true,
+			Namespace: leaseSHA, NativeHome: fx.nativeHome, SourceRoot: fx.sourceRoot,
+		}
+		if _, err := profile.PrepareHost(ctx, &invSHA1); err != nil {
+			t.Fatal(err)
+		}
+		v2Bytes, err := os.ReadFile(fakeGrokV2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpDrift := driftBin + ".next"
+		if err := os.WriteFile(tmpDrift, v2Bytes, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmpDrift, driftBin); err != nil {
+			t.Fatal(err)
+		}
+		invSHA2 := invSHA1
+		invSHA2.Purpose = terminalPurposeExtraction
+		invSHA2.HasLiveScope = false
+		_, err = profile.PrepareHost(ctx, &invSHA2)
+		assertSpawnRuntimeError(t, err, "unpacked runtime executable SHA-256 drift")
+
+		// 3. Stage directory descriptor drift (swapped directory inode).
+		leaseStage := acquireLease(t, "grok-stage-drift")
+		invStage1 := terminalProfileInvocation{
+			Definition: makeDef(t, fakeGrokV1), Purpose: terminalPurposeReview,
+			LiveScope: domain.LiveSourceWorkspace, HasLiveScope: true,
+			Namespace: leaseStage, NativeHome: fx.nativeHome, SourceRoot: fx.sourceRoot,
+		}
+		if _, err := profile.PrepareHost(ctx, &invStage1); err != nil {
+			t.Fatal(err)
+		}
+		stagePath := grokUnpackedRuntimePath(leaseStage.Generation())
+		movedStage := stagePath + "-moved"
+		if err := os.Rename(stagePath, movedStage); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = os.RemoveAll(stagePath)
+			_ = os.RemoveAll(movedStage)
+		})
+		if err := os.Mkdir(stagePath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		invStage2 := invStage1
+		invStage2.Purpose = terminalPurposeExtraction
+		invStage2.HasLiveScope = false
+		_, err = profile.PrepareHost(ctx, &invStage2)
+		assertSpawnRuntimeError(t, err, "unpacked runtime stage drift")
+		_ = os.RemoveAll(stagePath)
+		_ = os.Rename(movedStage, stagePath)
+	})
+}

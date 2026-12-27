@@ -243,17 +243,34 @@ func TestFakeGrokMasterInstallAndFixtureConfigSwitchVersion(t *testing.T) {
 		}
 	}
 	outA, err := exec.Command(grokA, "--version").Output()
-	if err != nil || !strings.Contains(string(outA), "grok 1.0.89") {
-		t.Fatalf("grokA --version = %q (%v), want 1.0.89", outA, err)
+	if err != nil || !strings.Contains(string(outA), "grok 2.0.25 (abcdef123456, public 1.0.116) [unified]") {
+		t.Fatalf("grokA --version = %q (%v), want grok 2.0.25 unified banner", outA, err)
 	}
 	outB, err := exec.Command(grokB, "--version").Output()
-	if err != nil || !strings.Contains(string(outB), "grok 1.0.88") {
-		t.Fatalf("grokB --version = %q (%v), want 1.0.88", outB, err)
+	if err != nil || !strings.Contains(string(outB), "grok 1.0.116 (abcdef123456) [stable]") {
+		t.Fatalf("grokB --version = %q (%v), want grok 1.0.116 below-minimum banner", outB, err)
 	}
 	WriteFakeGrokFixtureConfig(t, grokB, "", "")
 	outUpdated, err := exec.Command(grokB, "--version").Output()
-	if err != nil || !strings.Contains(string(outUpdated), "grok 1.0.89") {
-		t.Fatalf("updated grokB --version = %q (%v), want 1.0.89", outUpdated, err)
+	if err != nil || !strings.Contains(string(outUpdated), "grok 2.0.25 (abcdef123456, public 1.0.116) [unified]") {
+		t.Fatalf("updated grokB --version = %q (%v), want grok 2.0.25 unified banner", outUpdated, err)
+	}
+
+	rtDir := filepath.Join(CanonicalTestTempDir(t), "rt")
+	if err := os.MkdirAll(rtDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unpackCmd := exec.Command(grokA, "agent-host", "run", "--invalid-unpack-probe")
+	unpackCmd.Env = append(os.Environ(), "GROK_AGENT_HOST_RUNTIME_DIR="+rtDir)
+	_ = unpackCmd.Run()
+	countRaw, err := os.ReadFile(filepath.Join(rtDir, ".unpack-count"))
+	if err != nil || strings.TrimSpace(string(countRaw)) != "1" {
+		t.Fatalf("unpack count = %q (%v), want 1", countRaw, err)
+	}
+	const wantHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	nodeInfo, err := os.Stat(filepath.Join(rtDir, wantHash, "node", "bin", "node"))
+	if err != nil || nodeInfo.Mode()&0o111 == 0 {
+		t.Fatalf("fake unpacked node binary missing or non-executable: %v (%v)", nodeInfo, err)
 	}
 }
 

@@ -1044,8 +1044,8 @@ func plainSemver(family string, observation ports.ProcessObservation) (string, e
 	if !observation.Succeeded() || !acceptedObservedVersion(version) {
 		return "", fmt.Errorf("invalid plain semver version output")
 	}
-	if family == FamilyGrok && !VersionAtLeast(version, 1, 0, 89) {
-		return version, localProbeFailure(domain.FailureProviderUnavailable, "version_incompatible", errors.New("Grok version is below 1.0.89"))
+	if family == FamilyGrok && !VersionAtLeast(version, 2, 0, 25) {
+		return version, localProbeFailure(domain.FailureProviderUnavailable, "version_incompatible", errors.New("Grok version is below 2.0.25"))
 	}
 	return version, nil
 }

@@ -833,7 +833,7 @@ initialization writes `grok-4.7` and `high` unless the corresponding dimension
 is explicitly overridden. Mulgae preserves configured spelling, passes `-m` and
 `--reasoning-effort` unchanged, and binds both values to qualification identity;
 see [Provider qualification readiness](#provider-qualification-readiness) for
-Grok `1.0.89` interactive TUI best-effort silent-fallback behavior.
+Grok `2.0.25` interactive TUI best-effort silent-fallback behavior.
 
 Both active families use the same diagnostic identifier grammar: at most 512
 bytes, valid UTF-8, no surrounding whitespace and no Unicode controls. Unsafe
@@ -1225,24 +1225,29 @@ FIFO or socket fails the security check.
 
 ## Provider qualification readiness
 
-Grok CLI `1.0.89` is both the minimum supported release and the verified latest
-release for the `herdr-core` terminal runtime. Mulgae accepts both untagged
-`grok <semver> (<hex>)` banners and optional release-channel tagged
-`grok <semver> (<hex>) [<channel>]` banners (such as `[stable]` or `[beta]`),
-including `grok 1.0.89 (7f62c11d16e9) [stable]`. Grok `--version` runs offline
+Grok CLI `2.0.25` is both the minimum supported release and the verified latest
+release for the `herdr-core` terminal runtime; Grok `1.x` releases are retired,
+remain recognized by banner semver extraction, and classify deterministically as
+`provider_cli_version_below_minimum` (exit `4`) rather than `malformed`. Mulgae
+accepts unified `grok <semver> (<hex>, public <semver>) [<channel>]` banners
+(such as `grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]`), untagged
+`grok <semver> (<hex>)` banners, and optional release-channel tagged
+`grok <semver> (<hex>) [<channel>]` banners. Grok `--version` runs offline
 on the plain process runner at neutral `~/.mulgae/home` with zero `herdr-core`
 starts. Qualification and heartbeat execute on neutral `~/.mulgae/home` inside
 `LiveReadOnlyBoundary` via `herdr-core`, binding the verified `herdr-core`
 canonical executable path, SHA-256, and `hello` version into the qualification
-proof (`currentProbeDirectExecutionRoleProof`) and Grok's `RuntimeSafetyPolicy`,
-and binding `OutputSHA256` strictly to accepted staged `probe.json` bytes
-(never to post-kill screen capture).
+proof (`currentProbeDirectExecutionRoleProof`) and Grok's `RuntimeSafetyPolicy`
+(`requirements_toml = "minimal-disposable-v2"`), and binding `OutputSHA256`
+strictly to accepted staged `probe.json` bytes (never to post-kill screen
+capture).
 
-For Grok `1.0.89` interactive TUI launches, Mulgae passes configured
+For Grok `2.0.25` interactive TUI launches, Mulgae passes configured
 `providers.grok.model` (`-m <model>`) and `providers.grok.reasoning_effort`
-(`--reasoning-effort <effort>`) unchanged, binds both values to qualification
-identity, and never rewrites, strips, or substitutes defaults on failure.
-Unlike legacy ACP `session/set_model`, Grok `1.0.89`'s interactive TUI provides
+(`--reasoning-effort <effort>`) unchanged alongside `--no-memory`, binds both
+values to qualification identity, and never rewrites, strips, or substitutes
+defaults on failure.
+Unlike legacy ACP `session/set_model`, Grok `2.0.25`'s interactive TUI provides
 no pre-prompt model/effort acknowledgement frame and applies `-m` /
 `--reasoning-effort` best-effort with silent provider-side fallback when an
 unknown token is supplied; Mulgae preserves configured spelling and surfaces
