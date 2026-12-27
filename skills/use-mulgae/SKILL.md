@@ -125,14 +125,15 @@ identities. Cancellation never rolls back an already committed publication.
    policy; the second is private machine configuration. Upgrading Mulgae
    preserves an existing valid Config v5 pair for active providers (`zcode`,
    `grok`), including custom provider-role routing, timeouts, and artist inputs,
-   and retained `.mulgae/` history; never run a fresh `mulgae init` over an
+   and supported `.mulgae/` history; never run a fresh `mulgae init` over an
    already configured project. Exception: Config v5 files naming retired
    providers (`kimi`, `cursor`, `codex`, `agy`) fail closed with
    `config_provider_retired` (requiring authorized manual removal from
-   `.mulgae/config.yaml` followed by `mulgae init --refresh-local`), and public
-   reads or exports of direct or transitive retired-provider artifacts fail
-   closed with `retired_provider_artifact` while `mulgae clean` remains
-   operational. Native context and verified reads do not require
+   `.mulgae/config.yaml` followed by `mulgae init --refresh-local`). Unrecognized
+   pre-v7/v4 or retired-provider run directories are omitted from `runs list`
+   (`omitted_count`), fail closed on direct reads and exports, and remain
+   removable through an explicit `mulgae clean` plan. Native context and
+   verified reads do not require
    initialization, a Haepari controller, or provider readiness. Live provider
    reviews require an existing private `HAEPARI_HOME` with `advisory-lock/v1`
    and a capacity-one `mulgae-review` resource whose hold policy covers the

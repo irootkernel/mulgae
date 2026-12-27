@@ -8,7 +8,8 @@ cannot supply executable commands.
 Selective recovery requires a verified partial live Git-backed parent. Mulgae
 pins its exact receipt, rechecks the comparison basis after fresh native
 coordination, and runs only pending roles. It checks the pin, parent receipt
-and local termination before adopting an unproven publication epoch.
+and local termination before settling its parent pin and committing
+`manifest.json` under `store.lock`.
 
 Providers read the admitted original project and Git objects from a pinned
 neutral `~/.mulgae/home` process/session directory. Mulgae preserves a safe

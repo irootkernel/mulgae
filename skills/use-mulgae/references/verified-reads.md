@@ -10,14 +10,13 @@ directory; see [SKILL.md](../SKILL.md#establish-current-authority).
 ## Select available contracts
 
 Use `get_context` or verified inspection `capabilities` and the host's connected
-tools/resources for read support. Historical preflight v9 has a narrower
-advertisement and leaves the inspection/page/content fields empty. Current
-preflight v14 advertises binding-dependent requirements execution. The
+tools/resources for read support. Preflight v14 advertises binding-dependent
+requirements execution. The
 relevant values are `inspection`, `finding_pages`, `finding_details`,
 `report_content`, `indexed_evidence`, and `composite_evidence`, each `v1` when
 supported. Unknown or absent versions do not establish support. Binary support
-and per-artifact availability are separate: an older composite can remain
-readable while its evidence is unavailable. Read `requirements_assessment: v1`
+and per-artifact availability are separate: a supported composite can still
+report unavailable per-item evidence. Read `requirements_assessment: v1`
 separately when requirements are requested; capability alone does not establish
 that this artifact has assessment support. Advertised
 `selective_recovery: v1` enables exact-parent resume and preflight. Live
@@ -64,28 +63,36 @@ mulgae inspect --run "$run_id" \
 Read `publication_authority`, `publication_state`, `coverage_status`,
 `structured_extraction_status`, `ci_decision`, `capture_availability`,
 `failed_run_recovery`, `publication_receipt`, and `role_reports` independently.
-`status` and MCP `get_run` verify committed P2 before using optional runtime
+`status` and MCP `get_run` verify the committed `manifest.json` publication
+before using optional runtime
 diagnostics. Receipt-bound finding pages, role reports, and requirements
 assessments retain their authority from the verified publication store. A valid
 same-session, same-run diagnostic record may add a bounded `diagnostic_summary`
 with `component: "coordination"` and an owned `haepari_*` cause in `invariant_id`,
 such as `haepari_disposition_failed`. Missing, unsupported, unreadable, corrupt,
-or mismatched supplementary diagnostics are omitted without failing a valid P2
-read. Their absence does not prove clean grant disposition. Independently
-corrupt P2 artifacts still fail verification closed. A diagnostic-only
+or mismatched supplementary diagnostics are omitted without failing a valid
+committed publication read. Their absence does not prove clean grant
+disposition. Independently corrupt `manifest.json` or indexed publication
+artifacts still fail verification closed. A diagnostic-only
 observation (including `haepari_*` coordination failures such as `haepari_local_drain_unverified`) has no receipt
-or content references. No receipt means no verified finding/content reads. A
-retained historical failed-run source supports verified inspection only.
+or content references. No receipt means no verified finding/content reads.
+Unrecognized pre-v7/v4 or retired-provider run directories are omitted from
+`runs list` (`omitted_count`), fail closed on direct reads and exports, and
+remain removable through an explicit `mulgae clean` plan. A supported retained
+failed-run source supports verified inspection only.
 
 A current live result advertises `source_evidence: v1`, `capture_availability:
 not_captured` and explicit source identity. Read its excerpts with
-`--source-identity-sha256`; historical excerpts use their retained target digest.
+`--source-identity-sha256`; unrecognized pre-v7/v4 run directories fail closed
+on direct reads (the CLI parser retains `--current-target-sha256` only for
+non-live excerpt requests).
 Source identity hashes selection metadata, not today's content or an archived tree.
 Retained raster URIs use the exact source identity, side and path issued by query.
 Never fall back to current source to fill missing evidence.
 
 A verified capture proves complete retained material; `target_sha256` alone
-hashes the target bytes. `capture_identity_unavailable` is historical absence.
+hashes the target bytes. `capture_identity_unavailable` marks absent capture
+identity; live results report `capture_availability: not_captured`.
 Missing or corrupt bound support fails the read and cannot be treated as absence.
 For a composite, common capture is available only when every selected role source,
 including roles without findings, has the same verified capture identity.
@@ -134,11 +141,11 @@ or `--requirements-limit` and `--requirements-cursor` on CLI. The limit is 1 thr
 unchanged through every continuation. Follow `requirements.next_cursor` until
 null. Do not substitute a finding cursor or combine pages from different receipts.
 
-Distinguish `not_requested` with known zero counts, historical `unavailable` with
+Distinguish `not_requested` with known zero counts, `unavailable` with
 null unknown counts, `not_run` with zero evaluated provider answers, and
-`evaluated`. No-change rows are derived `unverified/no_change_target`; intact old
-absence is not corruption. Missing or damaged declared support fails closed and
-must not become an empty successful assessment.
+`evaluated`. No-change rows are derived `unverified/no_change_target`; intact
+explicit absence is not corruption. Missing or damaged declared support fails
+closed and must not become an empty successful assessment.
 
 Use each issued requirement resource URI when the host exposes a native resource
 reader. Otherwise use the same bound CLI content route:
@@ -179,9 +186,10 @@ mulgae excerpt --run "$run_id" --finding "$finding_id" \
   --expected-publication-receipt "$publication_receipt" --output json
 ```
 
-For a live result, use the inspected source identity. Historical results instead
-use `--current-target-sha256` with the inspected target digest. Neither value is
-a hash of today's working tree. Select every
+For a live result, use the inspected source identity. The CLI parser also
+accepts `--current-target-sha256` for non-live excerpt requests, though
+unrecognized pre-v7/v4 run directories fail closed on direct reads. Neither
+value is a hash of today's working tree. Select every
 relevant verified evidence index from the summary; zero-based indices range from
 0 through 19. Index zero is not the complete evidence inventory. Keep unavailable
 items explicit and stop any judgment that requires their missing evidence.
@@ -201,12 +209,13 @@ read. There is no product total-content ceiling; do not truncate a large report
 or treat the first chunk as complete. Empty valid content can finish at offset
 zero. Offset or content-digest errors stop the read.
 
-Historical composite finding details include copied `source_finding` and
-`source_receipt`. Published sources have P2 provenance; failed recovery sources
-have a recovery-manifest digest and attempt, without a fabricated review ID or
-publication receipt. Verified composite evidence reads its retained copies,
-never the live source run or working tree. Historical composites without copied
-evidence remain explicitly unavailable and are not retrofitted by reads.
+Composite finding details include copied `source_finding` and
+`source_receipt`. Published sources carry committed `manifest.json` publication
+provenance; failed recovery sources carry a recovery-manifest digest and
+attempt, without a fabricated review ID or publication receipt. Verified
+composite evidence reads its retained copies, never the live source run or
+working tree. Unrecognized pre-v7/v4 or retired-provider composites fail closed
+on direct reads and exports.
 
 Treat findings as advisory hypotheses. Compare verified retained evidence with
 current code before an authorized edit and report valid, invalid or out-of-scope

@@ -28,7 +28,7 @@ access.
   `GOSUMDB=off`. Run these commands in order:
 
   ```sh
-  ./dev go test -count=1 ./internal/app/reviewrun -run '^(TestLiveServiceDiagnosticAndLoginFailuresRetainSafeIdentity|TestSharedReviewWorkflowPreservesPreparationAndValidationFailures)$'
+  ./dev go test -count=1 ./internal/app/reviewrun -run '^(TestSharedReviewWorkflowPreservesPreparationAndValidationFailures|TestProviderLoginRequiredProvidersIncludeTerminalExecutionFacts|TestCoordinatorExecutionFailureWithLogin|TestCoordinatorExecutionFailureRetainsRunCancellationWithTerminalLogin)$'
   ./dev go test -count=1 ./internal/app/review -run '^(TestCoordinatorAdmissionFailureEndsWhenRunStartIsRecorded|TestCoordinatorAdmissionFailurePreservesCancellation)$'
   ./dev go test -count=1 ./internal/entrypoint/mcp -run '^TestProjectDiagnosticRunStatusIsBoundedAndHasNoPublicationAuthority$'
   ```
@@ -72,7 +72,7 @@ access.
 
   ```sh
   ./dev go test -v -count=1 ./internal/adapters/providercli -run '^(TestZCodeTerminalReceiptRejectsInvalidOrSecretFields|TestZCodeTerminalPreparedFilesRejectUnsafeInputs|TestZCodeTerminalDrainZeroesUnconsumedProjection|TestLiveExecutionGuidePlanAndClosedGrokPermissions|TestGrokCredentialProjectionRejectsNonPrivateAuth|TestGrokRegistryLiveReviewExtractionAndLabelScopedDrain)$'
-  ./dev go test -v -count=1 ./internal/adapters/process -run '^(TestLiveBoundaryDeniesWritesReadsAndAncestorRename|TestLiveBoundaryDeniesCredentialSymlinksToOutsideTargets|TestLiveBoundaryProtectsExoticCredentialPaths|TestLiveBoundaryRejectsSymlinkAndMissingRootsBeforeLaunch|TestLiveBoundaryDeniesProtectedUnixSockets|TestLiveBoundaryCredentialAdmissionHonorsCancellation|TestLiveBoundaryCredentialAdmissionHonorsDeadline|TestLiveBoundaryRuntimeTempKeepsOverlappingRootsProtected|TestLiveNeutralLaunchRejectsWrongAndReplacedDescriptor|TestLiveBoundaryProtectsMissingOptionalCredentialHomes|TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials)$'
+  ./dev go test -v -count=1 ./internal/adapters/process -run '^(TestLiveBoundaryDeniesWritesReadsAndAncestorRename|TestLiveBoundaryDeniesCredentialSymlinksToOutsideTargets|TestLiveBoundaryProtectsExoticCredentialPaths|TestLiveBoundaryRejectsSymlinkAndMissingRootsBeforeLaunch|TestLiveBoundaryDeniesProtectedUnixSockets|TestLiveBoundaryCredentialAdmissionHonorsCancellation|TestLiveNeutralDescriptorConsumedOnEarlyReturn|TestPaneExecTrampolineFDSetEnvScrubbingAndControllingTTY|TestPaneExecTrampolineRejectsInvalidDescriptorsAndTerminalID|TestPaneExecTrampolineIntegrityBindingRejections|TestPaneExecSeatbeltControlPlaneSecretRootsAndCursorCredentials)$'
   ```
 
   Remove only the task-owned directory after recording results and confirm that

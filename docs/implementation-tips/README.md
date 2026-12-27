@@ -1283,7 +1283,7 @@ The repository intentionally has no GitHub Actions release workflow:
 2. replace the current changelog section's `Unreleased` marker with the release
    date;
 3. commit the release metadata and require a clean candidate on `main`;
-4. run `make test` against that exact candidate;
+4. run `make test`, `make test-deploy`, and `make vuln-check` against that exact candidate;
 5. verify module installation in a temporary `GOBIN`;
 6. verify `mulgae version`, `mulgae --help`, and project initialization;
 7. tag the exact verified commit;
@@ -1440,7 +1440,7 @@ Use `make test-prepare` once on the frozen member candidate. Native
 it does not load this skill or run the separate requirements-client checks. Reuse unchanged
 runtime evidence and refresh only checks whose inputs or assumptions changed.
 Use `make test-prepare`, `make test-unit`, and `make test-int` while iterating on
-the integrated candidate, `make test-release` for the installed-binary surface,
+the integrated candidate, `make test-binary-fixture` for the installed-binary surface,
 and `make test-mcp-clients` for changed MCP consumers. Release readiness requires
 the applicable exact-commit `make test` and `make test-deploy` gates under the
 repository's release policy. A runtime feature cannot use the patch-only version-increment waiver.

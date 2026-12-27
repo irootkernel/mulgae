@@ -52,8 +52,8 @@ snapshot, and start need not return a durable run ID.
    cancelling the grant; report that uncertainty and escalate rather than
    force-releasing, mutating controller state, or deleting `.mulgae/` manually.
    After verified local drain, an operational release or observation-persistence
-   failure remains an error without suppressing an otherwise valid P2
-   publication. Inspect the exact returned run ID through
+   failure remains an error without suppressing an otherwise valid committed
+   `manifest.json` publication. Inspect the exact returned run ID through
    `inspect_review`/`inspect` or `get_run`/`status`.
 5. If no exact run ID was returned, report the outcome as unknown. Mulgae has no
    read-only command that safely reconstructs an unknown ID from conversation
@@ -102,8 +102,11 @@ start.
 requires `--output-path`, while `export` defaults to `.mulgae/exports/<run-id>.zip`),
 and clean apply mutate durable or external state and have no
 caller-supplied idempotency key. Re-observe their documented postcondition before
-any retry. A second review is a new run. Historical child and composite results
-remain readable; they supply no current replay or composition mutation.
+any retry. A second review is a new run. Supported committed child and
+composite results remain readable (unrecognized pre-v7/v4 or retired-provider
+run directories are omitted from `runs list` under `omitted_count` and fail
+closed on direct reads and exports); they supply no current replay or
+composition mutation.
 
 ## Recover a partially failed review
 
@@ -124,17 +127,19 @@ historical evidence under the original run, completes native provider and source
 drain, and releases an owned `mulgae-review` grant before returning for a user
 decision (so unrelated queued reviews may proceed while the original result
 remains incomplete). Inspect the exact terminal identity once. Distinguish
-committed incomplete coverage, retained historical failed-run support,
+committed incomplete coverage, retained failed-run support,
 diagnostic-only status and `run_status_unavailable`. Keep each role on its
 configured provider. Any new full review of current source requires explicit user
 authority and acquires a new FIFO position on `mulgae-review`, inheriting no
 queue position, continuation, or lease from the prior run while leaving old
 results unchanged.
 
-Historical accepted roles, retry attempts, manifests, blobs and lineage remain
-verified inspection facts. Read only public supported surfaces; never reconstruct
-or edit recovery inputs from raw logs. Missing historical support is unavailable;
-bound corruption fails closed.
+Supported accepted roles, retry attempts, manifests, blobs and lineage remain
+verified inspection facts. Unrecognized pre-v7/v4 or retired-provider run
+directories are omitted from `runs list` (`omitted_count`), fail closed on
+direct reads and exports, and remain removable via `mulgae clean`. Read only
+public supported surfaces; never reconstruct or edit recovery inputs from raw
+logs. Missing bound support is unavailable; bound corruption fails closed.
 
 Publication commits atomically via `manifest.json` installation under
 `store.lock` (with parent-pin settlement for live selective-resume composites).

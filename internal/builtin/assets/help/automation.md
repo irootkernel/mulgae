@@ -1,9 +1,7 @@
 # Automation, CI, and exit codes
 
-Use `--output json` for a `mulgae-command-result.v27` envelope. Command-result
-v5 through v26 remain available for explicit backward reads; v2/v3/v4 and
-review-preflight v2 are not accepted by this revision. Process exit codes
-remain authoritative:
+Use `--output json` for a `mulgae-command-result.v27` envelope. Process exit
+codes remain authoritative:
 
 | Exit | Meaning |
 |---:|---|
