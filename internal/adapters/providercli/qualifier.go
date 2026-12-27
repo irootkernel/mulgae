@@ -183,7 +183,7 @@ func (probe *CurrentProbe) AdmitOffline(ctx context.Context, request OfflineProb
 		if definition.Version() != "" && version != definition.Version() {
 			return OfflineProbeResult{}, securityProbeFailure("version", "pinned companion version identity drift", nil)
 		}
-		if !VersionAtLeast(version, 0, 2, 0) {
+		if !VersionAtLeast(version, 0, 2, 1) {
 			return OfflineProbeResult{}, localProbeFailure(domain.FailureProviderUnavailable, "version_incompatible", errors.New("companion version below supported minimum"))
 		}
 		if err := probe.verifier.VerifyProviderSpawn(ctx, definition); err != nil {
@@ -403,7 +403,7 @@ func (probe *CurrentProbe) QualifyCurrent(ctx context.Context, request CurrentPr
 		if definition.Version() != "" && version != definition.Version() {
 			return CurrentProbeResult{}, securityProbeFailure("version", "pinned companion version identity drift", nil)
 		}
-		if !VersionAtLeast(version, 0, 2, 0) {
+		if !VersionAtLeast(version, 0, 2, 1) {
 			return CurrentProbeResult{}, localProbeFailure(domain.FailureProviderUnavailable, "version_incompatible", errors.New("companion version below supported minimum"))
 		}
 	} else {

@@ -238,8 +238,8 @@ func TestResolveZCodePackageExplicitEnvironment(t *testing.T) {
 }
 
 func TestObserveZCodeCompanionRejectsInvalidOutput(t *testing.T) {
-	const version = `{"name":"herdr-zcode","version":"0.2.0","runtimes":["core"],"osc7501":true,"capabilities":["core","osc7501","catalogFile","prepareIsolated","checkDesktop"]}`
-	const desktop = `{"compatible":true,"appVersion":"4.0.0","minZcodeAppVersion":"3.18.2","appBundle":"/Applications/Test.app"}`
+	const version = `{"name":"herdr-zcode","version":"0.2.1","runtimes":["core"],"osc7501":true,"capabilities":["core","osc7501","catalogFile","prepareIsolated","checkDesktop"]}`
+	const desktop = `{"compatible":true,"appVersion":"4.2.1","minZcodeAppVersion":"4.2.1","appBundle":"/Applications/Test.app"}`
 	for _, tc := range []struct {
 		name, version, desktop string
 		versionRetained        bool
@@ -261,7 +261,7 @@ func TestObserveZCodeCompanionRejectsInvalidOutput(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			observation, err := ObserveZCodeCompanion(ctx, pkg, "/Applications/Test.app")
-			if err == nil || observation.AppVersion != "" || (observation.Version == "0.2.0") != tc.versionRetained {
+			if err == nil || observation.AppVersion != "" || (observation.Version == "0.2.1") != tc.versionRetained {
 				t.Fatalf("invalid diagnostic projection: observation=%+v, err=%v", observation, err)
 			}
 			if ctx.Err() != nil {

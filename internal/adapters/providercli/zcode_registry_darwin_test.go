@@ -63,7 +63,7 @@ done
 			pkg := fixtureZCodePackage(t, script)
 			companion := ports.ZCodeCompanionObservation{
 				Executable: pkg.Launcher.Path, ExecutableSHA256: pkg.Launcher.SHA256, PackageSHA256: pkg.PackageSHA256,
-				Version: "0.2.0", AppVersion: "4.0.0", AppBundle: app, BundleOverride: app, MinimumAppVersion: "3.18.2",
+				Version: "0.2.1", AppVersion: "4.2.1", AppBundle: app, BundleOverride: app, MinimumAppVersion: "4.2.1",
 			}
 			policy, err := RuntimeSafetyPolicyForFamily(CredentialSourceZCode)
 			if err != nil {

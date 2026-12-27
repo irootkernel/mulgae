@@ -52,11 +52,11 @@ type VersionGuidance struct {
 
 var guidance = [...]VersionGuidance{
 
-	{Family: FamilyZCode, Minimum: "0.2.0", VerifiedLatest: "0.2.0"},
+	{Family: FamilyZCode, Minimum: "0.2.1", VerifiedLatest: "0.2.1"},
 	{Family: FamilyGrok, Minimum: "2.0.25", VerifiedLatest: "2.0.25"},
 }
 
-var zcodeApplicationGuidance = VersionGuidance{Family: FamilyZCode, Minimum: "3.18.2", VerifiedLatest: "4.0.0"}
+var zcodeApplicationGuidance = VersionGuidance{Family: FamilyZCode, Minimum: "4.2.1", VerifiedLatest: "4.2.1"}
 
 // ZCodeApplicationGuidance returns the independently enforced app-release
 // compatibility floor and latest verified release.

@@ -66,7 +66,7 @@ func main() {
 	switch argv[0] {
 	case "--version":
 		observeHost("version", "")
-		fmt.Println(`{"name":"herdr-zcode","version":"0.2.0","runtimes":["core"],"osc7501":true,"capabilities":["core","osc7501","catalogFile","prepareIsolated","checkDesktop"]}`)
+		fmt.Println(`{"name":"herdr-zcode","version":"0.2.1","runtimes":["core"],"osc7501":true,"capabilities":["core","osc7501","catalogFile","prepareIsolated","checkDesktop"]}`)
 		return
 	case "--check-desktop":
 		observeHost("check-desktop", "")
@@ -74,10 +74,10 @@ func main() {
 			panic("wrong fake app bundle")
 		}
 		if cfg.Mode == "app-version" {
-			emit(map[string]any{"compatible": false, "reason": "app_version_below_minimum", "appVersion": "3.18.1", "appBundle": cfg.AppBundle, "minZcodeAppVersion": "3.18.2"})
+			emit(map[string]any{"compatible": false, "reason": "app_version_below_minimum", "appVersion": "4.2.0", "appBundle": cfg.AppBundle, "minZcodeAppVersion": "4.2.1"})
 			os.Exit(1)
 		}
-		emit(map[string]any{"compatible": true, "appVersion": "4.0.0", "appBundle": cfg.AppBundle, "minZcodeAppVersion": "3.18.2"})
+		emit(map[string]any{"compatible": true, "appVersion": "4.2.1", "appBundle": cfg.AppBundle, "minZcodeAppVersion": "4.2.1"})
 		return
 	case "prepare-isolated":
 		if value(argv, "--app-bundle") != cfg.AppBundle {
@@ -111,7 +111,7 @@ func main() {
 		emit(map[string]any{
 			"authFile": auth, "catalogFile": catalog, "catalogRevision": 30,
 			"catalogSHA256": fmt.Sprintf("%x", sha256.Sum256(contents)), "catalogSource": "bundled",
-			"appVersion": "4.0.0", "minZcodeAppVersion": "3.18.2", "providerId": "account:zai-individual-coding-plan",
+			"appVersion": "4.2.1", "minZcodeAppVersion": "4.2.1", "providerId": "account:zai-individual-coding-plan",
 			"accountIdentitySHA256": fmt.Sprintf("%x", sha256.Sum256([]byte(account))),
 		})
 		return

@@ -25,9 +25,13 @@ authority and runs the only synthetic live LLM readiness probe.
 
 Live review and extraction use original source reads from a neutral cwd:
 
-- ZCode runs `herdr-zcode` through an isolated `herdr-core` terminal. The
-  current Desktop Z.AI Individual Coding Plan account supplies the private
-  invocation projection. ZCode supports all core text roles and artist.
+- ZCode (`herdr-zcode` `0.2.1` and newer, with ZCode Desktop `4.2.1` and
+  newer; pre-`0.2.1` companions fail readiness with
+  `provider_cli_version_below_minimum` and pre-`4.2.1` Desktop bundles fail
+  with `zcode_application_version_below_minimum`) runs `herdr-zcode` through an
+  isolated `herdr-core` terminal. The current Desktop Z.AI Individual Coding
+  Plan account supplies the private invocation projection. ZCode supports all
+  core text roles and artist.
 - Grok (`2.0.25` and newer; Grok `1.x` is retired and fails readiness with
   `provider_cli_version_below_minimum`) runs through an isolated Mulgae-owned
   `herdr-core` terminal runtime (`PaneTTY`, OSC 7501 readiness and turn state)

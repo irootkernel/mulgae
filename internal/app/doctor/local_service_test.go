@@ -26,6 +26,7 @@ type localDoctorFixture struct {
 	replacement                        bool
 	versionState                       ports.ProviderVersionState
 	version                            string
+	zcodeCompanion                     *ports.ZCodeCompanionObservation
 	terminalState                      ports.TerminalRuntimeAvailabilityState
 	terminalErr                        error
 	openErr, errorAttest, errorConfirm error
@@ -135,9 +136,19 @@ func (inspector localDoctorInspector) ObserveExecutableIdentity(_ context.Contex
 }
 func (inspector localDoctorInspector) ObserveZCodeCompanion(_ context.Context, bundle string, _ ...string) (ports.ZCodeCompanionObservation, error) {
 	inspector.fixture.trace = append(inspector.fixture.trace, "companion")
+	if inspector.fixture.zcodeCompanion != nil {
+		obs := *inspector.fixture.zcodeCompanion
+		if obs.AppBundle == "" {
+			obs.AppBundle = bundle
+		}
+		if obs.BundleOverride == "" {
+			obs.BundleOverride = bundle
+		}
+		return obs, nil
+	}
 	return ports.ZCodeCompanionObservation{
 		Executable: "/synthetic/herdr-zcode", ExecutableSHA256: "sha256:" + strings.Repeat("a", 64), PackageSHA256: strings.Repeat("b", 64),
-		Version: "0.2.0", AppVersion: "4.0.0", AppBundle: bundle, BundleOverride: bundle, MinimumAppVersion: "3.18.2",
+		Version: "0.2.1", AppVersion: "4.2.1", AppBundle: bundle, BundleOverride: bundle, MinimumAppVersion: "4.2.1",
 	}, nil
 }
 func (localDoctorInspector) ObservePlatform(context.Context) (ports.PlatformObservation, error) {
@@ -363,6 +374,59 @@ func TestLocalDoctorZCodeCoreIdentityAffectsBinaryOnly(t *testing.T) {
 				!reflect.DeepEqual(row.BinaryAvailable.ReasonCodes, []string{tc.reason}) ||
 				row.CLICompatible.Status != "verified" || row.ApplicationCompatible.Status != "verified" {
 				t.Fatalf("core identity tainted the CLI/Desktop evidence or lost its readiness exit: %v / %+v", result.Readiness, row)
+			}
+		})
+	}
+}
+
+func TestLocalDoctorZCodeVersionCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		companionVersion  string
+		appVersion        string
+		minimumAppVersion string
+		belowMinimum      bool
+		wantExit          int
+		wantRowState      string
+		wantRowReason     string
+		wantCLIReason     string
+		wantAppReason     string
+	}{
+		{
+			name: "supported_0.2.1_and_4.2.1", companionVersion: "0.2.1", appVersion: "4.2.1", minimumAppVersion: "4.2.1",
+			wantExit: 0, wantRowState: "eligible", wantRowReason: "zcode_application_version_supported",
+			wantCLIReason: "provider_cli_version_supported", wantAppReason: "zcode_application_version_supported",
+		},
+		{
+			name: "newer_than_verified", companionVersion: "0.3.0", appVersion: "4.3.0", minimumAppVersion: "4.2.1",
+			wantExit: 0, wantRowState: "eligible", wantRowReason: "zcode_application_version_newer_than_verified",
+			wantCLIReason: "provider_cli_version_newer_than_verified", wantAppReason: "zcode_application_version_newer_than_verified",
+		},
+		{
+			name: "companion_0.2.0_below_minimum", companionVersion: "0.2.0", appVersion: "4.2.1", minimumAppVersion: "4.2.1",
+			wantExit: 4, wantRowState: "unavailable", wantRowReason: "provider_cli_version_below_minimum",
+			wantCLIReason: "provider_cli_version_below_minimum", wantAppReason: "zcode_application_version_supported",
+		},
+		{
+			name: "desktop_4.2.0_below_minimum", companionVersion: "0.2.1", appVersion: "4.2.0", minimumAppVersion: "4.2.1", belowMinimum: true,
+			wantExit: 4, wantRowState: "unavailable", wantRowReason: "zcode_application_version_below_minimum",
+			wantCLIReason: "provider_cli_version_supported", wantAppReason: "zcode_application_version_below_minimum",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newLocalDoctorFixtureForFamily(t, "zcode")
+			fixture.zcodeCompanion = &ports.ZCodeCompanionObservation{
+				Executable: "/synthetic/herdr-zcode", ExecutableSHA256: "sha256:" + strings.Repeat("a", 64), PackageSHA256: strings.Repeat("b", 64),
+				Version: tc.companionVersion, AppVersion: tc.appVersion, MinimumAppVersion: tc.minimumAppVersion, DesktopBelowMinimum: tc.belowMinimum,
+			}
+			result, err := fixture.service.DiagnoseLocal(t.Context(), fixture.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := result.ProviderInventory[0]
+			if result.Readiness.ExitCode != tc.wantExit || row.State != tc.wantRowState || row.Reason != tc.wantRowReason ||
+				row.CLICompatible.ReasonCode != tc.wantCLIReason || row.ApplicationCompatible.ReasonCode != tc.wantAppReason {
+				t.Fatalf("readiness=%+v row=%+v", result.Readiness, row)
 			}
 		})
 	}

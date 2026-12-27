@@ -34,7 +34,7 @@ func runtimeSpecForTest(t *testing.T, family, instance string) ports.ProviderRun
 	if family == FamilyZcode {
 		spec.ZCodeCompanion = ports.ZCodeCompanionObservation{
 			Executable: executable, ExecutableSHA256: digest, PackageSHA256: strings.Repeat("b", 64),
-			Version: "0.2.0", AppVersion: "4.0.0", AppBundle: "/Applications/ZCode.app", MinimumAppVersion: "3.18.2",
+			Version: "0.2.1", AppVersion: "4.2.1", AppBundle: "/Applications/ZCode.app", MinimumAppVersion: "4.2.1",
 		}
 		spec.ApplicationVersion = spec.ZCodeCompanion.AppVersion
 	}
@@ -336,5 +336,74 @@ func TestZCodeRegistryRejectsPostQualificationDesktopDrift(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestZCodeQualificationRejectsBelowMinimumCompanion(t *testing.T) {
+	f := newTerminalTestFixture(t)
+	spec := runtimeFixtureZCodeSpec(t, f, "")
+	spec.ZCodeCompanion.Version = "0.2.0"
+	spec.Version = "0.2.0"
+	definition := testBuildRuntime(t, spec)
+	managed := testRuntimeRoot(t, filepath.Join(f.root, "managed-below-min"))
+	if err := os.MkdirAll(managed.String(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base, err := NewManagedNamespaceFactory(filepath.Join(managed.String(), "namespaces"), managed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := RuntimeSafetyPolicyForFamily(CredentialSourceZCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory, err := NewCredentialProjectingNamespaceFactoryWithPolicies(base, f.nativeHome.String(),
+		map[string]CredentialSourceFamily{spec.Instance: CredentialSourceZCode},
+		map[string]RuntimeSafetyPolicy{spec.Instance: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := &fakeTerminalSessionRunner{identity: defaultFakeTerminalIdentity(t)}
+	runner := &neutralVersionProbeRunner{}
+	verifier := testSpawnVerifier{}
+	registry, err := NewProductionRegistryWithTerminalRunner(t.Context(), runner, terminal, factory, verifier, definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = registry.Close(context.Background()) })
+	ns, ok := registry.QualificationNamespace(spec.Instance)
+	if !ok {
+		t.Fatal("qualification namespace missing")
+	}
+	probe, err := NewCurrentProbeWithTerminalRunner(runner, verifier, terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, offlineErr := probe.AdmitOffline(t.Context(), OfflineProbeRequest{
+		Definition: definition, Namespace: ns, Invocation: NativeProbeInvocation{}, Now: time.Now().UTC(),
+	})
+	var offlineRejection *ports.ProviderQualificationRejection
+	if !errors.As(offlineErr, &offlineRejection) || offlineRejection.Reason != "version_incompatible" {
+		t.Fatalf("AdmitOffline(0.2.0) = %v, want ProviderQualificationRejection{Reason:version_incompatible}", offlineErr)
+	}
+	dir := filepath.Join(f.root, "snapshot-0123456789abcdef0123456789abcdef")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := ports.NewWorkspaceSnapshotIdentity(dir, filepath.Base(dir), "sha256:"+strings.Repeat("a", 64), "fixture-policy", 1, 1, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := ports.NewValidatedWorkspaceRoot(dir, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, currentErr := probe.QualifyCurrent(t.Context(), CurrentProbeRequest{
+		Definition: definition, Namespace: ns, Fixture: &currentProbeFixture{root: root, identity: identity, role: domain.RoleLogic},
+		Invocation: NativeProbeInvocation{}, Now: time.Now().UTC(), TTL: time.Minute,
+	})
+	var currentRejection *ports.ProviderQualificationRejection
+	if !errors.As(currentErr, &currentRejection) || currentRejection.Reason != "version_incompatible" || len(terminal.requests) != 0 {
+		t.Fatalf("QualifyCurrent(0.2.0) = %v (terminal requests=%d), want ProviderQualificationRejection{Reason:version_incompatible}", currentErr, len(terminal.requests))
 	}
 }

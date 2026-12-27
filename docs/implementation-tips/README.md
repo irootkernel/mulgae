@@ -16,9 +16,9 @@ the minimum and latest release verified for Mulgae's isolated `herdr-core`
 terminal runtime contract; later versions remain eligible as
 `newer_than_verified` and require current qualification.
 
-ZCode uses `herdr-zcode` 0.2.0 or newer with `herdr-core` and Desktop
-3.18.2 or newer. The verified companion and Desktop releases are 0.2.0 and
-4.0.0. Later versions remain eligible as `newer_than_verified` and require
+ZCode uses `herdr-zcode` 0.2.1 or newer with `herdr-core` and Desktop
+4.2.1 or newer. The verified companion and Desktop releases are 0.2.1 and
+4.2.1. Later versions remain eligible as `newer_than_verified` and require
 current qualification.
 
 See [development toolchains](toolchains.md) for explicit installation, executable

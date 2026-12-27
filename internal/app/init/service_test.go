@@ -71,7 +71,7 @@ func (inspector testInspector) ObserveZCodeCompanion(_ context.Context, bundle s
 	}
 	return ports.ZCodeCompanionObservation{
 		Executable: "/private/bin/herdr-zcode", ExecutableSHA256: "sha256:" + strings.Repeat("a", 64), PackageSHA256: strings.Repeat("b", 64),
-		Version: "0.2.0", AppVersion: "4.0.0", AppBundle: bundle, BundleOverride: override, MinimumAppVersion: "3.18.2",
+		Version: "0.2.1", AppVersion: "4.2.1", AppBundle: bundle, BundleOverride: override, MinimumAppVersion: "4.2.1",
 	}, nil
 }
 
@@ -752,7 +752,7 @@ func TestInitializeProjectZCodeAppBundleDiscovery(t *testing.T) {
 }
 
 func TestInitializeProjectDoesNotAdmitIneligibleZCodeApplication(t *testing.T) {
-	inspector := &scopedDiscoveryInspector{desktopVersion: "3.18.1"}
+	inspector := &scopedDiscoveryInspector{desktopVersion: "4.2.0"}
 	service, err := NewService(&testInstaller{}, inspector, testAttestor{}, testResultPrevalidator{}, testClock{}, adapterconfig.SourceFactory{}, adapterconfig.YAMLCodec{}, builtin.NewCatalog())
 	if err != nil {
 		t.Fatal(err)

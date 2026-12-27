@@ -46,7 +46,7 @@ func TestLiveZCodeCapability(t *testing.T) {
 	config := liveCapabilityConfig{
 		family: providercli.FamilyZcode, credential: providercli.CredentialSourceZCode, instance: "zcode-security", role: domain.RoleSecurity,
 		appBundleEnv:   "MULGAE_LIVE_ZCODE_APP_BUNDLE",
-		minimumVersion: [3]int{0, 2, 0},
+		minimumVersion: [3]int{0, 2, 1},
 		protectedPaths: func(home, _ string) []string {
 			return []string{filepath.Join(home, ".zcode", "v2", "setting.json"), filepath.Join(home, ".zcode", "v2", "credentials.json")}
 		},

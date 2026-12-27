@@ -30,10 +30,10 @@ families are not supported by the initial release.
 
 ### Use ZCode from Mulgae
 
-Install ZCode Desktop 3.18.2 or newer, `herdr-zcode` 0.2.0 or newer, and
+Install ZCode Desktop 4.2.1 or newer, `herdr-zcode` 0.2.1 or newer, and
 `herdr-core` (`hc` or `herdr-core`). Sign in to Z.AI and select the Individual
 Coding Plan in ZCode. Mulgae verifies the companion package and checks Desktop
-compatibility through the companion. The verified Desktop release is 4.0.0.
+compatibility through the companion. The verified Desktop release is 4.2.1.
 
 Initialize Mulgae:
 

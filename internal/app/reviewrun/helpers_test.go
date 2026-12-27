@@ -760,8 +760,8 @@ func currentProbeAuthorityInputForInstance(t *testing.T, family Family, instance
 	t.Helper()
 	now := time.Date(2026, 7, 19, 12, 0, 0, 0, time.UTC)
 	probeVersion := version
-	if version == "current" || (family == FamilyGrok && !providercli.VersionAtLeast(version, 2, 0, 25)) || (family == FamilyZCode && !providercli.VersionAtLeast(version, 0, 2, 0)) {
-		probeVersion = "0.2.0"
+	if version == "current" || (family == FamilyGrok && !providercli.VersionAtLeast(version, 2, 0, 25)) || (family == FamilyZCode && !providercli.VersionAtLeast(version, 0, 2, 1)) {
+		probeVersion = "0.2.1"
 		if family == FamilyGrok {
 			probeVersion = "2.0.25"
 		}
@@ -1236,7 +1236,7 @@ func (issuer *livePromptIDIssuer) NewExecutionInvocationID() (prompt.ExecutionIn
 
 func testZCodeCandidateProfile(t *testing.T) DiscoveredProviderProfile {
 	t.Helper()
-	companion := authorityTestZCodeCompanion(t, "0.2.0")
+	companion := authorityTestZCodeCompanion(t, "0.2.1")
 	return DiscoveredProviderProfile{
 		family: FamilyZCode, executable: companion.Executable, launcher: companion.Executable,
 		argv: []string{companion.Executable}, sha256: companion.ExecutableSHA256, launcherSHA256: companion.ExecutableSHA256,
@@ -1335,7 +1335,7 @@ func (discoveryInspector) ObserveZCodeCompanion(_ context.Context, bundle string
 	}
 	return ports.ZCodeCompanionObservation{
 		Executable: "/opt/providers/bin/herdr-zcode", ExecutableSHA256: "sha256:" + strings.Repeat("a", 64), PackageSHA256: strings.Repeat("b", 64),
-		Version: "0.2.0", AppVersion: "4.0.0", AppBundle: bundle, BundleOverride: override, MinimumAppVersion: "3.18.2",
+		Version: "0.2.1", AppVersion: "4.2.1", AppBundle: bundle, BundleOverride: override, MinimumAppVersion: "4.2.1",
 	}, nil
 }
 

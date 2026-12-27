@@ -52,13 +52,13 @@ func authorityTestZCodeCompanion(t *testing.T, version string) ports.ZCodeCompan
 		t.Fatal(zcodeFixture.err)
 	}
 	if !validVersionText(version) {
-		version = "0.2.0"
+		version = "0.2.1"
 	}
 	bundle := filepath.Join(zcodeFixture.root, "ZCode.app")
 	return ports.ZCodeCompanionObservation{
 		Executable: zcodeFixture.pkg.Launcher.Path, ExecutableSHA256: zcodeFixture.pkg.Launcher.SHA256,
-		PackageSHA256: zcodeFixture.pkg.PackageSHA256, Version: version, AppVersion: "4.0.0",
-		AppBundle: bundle, BundleOverride: bundle, MinimumAppVersion: "3.18.2",
+		PackageSHA256: zcodeFixture.pkg.PackageSHA256, Version: version, AppVersion: "4.2.1",
+		AppBundle: bundle, BundleOverride: bundle, MinimumAppVersion: "4.2.1",
 	}
 }
 
@@ -77,7 +77,7 @@ printf '%%s' '%s' > "$3/auth.json"
 printf '%%s' '%s' > "$3/catalog.json"
 chmod 600 "$3/auth.json"
 chmod 400 "$3/catalog.json"
-printf '{"authFile":"%%s/auth.json","catalogFile":"%%s/catalog.json","catalogRevision":1,"catalogSHA256":"%x","catalogSource":"bundled","appVersion":"4.0.0","minZcodeAppVersion":"3.18.2","providerId":"account:zai-individual-coding-plan","accountIdentitySHA256":"%x"}\n' "$3" "$3"
+printf '{"authFile":"%%s/auth.json","catalogFile":"%%s/catalog.json","catalogRevision":1,"catalogSHA256":"%x","catalogSource":"bundled","appVersion":"4.2.1","minZcodeAppVersion":"4.2.1","providerId":"account:zai-individual-coding-plan","accountIdentitySHA256":"%x"}\n' "$3" "$3"
 `, auth, catalog, sha256.Sum256([]byte(catalog)), sha256.Sum256([]byte("fixture")))
 	if err := os.WriteFile(launcher, []byte(script), 0o700); err != nil {
 		return herdr.ZCodePackage{}, err

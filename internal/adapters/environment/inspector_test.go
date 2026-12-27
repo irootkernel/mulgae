@@ -126,7 +126,7 @@ func testZCodeSpawnDefinition(t *testing.T, executable string, contents []byte) 
 	digest := testDigest(contents)
 	companion := ports.ZCodeCompanionObservation{
 		Executable: executable, ExecutableSHA256: digest, PackageSHA256: strings.Repeat("a", 64),
-		Version: "0.2.0", AppVersion: "4.0.0", AppBundle: "/Applications/ZCode.app", MinimumAppVersion: "3.18.2",
+		Version: "0.2.1", AppVersion: "4.2.1", AppBundle: "/Applications/ZCode.app", MinimumAppVersion: "4.2.1",
 	}
 	runtime, err := (providercli.RuntimeBuilder{}).BuildProductionRuntime(ports.ProviderRuntimeSpec{
 		Family: providercli.FamilyZcode, Instance: "zcode-logic", Executable: executable, ExecutableSHA256: digest, Launcher: executable, LauncherSHA256: digest,

@@ -1080,7 +1080,7 @@ Each configured `provider_inventory[]` row reports `binary_available`,
 `herdr-zcode --version --json` and `herdr-zcode --check-desktop --json`
 with a minimal host environment and the same optional bundle override. The
 companion reports the Desktop minimum. The verified combination is
-`herdr-zcode` 0.2.0 and Desktop 4.0.0. A version above its verified release remains
+`herdr-zcode` 0.2.1 and Desktop 4.2.1. A version above its verified release remains
 eligible as `newer_than_verified`. Both terminal providers require an
 offline-verified `herdr-core` executable. ZCode companion failures use
 `herdr_zcode_missing`, `herdr_zcode_observation_failed`, or

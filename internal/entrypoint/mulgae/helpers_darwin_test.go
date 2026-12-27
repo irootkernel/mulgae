@@ -438,12 +438,12 @@ func (spy *doctorBeforeSpy) ObserveZCodeCompanion(ctx context.Context, bundle st
 	desktop := spy.appVersion
 	minimum := spy.desktopMinimum
 	if minimum == "" {
-		minimum = "3.18.2"
+		minimum = "4.2.1"
 	}
 	observation := ports.ZCodeCompanionObservation{
 		Executable: "/synthetic/herdr-zcode", ExecutableSHA256: "sha256:" + strings.Repeat("a", 64), PackageSHA256: strings.Repeat("b", 64),
-		Version: "0.2.0", AppVersion: desktop, AppBundle: bundle, BundleOverride: bundle, MinimumAppVersion: minimum,
-		DesktopBelowMinimum: desktop == "4.0.0" && minimum == "4.1.0",
+		Version: "0.2.1", AppVersion: desktop, AppBundle: bundle, BundleOverride: bundle, MinimumAppVersion: minimum,
+		DesktopBelowMinimum: desktop == "4.2.0" && minimum == "4.2.1",
 	}
 	if spy.companionFailedStage == "" {
 		return observation, nil

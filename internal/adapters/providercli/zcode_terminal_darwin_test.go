@@ -32,9 +32,9 @@ const (
 func zcodeFixtureReceipt(dir string) zcodePreparationReceipt {
 	return zcodePreparationReceipt{
 		AuthFile: filepath.Join(dir, "auth.json"), CatalogFile: filepath.Join(dir, "catalog.json"),
-		CatalogSource: "desktop-cache", MinimumVersion: "3.18.2", ProviderID: zcodeCodingPlanProvider,
+		CatalogSource: "desktop-cache", MinimumVersion: "4.2.1", ProviderID: zcodeCodingPlanProvider,
 		ZCodeTerminalObservation: ZCodeTerminalObservation{
-			AppVersion: "4.0.0", CatalogRevision: 48,
+			AppVersion: "4.2.1", CatalogRevision: 48,
 			CatalogSHA256:         fmt.Sprintf("%x", sha256.Sum256([]byte(zcodeFixtureCatalog))),
 			AccountIdentitySHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("synthetic"))),
 		},
@@ -51,7 +51,7 @@ func TestZCodeTerminalReceiptRejectsInvalidOrSecretFields(t *testing.T) {
 	if got, err := profile.validatePreparationReceipt(valid, filepath.Dir(receipt.AuthFile)); err != nil || got != receipt {
 		t.Fatalf("valid preparation receipt rejected: %v", err)
 	}
-	for _, suffix := range []string{`,"apiKey":"fixture-only"}`, `,"appVersion":"4.0.0"}`, `}{}`, `,"APPVERSION":"4.0.0"}`} {
+	for _, suffix := range []string{`,"apiKey":"fixture-only"}`, `,"appVersion":"4.2.1"}`, `}{}`, `,"APPVERSION":"4.2.1"}`} {
 		invalid := append(slices.Clone(valid[:len(valid)-1]), suffix...)
 		if _, err := profile.validatePreparationReceipt(invalid, filepath.Dir(receipt.AuthFile)); err == nil || strings.Contains(err.Error(), "fixture-only") {
 			t.Fatalf("malformed receipt accepted or disclosed: %v", err)
@@ -357,7 +357,7 @@ umask 077
 printf '%%s' '%s' > "$3/auth.json" || exit 2
 printf '%%s' '%s' > "$3/catalog.json" || exit 2
 chmod 0400 "$3/catalog.json" || exit 2
-printf '{"authFile":"%%s/auth.json","catalogFile":"%%s/catalog.json","catalogSource":"desktop-cache","catalogRevision":48,"catalogSHA256":"%s","appVersion":"4.0.0","minZcodeAppVersion":"3.18.2","providerId":"%s","accountIdentitySHA256":"%s"}\n' "$3" "$3"
+printf '{"authFile":"%%s/auth.json","catalogFile":"%%s/catalog.json","catalogSource":"desktop-cache","catalogRevision":48,"catalogSHA256":"%s","appVersion":"4.2.1","minZcodeAppVersion":"4.2.1","providerId":"%s","accountIdentitySHA256":"%s"}\n' "$3" "$3"
 `, zcodeFixtureAuth, zcodeFixtureCatalog, receipt.CatalogSHA256, receipt.ProviderID, receipt.AccountIdentitySHA256)
 }
 

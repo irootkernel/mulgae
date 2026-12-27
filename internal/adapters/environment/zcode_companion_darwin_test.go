@@ -77,8 +77,8 @@ func TestFrozenZCodePackagePreservesColonInPhysicalDirectory(t *testing.T) {
 	root := canonicalBootstrapTempDir(t)
 	const diagnostic = `#!/bin/sh
 case "$1" in
-  --version) printf '{"name":"herdr-zcode","version":"0.2.0","runtimes":["core"],"osc7501":true,"capabilities":["core","osc7501","catalogFile","prepareIsolated","checkDesktop"]}\n' ;;
-  --check-desktop) printf '{"compatible":true,"appVersion":"4.0.0","minZcodeAppVersion":"3.18.2","appBundle":"%s"}\n' "$4" ;;
+  --version) printf '{"name":"herdr-zcode","version":"0.2.1","runtimes":["core"],"osc7501":true,"capabilities":["core","osc7501","catalogFile","prepareIsolated","checkDesktop"]}\n' ;;
+  --check-desktop) printf '{"compatible":true,"appVersion":"4.2.1","minZcodeAppVersion":"4.2.1","appBundle":"%s"}\n' "$4" ;;
   *) exit 2 ;;
 esac
 `
@@ -95,7 +95,7 @@ esac
 	for _, inspector := range startupTestInspectors(t, root, ":missing:"+alias+"/:") {
 		observed, err := inspector.ObserveZCodeCompanion(t.Context(), bundle)
 		if err != nil || !observed.PackageVerified() || observed.Executable != launcher ||
-			observed.Version != "0.2.0" || observed.AppBundle != bundle {
+			observed.Version != "0.2.1" || observed.AppBundle != bundle {
 			t.Fatalf("frozen colon directory = %+v, %v", observed, err)
 		}
 	}

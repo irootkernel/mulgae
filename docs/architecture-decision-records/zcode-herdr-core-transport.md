@@ -60,7 +60,7 @@ Mulgae from ZCode Desktop internals**:
    `<nativeHome>/.local/bin/herdr-zcode`, validates its canonical symlink chain,
    ownership, and modes, and computes a complete 19-runtime-file aggregate
    SHA-256 across `bin/herdr-zcode`, `bin/herdr-zcode-app.mjs`, all 11
-   `lib/*.mjs` (excluding retired `lib/herdr-reporter.mjs` in `herdr-zcode v0.2.0`),
+   `lib/*.mjs` (excluding retired `lib/herdr-reporter.mjs` in `herdr-zcode v0.2.1`),
    `package.json`, `scripts/desktop-bootstrap.pl`,
    `scripts/toolchain.sh`, `scripts/tool-bin/npm`, `scripts/tool-bin/npx`, and
    `toolchains.env` (revalidated immediately before every spawn).

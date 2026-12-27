@@ -110,6 +110,12 @@ This file records concise shipped outcomes and the planned next stable release.
   (`/private/tmp/mulgae-grok-rt-<uid>/<16hex>/rt`) per `namespaceLease` across
   all Grok terminal purposes with fail-closed validation and deterministic
   `DrainTerminal` cleanup.
+- Raise `herdr-zcode`'s minimum and verified-latest companion version to `0.2.1`
+  and ZCode Desktop's minimum and verified-latest application version to `4.2.1`
+  across offline `doctor` readiness and review/heartbeat qualification,
+  rejecting `0.2.0` companions (`provider_cli_version_below_minimum` exit `4` /
+  `version_incompatible`) and pre-`4.2.1` ZCode Desktop bundles
+  (`zcode_application_version_below_minimum` exit `4`).
 
 ### Fixed
 
