@@ -304,7 +304,7 @@ undrained namespace children before closing reviewer-home or workspace ownership
    responsibility; committed operands stay fixed.
 9. Every provider drains before source closure. Failed drain retains exact cleanup
    ownership for a bounded retry and cannot create publication authority.
-10. Source closure precedes atomic P0/P1/P2 publication of ordinary v6 reviews and manifests
+10. Source closure precedes atomic `manifest.json` publication of ordinary v6 reviews and v7 manifests
     with the v5 support index.
     Query verifies retained evidence without reading today's source.
 
@@ -413,19 +413,16 @@ raster bytes to source selection metadata. It cannot be used as a captured-targe
 proof. `evidence` owns the common source metadata and support checks used by
 publication and query; neither application package imports the other.
 
-`publication` writes ordinary v6 live review artifacts and manifests with the v5 support
-index through the P0/P1/P2 engine. Earlier v3 live roots remain readable. Publication
-retains selection metadata, required excerpts, normalized findings, complete role
+`publication` writes ordinary v6 live review artifacts and v7 manifests with the v5 support
+index via single atomic `manifest.json` installation under `store.lock`. EPIC-026 retired
+the `P0/P1/P2` engine, `store/epochs/`, and pre-`v7`/`v4` historical and captured readers.
+Publication retains selection metadata, required excerpts, normalized findings, complete role
 reports, and selected PNG/JPEG/WebP bytes. Source closure is recorded separately
 from snapshot and workspace provenance. `query` verifies these stored members
 before inspection or content reads and never falls back to original files.
-Publication epoch allocation streams `.mulgae/store/epochs/` in bounded batches
-without a 4096-entry directory ceiling while validating every member's naming,
-ownership, mode, and symlink safety, and composition enforces equality between
-the JSON Schema validator's `MaxInputBytes` and
-`PublicationStructuredMemberMaxBytes`. Receipt v2 and export v2 name source
-selection explicitly. Historical captured
-readers keep their existing versions and meaning. Source replay is
+Composition enforces equality between the JSON Schema validator's `MaxInputBytes`
+and `PublicationStructuredMemberMaxBytes`. Receipt v2 and export v2 name source
+selection explicitly. Source replay is
 explicitly unavailable, including after successful publication recovery.
 
 ## Attached MCP transport

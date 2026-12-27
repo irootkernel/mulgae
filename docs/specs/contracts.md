@@ -83,8 +83,8 @@ The stable composition failure reasons are `composite_target_mismatch`,
 Current live-source roots use `mulgae-review-artifact.v6`,
 `mulgae-run-manifest.v7`, and `mulgae-run-support-index.v5`. Manifest v7 is
 v6 plus the required `context_refs` member. Review artifact v6 pairs with
-manifest v6 or v7, and `mulgae-run-manifest.v6` stays readable. The earlier
-ordinary formats remain readable with their original support bindings. The `source_identity_sha256` binds the
+manifest v7; pre-v7 ordinary and pre-v4 composite formats were retired under
+EPIC-026. The `source_identity_sha256` binds the
 canonical selector and resolved Git operands, never mutable file contents or a
 candidate inventory. They omit captured `content_sha256`, snapshot provenance,
 and replay support. Workspace and index consistency is `caller_maintained`;
@@ -92,7 +92,7 @@ resolved Git sources use `resolved_git_objects`. Both declare replay
 `unsupported`. The normalized live finding contract is
 `mulgae-provider-review-output.v2`; provider wire input remains v1.
 
-The same P0/P1/P2 transaction commits these roots. `source/source.json` retains
+Atomic `manifest.json` installation under `store.lock` commits these roots. `source/source.json` retains
 selection metadata; required finding excerpts and selected PNG, JPEG, and WebP
 observations remain receipt-bound support. No full source tree is retained.
 Readers verify the support index, metadata, excerpts, binary signatures, and
@@ -204,8 +204,9 @@ never re-derived.
 Current public contracts are command-result v27, doctor v9, provider-heartbeat
 v6, review-preflight v14, and the nine observation-output v1 schemas: seven
 read documents, `mulgae-error.v1`, and `mulgae-version-handshake.v1`.
-Command-result v26 and earlier schema/example pairs
-remain frozen for backward reads.
+Retired pre-v27 command-result and pre-v14 preflight schemas were removed
+from the embedded catalog under EPIC-026; only the 44 active schemas remain
+embedded.
 Provider-evidence v4 remains historical.
 
 For ZCode, the local authority records only the canonical app bundle. The
@@ -344,8 +345,8 @@ interrupted after Mulgae observes contention yields
 during acquisition also yields that result. Cancellation or deadline expiry
 before any observed contention yields `request_cancelled` (exit 9) when lock
 release succeeds. Pure cancellation elsewhere in review or publication uses
-the same exit 9. A durable P2 publication retains its verified identity when
-cancellation follows the commit boundary.
+the same exit 9. A committed publication retains its verified identity when
+cancellation follows the atomic `manifest.json` commit boundary.
 
 Recovery retention refusal does not replace the original execution failure or
 its exit. An independently failing mandatory provider drain, abort, or workspace
@@ -365,22 +366,21 @@ cleanup after that refusal still follows the ordinary detached drain policy.
 Schemas use JSON Schema Draft 2020-12 and live in
 [`internal/builtin/assets/schemas`](../../internal/builtin/assets/schemas).
 The catalog selects one current schema for each source kind and retains the
-documented predecessors needed for backward reads. Every schema has one paired
+44 active schemas. Every schema has one paired
 valid example. The catalog covers command, doctor, and MCP tool results,
 observation documents and the version handshake, provider/platform evidence, provider review values, repair and validation
 values, run/final artifacts, clean/export values, and the embedded file catalog.
 Runs are written with `mulgae-run-manifest.v7`,
 `mulgae-composite-run-manifest.v4`, and `mulgae-runtime-run-status.v5`, which
 add the recorded [context refs](#review-context-refs); their predecessors v6,
-v3, and v4 stay in the catalog for reads.
+v3, and v4 were retired from the catalog under EPIC-026.
 `mulgae-mcp-tool-result.v1` is the common structured
 content envelope for MCP tools. It binds a Mulgae-issued request identity and
 tool name to `success`, `request_changes`, or a typed `error` outcome. The
 error object always carries nullable `session_id` and `run_id` fields. They are
 both non-null only when Mulgae allocated that exact run before failure. `get_run`
-returns `kind: status_read` for the ordinary verified publication-status path,
-including P0 and P1 observations, and for a verified retained failed/cancelled
-recovery. Only when publication is absent and a completed `failed` or `cancelled`
+returns `kind: status_read` for the ordinary verified publication-status path
+and for a verified retained failed/cancelled recovery. Only when publication is absent and a completed `failed` or `cancelled`
 diagnostic status survived a typed publication-not-found result does it return
 `kind: diagnostic_status_read` with `publication_authority: false`, no artifact
 or report URI, and `recovery_action: none`. When artifact failure wins
@@ -611,18 +611,21 @@ Ordinary live roots use artifact v6 with manifest v7, support-index v5 and
 receipt v2.
 [Live selective recovery](../architecture-decision-records/live-selective-composite-recovery.md)
 writes composite review v3 with composite manifest v4, support-index v6 and
-receipt v3. Both use export v2. Manifest v6 and composite manifest v3 stay
-readable in their pairs.
+receipt v3. Both use export v2. Pre-v7 ordinary and pre-v4 composite formats
+were retired under EPIC-026.
 These roots include `source/source.json`, verified excerpts and selected raster
 observations. They retain complete role reports and attempts without creating captured source
 manifests, copied execution trees or full-source replay archives. Source identity
 binds selection metadata; mutable workspace/index content has no atomic digest.
-Source closure and provider drain precede the existing P0/P1/P2 commit.
-The captured layouts below are historical and remain readable unchanged.
+Source closure and provider drain precede atomic `manifest.json` installation
+under `store.lock`.
+The captured layouts below are historical; pre-v7/v4 historical readers were
+retired under EPIC-026.
 
 The ordinary run layout below includes an optional retained recovery namespace
 for failed or cancelled runs. A top-level review file grants final-review
-authority only after a verified P2 commit.
+authority only after atomic `manifest.json` installation commits under
+`store.lock`.
 
 ```text
 .mulgae/
@@ -671,8 +674,6 @@ self-contained delta from the ordinary run layout:
     r_<composite-uuidv7>/
       manifest.json
       status.json
-      publication/
-        journal.json
       role-reports/
         <role>.md
       support/
@@ -688,8 +689,6 @@ self-contained delta from the ordinary run layout:
               sha256-<hex>
       excerpts/
         F<id>_<one-based-index>.md
-      validation/
-        final-candidate.json
       target/
         target.bytes
         target-manifest.json
@@ -698,15 +697,14 @@ self-contained delta from the ordinary run layout:
           sha256-<hex>
       review_<uuidv7>.json
   store/
-    epochs/
-      epoch_<20-digit-number>.json
     lineage-edges/
       e_<uuidv7>.json
 ```
 
 It contains no provider runtime stream, attempts, or provider validation output.
-The `validation/final-candidate.json` file retains the immutable publication
-candidate for interruption recovery; it is not a provider validation result.
+EPIC-026 retired `publication/journal.json`, `validation/final-candidate.json`,
+and `store/epochs/epoch_<20-digit-number>.json` in favor of atomic
+`manifest.json` installation under `store.lock`.
 New composites retain copied role reports, findings, available evidence and
 per-source capture support beneath their own run. The root captured-review
 manifest and blobs are present when the root retained a captured archive.

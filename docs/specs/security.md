@@ -33,10 +33,11 @@ reflecting requested paths. Source-image resources preserve binary evidence.
 Failed tool results expose only bounded Mulgae-owned recovery identity. A failed
 `run_review` or terminal `await_review` includes both session and run IDs when
 allocation occurred and is never marked retryable; provider details, runtime
-diagnostics, and native paths remain private. Historical P0/P1 records can still be reconciled without a provider. Their
-verified identities authorize only those historical reconciliation steps.
-Live composite reconciliation uses a durable parent pin and verified local
-termination until the publication epoch is durable. It uses no provider calls.
+diagnostics, and native paths remain private. EPIC-026 retired `P0/P1/P2`
+publication journals and epoch directories; ordinary and live composite runs
+commit atomically when `manifest.json` is installed under `store.lock`, and
+live composite settlement uses a durable parent pin and verified local
+termination with no provider calls.
 
 Historical `failed_run_recovery` inspection retains exactly seven fields: `available`,
 nullable `source_kind`, nullable `run_id`, nullable `manifest_sha256`,
@@ -52,8 +53,7 @@ final-review authority, artifact/report/role-report URI, finding or outcome
 axis, raw event stream, provider transcript, or native path.
 
 `get_run` may expose `kind: status_read` for the ordinary publication-status
-path, including P0 and P1 observations, and for a verified retained
-failed/cancelled recovery. It may expose the separate bounded diagnostic status
+path and for a verified retained failed/cancelled recovery. It may expose the separate bounded diagnostic status
 projection only after a typed publication-not-found result. That projection has
 no publication authority, artifact URI, report URI, findings, raw event stream,
 or provider transcript, and admits only a completed `failed` or `cancelled`
@@ -531,23 +531,24 @@ lock before epoch installation or adoption.
 
 ## Historical composite evidence isolation
 
-Retained composites bind copied source findings, available evidence, source receipts
-and per-role capture support through support-index v2 before publication.
-Committed reads verify the copies and their final/source mappings without
-reading source runs or the current working tree. Missing bound copies and digest
-mismatches are integrity failures; historical absence remains explicit.
+Prior to EPIC-026, retained composites bound copied source findings, available
+evidence, source receipts, and per-role capture support through support-index
+v2 before publication, and committed reads verified those copies and mappings
+without reading source runs or the working tree. EPIC-026 retired pre-`v7`/`v4`
+historical readers, `P0/P1/P2` journals, and publication epochs.
 
-Published source receipts retain verified P2 identities. Failed-run recovery
-receipts retain their recovery-manifest digest and attempt without a fabricated
-review ID or publication epoch. Copied provider provenance preserves retirement
-checks after source cleanup. A common capture requires equal verified captures
-for every selected role, including roles without findings.
+Under that retired format, published source receipts retained verified P2
+identities, failed-run recovery receipts retained their recovery-manifest
+digest and attempt without a fabricated review ID, copied provider provenance
+preserved retirement checks after source cleanup, and a common capture required
+equal verified captures for every selected role, including roles without
+findings.
 
-Local finding details expose copied `source_finding` and `source_receipt` through
-the receipt-bound read path. The export allowlist excludes the additional copied
-private content. Native cleanup policy still controls source deletion and keeps
-its existing failed-recovery-root protection. Existing legacy P2 composites are
-reused unchanged and gain no evidence through an implicit upgrade.
+Local finding details previously exposed copied `source_finding` and
+`source_receipt` through the receipt-bound read path while the export allowlist
+excluded that additional copied private content. Native cleanup policy controlled
+source deletion and kept its failed-recovery-root protection, and existing
+legacy P2 composites were reused unchanged without implicit upgrade.
 
 ## Adopted extension security requirements
 

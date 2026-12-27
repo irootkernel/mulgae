@@ -170,7 +170,7 @@ or transparent retry under this feature.
 The inspection application service resolves an exact run ID and returns one
 coherent publication observation: project binding, session/run/review identity,
 run type, target digest, verified capture identity or explicit unavailability,
-final and manifest digests, publication epoch, coverage, structured extraction
+final and manifest digests, publication receipt (EPIC-026 retired standalone publication epochs), coverage, structured extraction
 state, verified role-report references, filtered finding count, and the first
 requested finding page. Reobserve the publication before
 returning. Never assemble a successful result by calling public status and
@@ -178,7 +178,7 @@ findings independently and comparing only path strings.
 
 A receipt does not freeze mutable storage indefinitely. Every continuation and
 content read must reverify the same immutable identities. Concurrent cleanup,
-replacement, corruption, or epoch change returns a typed unavailable/integrity
+replacement, or corruption returns a typed unavailable/integrity
 result; never switch to another run or silently restart at a newer snapshot.
 Diagnostic-only runs retain their existing non-authoritative projection with no
 findings, report, or approval claims. Corruption must not trigger diagnostic

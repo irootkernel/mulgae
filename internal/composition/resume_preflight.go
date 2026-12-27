@@ -4,7 +4,9 @@ package composition
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/irootkernel/mulgae/internal/adapters/config"
 	"github.com/irootkernel/mulgae/internal/adapters/filesystem"
@@ -34,7 +36,9 @@ type resumeParentReader struct {
 }
 
 func (reader resumeParentReader) ReadResumeParent(ctx context.Context, artifactRoot ports.AnchoredRoot, id domain.RunID) (parent reviewrun.ResumeParent, err error) {
+	entered := false
 	err = reader.store.WithResumePreflightStore(ctx, artifactRoot, func(view filesystem.ResumePreflightStore) error {
+		entered = true
 		queries, err := query.NewService(view, reader.validator, ports.PublicationStructuredMemberMaxBytes)
 		if err != nil {
 			return err
@@ -65,6 +69,11 @@ func (reader resumeParentReader) ReadResumeParent(ctx context.Context, artifactR
 			Pending: material.Pending, Requirements: material.Requirements})
 		return err
 	})
+	if err != nil && !entered && errors.Is(err, os.ErrNotExist) {
+		if failure, failureErr := domain.NewFailure("query.resume", domain.FailureArtifact, "publication run resolution failed", ports.ErrPublicationRunNotFound); failureErr == nil {
+			return reviewrun.ResumeParent{}, failure
+		}
+	}
 	return parent, err
 }
 

@@ -548,14 +548,16 @@ empty-tree HEAD. No automatic workspace substitution is permitted. Counts measur
 admitted responses, not satisfaction; a valid provider unverified answer contributes
 one while a derived placeholder contributes zero.
 
-TASK-027 introduces preflight v10 and command-result v22 together for the
+TASK-027 introduced preflight v10 and command-result v22 together for the
 optional admission summary, including the preflight-failure version projection.
-Command-result v21 retains its embedded preflight v9 contract. TASK-028 supplies
+Command-result v21 historically embedded preflight v9. TASK-028 supplied
 the internal requirements-bearing provider wire v2 and normalized provider
-output v3, plus review artifact v4, run manifest v4 and support index v4. Public
+output v3, plus review artifact v4, run manifest v4, and support index v4. Public
 objective-only execution used v3 until the TASK-029 cutover. Ordinary producers
-later used v5. The current ordinary and no-change producers write v6 with a v5
-support index. Verified readers retain the earlier v4 and v5 formats.
+later used v5. The current ordinary and no-change producers write review
+artifact v6 with manifest v7 and support index v5 (composite manifest v4,
+command-result v27, preflight v14, support index v5/v6). EPIC-026 retired those
+historical schema versions and pre-`v7`/`v4` readers.
 
 At TASK-029 activation, every new ordinary/no-change artifact and manifest used v4
 and contained `requirements_support`: null for a request without requirements, or

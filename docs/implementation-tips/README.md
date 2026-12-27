@@ -971,7 +971,7 @@ links and obtain explicit Epic acceptance.
 Under Master's quota-preservation decision for `EPIC-012` through `EPIC-014`,
 development and Epic certification run the deterministic Make gates
 (`make test-prepare`, `make test-unit`, `make test-int`, and
-`make test-release`), `make test-mcp-clients` when MCP consumer paths change,
+the historical `make test-release` target, retired and superseded by `make test-binary-fixture`), `make test-mcp-clients` when MCP consumer paths change,
 and ZCode-only live verification (`make test-e2e`, which runs
 `TestLiveZCodeCapability`, the synthetic cipher fixtures, and the two-role ZCode live review), while live
 provider gates for Grok (`make test-grok`), Cursor (`make test-cursor`), AGY
@@ -1355,12 +1355,13 @@ Keep finding filters, extraction, role coverage, assessment availability and exi
 independent. Export excludes private requirement bodies; cleanup preserves the
 original invocation file.
 
-`make test-release` explicitly selects
+`make test-binary-fixture` (which replaced the retired `make test-release`
+target) explicitly selects
 `TestIntegrationIsolatedReleaseFixtureRequirements` alongside the established
 exact-binary fixtures. It exercises public execution, CLI and stdio MCP tools and
 resources, receipt-bound pages/content, rendered reports, export privacy and
 cleanup. Run the applicable owning-package race units, `make test-prepare`,
-`make test-int` and `make test-release` for this cutover. These fixture gates
+`make test-int`, and `make test-binary-fixture` for this cutover. These fixture gates
 use isolated fake providers; complete `make test`, mandatory live ZCode,
 supported-client certification and a bounded live requirements demo remain
 TASK-033 obligations. Do not present fixture success as live-provider evidence.

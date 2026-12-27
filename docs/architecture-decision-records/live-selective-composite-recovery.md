@@ -26,8 +26,10 @@ because the child carries the original comparison metadata and flattened
 accepted origins.
 
 Keep a durable cleanup pin per child, with a separate lock inode for the live
-owner. Before adopting an unproven publication epoch, verify the reserved
-members, local termination and exact parent receipt under the store lock.
+owner. Before settling a prepared child publication, verify the reserved
+members, local termination, and exact parent receipt under the store lock
+(EPIC-026 replaced multi-phase publication epochs with atomic `manifest.json`
+installation).
 Restart reconciles only already prepared publication material, without
 launching providers. A durable child keeps its own verified result support
 after retention removes an origin.
