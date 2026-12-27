@@ -424,5 +424,18 @@ work.
   attempt 1/1 under `08-TestE2EZCodeIndexRequirementsInheritSessionSettings`).
   No deferred work remains.
 
+- `DF-038` Simplify `mulgae clean` to directory-level runtime cleanup:
+  `mulgae clean` currently parses and validates versioned publication manifest
+  schemas (`v7`/`v4`) before admitting a run directory for deletion
+  (`internal/adapters/filesystem/cleanupstore_darwin.go` +
+  `internal/app/clean/planner.go`), so unrecognized pre-`v7`/`v4` and
+  retired-provider run directories are classified as `corrupt` (`ReasonCorrupt`)
+  and protected permanently instead of being reclaimed. Re-entry: replace
+  version-gated manifest parsing in `cleanupstore_darwin.go` with
+  directory-level cleanup of `.mulgae/` runtime directories checking only
+  minimal required safety metadata (active/pinned-run and coordination-lock/drain
+  protection, symlink-free `O_NOFOLLOW` removal) without reintroducing legacy
+  schema parsers.
+
 Promote an epic-sized finding to a TODO candidate or an adopted roadmap work
 unit. Do not use this index as a second roadmap or status authority.

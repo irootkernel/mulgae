@@ -130,9 +130,15 @@ identities. Cancellation never rolls back an already committed publication.
    providers (`kimi`, `cursor`, `codex`, `agy`) fail closed with
    `config_provider_retired` (requiring authorized manual removal from
    `.mulgae/config.yaml` followed by `mulgae init --refresh-local`). Unrecognized
-   pre-v7/v4 or retired-provider run directories are omitted from `runs list`
-   (`omitted_count`), fail closed on direct reads and exports, and remain
-   removable through an explicit `mulgae clean` plan. Native context and
+   pre-`v7`/`v4` or retired-provider (`kimi`, `cursor`, `codex`, `agy`) run
+   directories are omitted from `runs list` (`omitted_count`), fail closed on
+   direct reads and exports, do not interfere with new `v0.1.29` runs, and stay
+   protected as `corrupt` in `mulgae clean` (narrow pre-`v0.1.29` upgrade
+   exception: preserve `.mulgae/config.yaml` and `.mulgae/local.yaml` and remove
+   pre-`v0.1.29` run/epoch directories such as `.mulgae/s_*`,
+   `.mulgae/diagnostics`, `.mulgae/store/epochs`, and
+   `.mulgae/store/lineage-edges` manually; see `DF-038`). Never delete active
+   or supported runtime files manually. Native context and
    verified reads do not require
    initialization, a Haepari controller, or provider readiness. Live provider
    reviews require an existing private `HAEPARI_HOME` with `advisory-lock/v1`

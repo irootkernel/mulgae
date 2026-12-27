@@ -76,9 +76,15 @@ disposition. Independently corrupt `manifest.json` or indexed publication
 artifacts still fail verification closed. A diagnostic-only
 observation (including `haepari_*` coordination failures such as `haepari_local_drain_unverified`) has no receipt
 or content references. No receipt means no verified finding/content reads.
-Unrecognized pre-v7/v4 or retired-provider run directories are omitted from
-`runs list` (`omitted_count`), fail closed on direct reads and exports, and
-remain removable through an explicit `mulgae clean` plan. A supported retained
+Unrecognized pre-`v7`/`v4` or retired-provider (`kimi`, `cursor`, `codex`,
+`agy`) run directories are omitted from `runs list` (`omitted_count`), fail
+closed on direct reads and exports, do not interfere with new `v0.1.29` runs,
+and stay protected as `corrupt` in `mulgae clean` (narrow pre-`v0.1.29` upgrade
+exception: preserve `.mulgae/config.yaml` and `.mulgae/local.yaml` and remove
+pre-`v0.1.29` run/epoch directories such as `.mulgae/s_*`,
+`.mulgae/diagnostics`, `.mulgae/store/epochs`, and
+`.mulgae/store/lineage-edges` manually; never delete active or supported
+runtime files manually; see `DF-038`). A supported retained
 failed-run source supports verified inspection only.
 
 A current live result advertises `source_evidence: v1`, `capture_availability:

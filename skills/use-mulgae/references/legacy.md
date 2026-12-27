@@ -50,13 +50,18 @@ Never read a resource from an unbound server or upgrade an artifact in place.
 Supported committed publications (manifest v7 / composite manifest v4),
 requirements assessments, rendered reports, redacted exports, and retained
 `failed_run_recovery` inventories remain readable without `HAEPARI_HOME` or a
-running Haepari controller. Unrecognized pre-v7/v4 or retired-provider
+running Haepari controller. Unrecognized pre-`v7`/`v4` or retired-provider
 (`kimi`, `cursor`, `codex`, `agy`) run directories are omitted from `runs list`
-(`omitted_count`) and fail closed on direct reads and exports. `mulgae clean`
-can still inspect and delete those run directories through an explicit plan
-without exposing their content, subject to cleanup protection rules. During
+(`omitted_count`), fail closed on direct reads and exports, do not interfere
+with new `v0.1.29` runs, and stay protected as `corrupt` in `mulgae clean` (see
+`DF-038`). During
 `mulgae clean`, legacy coordination intent records with unknown local drain
 proof and current owned or borrowed runs with unverified local drain
 (`haepari_local_drain_unverified`) remain protected from deletion alongside
 required composite ancestors and retained failed-recovery roots. Never delete
-`.mulgae/` directories manually to bypass cleanup protection.
+active or supported `.mulgae/` directories manually to bypass cleanup
+protection (narrow pre-`v0.1.29` upgrade exception: to reclaim unrecognized
+pre-`v0.1.29` artifacts, preserve `.mulgae/config.yaml` and
+`.mulgae/local.yaml` and remove pre-`v0.1.29` run/epoch directories such as
+`.mulgae/s_*`, `.mulgae/diagnostics`, `.mulgae/store/epochs`, and
+`.mulgae/store/lineage-edges` manually).

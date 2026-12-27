@@ -83,10 +83,16 @@ preserves an existing valid Config v5 pair (`zcode`/`grok`) and supported
 `mulgae init`. Exception: Config v5 files naming retired providers (`kimi`,
 `cursor`, `codex`, `agy`) fail closed with `config_provider_retired` and require
 an authorized manual edit of `.mulgae/config.yaml` to remove retired providers
-and routes followed by `mulgae init --refresh-local`. Unrecognized pre-v7/v4 or
-retired-provider run directories are omitted from `runs list` (`omitted_count`),
-fail closed on direct reads and exports, and remain removable through an
-explicit `mulgae clean` plan. Config v1 is rejected; there is no automatic
+and routes followed by `mulgae init --refresh-local`. Unrecognized
+pre-`v7`/`v4` or retired-provider (`kimi`, `cursor`, `codex`, `agy`) run
+directories are omitted from `runs list` (`omitted_count`), fail closed on
+direct reads and exports, do not interfere with new `v0.1.29` runs, and stay
+protected as `corrupt` in `mulgae clean` (narrow pre-`v0.1.29` upgrade
+exception: preserve `.mulgae/config.yaml` and `.mulgae/local.yaml` and remove
+pre-`v0.1.29` run/epoch directories such as `.mulgae/s_*`,
+`.mulgae/diagnostics`, `.mulgae/store/epochs`, and
+`.mulgae/store/lineage-edges` manually; see `DF-038`). Config v1 is rejected;
+there is no automatic
 migration.
 
 ## Start or associate a review
@@ -134,9 +140,10 @@ no-change targets require no controller or lock grant.
   after hold expiry or lost renewal, so overlap remains possible after lost
   protection.
 
-Historical child, replay and composite artifacts remain readable, but their
-creation commands are retired. Retained recovery inventories confer no execution
-authority. Obtain explicit intent for any new source review.
+Supported committed (`manifest v7` / `composite manifest v4`) artifacts remain
+readable, while legacy child, replay, and compose creation commands are retired.
+Retained recovery inventories confer no execution authority. Obtain explicit
+intent for any new source review.
 
 ## Cancel foreground work
 
@@ -172,7 +179,11 @@ Mulgae protects active, incomplete, corrupt, unknown, and required-lineage
 state, including protected failed-recovery roots, legacy unknown-drain
 coordination records, and owned or borrowed runs whose local provider/source
 drain is unverified (`haepari_local_drain_unverified`); never bypass those
-protections by deleting `.mulgae/` manually. Once a borrowed child run verifies
+protections by deleting active or supported `.mulgae/` directories manually
+(narrow pre-`v0.1.29` upgrade exception: preserve `.mulgae/config.yaml` and
+`.mulgae/local.yaml` and remove unrecognized pre-`v0.1.29` run/epoch directories
+such as `.mulgae/s_*`, `.mulgae/diagnostics`, `.mulgae/store/epochs`, and
+`.mulgae/store/lineage-edges` manually). Once a borrowed child run verifies
 its own local drain, its child artifacts can be cleaned independently while the
 parent grant remains live. Self-contained composite evidence does not
 authorize source deletion. Only the native cleanup plan establishes eligibility.

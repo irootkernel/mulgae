@@ -979,9 +979,14 @@ policy determine eligibility.
 Kimi, Cursor, Codex, and AGY are retired unconditionally in every era,
 including direct and transitive lineage. Verified query, report, and export
 reads of artifacts referencing any retired provider fail closed with
-`retired_provider_artifact`; `mulgae clean` may still inspect and delete them
-without exposing their content. There is no new historical replay or recovery
-execution path.
+`retired_provider_artifact`; unrecognized pre-`v7`/`v4` and retired-provider
+run directories do not interfere with new `v0.1.29` runs and stay protected as
+`corrupt` in `mulgae clean` (narrow pre-`v0.1.29` upgrade exception: preserve
+`.mulgae/config.yaml` and `.mulgae/local.yaml` and remove pre-`v0.1.29`
+run/epoch directories such as `.mulgae/s_*`, `.mulgae/diagnostics`,
+`.mulgae/store/epochs`, and `.mulgae/store/lineage-edges` manually; see
+[`DF-038`](../deferred-feedback/README.md#deferred-feedback)). There is no new
+historical replay or recovery execution path.
 
 MCP uses the same configured route, preflight, result and inspection owners.
 It adds no init/configuration tool or provider selector. Configured ZCode
@@ -1780,7 +1785,7 @@ Rationale gives the interface set §2.4 meaning behind each row's
 | `project_binding_mismatch` | 2 | `refresh` | false | `--expected-project-binding` differs | The binding is stale or rotated |
 | `configuration_rejected` | 2 | `fix_request` | false | `read-report --requirement` names a requirement the publication lacks | The request names something the publication lacks |
 | `artifact_unavailable` | 7 | `unavailable` | false | A missing run, an uncommitted publication where a committed one is required, a finding or role report that a committed run lacks, unreadable or corrupt artifacts, store I/O, and a status receipt that cannot be formed | The run's data is not ready or readable; the project has not vanished, so a consumer's inventory keeps the target |
-| `retired_provider_artifact` | 7 | `operator_repair` | false | A run of a retired provider | It needs `mulgae clean` on the Mac, as the native hint says |
+| `retired_provider_artifact` | 7 | `operator_repair` | false | A run of a retired provider | It needs Mac-side cleanup (the native hint names `mulgae clean`; in `v0.1.29`, unrecognized pre-`v7`/`v4` and retired-provider directories stay protected as `corrupt` — see [`DF-038`](../deferred-feedback/README.md#deferred-feedback)) |
 | `unsafe_source` | 8 | `operator_repair` | false | `runs list` at a root that fails filesystem safety, such as a non-Git directory with mode 0311 | The root's permissions or metadata must be fixed on the Mac |
 | `security_rejected` | 8 | `operator_repair` | false | A project binding that cannot be opened, read, or revalidated, `context` at a non-Git root, and secret detection in the store | Every cause is local Git, filesystem, or store state that needs action on the Mac; none is a caller-permission decision |
 | `request_cancelled` | 9 | `retry` | true | SIGINT, SIGTERM, or a cancelled request | An identical read is safe to resend after backoff |
@@ -2813,8 +2818,14 @@ MCP (`mcp-tool-result.v1` and 10 tools + `mulgae://` resources), Gul
   `failed_run_recovery` remains populated on `status`, `inspect`, and `get_run`
   with its deterministic 7-field live-era unavailable value (`available:
   false`, `unavailable_reason: "published_review" | "publication_in_progress"
-  | "source_not_retained"`). Unrecognized legacy `.mulgae/` directories count
-  under `runs list` `omitted_count` and remain removable via `mulgae clean`.
+  | "source_not_retained"`). Unrecognized pre-`v7`/`v4` and retired-provider
+  `.mulgae/` run directories count under `runs list` `omitted_count`, do not
+  interfere with new `v0.1.29` runs, and stay protected as `corrupt` in
+  `mulgae clean` (narrow pre-`v0.1.29` upgrade exception: preserve
+  `.mulgae/config.yaml` and `.mulgae/local.yaml` and remove pre-`v0.1.29`
+  run/epoch directories such as `.mulgae/s_*`, `.mulgae/diagnostics`,
+  `.mulgae/store/epochs`, and `.mulgae/store/lineage-edges` manually; see
+  [`DF-038`](../deferred-feedback/README.md#deferred-feedback)).
 - **Offline pre-review admission and `heartbeat`-only live probes (`TASK-133`, `681176fd`)**:
   `mulgae review` performs fast offline executable, companion package, version
   floor, and credential/account readiness admission with zero pre-dispatch live

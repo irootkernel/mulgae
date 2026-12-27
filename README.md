@@ -331,10 +331,15 @@ target, roster and requirements. It acquires fresh coordination and runs only
 pending roles on their configured providers. The resulting child has a new
 run ID and can serve as another resume parent if coverage is still incomplete.
 
-Run directories written by superseded pre-v7/v4 manifest schemas or retired
-providers (`kimi`, `cursor`, `codex`, `agy`) are omitted from `runs list`
-(`omitted_count`), fail closed on direct reads and exports, and remain safely
-removable through `mulgae clean`.
+Unrecognized pre-`v7`/`v4` or retired-provider (`kimi`, `cursor`, `codex`,
+`agy`) run directories are omitted from `runs list` (`omitted_count`), fail
+closed on direct reads and exports, do not interfere with new `v0.1.29` runs,
+and stay protected as `corrupt` in `mulgae clean`. Narrow pre-`v0.1.29` upgrade
+exception: to reclaim them, preserve `.mulgae/config.yaml` and
+`.mulgae/local.yaml` and remove pre-`v0.1.29` run/epoch directories such as
+`.mulgae/s_*`, `.mulgae/diagnostics`, `.mulgae/store/epochs`, and
+`.mulgae/store/lineage-edges` manually; see
+[`DF-038`](docs/deferred-feedback/README.md#deferred-feedback).
 
 Use `mulgae version --json` and workflow `--output json` for automation.
 `version --json` also lists the observation reads (`read_schemas`) and their
@@ -654,9 +659,10 @@ Copy this minimal project-wide template into the reviewed project's
   composites expose copied evidence where retained; older ones may not.
   Stop an evidence-dependent judgment when its evidence is unavailable, and
   never replace a failed integrity check with a live-file or raw artifact read.
-  Keep historical child inspection and provider-free publication reconciliation
-  bound to the same root. Historical recovery inventory grants no child, rerun
-  or compose execution authority.
+  Keep supported (`manifest v7` / `composite manifest v4`) historical/child
+  inspection and provider-free publication reconciliation bound to the same
+  root. Historical recovery inventory grants no child, rerun or compose
+  execution authority.
 - If a client cannot expose a needed native capability, use the CLI from the
   requested root. With an older CLI, report its verification limits: count-only
   findings and separate status reads do not form one snapshot, and a written
@@ -771,17 +777,24 @@ proof of a clean review. An allocated failed run may have no durable status;
 `run_status_unavailable` must not trigger a blind retry. Preserve the exact
 returned identity and verify complete reports and receipt-bound evidence.
 
-Unrecognized pre-v7/v4 or retired-provider run directories are counted under
-`runs list` `omitted_count`, fail closed on direct reads and exports, and
-remain safely removable via `mulgae clean`. Active, incomplete-active, corrupt,
-and pinned-parent runs remain protected during cleanup. Any new review requires
-authority and uses current source state.
+Unrecognized pre-`v7`/`v4` or retired-provider (`kimi`, `cursor`, `codex`,
+`agy`) run directories are omitted from `runs list` (`omitted_count`), fail
+closed on direct reads and exports, do not interfere with new `v0.1.29` runs,
+and stay protected as `corrupt` in `mulgae clean` (see
+[`DF-038`](docs/deferred-feedback/README.md#deferred-feedback)). Active,
+incomplete-active, corrupt, and pinned-parent runs remain protected during
+cleanup. Any new review requires authority and uses current source state.
 
 Exports default to `.mulgae/exports/<run-id>.zip` with a `.manifest.json`
 sidecar. An explicit relative `--output-path` selects another project-local
 destination. Commit only `.mulgae/config.yaml`, and keep all other runtime
 artifacts, local paths, transcripts and exports private. Cleanup requires an
-explicit authorized native plan; never delete private artifacts manually.
+explicit authorized native plan; never delete active or supported runtime files
+manually (narrow pre-`v0.1.29` upgrade exception: to reclaim unrecognized
+pre-`v0.1.29` artifacts, preserve `.mulgae/config.yaml` and
+`.mulgae/local.yaml` and remove pre-`v0.1.29` run/epoch directories such as
+`.mulgae/s_*`, `.mulgae/diagnostics`, `.mulgae/store/epochs`, and
+`.mulgae/store/lineage-edges` manually).
 
 ## Observe runs and attach context refs
 

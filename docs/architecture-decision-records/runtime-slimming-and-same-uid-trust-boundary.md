@@ -247,5 +247,10 @@ CLI, MCP, Gul cockpit observation, and Haepari coordination contracts**:
   versions (`run-manifest.v1..v6`, `review-artifact.v1..v5`,
   `composite-review-artifact.v1..v2`, `composite-run-manifest.v1..v3`, or
   retired providers) are no longer parsed by `query`; `runs list` counts
-  unrecognized legacy directories under `omitted_count` and `mulgae clean` can
-  remove obsolete `.mulgae/` state safely.
+  unrecognized legacy directories under `omitted_count`. They do not interfere
+  with new `v0.1.29` runs, and they stay protected as `corrupt` in
+  `mulgae clean` (narrow pre-`v0.1.29` upgrade exception: preserve
+  `.mulgae/config.yaml` and `.mulgae/local.yaml` and remove pre-`v0.1.29`
+  run/epoch directories such as `.mulgae/s_*`, `.mulgae/diagnostics`,
+  `.mulgae/store/epochs`, and `.mulgae/store/lineage-edges` manually; see
+  [`DF-038`](../deferred-feedback/README.md#deferred-feedback)).

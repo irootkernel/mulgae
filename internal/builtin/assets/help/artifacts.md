@@ -44,8 +44,10 @@ origin attempt content becomes unavailable. Missing or altered child support
 fails integrity.
 
 Unrecognized pre-v7/v4 or retired-provider run directories are omitted from
-`runs list` (`omitted_count`), fail closed on direct reads, and remain removable
-through an explicit `mulgae clean` plan.
+`runs list` (`omitted_count`), fail closed on direct reads, and stay protected
+as `corrupt` in `mulgae clean` (they do not affect new runs; to reclaim them on
+upgrade, keep `.mulgae/config.yaml` and `.mulgae/local.yaml` and remove
+pre-`v0.1.29` run/epoch directories manually).
 
 Use exact public status, inspect, findings, read-report, read-finding, and
 excerpt surfaces. Content is read in integrity-bound chunks; missing evidence
@@ -55,7 +57,10 @@ Redacted exports default to `.mulgae/exports/<run-id>.zip` with a manifest
 sidecar. They exclude native paths, credentials, raw provider streams, and
 private recovery or requirements support. Cleanup uses native dry-run
 eligibility and retains active, incomplete-active, corrupt, and pinned-parent
-state. Never delete runtime files manually to bypass cleanup protection. An
+state. Never delete active or supported runtime files manually to bypass
+cleanup protection (narrow pre-`v0.1.29` upgrade exception: preserve
+`.mulgae/config.yaml` and `.mulgae/local.yaml`, and remove unrecognized
+pre-`v0.1.29` run/epoch directories manually). An
 active resume marks its protected parent with the `active` clean-plan reason.
 Redacted live composite exports keep origin receipt identifiers with normalized
 findings and evidence and exclude private support.

@@ -240,9 +240,11 @@ A `--context-ref` filter that matches nothing reads every run.
 
 Publication commits atomically via `manifest.json` installation under
 `store.lock`. Pre-v7/v4 or retired-provider run directories are counted under
-`runs list` `omitted_count`, fail closed on direct reads, and grant no source
-replay or new child/composite execution authority; `mulgae clean` remains
-operational.
+`runs list` `omitted_count`, fail closed on direct reads, grant no source replay
+or new child/composite execution authority, and stay protected as `corrupt` in
+`mulgae clean` (they do not affect new runs; to reclaim them on upgrade, keep
+`.mulgae/config.yaml` and `.mulgae/local.yaml` and remove pre-`v0.1.29`
+run/epoch directories manually).
 
 For a verified partial live Git-backed result, preflight the exact run with
 `review --resume-run <run_id> --preflight`. Execute the same request without

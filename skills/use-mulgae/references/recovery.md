@@ -135,9 +135,15 @@ queue position, continuation, or lease from the prior run while leaving old
 results unchanged.
 
 Supported accepted roles, retry attempts, manifests, blobs and lineage remain
-verified inspection facts. Unrecognized pre-v7/v4 or retired-provider run
-directories are omitted from `runs list` (`omitted_count`), fail closed on
-direct reads and exports, and remain removable via `mulgae clean`. Read only
+verified inspection facts. Unrecognized pre-`v7`/`v4` or retired-provider
+(`kimi`, `cursor`, `codex`, `agy`) run directories are omitted from `runs list`
+(`omitted_count`), fail closed on direct reads and exports, do not interfere
+with new `v0.1.29` runs, and stay protected as `corrupt` in `mulgae clean`
+(narrow pre-`v0.1.29` upgrade exception: preserve `.mulgae/config.yaml` and
+`.mulgae/local.yaml` and remove pre-`v0.1.29` run/epoch directories such as
+`.mulgae/s_*`, `.mulgae/diagnostics`, `.mulgae/store/epochs`, and
+`.mulgae/store/lineage-edges` manually; never delete active or supported
+runtime files manually; see `DF-038`). Read only
 public supported surfaces; never reconstruct or edit recovery inputs from raw
 logs. Missing bound support is unavailable; bound corruption fails closed.
 
