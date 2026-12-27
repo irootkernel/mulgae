@@ -6,149 +6,58 @@ This file records concise shipped outcomes and the planned next stable release.
 
 ### Added
 
-- Resume an exact partial live review from the CLI or MCP. Mulgae keeps verified
-  results for completed roles and runs only pending roles on their configured
-  providers.
-- Read a project from any working directory with only `PATH` set: `status`,
-  `inspect`, `findings`, `read-finding`, `read-report`, and `context` accept
-  `--project-root` with the canonical absolute root. A relative, unclean,
-  symlinked (alias spelling), missing, or non-directory root is a usage error
-  (exit 2). A spelling that differs only in letter case or Unicode
-  normalization on a case- and normalization-insensitive volume is admitted.
-  Output is unchanged and never contains the root.
-- List a project's published and diagnostic-only runs, newest first, with
-  `mulgae runs list`. Each page carries target anchors, run and parent refs, the
-  project ref and binding, `omitted_count` for entries it cannot read, a keyset
-  cursor, and a revision. It needs only `PATH` and writes nothing. Command-result
-  v27 gains an additive `runs` variant. Native JSON and human output of the
-  commands in the byte-identical scope, and MCP `list_runs`, are unchanged,
-  apart from the `status` live-composite fix listed under Fixed.
-- Read `runs list`, `status`, `inspect`, `findings`, `read-finding`,
-  `read-report`, and `context` as declared observation documents with
-  `--output aquarium-json`. Each success writes one `mulgae.*/v1` document with
-  a source revision; every failure in the mode writes one `mulgae.error/v1`
-  document with a closed code, its exit, and no message, path, or echoed input.
-  SIGINT and SIGTERM give `request_cancelled` at exit 9. `version --json` adds
-  `read_schemas` and the static `errors` table; `name` and `version` keep their
-  values.
-- Attach up to 14 explicit context refs to a review with repeatable
-  `review --context-ref` or MCP `context_refs`, plus refs from the CLI-only
-  `AQUARIUM_CONTEXT` variable, up to 16 per run. Mulgae records them once at
-  admission in run manifest v7, composite run manifest v4, and runtime run
-  status v5, returns them only in `--output aquarium-json` documents, and
-  filters `runs list --context-ref` on them. Native JSON, human output, MCP
-  results, and exports never contain them.
-- Send capability-gated lock attribution (`[project_ref, aq:mulgae:run:<run-id>,
-  stored context_refs...]`, up to 16 deduplicated refs, excluding
-  `parent_run_ref`) as the `context_refs` sibling on owned Haepari
-  `POST /v1/locks/acquire` requests when Haepari advertises `attribution/v1`
-  (v0.1.2+). Mulgae freezes the attribution decision once at admission in
-  private `mulgae-haepari-lock-intent.v4` outside the four-field lock payload
-  digest, emits one count-only stderr warning when candidate refs drop while
-  preserving the full stored manifest and status, keeps legacy four-field
-  requests byte-identical against controllers without `attribution/v1`, and
-  leaves borrowed grants (`HAEPARI_LOCK_GRANT`) and public outputs unchanged.
+- Resume eligible partial live Git reviews with `--resume-run` or MCP `resume_run_id`,
+  keeping verified roles and publishing a new live composite bound to source and policy.
+- Accept canonical `--project-root` on `status`, `inspect`, `findings`, `read-finding`,
+  `read-report`, `context`, and `runs list` (`PATH`-only, exit 2 on aliases, root omitted).
+- Add read-only `mulgae runs list` (command-result v27) to page published and diagnostic runs
+  newest first with target anchors, project/run refs, `omitted_count`, cursors, and revisions.
+- Add `--output aquarium-json` across the seven read commands with `mulgae.*/v1` documents,
+  `mulgae.error/v1` failures (signal exit 9), and `version --json` `read_schemas`/`errors`.
+- Attach up to 14 explicit context refs (16 total with CLI-only `AQUARIUM_CONTEXT`, never
+  inherited), returned only in `aquarium-json` and filtered via `runs list --context-ref`.
+- Send capability-gated lock attribution (`project_ref`, run ref, and context refs) on owned
+  Haepari lock acquires when `attribution/v1` (v0.1.2+) is advertised, keeping legacy intact.
 
 ### Changed
 
-- Store source observations and effective review policy in verified ordinary
-  review artifacts so partial live reviews support selective resume.
-
-- Classify ZCode `blocked(auth)`, `desktop_account_unavailable`, and
-  `desktop_keychain_unavailable` as shared login failures in review and
-  qualification. When login controls the result, the CLI now returns
-  `provider_login_required` at exit 4. These signals previously caused a
-  configuration failure at exit 2.
-- Return `provider_login_required` with `retryable: false` for diagnostic-only
-  MCP login failures in place of `review_unavailable`. ZCode heartbeat reports
-  `authentication_failure` with `authentication_required` for these signals.
-- Require trusted ZCode login signals. Generic screen and output text cannot
-  establish a login failure.
-- Block publication when caller cancellation is detected during settlement
-  after role execution.
-- `runs list --context-ref` rejects a ref that Mulgae's redaction would alter
-  (exit 2; `invalid_command_usage` under `--output aquarium-json`).
-- Runs record manifest v7, composite manifest v4, and runtime run status v5.
-  Earlier Mulgae versions cannot read them, so restart long-lived `mulgae mcp`
-  servers after upgrading.
-- Document `runs list`, `--project-root`, `--output aquarium-json`, the
-  `version --json` handshake, context refs and their capability gates in the
-  README, embedded help, and the `use-mulgae` skill. The no-polling rule now
-  covers the agent awaiting its own review, and a separate observer cadence is
-  documented.
-- No child process inherits `AQUARIUM_CONTEXT`.
-- Calibrate live-review severities so `high` and above require established functional,
-  security/privacy, data-loss, or contract failures, reducing `ci.fail_on_severity` noise.
-- Bound change-target supporting reads proportionally, tighten role guides, and define
-  `met` vs. `partially_met`/`unmet` requirement verdicts without wire-schema changes.
-- Reject `--resume-run` against pre-calibration partial runs with `resume_policy_changed`
-  because selective-recovery policy binds trusted prompt digests.
-- Compile embedded JSON Schemas lazily per schema on first validation rather than
-  eagerly compiling every embedded schema on each command invocation, cutting
-  fixed read-command setup CPU by ~86% (`~1.2 s` to `~169 ms` p50) while
-  preserving eager startup catalog integrity, strict JSON decoding, and Draft
-  2020-12 metadata/reference validation.
-- Admit `mulgae review` provider routes offline in milliseconds (verifying
-  executables, `herdr-core`/`herdr-zcode` packages, version floors, and
-  credential/account readiness without pre-dispatch live synthetic LLM turns or
-  recursive credential-root directory walks), isolating live synthetic readiness
-  probes (`current-qualification-fixture-v4`) exclusively to
-  `mulgae heartbeat --provider <zcode|grok> --authorize-live-request`.
-- Commit ordinary live (`v6`/`v7`) and selective-resume composite (`v3`/`v4`)
-  publications atomically via `manifest.json` installation under `store.lock`
-  (with parent-pin settlement for live composites), replacing `P0/P1/P2`
-  journals and `.mulgae/store/epochs/`.
-- Synchronize the verified `herdr-zcode` companion runtime file manifest from
-  20 to 19 entries for `herdr-zcode v0.2.0` (removing retired
-  `lib/herdr-reporter.mjs`) while preserving runtime `"core"` and the five
-  advertised capability checks.
-- Raise Grok CLI's minimum and verified-latest version to `2.0.25` (retiring
-  Grok `1.x` compatibility with `provider_cli_version_below_minimum` exit `4`),
-  harden Grok `2.x` isolation (`--no-memory` plus `sessions = false` under
-  `[compat.{claude,codex,cursor}]` in `minimal-disposable-v2`), and cache one
-  descriptor-anchored, Seatbelt-read-only unpacked `agent-host` runtime
-  (`/private/tmp/mulgae-grok-rt-<uid>/<16hex>/rt`) per `namespaceLease` across
-  all Grok terminal purposes with fail-closed validation and deterministic
-  `DrainTerminal` cleanup.
-- Raise `herdr-zcode`'s minimum and verified-latest companion version to `0.2.1`
-  and ZCode Desktop's minimum and verified-latest application version to `4.2.1`
-  across offline `doctor` readiness and review/heartbeat qualification,
-  rejecting `0.2.0` companions (`provider_cli_version_below_minimum` exit `4` /
-  `version_incompatible`) and pre-`4.2.1` ZCode Desktop bundles
-  (`zcode_application_version_below_minimum` exit `4`).
+- Require `herdr-zcode` 0.2.1+ (19-file manifest, `provider_cli_version_below_minimum`) and
+  ZCode Desktop 4.2.1+ (`zcode_application_version_below_minimum`), exiting 4 on older builds.
+- Require Grok CLI 2.0.25+ (retiring 1.x at exit 4, `provider_cli_version_below_minimum`),
+  harden isolation (`--no-memory`, `minimal-disposable-v2`), and cache its unpacked runtime.
+- Commit runs atomically via `manifest.json` (manifest v7, composite v4, run status v5),
+  replacing journals and epochs; restart long-lived `mulgae mcp` servers after upgrading.
+- Admit `mulgae review` routes offline without live LLM turns or credential-root walks,
+  isolating synthetic live probes to `mulgae heartbeat --authorize-live-request`.
+- Classify only trusted ZCode auth signals (`blocked(auth)`, account/keychain unavailable) as
+  `provider_login_required` (exit 4, MCP non-retryable, heartbeat auth) instead of exit 2.
+- Block publication when caller cancellation is detected during post-role review settlement.
+- Calibrate review prompts so `high`+ requires proven functional, security, data-loss, or
+  contract failures, bounding supporting reads and `met`/`partially_met`/`unmet` verdicts.
+- Compile embedded JSON Schemas lazily on first validation while preserving eager startup
+  catalog integrity, strict JSON decoding, and Draft 2020-12 metadata and reference checks.
 
 ### Fixed
 
-- Return the result of `status --run` on a committed live composite under
-  `--output json`. It exited 10, because command-result v27 rejected the
-  `composite_attempts` member that its committed branch declares; v27 is
-  corrected in place. Human output is unchanged.
-- Continue with qualified providers when a peer fails qualification and its
-  namespace drains successfully. Verified partial reviews record the full
-  selected roster, including the provider and reason for each blocked role.
-- Preserve verified peer results after provider login failures and report the
-  affected providers with sign-in guidance in CLI and MCP.
-- Skip stale startup PATH entries and keep the first occurrence of each
-  physical search directory. Project traversal and identity failures still
-  stop provider discovery.
-- Accept MCP objectives beginning with `--` and document the 4,096 UTF-8 byte
-  limit, which now also applies to MCP resume requests.
-- Give the ZCode companion up to 120 seconds instead of 20 to start, and at
-  most half of each invocation's time limit, so reviews and heartbeat probes no
-  longer time out during normal ZCode startup.
-- Drain in-flight `herdr-core` `terminal.run` launches cleanly when a review or
-  probe is interrupted mid-spawn (such as `SIGINT` during initial holder and PTY
-  creation), preventing false `security_violation` classification and undrained
-  provider namespace leaks.
+- Preserve verified peer results and full selected rosters with per-role reasons when a peer
+  fails provider-local route admission or execution login, reporting sign-in guidance.
+- Skip stale startup `PATH` entries and keep each physical directory's first occurrence while
+  continuing to fail closed on project traversal and identity errors.
+- Accept MCP objectives starting with `--` and enforce the documented 4,096-UTF-8-byte limit
+  consistently across ordinary and resume MCP review requests.
+- Raise the ZCode startup budget to 120s (at most half an invocation's limit) and heartbeat
+  timeout cap to 2m so normal ZCode startup no longer times out reviews or heartbeat probes.
+- Drain in-flight `herdr-core` launches cleanly on mid-spawn interrupts and prune empty temp
+  parent roots, preventing false `security_violation` classifications and namespace leaks.
+- Raise JSON Schema ECMA regexp timeout to 500ms with bounded pre-budget retry to prevent
+  spurious fastclock wakeup validation failures while keeping backtracking fail-closed.
 
 ### Removed
 
-- Remove 74 superseded and captured-era embedded JSON Schema and example pairs
-  (retaining the 44 active current-era contracts), historical pre-`v7`/`v4`
-  artifact and retired-provider lineage readers, `P0/P1/P2` publication journal
-  and `.mulgae/store/epochs/` files, and English prose keyword heuristics on
-  review objectives. Unrecognized legacy `.mulgae/` run directories count under
-  `runs list` `omitted_count` and remain removable through `mulgae clean`.
+- Remove 74 superseded schema pairs (44 active) and pre-v7/v4 or retired-provider readers;
+  legacy runs count in `omitted_count`, fail reads, and remain removable via `mulgae clean`.
+- Remove `P0/P1/P2` publication journals, `.mulgae/store/epochs/` files, and English prose
+  keyword heuristics on review objectives.
 
 ## v0.1.28 - 2026-11-27
 
