@@ -55,7 +55,7 @@ This file records concise shipped outcomes and the planned next stable release.
 ### Removed
 
 - Remove 74 superseded schema pairs (44 active) and pre-v7/v4 or retired-provider readers;
-  legacy runs count in `omitted_count`, fail reads, and remain removable via `mulgae clean`.
+  legacy runs count in `omitted_count` and require manual removal (keep `config`/`local`).
 - Remove `P0/P1/P2` publication journals, `.mulgae/store/epochs/` files, and English prose
   keyword heuristics on review objectives.
 
