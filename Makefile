@@ -10,7 +10,7 @@ override PYTHON := "$(CURDIR)/dev" python
 # Children inherit the validated executable inputs, never these command strings.
 unexport GO PYTHON
 TEST_TIMEOUT ?= 90m
-RELEASE_VERSION := v0.1.29
+RELEASE_VERSION := v0.1.30
 NO_NETWORK_ENV := GOPROXY=off GOSUMDB=off GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
 MCP_CLIENT_TAGS := mcpclientcheck
 HAEPARI ?= haepari
